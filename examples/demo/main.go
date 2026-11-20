@@ -16,7 +16,7 @@ import (
 // The gallery's size, in DIPs.
 const (
 	width  = 760
-	height = 560
+	height = 620
 )
 
 func main() {
@@ -37,7 +37,7 @@ func main() {
 			Width:     width,
 			Height:    height,
 			MinWidth:  600,
-			MinHeight: 520,
+			MinHeight: 580,
 			Content:   ui.View(app.view),
 		})
 	})

@@ -193,6 +193,16 @@ func OnClick(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onClick = fn })
 }
 
+// Edge scales the lines along the button's edges — the light along the top, the
+// shade along the bottom and the hairline just inside them — from 0, a flat
+// face, to 1, the design system's. The stylesheet draws them at full strength;
+// a quieter edge suits a button on a busy backdrop.
+//
+//	button.New(c, "Save", button.Primary, button.Edge(0.75))
+func Edge(strength float32) Option {
+	return optionFunc(func(cfg *config) { cfg.edge = max(strength, 0) })
+}
+
 // Strong lights a Glass button one step brighter: the button of a group that
 // asks to be pressed. It has no effect on the other variants.
 func Strong(strong bool) Option {
@@ -212,6 +222,7 @@ type config struct {
 	iconSize float32
 	content  func()
 	onClick  func()
+	edge     float32
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -230,7 +241,7 @@ type Button struct {
 // the stylesheet composes backdrop-filter and box-shadow. Every element is in
 // the flow, so a child never paints over the text its parent's row holds.
 func New(c *ui.Context, label string, opts ...Option) Button {
-	cfg := config{variant: Primary, size: MD, label: label}
+	cfg := config{variant: Primary, size: MD, label: label, edge: 1}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -337,6 +348,11 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	pressed := el.Pressed() && !b.cfg.disabled
 	focused := el.FocusVisible()
 	s := b.style(t, hovered, pressed, focused)
+	if b.cfg.edge != 1 {
+		for i := range s.insets {
+			s.insets[i].c = s.insets[i].c.Alpha(b.cfg.edge)
+		}
+	}
 
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
 	s.fill = el.AnimateColor("gg:fill", s.fill, a)

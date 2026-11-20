@@ -60,6 +60,7 @@ func (app *demo) gallery(c *ui.Context) {
 		ui.Column(c).Fill().Padding(38, 44, 32, 44).Gap(24).Children(func() {
 			app.header(c, t)
 			app.variants(c, t)
+			app.finish(c, t)
 			app.sizes(c, t)
 			app.icons(c, t)
 			app.states(c, t)
@@ -96,6 +97,19 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 			for _, v := range button.Variants {
 				button.New(c, title(v.String()), v, button.MD)
 			}
+		})
+	})
+}
+
+func (app *demo) finish(c *ui.Context, t theme.Theme) {
+	section(c, t, "Edge light", "The stylesheet's line of light and shade, then the same at 75% and at 40%: one option scales them.", func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			button.New(c, "Edge 100", button.Primary, button.MD)
+			button.New(c, "Edge 75", button.Primary, button.MD, button.Edge(0.75))
+			button.New(c, "Edge 40", button.Primary, button.MD, button.Edge(0.4))
+			button.New(c, "100", button.Outline, button.MD)
+			button.New(c, "75", button.Outline, button.MD, button.Edge(0.75))
+			button.New(c, "40", button.Outline, button.MD, button.Edge(0.4))
 		})
 	})
 }

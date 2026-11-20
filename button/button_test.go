@@ -252,3 +252,44 @@ func TestBorderSitsOnThePage(t *testing.T) {
 			r, overFill, overPage)
 	}
 }
+
+// TestEdgeQuietsTheLines checks that Edge scales the line of light, and only
+// it: the fill and the hairline stay as they are.
+func TestEdgeQuietsTheLines(t *testing.T) {
+	view := func(edge float32) func(*ui.Context) {
+		return func(c *ui.Context) {
+			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+				button.New(c, "Save", button.Primary, button.MD, button.Edge(edge))
+			})
+		}
+	}
+	rim := func(edge float32) uint8 {
+		tt := ui.NewTester(view(edge), 200, 80)
+		tt.SetScale(2)
+		tt.Advance(250 * time.Millisecond)
+		info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+		if !ok {
+			t.Fatal("no Save button")
+		}
+		b := info.Bounds
+		r, _, _ := pixel(tt.Image(), int((b.X+b.W/2)*2), int(b.Y*2)+2)
+		return r
+	}
+
+	fill := 0.878*22 + 0.122*200
+	// The rim lies over the inner line, which Edge scales with it.
+	line := func(edge float64) float64 {
+		inner := (0.07 * edge) * 255
+		over := inner + (1-0.07*edge)*fill
+		return (0.30*edge)*255 + (1-0.30*edge)*over
+	}
+	if got := rim(1); !near(got, line(1)) {
+		t.Errorf("Edge(1) rim = %d; want %.0f, the stylesheet's", got, line(1))
+	}
+	if got := rim(0.5); !near(got, line(0.5)) {
+		t.Errorf("Edge(0.5) rim = %d; want %.0f", got, line(0.5))
+	}
+	if got := rim(0); !near(got, fill) {
+		t.Errorf("Edge(0) rim = %d; want the bare fill, %.0f", got, fill)
+	}
+}
