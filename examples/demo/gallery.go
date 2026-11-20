@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -9,27 +10,52 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-// Appearances the gallery offers. Auto follows the desktop.
+// The appearances the gallery offers. Auto follows the desktop.
 const (
 	appearanceAuto = iota
 	appearanceLight
 	appearanceDark
 )
 
+var appearanceNames = []string{"Auto", "Light", "Dark"}
+
+// The backdrops the gallery offers: what the panes stand on.
+const (
+	backdropMesh = iota
+	backdropGrid
+	backdropPhoto
+)
+
+var backdropNames = []string{"Mesh", "Grid", "Photo"}
+
+// backdropJPEG is the sample photograph of the Photo backdrop: a lake at dusk,
+// drawn by assets/backdrop.py so the repository carries no one else's picture.
+// `-photo` shows one of your own instead.
+//
+//go:embed assets/backdrop.jpg
+var backdropJPEG []byte
+
 // demo is the app's state: what the gallery shows and what it counts.
 type demo struct {
 	appearance int
+	backdrop   int
 	clicks     int
+	photo      *ui.Bitmap
 
 	light, dark *ui.Theme
 }
 
 func newDemo() *demo {
-	return &demo{
+	d := &demo{
 		appearance: appearanceAuto,
+		backdrop:   backdropPhoto,
 		light:      theme.Light().UI(),
 		dark:       theme.Dark().UI(),
 	}
+	if photo, err := ui.DecodeBitmap(backdropJPEG); err == nil {
+		d.photo = photo
+	}
+	return d
 }
 
 // view builds the window: the page, and the gallery on it.
@@ -54,8 +80,9 @@ func (app *demo) view(c *ui.Context) {
 
 func (app *demo) gallery(c *ui.Context) {
 	t := theme.Resolve(c)
+	mode, photo := app.backdrop, app.photo
 	ui.Column(c).Fill().Background(t.Background).
-		Draw(func(p *ui.Painter, r ui.Rect) { backdrop(p, r, t) }).
+		Draw(func(p *ui.Painter, r ui.Rect) { backdrop(p, r, t, mode, photo) }).
 		Clip().Children(func() {
 		ui.Column(c).Fill().Padding(38, 44, 32, 44).Gap(24).Children(func() {
 			app.header(c, t)
@@ -73,26 +100,34 @@ func (app *demo) header(c *ui.Context, t theme.Theme) {
 	ui.Row(c).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Solid Glass").FontSize(26).FontWeight(600).TextColor(t.Foreground)
-			ui.Text(c, "Buttons for mygo's native UI — one material, seven looks.").
-				FontSize(13).TextColor(t.MutedText)
+			ui.Text(c, "Buttons for mygo's native UI.").FontSize(13).
+				TextColor(app.note(t)).SingleLine()
 		})
 		ui.Spacer(c)
-		ui.Row(c).Gap(2).Children(func() {
-			for i, name := range []string{"Auto", "Light", "Dark"} {
-				v := button.Ghost
-				if app.appearance == i {
-					v = button.Secondary
-				}
-				if button.New(c, name, v, button.SM).Clicked() {
-					app.appearance = i
-				}
-			}
+		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+			app.switcher(c, backdropNames, app.backdrop, func(i int) { app.backdrop = i })
+			app.switcher(c, appearanceNames, app.appearance, func(i int) { app.appearance = i })
 		})
 	})
 }
 
+// switcher builds a row of small buttons choosing one of names.
+func (app *demo) switcher(c *ui.Context, names []string, chosen int, set func(int)) {
+	ui.Row(c).Gap(2).Children(func() {
+		for i, name := range names {
+			variant := button.Ghost
+			if chosen == i {
+				variant = button.Secondary
+			}
+			if button.New(c, name, variant, button.SM).Clicked() {
+				set(i)
+			}
+		}
+	})
+}
+
 func (app *demo) variants(c *ui.Context, t theme.Theme) {
-	section(c, t, "Variants", "Every look is one pane: the finish is at the edge, never across the face.", func() {
+	section(c, t, app.note(t), "Variants", "Every look is one pane: the finish is at the edge, never across the face.", func() {
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			for _, v := range button.Variants {
 				button.New(c, title(v.String()), v, button.MD)
@@ -102,7 +137,7 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) finish(c *ui.Context, t theme.Theme) {
-	section(c, t, "Edge light", "A line of light gathers in the middle of an edge and fades where the corners turn away; Edge scales it.", func() {
+	section(c, t, app.note(t), "Edge light", "A line of light gathers in the middle of an edge and fades where the corners turn away; Edge scales it.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			button.New(c, "Flat", button.Primary, button.MD, button.EdgeEnds(1))
 			button.New(c, "100", button.Primary, button.MD)
@@ -115,7 +150,7 @@ func (app *demo) finish(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) sizes(c *ui.Context, t theme.Theme) {
-	section(c, t, "Sizes", "24, 28, 32 and 36 DIPs tall; the radius follows the size.", func() {
+	section(c, t, app.note(t), "Sizes", "24, 28, 32 and 36 DIPs tall; the radius follows the size.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			for _, s := range button.Sizes {
 				button.New(c, upper(s.String()), button.Outline, s)
@@ -129,7 +164,7 @@ func (app *demo) sizes(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) icons(c *ui.Context, t theme.Theme) {
-	section(c, t, "Icons", "The padding narrows on the side an icon sits on, as the stylesheet does.", func() {
+	section(c, t, app.note(t), "Icons", "The padding narrows on the side an icon sits on, as the stylesheet does.", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			button.New(c, "New file", button.Primary, button.MD, button.Leading(iconPlus))
 			button.New(c, "Continue", button.Secondary, button.MD, button.Trailing(iconChevron))
@@ -142,14 +177,14 @@ func (app *demo) icons(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) states(c *ui.Context, t theme.Theme) {
-	section(c, t, "States", "Disabled halves the opacity, as the design system does; the pointer lights the rest.", func() {
+	section(c, t, app.note(t), "States", "Disabled halves the opacity, as the design system does; the pointer lights the rest.", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			button.New(c, "Disabled", button.Primary, button.MD, button.Disabled(true))
 			button.New(c, "Disabled", button.Outline, button.MD, button.Disabled(true))
 			button.New(c, "Strong glass", button.Glass, button.MD, button.Strong(true))
 			button.New(c, "Read the docs", button.Link, button.MD, button.Trailing(iconChevron))
 			ui.Spacer(c)
-			ui.Text(c, "Tab to see the 3 DIP focus ring").FontSize(12).TextColor(t.MutedText)
+			ui.Text(c, "Tab to see the 3 DIP focus ring").FontSize(12).TextColor(app.note(t))
 		})
 	})
 }
@@ -165,29 +200,59 @@ func (app *demo) live(c *ui.Context, t theme.Theme) {
 			app.clicks = 0
 		}
 		ui.Spacer(c)
-		ui.Text(c, "goglass · MIT").FontSize(12).TextColor(t.MutedText)
+		ui.Text(c, "goglass · MIT").FontSize(12).TextColor(app.note(t))
 	})
 }
 
 // section builds a titled group of controls.
-func section(c *ui.Context, t theme.Theme, title, note string, body func()) {
+func section(c *ui.Context, t theme.Theme, noteColor ui.Color, title, note string, body func()) {
 	ui.Column(c).Gap(10).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(t.Foreground)
-			ui.Text(c, note).FontSize(12).TextColor(t.MutedText).SingleLine()
+			ui.Text(c, note).FontSize(12).TextColor(noteColor).SingleLine()
 		})
 		body()
 	})
 }
 
-// backdrop paints what is behind the glass: a mesh of colored light and a
-// grid, so that a pane has something to show through it. Over a flat page a
-// glass button reads as a plain tinted rectangle; the blur only tells from
-// what it bends.
-func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme) {
-	// Four sources of light, in the design system's own hues: brand green,
-	// the blue of its links, a violet and a warm one. Faint enough that the
-	// page still reads as one surface.
+// note is the color of the small hints: the theme's muted text, but firmer over
+// a photograph, where a pale grey would sink into it.
+func (app *demo) note(t theme.Theme) ui.Color {
+	if app.backdrop == backdropPhoto {
+		return t.MutedText.MixOklab(t.Foreground, 0.45)
+	}
+	return t.MutedText
+}
+
+// backdrop paints what is behind the glass: a mesh of colored light, a grid, or
+// a photograph. Over a flat page a glass button reads as a plain tinted
+// rectangle: the blur only tells from what it bends, and the tint from what it
+// lets through.
+func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme, mode int, photo *ui.Bitmap) {
+	switch mode {
+	case backdropPhoto:
+		if photo != nil {
+			p.Image(photo, r, ui.Cover)
+			// A veil of the page's own color, so text over the picture reads
+			// and the panes keep the theme's tone.
+			veil := float32(0.55)
+			if t.Dark {
+				veil = 0.62
+			}
+			p.Fill(r, t.Background.Alpha(veil), 0)
+			return
+		}
+		fallthrough
+	case backdropGrid:
+		grid(p, r, t)
+		return
+	}
+	mesh(p, r, t)
+}
+
+// mesh paints four sources of light in the design system's own hues: brand
+// green, the blue of its links, a violet and a warm one.
+func mesh(p *ui.Painter, r ui.Rect, t theme.Theme) {
 	lit := func(c ui.Color, x, y, radius float32) {
 		box := ui.Rect{X: r.X + x - radius, Y: r.Y + y - radius, W: 2 * radius, H: 2 * radius}
 		p.FillRadialGradient(box, ui.RadialGradient{
@@ -205,8 +270,10 @@ func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme) {
 	lit(ui.Oklch(0.62, 0.14, 252).Alpha(0.21*light), r.W*0.88, r.H*0.10, r.W*0.46)
 	lit(ui.Oklch(0.66, 0.11, 305).Alpha(0.16*light), r.W*0.52, r.H*0.98, r.W*0.50)
 	lit(ui.Oklch(0.75, 0.10, 70).Alpha(0.14*light), r.W*0.30, r.H*0.55, r.W*0.34)
+}
 
-	// A grid, 32 DIPs apart, that the backdrop blur smears under a pane.
+// grid paints lines 32 DIPs apart, which the backdrop blur of a pane smears.
+func grid(p *ui.Painter, r ui.Rect, t theme.Theme) {
 	step := float32(32)
 	line := t.Foreground.Alpha(0.075)
 	if t.Dark {

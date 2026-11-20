@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"image/png"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,9 +19,9 @@ type snapshot struct {
 }
 
 // writeShots draws the gallery in a tester, as fast as a unit test, and writes
-// each state as a PNG: the still ones, the pointer resting on a button and a
+// each state as an image: the still ones, the pointer resting on a button and a
 // button held down, and the keyboard focus. No window opens.
-func writeShots(dir string) error {
+func writeShots(dir string, base *demo) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func writeShots(dir string) error {
 	}
 
 	for _, s := range shots {
-		app := newDemo()
+		app := *base
 		if s.dark {
 			app.appearance = appearanceDark
 		}
@@ -48,8 +48,8 @@ func writeShots(dir string) error {
 			tt.Advance(250 * time.Millisecond)
 		}
 
-		path := filepath.Join(dir, s.name+".png")
-		if err := writePNG(path, tt); err != nil {
+		path := filepath.Join(dir, s.name+".jpg")
+		if err := writeJPEG(path, tt); err != nil {
 			return err
 		}
 		fmt.Println(path)
@@ -57,7 +57,9 @@ func writeShots(dir string) error {
 	return nil
 }
 
-func writePNG(path string, tt *ui.Tester) error {
+// writeJPEG writes a frame of the gallery. The photograph's grain makes a PNG
+// of these several megabytes, and a JPEG at 92 is a third of that.
+func writeJPEG(path string, tt *ui.Tester) error {
 	img := tt.Image()
 	if img == nil {
 		return fmt.Errorf("goglass: the tester drew no frame for %s", path)
@@ -66,7 +68,7 @@ func writePNG(path string, tt *ui.Tester) error {
 	if err != nil {
 		return err
 	}
-	if err := png.Encode(f, img); err != nil {
+	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: 92}); err != nil {
 		f.Close()
 		return err
 	}

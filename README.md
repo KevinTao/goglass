@@ -25,7 +25,7 @@ func (app *App) view(c *ui.Context) {
 
 | Daylight | Dark |
 | --- | --- |
-| ![Light](docs/light.png) | ![Dark](docs/dark.png) |
+| ![Light](docs/light.jpg) | ![Dark](docs/dark.jpg) |
 
 ## The button, synced
 
@@ -212,19 +212,27 @@ alpha included. `theme.Resolve(c)` picks one from `c.Theme().Dark`.
 ## Demo
 
 ```sh
-go run ./examples/demo            # the window
-go run ./examples/demo -shot docs   # PNGs of every state, without a window
+go run ./examples/demo                       # the window
+go run ./examples/demo -backdrop grid        # start on a backdrop
+go run ./examples/demo -photo garden.jpg     # your picture in Photo
+go run ./examples/demo -shot docs            # PNGs of every state, no window
 ```
 
 `-shot` draws the gallery in `ui.NewTester` — no window, no display — and
-writes `light.png`, `dark.png`, `hover.png`, `pressed.png` and `focus.png` into
+writes `light.jpg`, `dark.jpg`, `hover.jpg`, `pressed.jpg` and `focus.jpg` into
 `docs/`. That is also how the pictures at the top of this file are made.
 
-The gallery stands on a backdrop of its own: four sources of coloured light in
-the design system's hues, and a 32 DIP grid drawn with `Painter` under the
-panes. A flat page hides what glass does — a pane over it reads as a plain tint,
-and its blur has nothing to bend. Drop the `Draw` call in `gallery` to see the
-same buttons on the bare page.
+The gallery stands on a backdrop of its own, chosen by the switcher in its
+header: **Mesh** (four sources of coloured light in the design system's hues),
+**Grid** (lines 32 DIPs apart) or **Photo** (a picture behind the panes, with a
+veil of the page's colour so text still reads). A flat page hides what glass
+does — a pane over it reads as a plain tint, and its blur has nothing to bend.
+
+The photograph the demo ships is drawn by `examples/demo/assets/backdrop.py`, so
+the repository carries no one else's picture; show your own with
+`-photo garden.jpg`, or start on another backdrop with `-backdrop mesh`.
+
+![Mesh, Grid and Photo: the same gallery on the three backdrops](docs/backdrops.jpg)
 
 ## Tests
 
