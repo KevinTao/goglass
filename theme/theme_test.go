@@ -1,0 +1,95 @@
+package theme
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestAppearances(t *testing.T) {
+	l, d := Light(), Dark()
+	if l.Dark || !d.Dark {
+		t.Fatalf("Light().Dark = %v, Dark().Dark = %v", l.Dark, d.Dark)
+	}
+	// Daylight is a pale page with ink on it; the dark theme turns them over.
+	if !(l.Background.R > l.Foreground.R) {
+		t.Errorf("light page %v is not paler than its ink %v", l.Background, l.Foreground)
+	}
+	if !(d.Background.R < d.Foreground.R) {
+		t.Errorf("dark page %v is not darker than its ink %v", d.Background, d.Foreground)
+	}
+	// Clear glass is 55% white in daylight and 7% in the dark; the ink is a
+	// solid pane at 88% and 86%.
+	if l.Control.A != 140 || d.Control.A != 18 {
+		t.Errorf("control alpha: light %d, dark %d; want 140 and 18", l.Control.A, d.Control.A)
+	}
+	if l.PrimarySolid != 0.88 || d.PrimarySolid != 0.86 {
+		t.Errorf("primary solid: %v, %v; want 0.88 and 0.86", l.PrimarySolid, d.PrimarySolid)
+	}
+	// A control blurs less than a pane.
+	if l.ControlBlur != 14 || l.Blur != 26 {
+		t.Errorf("blur: control %v, pane %v; want 14 and 26", l.ControlBlur, l.Blur)
+	}
+	if l.Radius != 14 || l.ControlRadius != 11.2 {
+		t.Errorf("radii: %v and %v; want 14 and 11.2", l.Radius, l.ControlRadius)
+	}
+}
+
+func TestPrimaryFillThinsUnderThePointer(t *testing.T) {
+	l := Light()
+	rest, hover := l.PrimaryFill(false), l.PrimaryFill(true)
+	if rest.A != 224 { // 88% of 255
+		t.Errorf("rest alpha %d; want 224", rest.A)
+	}
+	if hover.A != 199 { // 78%
+		t.Errorf("hover alpha %d; want 199", hover.A)
+	}
+	// The pane thins; it does not change color.
+	if rest.R != hover.R || rest.G != hover.G || rest.B != hover.B {
+		t.Errorf("hover changed the ink: %v -> %v", rest, hover)
+	}
+}
+
+func TestPrimaryHairline(t *testing.T) {
+	// color-mix(in oklab, primary 55%, primary-edge 45%) where the edge is
+	// 30% opaque: 68.5% of the way to opaque.
+	if got := Light().PrimaryHairline().A; got != 175 {
+		t.Errorf("hairline alpha %d; want 175", got)
+	}
+}
+
+func TestSolidAndMix(t *testing.T) {
+	ink := ui.RGB(10, 20, 30)
+	if got := Solid(ink, 50); got.A != 128 || got.R != 10 {
+		t.Errorf("Solid = %v; want the ink at half alpha", got)
+	}
+	// A 12% pane of the ink is the ink, faded.
+	faded := Solid(ink, 12)
+	if faded.R != 10 || faded.A != 31 {
+		t.Errorf("Solid = %v; want the ink at 12%% alpha", faded)
+	}
+	// Mix halves two colors in Oklab with their alpha: half way in lightness,
+	// which is 99 in sRGB, not 128, as CSS's color-mix(in oklab) gives too.
+	half := Mix(ui.RGB(0, 0, 0), ui.RGB(255, 255, 255), 50)
+	if half.R < 96 || half.R > 102 || half.A != 255 {
+		t.Errorf("Mix = %v; want 99 grey", half)
+	}
+}
+
+func TestUI(t *testing.T) {
+	d := Dark()
+	u := d.UI()
+	if !u.Dark {
+		t.Error("UI() is light for the dark tokens")
+	}
+	if u.Background != d.Background || u.Text != d.Foreground {
+		t.Errorf("UI() background and text do not follow the tokens")
+	}
+	if u.FocusRingWidth != 3 || u.FocusRingOffset != 0 {
+		t.Errorf("focus ring %v at %v; want 3 at 0, as the design system draws it",
+			u.FocusRingWidth, u.FocusRingOffset)
+	}
+	if u.Focus != d.Ring.Alpha(0.5) {
+		t.Errorf("focus ring color %v; want the ring at half alpha", u.Focus)
+	}
+}

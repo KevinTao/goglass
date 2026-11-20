@@ -1,0 +1,11 @@
+# Go caches kept inside the workspace for sandboxed builds.
+.cache/
+
+
+# Build output.
+build/
+dist/
+
+# A vendor tree, should one be made locally.
+vendor/
+

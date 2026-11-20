@@ -1,0 +1,552 @@
+// Package button draws Solid Glass's button for mygo's native UI: one
+// component for the seven variants and eight sizes of the design system, built
+// on ui.ButtonBase so the pointer, the keyboard, the focus and assistive
+// technology behave as mygo's own button does.
+//
+//	b := button.New(c, "Save", button.Primary, button.MD)
+//	if b.Clicked() {
+//		app.save()
+//	}
+//
+// Options are given to New, before the button is built, so the look is
+// applied once and the content is laid out once. A button without a visible
+// label is an icon button; name it, for screen readers and for tooltips:
+//
+//	button.New(c, "", button.Icon, button.Name("Delete"), button.Leading(trash)).
+//		Tooltip("Delete")
+//
+// The returned Button is a ui.Element, so everything mygo styles an element
+// with — Padding, Grow, OnClick, Label — still applies to it.
+package button
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/theme"
+)
+
+// Variant selects a button's look.
+type Variant int
+
+const (
+	// Primary is solid-glass's default: a solid pane the color of the ink,
+	// lit along its top edge, shaded along its bottom one and standing on a
+	// shadow. It lets through just enough of what is behind it for the line
+	// of light to read brighter than the pane.
+	Primary Variant = iota
+	// Outline is clear glass in a hairline of the theme's border: the line
+	// of light is drawn just inside it, the fill stops short of it, so the
+	// page does not show between the two.
+	Outline
+	// Secondary is outline in a fainter hairline, for a second action.
+	Secondary
+	// Ghost has no face at all until the pointer is over it, and then a
+	// quiet tint: a button in a toolbar, or one that follows a link.
+	Ghost
+	// Destructive is glass tinted the color of failure, its hairline and
+	// its line of light mixed from that color.
+	Destructive
+	// Glass is the bare control pane: no border, the hairline drawn as a
+	// shadow, the rim lit. Strong lights it a step brighter, for the one
+	// button of a group that asks to be pressed.
+	Glass
+	// Link is text alone, in the ink's color, underlined under the pointer.
+	Link
+)
+
+// Variants lists every variant, as solid-glass's docs show them.
+var Variants = []Variant{Primary, Outline, Secondary, Ghost, Destructive, Glass, Link}
+
+func (v Variant) String() string {
+	switch v {
+	case Primary:
+		return "primary"
+	case Outline:
+		return "outline"
+	case Secondary:
+		return "secondary"
+	case Ghost:
+		return "ghost"
+	case Destructive:
+		return "destructive"
+	case Glass:
+		return "glass"
+	case Link:
+		return "link"
+	}
+	return "variant(" + strconv.Itoa(int(v)) + ")"
+}
+
+// Size selects a button's height, type and padding.
+type Size int
+
+const (
+	// XS is 24 DIPs tall with 12 DIP text.
+	XS Size = iota
+	// SM is 28 DIPs tall with 12.8 DIP text.
+	SM
+	// MD is 32 DIPs tall with 14 DIP text: the default.
+	MD
+	// LG is 36 DIPs tall with 14 DIP text.
+	LG
+	// Icon is a 32 by 32 DIP button.
+	Icon
+	// IconXS is a 24 by 24 DIP button.
+	IconXS
+	// IconSM is a 28 by 28 DIP button.
+	IconSM
+	// IconLG is a 36 by 36 DIP button.
+	IconLG
+)
+
+// Sizes lists the sizes of a button with a label.
+var Sizes = []Size{XS, SM, MD, LG}
+
+// IconSizes lists the sizes of a button shown as an icon alone.
+var IconSizes = []Size{IconXS, IconSM, Icon, IconLG}
+
+func (s Size) String() string {
+	switch s {
+	case XS:
+		return "xs"
+	case SM:
+		return "sm"
+	case MD:
+		return "md"
+	case LG:
+		return "lg"
+	case Icon:
+		return "icon"
+	case IconXS:
+		return "icon-xs"
+	case IconSM:
+		return "icon-sm"
+	case IconLG:
+		return "icon-lg"
+	}
+	return "size(" + strconv.Itoa(int(s)) + ")"
+}
+
+// Option configures a button before New builds it.
+type Option interface{ apply(*config) }
+
+// Variant and Size are options themselves, so a button reads as the design
+// system writes it:
+//
+//	button.New(c, "Save", button.Primary, button.LG)
+func (v Variant) apply(cfg *config) { cfg.variant = v }
+
+// apply makes a Size an Option.
+func (s Size) apply(cfg *config) { cfg.size = s }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Disabled disables the button: it takes neither clicks nor the focus, and
+// mygo draws it at half opacity, as the design system does.
+func Disabled(disabled bool) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+}
+
+// Name is the name screen readers give a button, for one shown as an icon
+// alone. A button with text is named by it.
+func Name(name string) Option {
+	return optionFunc(func(cfg *config) { cfg.name = name })
+}
+
+// Tooltip is the tip beside the button while the pointer rests on it.
+func Tooltip(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.tooltip = text })
+}
+
+// Leading puts an icon before the label, and narrows the padding on that side
+// as the design system does. It is how an icon button shows its icon too.
+func Leading(icon *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.leading = icon })
+}
+
+// Trailing puts an icon after the label.
+func Trailing(icon *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.trailing = icon })
+}
+
+// IconSize overrides the size of the button's icons, in DIPs: a size of the
+// design system gives them 12, 14 or 16 DIPs.
+func IconSize(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.iconSize = dips })
+}
+
+// Content replaces the label with children of your own, such as a spinner and
+// a label side by side. It is built in the button's row, between the leading
+// and the trailing icon.
+func Content(build func()) Option {
+	return optionFunc(func(cfg *config) { cfg.content = build })
+}
+
+// OnClick runs fn after the view finishes building, as Element.OnClick does.
+func OnClick(fn func()) Option {
+	return optionFunc(func(cfg *config) { cfg.onClick = fn })
+}
+
+// Strong lights a Glass button one step brighter: the button of a group that
+// asks to be pressed. It has no effect on the other variants.
+func Strong(strong bool) Option {
+	return optionFunc(func(cfg *config) { cfg.strong = strong })
+}
+
+type config struct {
+	variant  Variant
+	size     Size
+	label    string
+	name     string
+	tooltip  string
+	disabled bool
+	strong   bool
+	leading  *ui.SVG
+	trailing *ui.SVG
+	iconSize float32
+	content  func()
+	onClick  func()
+}
+
+// Button is a built button. It is a ui.Element, so its state reads as any
+// element's: Clicked, Hovered, Focused and the rest.
+type Button struct {
+	ui.Element
+	cfg config
+	c   *ui.Context
+}
+
+// New builds a button showing label, with opts applied in order.
+//
+// A button that is glass in front of what is behind it is wrapped in one box
+// more: the wrapper paints the backdrop blur as its material, and the button
+// on it paints the tint, the border and the line of light, in that order, as
+// the stylesheet composes backdrop-filter and box-shadow. Every element is in
+// the flow, so a child never paints over the text its parent's row holds.
+func New(c *ui.Context, label string, opts ...Option) Button {
+	cfg := config{variant: Primary, size: MD, label: label}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+
+	t := theme.Resolve(c)
+	m := metricsFor(cfg.size)
+	if cfg.iconSize > 0 {
+		m.icon = cfg.iconSize
+	}
+
+	b := Button{cfg: cfg, c: c}
+	blurred := blurs(cfg.variant) && t.ControlBlur > 0
+	if blurred {
+		wrap := ui.Box(c).Shrink(0).Radius(m.radius).
+			Material(glass.Blur{Radius: t.ControlBlur})
+		// The wrapper is the button's size, whatever the row it sits in
+		// stretches its children to.
+		if m.square {
+			wrap = wrap.Size(m.height, m.height)
+		} else {
+			wrap = wrap.Height(m.height)
+		}
+		wrap.Children(func() {
+			b.Element = ui.ButtonBase(c)
+			if b.Element.Valid() {
+				b.paint(t, m)
+			}
+		})
+		return b
+	}
+
+	b.Element = ui.ButtonBase(c)
+	if b.Element.Valid() {
+		b.paint(t, m)
+	}
+	return b
+}
+
+// blurs reports whether a variant is glass in front of what is behind it:
+// every look but the barren ones has a backdrop filter.
+func blurs(v Variant) bool {
+	switch v {
+	case Ghost, Link, Destructive:
+		return false
+	}
+	return true
+}
+
+// metrics are the distances a size is laid out by, in DIPs.
+type metrics struct {
+	height              float32
+	padX, padXIcon, gap float32
+	font, icon, radius  float32
+	square              bool
+}
+
+func metricsFor(s Size) metrics {
+	switch s {
+	case XS:
+		return metrics{height: 24, padX: 8, padXIcon: 6, gap: 4, font: 12, icon: 12, radius: 8.4}
+	case SM:
+		return metrics{height: 28, padX: 10, padXIcon: 6, gap: 4, font: 12.8, icon: 14, radius: 8.4}
+	case LG:
+		return metrics{height: 36, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: 11.2}
+	case Icon:
+		return metrics{height: 32, gap: 6, font: 14, icon: 16, radius: 11.2, square: true}
+	case IconXS:
+		return metrics{height: 24, gap: 4, font: 12, icon: 12, radius: 8.4, square: true}
+	case IconSM:
+		return metrics{height: 28, gap: 4, font: 12.8, icon: 16, radius: 8.4, square: true}
+	case IconLG:
+		return metrics{height: 36, gap: 6, font: 14, icon: 16, radius: 11.2, square: true}
+	}
+	return metrics{height: 32, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: 11.2}
+}
+
+// line is one inner or outer shadow of the button's box.
+type line struct {
+	x, y, blur, spread float32
+	c                  ui.Color
+}
+
+// style is what a button looks like in one frame: the paint of its face, its
+// border, the light and shade along its edges, and the shadow it stands on.
+type style struct {
+	fill        ui.Color
+	border      float32
+	borderColor ui.Color
+	text        ui.Color
+	underline   bool
+	insets      []line
+	shadows     []line
+}
+
+// transition is how long a color of the button takes to reach its new value,
+// as the design system's transition-all.
+const transition = 150 * time.Millisecond
+
+func (b *Button) paint(t theme.Theme, m metrics) {
+	el := b.Element
+	hovered := el.Hovered()
+	pressed := el.Pressed() && !b.cfg.disabled
+	focused := el.FocusVisible()
+	s := b.style(t, hovered, pressed, focused)
+
+	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
+	s.fill = el.AnimateColor("gg:fill", s.fill, a)
+	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
+	s.text = el.AnimateColor("gg:text", s.text, a)
+
+	el.Shrink(0).
+		Radius(m.radius).
+		TextColor(s.text).
+		FocusRingOffset(0).
+		FocusRingColor(t.Ring.Alpha(0.5))
+	if m.square {
+		el.Size(m.height, m.height)
+	} else {
+		el.Height(m.height)
+	}
+	if b.cfg.disabled {
+		el.Disabled(true)
+	}
+	if b.cfg.name != "" {
+		el.Label(b.cfg.name)
+	}
+	if b.cfg.tooltip != "" {
+		el.Tooltip(b.cfg.tooltip)
+	}
+	if b.cfg.onClick != nil {
+		el.OnClick(b.cfg.onClick)
+	}
+	// Pressed, the button sits down on the page: it moves a DIP, and the
+	// shadow under it gathers closer.
+	if pressed {
+		el.Translate(0, 1)
+	}
+
+	if s.fill.A > 0 {
+		el.Background(s.fill)
+	}
+	// A transparent border still takes its DIP: the focus ring recolors it
+	// then without moving what is inside, as the stylesheet's does.
+	if s.border > 0 {
+		el.Border(s.border, s.borderColor)
+	}
+	for _, in := range s.insets {
+		el.InsetShadow(in.x, in.y, in.blur, in.spread, in.c)
+	}
+	for _, l := range s.shadows {
+		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
+	}
+
+	// The content is the button's child: built inside Children, the context's
+	// parent is the button itself.
+	el.Children(func() { b.content(m, s.underline) })
+}
+
+// content builds the row inside the button: the leading icon, the label or the
+// children given with Content, and the trailing icon.
+func (b *Button) content(m metrics, underline bool) {
+	padL, padR := m.padX, m.padX
+	if b.cfg.leading != nil {
+		padL = m.padXIcon
+	}
+	if b.cfg.trailing != nil {
+		padR = m.padXIcon
+	}
+
+	row := ui.Row(b.c).Gap(m.gap).AlignItems(ui.Center).Justify(ui.Center)
+	if !m.square {
+		row = row.Padding(0, padR, 0, padL)
+	}
+	row.Children(func() {
+		if b.cfg.leading != nil {
+			ui.Icon(b.c, b.cfg.leading).Size(m.icon, m.icon)
+		}
+		if b.cfg.content != nil {
+			b.cfg.content()
+		} else if b.cfg.label != "" {
+			text := ui.Text(b.c, b.cfg.label).FontSize(m.font).FontWeight(500).SingleLine()
+			if underline {
+				text.Underline().UnderlineOffset(4)
+			}
+		}
+		if b.cfg.trailing != nil {
+			ui.Icon(b.c, b.cfg.trailing).Size(m.icon, m.icon)
+		}
+	})
+}
+
+// style is the button's look in the given state, following the rules of the
+// design system's stylesheet: the finish is at the edge, the face stays flat,
+// and every variant that is not the ink is a pane of clear glass.
+func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
+	clear := style{
+		fill:   t.Control,
+		border: 1,
+		text:   t.Foreground,
+	}
+
+	switch b.cfg.variant {
+	case Outline:
+		clear.borderColor = t.Border
+		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
+		clear.shadows = []line{{0, 1, 2, 0, t.Contact}}
+		if hovered {
+			clear.fill = theme.Solid(t.Foreground, 12)
+		}
+		if focused {
+			clear.borderColor = t.Ring
+		}
+		return clear
+
+	case Secondary:
+		clear.borderColor = t.Edge
+		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
+		clear.shadows = []line{{0, 1, 2, 0, t.Contact}}
+		if hovered {
+			clear.fill = theme.Solid(t.Foreground, 12)
+		}
+		if focused {
+			clear.borderColor = t.Ring
+		}
+		return clear
+
+	case Ghost:
+		// The stylesheet keeps a transparent border on every button, so the
+		// focus ring recolors it without moving what is inside.
+		s := style{border: 1, text: t.Foreground}
+		if hovered {
+			s.fill = t.Muted
+		}
+		if focused {
+			s.borderColor = t.Ring
+		}
+		return s
+
+	case Destructive:
+		solid := float32(10)
+		if t.Dark {
+			solid = 20
+		}
+		if hovered {
+			solid += 10
+		}
+		return style{
+			fill:        theme.Solid(t.Destructive, solid),
+			border:      1,
+			borderColor: destructiveHairline(t, focused),
+			text:        t.Destructive,
+			insets:      []line{{0, 1, 0, 0, theme.Solid(t.Destructive, 30)}},
+		}
+
+	case Glass:
+		s := style{
+			fill:    t.Control,
+			text:    t.Foreground,
+			insets:  []line{{0, 1, 0, 0, t.Rim}},
+			shadows: []line{{0, 0, 0, 1, t.Edge}, {0, 1, 2, 0, t.Contact}},
+		}
+		// Under the pointer the pane becomes a tint of the ink: a step
+		// brighter on the one button of a group that asks to be pressed.
+		tint := float32(0)
+		switch {
+		case b.cfg.strong && hovered:
+			tint = 22
+		case b.cfg.strong:
+			tint = 16
+		case hovered:
+			tint = 12
+		}
+		if tint > 0 {
+			s.fill = theme.Solid(t.Foreground, tint)
+		}
+		return s
+
+	case Link:
+		s := style{border: 1, text: t.Primary, underline: hovered}
+		if focused {
+			s.borderColor = t.Ring
+		}
+		return s
+
+	default: // Primary
+		s := style{
+			fill:        t.PrimaryFill(hovered),
+			border:      1,
+			borderColor: t.PrimaryHairline(),
+			text:        t.PrimaryText,
+			insets: []line{
+				{0, 1, 0, 0, t.PrimaryRim},
+				{0, -1, 0, 0, t.PrimaryUnder},
+				{0, 0, 0, 1, t.PrimaryInner},
+			},
+		}
+		if pressed {
+			// Pressed, it sits down on the page: the shadow under it goes.
+			s.shadows = []line{{0, 1, 1, 0, t.Contact}}
+		} else {
+			s.shadows = []line{{0, 1, 2, 0, t.Contact}, {0, 8, 18, -9, t.Shade}}
+		}
+		if focused {
+			s.borderColor = t.Ring
+		}
+		return s
+	}
+}
+
+// destructiveHairline mixes the failure color into the hairline, as the design
+// system does, and lets the focus ring take it over while the focus is visible.
+func destructiveHairline(t theme.Theme, focused bool) ui.Color {
+	if focused {
+		return theme.Solid(t.Destructive, 40)
+	}
+	return theme.Solid(t.Destructive, 16)
+}

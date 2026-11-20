@@ -1,0 +1,201 @@
+# goglass
+
+**Solid Glass, for mygo's native UI.** A component library that brings the
+look of [solid-glass](https://deeplethe.github.io/solid-glass) — a design
+system for AI applications, material and tactile — to desktop apps written in
+Go with [mygo](https://github.com/egoist/mygo): no HTML, no JavaScript, no
+webview. MyGo draws the interface itself, and `goglass` draws it in glass.
+
+One pane, one material: a translucent fill, a backdrop blur, a line of light
+along the top edge, a hairline all round and a shadow gathered underneath. The
+finish is at the edge; the face stays flat.
+
+```go
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/kevintao/goglass/button"
+)
+
+func (app *App) view(c *ui.Context) {
+	if button.New(c, "Save", button.Primary, button.MD).Clicked() {
+		app.save()
+	}
+}
+```
+
+| Daylight | Dark |
+| --- | --- |
+| ![Light](docs/light.png) | ![Dark](docs/dark.png) |
+
+## The button, synced
+
+Every look and every size of solid-glass's `Button` is here, including the
+states the stylesheet draws with `:hover`, `:active`, `:focus-visible` and
+`:disabled`, and the backdrop blur the CSS gives each pane.
+
+| Variant | What it is | Glass |
+| --- | --- | --- |
+| `Primary` | the solid pane of ink, lit top, shaded bottom, standing on a shadow | blur + 88% ink |
+| `Outline` | clear glass in the theme's border, fill stopping short of it | blur + 55% white |
+| `Secondary` | outline in a fainter hairline | blur + 55% white |
+| `Ghost` | no face until the pointer is over it, then a quiet tint | — |
+| `Destructive` | glass tinted the colour of failure | 10% tint |
+| `Glass` | the bare control pane: no border, the hairline a shadow | blur + 55% white |
+| `Link` | text in the ink, underlined under the pointer | — |
+
+Sizes are `XS` (24), `SM` (28), `MD` (32, the default) and `LG` (36) DIPs tall,
+with `Icon`, `IconXS`, `IconSM` and `IconLG` square ones. The type is 12, 12.8
+or 14 DIPs, medium; the radius is the control radius, 11.2, or 8.4 for the
+small sizes.
+
+## Use
+
+```sh
+go get github.com/kevintao/goglass
+```
+
+The module path is a placeholder: rename it to your repository's before you
+tag a release.
+
+```go
+package main
+
+import (
+	"log"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/button"
+	"github.com/kevintao/goglass/theme"
+)
+
+func main() {
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:   "goglass",
+			Width:   360,
+			Height:  200,
+			Content: ui.View(func(c *ui.Context) {
+				t := theme.Resolve(c)
+				ui.Column(c).Fill().Background(t.Background).Center().Gap(12).Children(func() {
+					ui.Text(c, "Hello, glass").FontSize(20).FontWeight(600)
+					if button.New(c, "Continue", button.Primary, button.MD).Clicked() {
+						log.Println("continue")
+					}
+				})
+			}),
+		})
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+A window keeps the desktop's appearance. To have mygo's own widgets and the
+focus ring follow the same material, build the window's content in
+`theme.UI()`:
+
+```go
+ui.Themed(c, theme.Resolve(c).UI()).Fill().Children(func() { /* the view */ })
+```
+
+## Options
+
+`button.New(c, label, opts...)` builds the button once, so the look and the
+content are applied in one pass. A `Variant` and a `Size` are options
+themselves.
+
+| Option | Effect |
+| --- | --- |
+| `button.Primary`, `Outline`, `Secondary`, `Ghost`, `Destructive`, `Glass`, `Link` | the look |
+| `button.XS`, `SM`, `MD`, `LG`, `Icon`, `IconXS`, `IconSM`, `IconLG` | the size |
+| `button.Leading(icon)`, `button.Trailing(icon)` | an icon before or after the label, narrowing that side's padding |
+| `button.Name(name)` | the accessible name of an icon button |
+| `button.Tooltip(text)` | the tip while the pointer rests on it |
+| `button.Disabled(bool)` | no clicks, no focus, half opacity |
+| `button.Strong(bool)` | lights a `Glass` button a step brighter |
+| `button.Content(func())` | children of your own in place of the label |
+| `button.OnClick(func())` | run the action after the view finishes building |
+| `button.IconSize(dips)` | override the icons' size |
+
+The result is a `ui.Element`: `Clicked`, `Hovered`, `Focused`, `Padding`,
+`Grow`, `Key` and the rest of mygo's API still apply to it. Behaviour — the
+pointer, Enter and Space, the focus, the role and the name — comes from
+`ui.ButtonBase`, so it matches mygo's own button.
+
+## How the glass is composed
+
+A browser draws a glass control with `backdrop-filter: blur(14px)` under a
+translucent `background-color`, and the line of light, the hairline and the
+shadow with `box-shadow`. A mygo element fills its box with *either* a
+background *or* a material, so the button is:
+
+- a wrapper box painted with `glass.Blur{Radius: 14}`, the backdrop blur;
+- the button on it, painted with the translucent fill, its border, its inset
+  lines of light and shade, and its outer shadow;
+- the label row inside the button.
+
+All three are in the flow, so a child never paints over the text its parent
+holds. (Absolutely positioned layers do paint above the content: a blur layer
+placed with `Absolute` would sample and blur the button's own label.)
+
+Set `theme.Theme.ControlBlur = 0` to draw no backdrop blur: a pane then shows
+only its fill, which is cheaper and still reads as glass on a quiet page.
+
+## Tokens
+
+`theme.Light()` and `theme.Dark()` hold solid-glass's CSS custom properties as
+mygo colours, converted with `ui.Oklch` exactly as written in the stylesheet,
+alpha included. `theme.Resolve(c)` picks one from `c.Theme().Dark`.
+
+| CSS | Go |
+| --- | --- |
+| `--background`, `--foreground` | `Background`, `Foreground` |
+| `--panel`, `--card`, `--popover` | `Panel`, `Card`, `Popover` |
+| `--primary`, `--primary-foreground` | `Primary`, `PrimaryText` |
+| `--glass-rim`, `--glass-inner`, `--glass-edge` | `Rim`, `Inner`, `Edge` |
+| `--glass-shade`, `--glass-contact` | `Shade`, `Contact` |
+| `--glass-control`, `--glass-control-rim` | `Control`, `ControlRim` |
+| `--primary-solid`, `--primary-rim`, `--primary-under` | `PrimarySolid`, `PrimaryRim`, `PrimaryUnder` |
+| `--radius`, `--radius-control` | `Radius`, `ControlRadius` |
+| `--glass-blur`, `--glass-blur-control` | `Blur`, `ControlBlur` |
+
+`theme.Solid(c, pct)` is CSS's `color-mix(in oklch, c pct%, transparent)` and
+`theme.Mix(a, b, pctA)` its `color-mix(in oklab, a, b)`, alpha included.
+
+## Demo
+
+```sh
+go run ./examples/demo            # the window
+go run ./examples/demo -shot docs   # PNGs of every state, without a window
+```
+
+`-shot` draws the gallery in `ui.NewTester` — no window, no display — and
+writes `light.png`, `dark.png`, `hover.png`, `pressed.png` and `focus.png` into
+`docs/`. That is also how the pictures at the top of this file are made.
+
+## Tests
+
+```sh
+go test ./...
+```
+
+The button's tests click it, check what assistive technology reads, measure
+every size, and read the pixels of its face back: clear glass is 55% white
+over the page, the primary pane 88% ink, a hovered pane a 12% tint — and the
+label stays sharp, which is the regression a paint layer above the content
+causes.
+
+## What is next
+
+The rest of the design system, one component at a time: `Badge`, `Card`,
+`Input`, `Switch`, `Tabs`, `Dialog`, `Menu`, `Tooltip`. Each one keeps the same
+shape: tokens in `theme`, behaviour from a `ui.*Base`, and the material
+composed from the tokens.
+
+## License
+
+MIT. The design is [solid-glass](https://github.com/deeplethe/solid-glass) by
+Deeplethe, also MIT; the framework is [mygo](https://github.com/egoist/mygo).

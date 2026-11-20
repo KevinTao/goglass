@@ -1,0 +1,230 @@
+package button_test
+
+import (
+	"image"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/button"
+)
+
+// page is the backdrop the pixel tests draw on, in daylight.
+var page = ui.RGB(200, 210, 220)
+
+// gallery is a view with one button of each shape, for the tests to reach.
+func gallery(app *app) func(*ui.Context) {
+	return func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).Children(func() {
+				button.New(c, "Save", button.Primary, button.MD, button.OnClick(app.save))
+				button.New(c, "Later", button.Outline, button.MD, button.Disabled(true), button.OnClick(app.later))
+				button.New(c, "", button.Icon, button.Name("Delete"), button.Leading(trash))
+				button.New(c, "Glass", button.Glass, button.MD)
+			})
+			ui.Row(c).Gap(8).Children(func() {
+				for _, s := range button.Sizes {
+					button.New(c, "Size", button.Outline, s)
+				}
+				for _, s := range button.IconSizes {
+					button.New(c, "", s, button.Name("Settings"), button.Outline, button.Leading(gear))
+				}
+			})
+		})
+	}
+}
+
+type app struct {
+	saved, late int
+}
+
+func (a *app) save()  { a.saved++ }
+func (a *app) later() { a.late++ }
+
+// trash and gear are the icons of the tests, parsed once.
+var (
+	trash = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14H5V6"/></svg>`))
+	gear  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg>`))
+)
+
+func newTester(app *app, w, h int) *ui.Tester {
+	return ui.NewTester(gallery(app), w, h)
+}
+
+func TestClickRunsTheAction(t *testing.T) {
+	app := &app{}
+	tt := newTester(app, 420, 140)
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if app.saved != 1 {
+		t.Errorf("Save ran %d times; want 1", app.saved)
+	}
+}
+
+func TestDisabledTakesNoClick(t *testing.T) {
+	app := &app{}
+	tt := newTester(app, 420, 140)
+	// The click lands on the button, and the button does nothing with it.
+	tt.Click("Later")
+	if app.late != 0 {
+		t.Errorf("a disabled button ran its action %d times", app.late)
+	}
+	info, ok := tt.AccessByRole(ui.RoleButton, "Later")
+	if !ok || !info.Disabled {
+		t.Errorf("the disabled button reads as %+v, found %v", info, ok)
+	}
+}
+
+func TestEveryButtonHasAName(t *testing.T) {
+	tt := newTester(&app{}, 420, 140)
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton && a.Name == "" {
+			t.Errorf("a button at %v has no name", a.Bounds)
+		}
+	}
+	// An icon button is named by its Label, as the design system asks.
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Delete"); !ok {
+		t.Error("the icon button named Delete is missing")
+	}
+}
+
+func TestSizes(t *testing.T) {
+	tt := newTester(&app{}, 420, 140)
+	want := map[string]float32{"Size": 0} // heights read below, in order
+	_ = want
+
+	heights := []float32{24, 28, 32, 36}
+	for _, h := range heights {
+		// Sizes are 24, 28, 32 and 36 DIPs tall, up to rounding.
+		found := false
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && a.Name == "Size" && math.Abs(float64(a.Bounds.H-h)) < 0.01 {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no button of height %v", h)
+		}
+	}
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton && a.Name == "Settings" && math.Abs(float64(a.Bounds.W-a.Bounds.H)) > 0.01 {
+			t.Errorf("an icon button is %v wide and %v tall; want a square", a.Bounds.W, a.Bounds.H)
+		}
+	}
+}
+
+// pixel reads a pixel of a tester's frame at DIP coordinates, the scale 1.
+func pixel(img *image.RGBA, x, y int) (r, g, b uint8) {
+	i := img.PixOffset(x, y)
+	return img.Pix[i], img.Pix[i+1], img.Pix[i+2]
+}
+
+func near(got uint8, want float64) bool { return math.Abs(float64(got)-want) <= 2 }
+
+// TestGlassFace checks the material composites as the stylesheet does: clear
+// glass is 55% white over what is behind it, its text sits on top and stays
+// sharp, and the pointer thins the pane rather than recoloring it.
+func TestGlassFace(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+
+	info, ok := tt.AccessByRole(ui.RoleButton, "Glass")
+	if !ok {
+		t.Fatal("no Glass button")
+	}
+	b := info.Bounds
+	img := tt.Image()
+	r, g, bl := pixel(img, int(b.X+b.W/2), int(b.Y+8))
+	// 0.549 * 255 + 0.451 * page
+	for i, got := range []uint8{r, g, bl} {
+		want := 0.549*255 + 0.451*float64([]uint8{200, 210, 220}[i])
+		if !near(got, want) {
+			t.Errorf("glass face channel %d = %d; want %.0f", i, got, want)
+		}
+	}
+
+	// The label is painted over the face, in the ink, and is not blurred by
+	// the backdrop blur: the bug a layer above the content would cause.
+	darkest := uint8(255)
+	for y := int(b.Y); y < int(b.Y+b.H); y++ {
+		for x := int(b.X); x < int(b.X+b.W); x++ {
+			if v, _, _ := pixel(img, x, y); v < darkest {
+				darkest = v
+			}
+		}
+	}
+	if darkest > 60 {
+		t.Errorf("the label's darkest pixel is %d; the ink is 13, so the text is washed out", darkest)
+	}
+
+	// Under the pointer the pane becomes a 12% tint of the ink.
+	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(250 * time.Millisecond)
+	img = tt.Image()
+	r, _, _ = pixel(img, int(b.X+b.W/2), int(b.Y+8))
+	want := 0.12*13 + 0.88*200
+	if !near(r, want) {
+		t.Errorf("hovered glass = %d; want %.0f, a 12%% tint of the ink over the page", r, want)
+	}
+}
+
+// TestPrimaryFace checks the solid pane: the ink at 88%, over the page.
+func TestPrimaryFace(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	b := info.Bounds
+	r, _, _ := pixel(tt.Image(), int(b.X+b.W/2), int(b.Y+8))
+	want := 0.878*22 + 0.122*200
+	if !near(r, want) {
+		t.Errorf("primary face = %d; want %.0f", r, want)
+	}
+}
+
+// TestFocusRing checks that focusing a button draws the ring without moving
+// what is inside it: the stylesheet reserves the border, so recoloring it
+// changes no layout.
+func TestFocusRing(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(1)
+	before, ok := tt.Find("Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	info, _ := tt.AccessByRole(ui.RoleButton, "Save")
+	r0, g0, b0 := pixel(tt.Image(), int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y-2))
+
+	tt.Key(0, ui.KeyTab) // the first button takes the focus
+	after, ok := tt.Find("Save")
+	if !ok || before != after {
+		t.Errorf("the label moved on focus: %v -> %v", before, after)
+	}
+	r1, g1, b1 := pixel(tt.Image(), int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y-2))
+	if r0 == r1 && g0 == g1 && b0 == b1 {
+		t.Error("no focus ring is drawn outside the button")
+	}
+}
+
+// TestPrimaryStandsOnAShadow checks the shadow under the solid pane.
+func TestPrimaryStandsOnAShadow(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+	info, _ := tt.AccessByRole(ui.RoleButton, "Save")
+	b := info.Bounds
+	img := tt.Image()
+	under, _, _ := pixel(img, int(b.X+b.W/2), int(b.Y+b.H+3))
+	page, _, _ := pixel(img, int(b.X+b.W/2), int(b.Y+b.H+16))
+	if under >= page {
+		t.Errorf("no shadow under the primary button: %d under it, %d on the page", under, page)
+	}
+}
