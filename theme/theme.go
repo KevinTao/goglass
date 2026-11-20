@@ -20,7 +20,13 @@
 // same material beside goglass's components.
 package theme
 
-import "github.com/egoist/mygo/ui"
+import (
+	"runtime"
+	"sync"
+	"weak"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Theme is one appearance of Solid Glass: its panes, its finish and the
 // distances its components are laid out by. Light and Dark return its two
@@ -117,7 +123,11 @@ type Theme struct {
 
 // Light returns Solid Glass in daylight: smoked white panes on a cool grey
 // page.
-func Light() Theme {
+func Light() Theme { return light }
+
+var light = makeLight()
+
+func makeLight() Theme {
 	return Theme{
 		Dark:       false,
 		Background: ui.Oklch(0.925, 0.007, 265),
@@ -179,7 +189,11 @@ func Light() Theme {
 }
 
 // Dark returns Solid Glass as designed: smoked panes on an even, unlit page.
-func Dark() Theme {
+func Dark() Theme { return dark }
+
+var dark = makeDark()
+
+func makeDark() Theme {
 	return Theme{
 		Dark:       true,
 		Background: ui.Oklch(0.16, 0, 0),
@@ -243,11 +257,19 @@ func Dark() Theme {
 // Resolve returns the theme for the appearance c is drawn in, so a view
 // follows the desktop, and a ui.Themed subtree of its own.
 func Resolve(c *ui.Context) Theme {
-	if c.Theme().Dark {
+	u := c.Theme()
+	if tokens, ok := customThemes.Load(weak.Make(u)); ok {
+		return tokens.(Theme)
+	}
+	if u.Dark {
 		return Dark()
 	}
 	return Light()
 }
+
+// mygo scopes themes by pointer. Keep the extra glass tokens for the lifetime
+// of a customized UI theme, including when multiple windows use different ones.
+var customThemes sync.Map // weak.Pointer[ui.Theme] -> Theme
 
 // UI returns the tokens as a *ui.Theme, for ui.Themed and for mygo's own
 // widgets: the page's colors, the accent the ink's, and a 3 DIP focus ring
@@ -277,6 +299,11 @@ func (t Theme) UI() *ui.Theme {
 	u.FocusRingOffset = 0
 	u.Scrollbar = t.Foreground.Alpha(0.28)
 	u.Radius = 8
+	if t != light && t != dark {
+		key := weak.Make(u)
+		customThemes.Store(key, t)
+		runtime.AddCleanup(u, func(k weak.Pointer[ui.Theme]) { customThemes.Delete(k) }, key)
+	}
 	return u
 }
 

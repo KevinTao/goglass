@@ -205,8 +205,8 @@ func Edge(strength float32) Option {
 }
 
 // EdgeEnds tapers a line along an edge toward its ends: 1 draws it flat, as the
-// stylesheet does, 0 fades it out entirely at the ends, and the default 0.55
-// keeps 55% of its light there. Light gathers in the middle of a pane's edge as
+// stylesheet does, 0 fades it out entirely at the ends, and the default 0.45
+// keeps 45% of its light there. Light gathers in the middle of a pane's edge as
 // its rounded corners turn away from it, and a flat line across a wide button
 // reads as a drawn stroke rather than as light.
 func EdgeEnds(brightness float32) Option {
@@ -275,12 +275,7 @@ type Button struct {
 }
 
 // New builds a button showing label, with opts applied in order.
-//
-// A button that is glass in front of what is behind it is wrapped in one box
-// more: the wrapper paints the backdrop blur as its material, and the button
-// on it paints the tint, the border and the line of light, in that order, as
-// the stylesheet composes backdrop-filter and box-shadow. Every element is in
-// the flow, so a child never paints over the text its parent's row holds.
+// Use c.Key(id) before construction when the button needs a stable key.
 func New(c *ui.Context, label string, opts ...Option) Button {
 	cfg := config{
 		variant: Primary, size: MD, label: label,
@@ -292,44 +287,14 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 		}
 	}
 
-	t := theme.Resolve(c)
-	m := metricsFor(cfg.size)
-	if cfg.iconSize > 0 {
-		m.icon = cfg.iconSize
-	}
-
-	b := Button{cfg: cfg, c: c}
-	if cfg.liquid {
-		b.Element = ui.ButtonBase(c)
-		if b.Element.Valid() {
-			b.paintLiquid(t, m)
+	b := Button{Element: ui.ButtonBase(c), cfg: cfg, c: c}
+	if b.Valid() {
+		t := theme.Resolve(c)
+		m := metricsFor(cfg.size, t.ControlRadius)
+		if cfg.iconSize > 0 {
+			m.icon = cfg.iconSize
 		}
-		return b
-	}
-
-	blurred := blurs(cfg.variant) && t.ControlBlur > 0
-	if blurred {
-		wrap := ui.Box(c).Shrink(0).Radius(m.radius).
-			Material(glass.Blur{Radius: t.ControlBlur})
-		// The wrapper is the button's size, whatever the row it sits in
-		// stretches its children to.
-		if m.square {
-			wrap = wrap.Size(m.height, m.height)
-		} else {
-			wrap = wrap.Height(m.height)
-		}
-		wrap.Children(func() {
-			b.Element = ui.ButtonBase(c)
-			if b.Element.Valid() {
-				b.paint(t, m)
-			}
-		})
-		return b
-	}
-
-	b.Element = ui.ButtonBase(c)
-	if b.Element.Valid() {
-		b.paint(t, m)
+		b.build(t, m)
 	}
 	return b
 }
@@ -352,24 +317,24 @@ type metrics struct {
 	square              bool
 }
 
-func metricsFor(s Size) metrics {
+func metricsFor(s Size, radius float32) metrics {
 	switch s {
 	case XS:
-		return metrics{height: 24, padX: 8, padXIcon: 6, gap: 4, font: 12, icon: 12, radius: 8.4}
+		return metrics{height: 24, padX: 8, padXIcon: 6, gap: 4, font: 12, icon: 12, radius: radius * 0.75}
 	case SM:
-		return metrics{height: 28, padX: 10, padXIcon: 6, gap: 4, font: 12.8, icon: 14, radius: 8.4}
+		return metrics{height: 28, padX: 10, padXIcon: 6, gap: 4, font: 12.8, icon: 14, radius: radius * 0.75}
 	case LG:
-		return metrics{height: 36, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: 11.2}
+		return metrics{height: 36, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: radius}
 	case Icon:
-		return metrics{height: 32, gap: 6, font: 14, icon: 16, radius: 11.2, square: true}
+		return metrics{height: 32, gap: 6, font: 14, icon: 16, radius: radius, square: true}
 	case IconXS:
-		return metrics{height: 24, gap: 4, font: 12, icon: 12, radius: 8.4, square: true}
+		return metrics{height: 24, gap: 4, font: 12, icon: 12, radius: radius * 0.75, square: true}
 	case IconSM:
-		return metrics{height: 28, gap: 4, font: 12.8, icon: 16, radius: 8.4, square: true}
+		return metrics{height: 28, gap: 4, font: 12.8, icon: 16, radius: radius * 0.75, square: true}
 	case IconLG:
-		return metrics{height: 36, gap: 6, font: 14, icon: 16, radius: 11.2, square: true}
+		return metrics{height: 36, gap: 6, font: 14, icon: 16, radius: radius, square: true}
 	}
-	return metrics{height: 32, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: 11.2}
+	return metrics{height: 32, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: radius}
 }
 
 // boolFloat is 1 where b is true, 0 where it is false, for an animation.
@@ -380,8 +345,7 @@ func boolFloat(b bool) float32 {
 	return 0
 }
 
-// line is one inner or outer shadow of the button's box: the lines of light and
-// shade inside it, and the shadows it stands on.
+// line is an outer shadow of the button.
 type line struct {
 	x, y, blur, spread float32
 	c                  ui.Color
@@ -395,7 +359,7 @@ type style struct {
 	borderColor ui.Color
 	text        ui.Color
 	underline   bool
-	insets      []line
+	insets      []face.Line
 	shadows     []line
 }
 
@@ -408,32 +372,16 @@ const transition = 150 * time.Millisecond
 // wider control.
 const defaultEdgeEnds = 0.45
 
-func (b *Button) paint(t theme.Theme, m metrics) {
+func (b *Button) build(t theme.Theme, m metrics) {
 	el := b.Element
-	hovered := el.Hovered()
-	pressed := el.Pressed() && !b.cfg.disabled
-	focused := el.FocusVisible()
-	// The press eases as the colors do: the button settles onto the page and
-	// gathers its shadow over the transition, rather than jumping a DIP.
-	press := el.AnimateTo("gg:press", boolFloat(pressed), ui.Animation{Duration: transition, Ease: ui.EaseOut})
-	s := b.style(t, hovered, press, focused)
-	if b.cfg.edge != 1 {
-		for i := range s.insets {
-			s.insets[i].c = s.insets[i].c.Alpha(b.cfg.edge)
-		}
-	}
-
+	el.Disabled(b.cfg.disabled)
+	focused := el.FocusVisible() && !b.cfg.disabled
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	s.fill = el.AnimateColor("gg:fill", s.fill, a)
-	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
-	s.text = el.AnimateColor("gg:text", s.text, a)
-
 	focus := el.AnimateTo("gg:focus", boolFloat(focused), a)
 	on := el.AnimateTo("gg:on", boolFloat(!b.cfg.disabled), a)
 
 	el.Shrink(0).
 		Radius(m.radius).
-		TextColor(s.text).
 		FocusRing(false).
 		DimDisabled(false)
 	if m.square {
@@ -441,9 +389,7 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	} else {
 		el.Height(m.height)
 	}
-	if b.cfg.disabled {
-		el.Disabled(true)
-	}
+
 	// The stylesheet fades a disabled button to half its opacity over the
 	// transition; mygo dims it at once, so it is dimmed here instead.
 	if on < 1 {
@@ -458,6 +404,37 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	}
 	if b.cfg.onClick != nil {
 		el.OnClick(b.cfg.onClick)
+	}
+	var underline bool
+	if b.cfg.liquid {
+		underline = b.paintLiquid(t)
+	} else {
+		underline = b.paintSolid(t, m, focused, a)
+	}
+	el.Children(func() { b.content(m, underline) })
+}
+
+func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animation) bool {
+	el := b.Element
+	hovered := el.Hovered()
+	pressed := el.Pressed()
+
+	// The press eases as the colors do: the button settles onto the page and
+	// gathers its shadow over the transition, rather than jumping a DIP.
+	press := el.AnimateTo("gg:press", boolFloat(pressed), a)
+	s := b.style(t, hovered, press, focused)
+	if b.cfg.edge != 1 {
+		for i := range s.insets {
+			s.insets[i].C = s.insets[i].C.Alpha(b.cfg.edge)
+		}
+	}
+
+	s.fill = el.AnimateColor("gg:fill", s.fill, a)
+	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
+	el.TextColor(el.AnimateColor("gg:text", s.text, a))
+
+	if blurs(b.cfg.variant) && t.ControlBlur > 0 {
+		el.Material(glass.Blur{Radius: t.ControlBlur})
 	}
 	// Pressed, the button sits down on the page: it moves a DIP, and the
 	// shadow under it gathers closer.
@@ -481,60 +458,18 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	// before the content, so the fill can stop inside the border and the
 	// lines can lie over it in the order the stylesheet paints them.
 	if s.fill.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
-		insets := make([]face.Line, len(s.insets))
-		for i, l := range s.insets {
-			insets[i] = face.Line{X: l.x, Y: l.y, Blur: l.blur, Spread: l.spread, C: l.c}
-		}
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, m.radius, s.border, s.fill, s.borderColor, insets, b.cfg.edgeEnds)
+			face.Draw(p, r, m.radius, s.border, s.fill, s.borderColor, s.insets, b.cfg.edgeEnds)
 		})
 	}
 
-	// The content is the button's child: built inside Children, the context's
-	// parent is the button itself.
-	el.Children(func() { b.content(m, s.underline) })
+	return s.underline
 }
 
-// paintLiquid builds the button on a pane of the glass plugin's Liquid Glass,
-// keeping the layout and behavior of the stylesheet's button: the material is
-// the face, so the fill, the border and the inner lines are the plugin's, and
-// only the outer shadow and the text color are the design system's.
-func (b *Button) paintLiquid(t theme.Theme, m metrics) {
+func (b *Button) paintLiquid(t theme.Theme) bool {
 	el := b.Element
 	look := b.liquidLook(t, el.Hovered())
-
-	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	focus := el.AnimateTo("gg:focus", boolFloat(el.FocusVisible()), a)
-	on := el.AnimateTo("gg:on", boolFloat(!b.cfg.disabled), a)
-
-	el.Shrink(0).
-		Radius(m.radius).
-		TextColor(look.text).
-		FocusRing(false).
-		DimDisabled(false)
-	if m.square {
-		el.Size(m.height, m.height)
-	} else {
-		el.Height(m.height)
-	}
-	if b.cfg.disabled {
-		el.Disabled(true)
-	}
-	// The stylesheet fades a disabled button to half its opacity over the
-	// transition; mygo dims it at once, so it is dimmed here instead.
-	if on < 1 {
-		el.Opacity(0.5 + 0.5*on)
-	}
-	b.focusRing(el, t, m, focus)
-	if b.cfg.name != "" {
-		el.Label(b.cfg.name)
-	}
-	if b.cfg.tooltip != "" {
-		el.Tooltip(b.cfg.tooltip)
-	}
-	if b.cfg.onClick != nil {
-		el.OnClick(b.cfg.onClick)
-	}
+	el.TextColor(look.text)
 	if look.glass != nil {
 		el.Material(*look.glass)
 	}
@@ -544,19 +479,7 @@ func (b *Button) paintLiquid(t theme.Theme, m metrics) {
 	for _, l := range look.shadows {
 		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
 	}
-	if look.underline {
-		el.Children(func() { b.liquidLabel(m, true) })
-		return
-	}
-	el.Children(func() { b.content(m, false) })
-}
-
-// liquidLabel is the content of a liquid Link: the label underlined.
-func (b *Button) liquidLabel(m metrics, underline bool) {
-	text := ui.Text(b.c, b.cfg.label).FontSize(m.font).FontWeight(500).SingleLine()
-	if underline {
-		text.Underline().UnderlineOffset(4)
-	}
+	return look.underline
 }
 
 // liquid is the glass plugin's face of a variant: the glass itself, what is
@@ -668,21 +591,12 @@ func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool)
 	}
 
 	switch b.cfg.variant {
-	case Outline:
+	case Outline, Secondary:
 		clear.borderColor = t.Border
-		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
-		clear.shadows = []line{{0, 1, 2 - press, 0, t.Contact}}
-		if hovered {
-			clear.fill = theme.Solid(t.Foreground, 12)
+		if b.cfg.variant == Secondary {
+			clear.borderColor = t.Edge
 		}
-		if focused {
-			clear.borderColor = t.Ring
-		}
-		return clear
-
-	case Secondary:
-		clear.borderColor = t.Edge
-		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
+		clear.insets = []face.Line{{Y: 1, C: t.ControlRim}}
 		clear.shadows = []line{{0, 1, 2 - press, 0, t.Contact}}
 		if hovered {
 			clear.fill = theme.Solid(t.Foreground, 12)
@@ -717,14 +631,14 @@ func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool)
 			border:      1,
 			borderColor: destructiveHairline(t, focused),
 			text:        t.Destructive,
-			insets:      []line{{0, 1, 0, 0, theme.Solid(t.Destructive, 30)}},
+			insets:      []face.Line{{Y: 1, C: theme.Solid(t.Destructive, 30)}},
 		}
 
 	case Glass:
 		s := style{
 			fill:    t.Control,
 			text:    t.Foreground,
-			insets:  []line{{0, 1, 0, 0, t.Rim}},
+			insets:  []face.Line{{Y: 1, C: t.Rim}},
 			shadows: []line{{0, 0, 0, 1, t.Edge}, {0, 1, 2 - press, 0, t.Contact}},
 		}
 		// Under the pointer the pane becomes a tint of the ink: a step
@@ -756,10 +670,10 @@ func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool)
 			border:      1,
 			borderColor: t.PrimaryHairline(),
 			text:        t.PrimaryText,
-			insets: []line{
-				{0, 1, 0, 0, t.PrimaryRim},
-				{0, -1, 0, 0, t.PrimaryUnder},
-				{0, 0, 0, 1, t.PrimaryInner},
+			insets: []face.Line{
+				{Y: 1, C: t.PrimaryRim},
+				{Y: -1, C: t.PrimaryUnder},
+				{Spread: 1, C: t.PrimaryInner},
 			},
 		}
 		// Pressed, it sits down on the page: the shadow under it gathers

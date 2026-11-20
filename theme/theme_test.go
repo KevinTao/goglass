@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -91,5 +92,56 @@ func TestUI(t *testing.T) {
 	}
 	if u.Focus != d.Ring.Alpha(0.5) {
 		t.Errorf("focus ring color %v; want the ring at half alpha", u.Focus)
+	}
+}
+
+func TestResolveCustomThemeInNestedScopes(t *testing.T) {
+	outer, inner := Light(), Light()
+	outer.ControlBlur = 0
+	inner.Card = ui.RGB(20, 30, 40)
+	u, v := outer.UI(), inner.UI()
+	var tokens []Theme
+	tt := ui.NewTester(func(c *ui.Context) {
+		tokens = tokens[:0]
+		tokens = append(tokens, Resolve(c))
+		ui.Themed(c, u).Children(func() {
+			tokens = append(tokens, Resolve(c))
+			ui.Themed(c, v).Children(func() { tokens = append(tokens, Resolve(c)) })
+			tokens = append(tokens, Resolve(c))
+		})
+		tokens = append(tokens, Resolve(c))
+	}, 240, 100)
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		base := Light()
+		if dark {
+			base = Dark()
+		}
+		want := []Theme{base, outer, inner, outer, base}
+		if !slices.Equal(tokens, want) {
+			t.Fatalf("dark=%v: scoped themes did not resolve independently", dark)
+		}
+	}
+}
+
+func TestCachedDefaultsAreIndependent(t *testing.T) {
+	for _, get := range []func() Theme{Light, Dark} {
+		original := get()
+		changed := get()
+		changed.Card = ui.Transparent
+		changed.ControlBlur = 0
+		if get() != original || changed == original {
+			t.Fatal("customizing one theme changed the cached default")
+		}
+	}
+}
+
+func BenchmarkLight(b *testing.B) {
+	var got Theme
+	for b.Loop() {
+		got = Light()
+	}
+	if got.ControlBlur != 14 {
+		b.Fatal(got.ControlBlur)
 	}
 }

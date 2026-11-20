@@ -80,3 +80,55 @@ func TestFieldFace(t *testing.T) {
 		t.Errorf("no hairline at the field's edge: %d", r)
 	}
 }
+
+func TestClearingPlaceholder(t *testing.T) {
+	value, hint := "", "Email address"
+	tt := ui.NewTester(func(c *ui.Context) {
+		input.New(c, &value, input.Name("email"), input.Placeholder(hint))
+	}, 240, 80)
+	for _, want := range []string{hint, "", "New hint"} {
+		hint = want
+		tt.Frame()
+		a, ok := tt.AccessByRole(ui.RoleTextField, "email")
+		if !ok || a.Placeholder != want {
+			t.Fatalf("got placeholder %q, want %q", a.Placeholder, want)
+		}
+	}
+}
+
+func TestFocusHairline(t *testing.T) {
+	for _, liquid := range []bool{false, true} {
+		for _, keyboard := range []bool{false, true} {
+			value := ""
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Background(ui.RGB(200, 210, 220)).Padding(10).Children(func() {
+					input.New(c, &value, input.Name("field"), input.Liquid(liquid))
+					input.New(c, &value, input.Name("next"))
+				})
+			}, 240, 100)
+			tt.SetScale(1)
+			a, ok := tt.AccessByRole(ui.RoleTextField, "field")
+			if !ok {
+				t.Fatal("missing field")
+			}
+			edge := func() uint8 { return tt.Image().RGBAAt(int(a.Bounds.X), int(a.Bounds.Y+a.Bounds.H/2)).R }
+			idle := edge()
+			if keyboard {
+				tt.Key(0, ui.KeyTab)
+			} else if err := tt.Click("field"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(300 * time.Millisecond)
+			if !tt.Focused("field") || edge() >= idle {
+				t.Errorf("liquid=%v keyboard=%v: idle edge %d, focused %d", liquid, keyboard, idle, edge())
+			}
+			if err := tt.Click("next"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(300 * time.Millisecond)
+			if edge() != idle {
+				t.Errorf("liquid=%v keyboard=%v: edge after blur %d, want %d", liquid, keyboard, edge(), idle)
+			}
+		}
+	}
+}

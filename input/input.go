@@ -80,7 +80,6 @@ type config struct {
 // The field's distances, in DIPs.
 const (
 	height  = 32
-	radius  = 11.2
 	font    = 14
 	padX    = 10
 	padY    = 4
@@ -106,13 +105,16 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 		return Input{Element: el}
 	}
 
-	focused := el.FocusVisible()
+	radius := t.ControlRadius
+	focused := el.Focused() && !cfg.disabled
 	border := t.FieldEdge
 	switch {
 	case cfg.invalid:
 		border = t.Destructive
 	case focused:
 		border = t.FocusLine
+	case cfg.liquid:
+		border = ui.Transparent
 	}
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
 	border = el.AnimateColor("gg:border", border, a)
@@ -120,14 +122,12 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 
 	el.Height(height).Radius(radius).Padding(padY, padX).
 		TextColor(t.Foreground).
+		Placeholder(cfg.placeholder).
 		PlaceholderColor(t.MutedText).
 		CaretColor(t.Foreground).
 		FontSize(font).
 		FocusRing(false).
 		DimDisabled(false)
-	if cfg.placeholder != "" {
-		el.Placeholder(cfg.placeholder)
-	}
 	if cfg.name != "" {
 		el.Label(cfg.name)
 	}
@@ -146,13 +146,11 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 	if on < 1 {
 		el.Opacity(opacity + (1-opacity)*on)
 	}
-	// A transparent border takes its DIP, and the face paints the real one over
-	// it: the fill stops inside it, as background-clip: padding-box has it.
-	el.Border(1, ui.Transparent)
-
 	if cfg.liquid {
-		el.Material(glass.Glass{})
+		el.Material(glass.Glass{}).Border(1, border)
 	} else {
+		// Reserve the hairline in layout. The face paints it around the fill.
+		el.Border(1, ui.Transparent)
 		fill := t.Field
 		if cfg.disabled {
 			fill = t.Input.Alpha(0.5)

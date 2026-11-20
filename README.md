@@ -169,35 +169,31 @@ themselves.
 | `button.PressScale(scale)` | shrink the button to this factor while pressed, easing with it; 1 is the stylesheet's size |
 | `button.Liquid(bool)` | draw the face with mygo's glass plugin (Liquid Glass) instead of the stylesheet's pane |
 
-The result is a `ui.Element`: `Clicked`, `Hovered`, `Focused`, `Padding`,
-`Grow`, `Key` and the rest of mygo's API still apply to it. Behaviour — the
-pointer, Enter and Space, the focus, the role and the name — comes from
-`ui.ButtonBase`, so it matches mygo's own button.
+The returned button embeds the interactive `ui.Element`. Layout methods such as
+`Grow` and `Width` apply to that element in every variant and skin. For a
+button in a keyed list, use `button.New(c.Key(id), label, opts...)` so its
+identity is set before it reads focus, hover and animation state.
 
 ## How the glass is composed
 
-A browser draws a glass control with `backdrop-filter: blur(14px)` under a
-translucent `background-color`, and the line of light, the hairline and the
-shadow with `box-shadow`. A mygo element fills its box with *either* a
-background *or* a material, so a control is:
+The button paints its backdrop blur as a material on the interactive element.
+Its draw callback then paints the fill inside the border, the lines of light
+and shade, and the hairline. The label and icons are children drawn over the
+finished face. Changing variant or skin keeps the same layout and focus node.
 
-- a wrapper box painted with `glass.Blur{Radius: 14}`, the backdrop blur;
-- the control on it, whose `Draw` paints what the stylesheet paints with
-  `background-color`, `box-shadow` and `border`, in that order: the fill (stopping
-  at the padding box, as `background-clip: padding-box` has it), the lines of
-  light and shade inside it, then the border over both, and its outer shadow;
-- the content inside the control.
+`internal/face` draws the edges of Solid buttons and fields. The Solid card
+composes its blur and tint in one material beneath its inset shadows.
 
-All of it is in the flow, so a child never paints over the text its parent
-holds. (Absolutely positioned layers do paint above the content: a blur layer
-placed with `Absolute` would sample and blur the control's own label.)
+To turn off backdrop blur for Solid buttons in a subtree, pass the customized
+tokens through `Theme.UI()`:
 
-`internal/face` paints that second part for the controls that need the
-stylesheet's order — the button and the field; a card has no border, so its
-lines are plain inner shadows on the element.
-
-Set `theme.Theme.ControlBlur = 0` to draw no backdrop blur: a pane then shows
-only its fill, which is cheaper and still reads as glass on a quiet page.
+```go
+t := theme.Resolve(c)
+t.ControlBlur = 0
+ui.Themed(c, t.UI()).Children(func() {
+    button.New(c, "Save", button.Primary)
+})
+```
 
 ## Liquid Glass
 
@@ -274,7 +270,9 @@ Chromium, in both appearances, and match within 1–2 units of 255.
 
 `theme.Light()` and `theme.Dark()` hold solid-glass's CSS custom properties as
 mygo colours, converted with `ui.Oklch` exactly as written in the stylesheet,
-alpha included. `theme.Resolve(c)` picks one from `c.Theme().Dark`.
+alpha included. Both return independent copies of the cached tokens.
+`theme.Resolve(c)` reads custom tokens from the `*ui.Theme` returned by
+`Theme.UI()`, or uses the current light or dark defaults for other mygo themes.
 
 | CSS | Go |
 | --- | --- |

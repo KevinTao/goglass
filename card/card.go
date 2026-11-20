@@ -9,7 +9,7 @@
 //		card.Footer(func() { button.New(c, "Deploy", button.Primary) }),
 //	)
 //
-// A card without sections is a bare pane: card.New(c).Content(…). Liquid(true)
+// A card without sections is a bare pane: card.New(c).Children(…). Liquid(true)
 // draws it on mygo's glass plugin instead.
 package card
 
@@ -20,7 +20,7 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-// Card is a built card. It is a ui.Element, so Padding, Grow, Key and the rest
+// Card is a built card. It is a ui.Element, so Padding, Grow, Width and the rest
 // of mygo's API still apply to it.
 type Card struct{ ui.Element }
 
@@ -95,25 +95,33 @@ func New(c *ui.Context, opts ...Option) Card {
 	}
 	radius := t.Radius * 1.4 // rounded-xl
 
+	el := ui.Column(c).Shrink(0).Radius(radius)
 	if cfg.liquid {
-		el := ui.Column(c).Shrink(0).Radius(radius).Material(glass.Glass{})
-		el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
-		sections(c, el, t, cfg, spacing)
-		return Card{Element: el}
-	}
-
-	var inner ui.Element
-	wrap := ui.Box(c).Shrink(0).Radius(radius).Material(glass.Blur{Radius: t.Blur})
-	wrap.Children(func() {
-		inner = ui.Column(c).Shrink(0).Radius(radius).Background(t.Card)
-		inner.InsetShadow(0, 1, 0, 0, t.Rim).
+		el.Material(glass.Glass{})
+	} else {
+		if t.Blur > 0 {
+			el.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Card})
+		} else {
+			el.Background(t.Card)
+		}
+		el.InsetShadow(0, 1, 0, 0, t.Rim).
 			InsetShadow(0, 0, 0, 1, t.Inner).
-			Shadow(0, 0, 0, 1, t.Edge).
-			Shadow(0, 1, 2, 0, t.Contact).
-			Shadow(0, 12, 32, -14, t.Shade)
-		sections(c, inner, t, cfg, spacing)
-	})
-	return Card{Element: inner}
+			Shadow(0, 0, 0, 1, t.Edge)
+	}
+	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
+	sections(c, el, t, cfg, spacing)
+	return Card{Element: el}
+}
+
+// pane paints both layers before mygo draws the card's inset shadows.
+type pane struct {
+	blur glass.Blur
+	fill ui.Color
+}
+
+func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	m.blur.PaintMaterial(p, r, radii)
+	p.FillRadii(r, radii, m.fill)
 }
 
 // sections builds the card's header, content and footer, with the padding the
@@ -135,7 +143,7 @@ func sections(c *ui.Context, el ui.Element, t theme.Theme, cfg config, spacing f
 		}
 		if cfg.footer != nil {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(spacing).
-				BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+				BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 				Background(t.Muted.Alpha(0.5)).Children(cfg.footer)
 		}
 	})

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/button"
+	"github.com/kevintao/goglass/theme"
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
@@ -516,5 +517,116 @@ func TestPressScaleShrinks(t *testing.T) {
 	// the pixel there is the page again.
 	if !near(pressed, 200) {
 		t.Errorf("pressed edge = %d; want the page's 200", pressed)
+	}
+}
+
+func TestLiquidLinkKeepsContentOnHover(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		label := "Read more"
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				opts := []button.Option{button.Link, button.Liquid(true), button.Name("link"), button.Leading(gear), button.Trailing(trash)}
+				if custom {
+					opts = append(opts, button.Content(func() { ui.Text(c, "Custom content") }))
+				}
+				button.New(c, label, opts...)
+			})
+		}, 320, 100)
+		link, ok := tt.AccessByRole(ui.RoleButton, "link")
+		if !ok {
+			t.Fatal("missing link")
+		}
+		before := link.Bounds
+		tt.Move(before.X+before.W/2, before.Y+before.H/2)
+		tt.Advance(250 * time.Millisecond)
+		link, ok = tt.AccessByRole(ui.RoleButton, "link")
+		if !ok || link.Bounds != before || tt.HasText("Custom content") != custom || tt.HasText(label) == custom {
+			t.Errorf("custom=%v: after hover got %v, %v; initial bounds %v", custom, tt.Texts(), link.Bounds, before)
+		}
+	}
+}
+
+func TestGrowIncludesButtonHitArea(t *testing.T) {
+	for _, liquid := range []bool{false, true} {
+		clicks := 0
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				button.New(c, "Save", button.Liquid(liquid), button.OnClick(func() { clicks++ })).Grow(1)
+			})
+		}, 320, 80)
+		b, ok := tt.AccessByRole(ui.RoleButton, "Save")
+		if !ok || b.Bounds.W != 320 {
+			t.Fatalf("liquid=%v: button bounds %v", liquid, b.Bounds)
+		}
+		tt.ClickAt(310, b.Bounds.Y+b.Bounds.H/2)
+		if clicks != 1 {
+			t.Errorf("liquid=%v: far edge received %d clicks", liquid, clicks)
+		}
+	}
+}
+
+func TestKeyedFocusSurvivesVariantSkinAndOrderChanges(t *testing.T) {
+	variant := button.Ghost
+	liquid, insert := false, false
+	clicks := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
+			if insert {
+				button.New(c.Key("other"), "Other")
+			}
+			button.New(c.Key("save"), "Save", variant, button.Liquid(liquid), button.OnClick(func() { clicks++ }))
+		})
+	}, 320, 100)
+	tt.SetScale(1)
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("missing Save button")
+	}
+	ringPixel := func(r ui.Rect) uint8 {
+		return tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y)-2).R
+	}
+	idle := ringPixel(info.Bounds)
+	tt.Key(0, ui.KeyTab)
+	tt.Advance(250 * time.Millisecond)
+	if !tt.Focused("Save") || ringPixel(info.Bounds) == idle {
+		t.Fatal("keyed button failed to show keyboard focus")
+	}
+	variant, insert = button.Secondary, true
+	tt.Frame()
+	if target, ok := tt.AccessByRole(ui.RoleButton, "Save"); !ok || !target.Focused {
+		t.Fatal("changing the variant and inserting a sibling lost focus")
+	}
+	liquid = true
+	tt.Frame()
+	if target, ok := tt.AccessByRole(ui.RoleButton, "Save"); !ok || !target.Focused {
+		t.Fatal("changing the skin lost focus")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if clicks != 1 {
+		t.Fatalf("keyboard activation ran %d times", clicks)
+	}
+}
+
+func TestCustomControlBlurReachesButton(t *testing.T) {
+	tokens := theme.Light()
+	// A sharp black/white boundary behind a clear face shows the blur directly.
+	tokens.Control = ui.Transparent
+	render := func(blur float32) uint8 {
+		tokens.ControlBlur = blur
+		u := tokens.UI()
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Themed(c, u).Fill().Background(ui.RGB(255, 255, 255)).Padding(10).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W / 2, H: r.H}, ui.RGB(0, 0, 0), 0)
+				}).Children(func() {
+				button.New(c, "", button.Outline, button.Name("blur"))
+			})
+		}, 160, 80)
+		tt.SetScale(1)
+		return tt.Image().RGBAAt(78, 26).R
+	}
+	clear, blurred := render(0), render(14)
+	if clear != 0 || blurred < 20 {
+		t.Fatalf("at backdrop boundary: blur 0 = %d, blur 14 = %d", clear, blurred)
 	}
 }

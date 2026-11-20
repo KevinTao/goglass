@@ -88,3 +88,33 @@ func TestPane(t *testing.T) {
 		t.Errorf("no hairline at the card's edge: %d", edge)
 	}
 }
+
+func TestGrowAppliesToCard(t *testing.T) {
+	for _, liquid := range []bool{false, true} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				card.New(c, card.Title("Title"), card.Liquid(liquid)).Grow(1).Role(ui.RoleGroup).Label("card")
+			})
+		}, 320, 100)
+		a, ok := tt.AccessByRole(ui.RoleGroup, "card")
+		if !ok || a.Bounds.W != 320 {
+			t.Fatalf("liquid=%v: card bounds %v", liquid, a.Bounds)
+		}
+	}
+}
+
+func TestFooterDividerIsAboveFooter(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(10).Background(ui.RGB(220, 220, 220)).Children(func() {
+			card.New(c, card.Footer(func() { ui.Box(c).Size(4, 10) }))
+		})
+	}, 240, 100)
+	tt.SetScale(1)
+	img := tt.Image()
+	// The footer starts after the card's 16-DIP top padding.
+	top := img.RGBAAt(120, 26).R
+	inside := img.RGBAAt(120, 27).R
+	if int(inside)-int(top) < 10 {
+		t.Fatalf("footer top %d, fill %d; expected a divider above the fill", top, inside)
+	}
+}
