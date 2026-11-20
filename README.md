@@ -204,9 +204,11 @@ are the plugin's.
   fill of 47, in both renderings.
 ![The line of light: flat, then at 100%, 75% and 40%, then a glass and an outline button](docs/edge.png)
 
-- **Colors ease, shadows do not.** The stylesheet transitions everything over
-  150 ms. The button eases its fill, its border and its text, and swaps its
-  shadows at once, which is invisible at a button's size.
+- **Everything eases.** The stylesheet's `transition-all` 150 ms is kept: the
+  fill, the border and the text ease between states, and pressing settles the
+  button a DIP onto the page while the shadow under it gathers and the shade it
+  stands on fades. (The focus ring, drawn by mygo rather than by a shadow, comes
+  on at once, and so does the half opacity of a disabled button.)
 - **The backdrop blur reaches past the edge.** CSS clips a backdrop filter to
   the element's border box, so a pane's blur never sees what lies beside it.
   The glass plugin's blur samples the backdrop around the box as a lens would,

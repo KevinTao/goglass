@@ -384,3 +384,36 @@ func TestLiquidFace(t *testing.T) {
 		t.Errorf("clicking a liquid button ran its action %d times", app.saved)
 	}
 }
+
+// TestPressEases checks that pressing moves the button over the transition
+// rather than jumping: half way through it has moved part of the DIP, and it
+// settles on one.
+func TestPressEases(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(1)
+	before, ok := tt.Find("Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	tt.Press(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Frame()
+	tt.Advance(40 * time.Millisecond)
+	mid, _ := tt.Find("Save")
+	tt.Advance(250 * time.Millisecond)
+	after, _ := tt.Find("Save")
+
+	drop := func(r ui.Rect) float32 { return r.Y - before.Y }
+	if drop(mid) <= 0 {
+		t.Errorf("after 40 ms the label had not moved: %v -> %v", before, mid)
+	}
+	if drop(mid) >= drop(after) {
+		t.Errorf("the press did not ease: %v at 40 ms, %v settled", drop(mid), drop(after))
+	}
+	if math.Abs(float64(drop(after)-1)) > 0.05 {
+		t.Errorf("the button settled %v DIPs down; want 1", drop(after))
+	}
+}

@@ -351,6 +351,14 @@ func metricsFor(s Size) metrics {
 	return metrics{height: 32, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: 11.2}
 }
 
+// boolFloat is 1 where b is true, 0 where it is false, for an animation.
+func boolFloat(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // line is one inner or outer shadow of the button's box.
 type line struct {
 	x, y, blur, spread float32
@@ -388,7 +396,10 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	hovered := el.Hovered()
 	pressed := el.Pressed() && !b.cfg.disabled
 	focused := el.FocusVisible()
-	s := b.style(t, hovered, pressed, focused)
+	// The press eases as the colors do: the button settles onto the page and
+	// gathers its shadow over the transition, rather than jumping a DIP.
+	press := el.AnimateTo("gg:press", boolFloat(pressed), ui.Animation{Duration: transition, Ease: ui.EaseOut})
+	s := b.style(t, hovered, press, focused)
 	if b.cfg.edge != 1 {
 		for i := range s.insets {
 			s.insets[i].c = s.insets[i].c.Alpha(b.cfg.edge)
@@ -424,8 +435,8 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	}
 	// Pressed, the button sits down on the page: it moves a DIP, and the
 	// shadow under it gathers closer.
-	if pressed {
-		el.Translate(0, 1)
+	if press > 0 {
+		el.Translate(0, press)
 	}
 
 	// A transparent border still takes its DIP: the focus ring recolors it
@@ -652,7 +663,7 @@ func (b *Button) content(m metrics, underline bool) {
 // style is the button's look in the given state, following the rules of the
 // design system's stylesheet: the finish is at the edge, the face stays flat,
 // and every variant that is not the ink is a pane of clear glass.
-func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
+func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool) style {
 	clear := style{
 		fill:   t.Control,
 		border: 1,
@@ -663,7 +674,7 @@ func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
 	case Outline:
 		clear.borderColor = t.Border
 		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
-		clear.shadows = []line{{0, 1, 2, 0, t.Contact}}
+		clear.shadows = []line{{0, 1, 2 - press, 0, t.Contact}}
 		if hovered {
 			clear.fill = theme.Solid(t.Foreground, 12)
 		}
@@ -675,7 +686,7 @@ func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
 	case Secondary:
 		clear.borderColor = t.Edge
 		clear.insets = []line{{0, 1, 0, 0, t.ControlRim}}
-		clear.shadows = []line{{0, 1, 2, 0, t.Contact}}
+		clear.shadows = []line{{0, 1, 2 - press, 0, t.Contact}}
 		if hovered {
 			clear.fill = theme.Solid(t.Foreground, 12)
 		}
@@ -717,7 +728,7 @@ func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
 			fill:    t.Control,
 			text:    t.Foreground,
 			insets:  []line{{0, 1, 0, 0, t.Rim}},
-			shadows: []line{{0, 0, 0, 1, t.Edge}, {0, 1, 2, 0, t.Contact}},
+			shadows: []line{{0, 0, 0, 1, t.Edge}, {0, 1, 2 - press, 0, t.Contact}},
 		}
 		// Under the pointer the pane becomes a tint of the ink: a step
 		// brighter on the one button of a group that asks to be pressed.
@@ -754,11 +765,11 @@ func (b *Button) style(t theme.Theme, hovered, pressed, focused bool) style {
 				{0, 0, 0, 1, t.PrimaryInner},
 			},
 		}
-		if pressed {
-			// Pressed, it sits down on the page: the shadow under it goes.
-			s.shadows = []line{{0, 1, 1, 0, t.Contact}}
-		} else {
-			s.shadows = []line{{0, 1, 2, 0, t.Contact}, {0, 8, 18, -9, t.Shade}}
+		// Pressed, it sits down on the page: the shadow under it gathers
+		// closer and the shade it stands on fades as it lands.
+		s.shadows = []line{
+			{0, 1, 2 - press, 0, t.Contact},
+			{0, 8, 18, -9, t.Shade.Alpha(1 - press)},
 		}
 		if focused {
 			s.borderColor = t.Ring
