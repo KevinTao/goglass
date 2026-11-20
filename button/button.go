@@ -355,7 +355,7 @@ const transition = 150 * time.Millisecond
 // defaultEdgeEnds is how much of a line's light the ends of an edge keep: the
 // stylesheet's line is flat, and this is the design's intention read into a
 // wider control.
-const defaultEdgeEnds = 0.55
+const defaultEdgeEnds = 0.45
 
 func (b *Button) paint(t theme.Theme, m metrics) {
 	el := b.Element

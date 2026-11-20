@@ -319,6 +319,7 @@ func TestEdgeTapersTowardTheEnds(t *testing.T) {
 		return at(0.15), at(0.5)
 	}
 
+	rimDefaultEnds, _ := rim(button.EdgeEnds(0.45))
 	ends, middle := rim()
 	if ends >= middle {
 		t.Errorf("the line is %d at the ends and %d at the middle: it does not taper", ends, middle)
@@ -326,6 +327,11 @@ func TestEdgeTapersTowardTheEnds(t *testing.T) {
 	// The middle keeps the stylesheet's own light.
 	if want := 0.30*255 + 0.70*(0.07*255+0.93*(0.878*22+0.122*200)); !near(middle, want) {
 		t.Errorf("the middle of the line is %d; want %.0f", middle, want)
+	}
+
+	// The default is the documented 0.45: the same light as asking for it.
+	if end, _ := rim(); end != rimDefaultEnds {
+		t.Errorf("the default keeps %d at the ends; EdgeEnds(0.45) keeps %d", end, rimDefaultEnds)
 	}
 
 	ends, middle = rim(button.EdgeEnds(1))
