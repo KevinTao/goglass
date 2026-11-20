@@ -411,11 +411,14 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
 	s.text = el.AnimateColor("gg:text", s.text, a)
 
+	focus := el.AnimateTo("gg:focus", boolFloat(focused), a)
+	on := el.AnimateTo("gg:on", boolFloat(!b.cfg.disabled), a)
+
 	el.Shrink(0).
 		Radius(m.radius).
 		TextColor(s.text).
-		FocusRingOffset(0).
-		FocusRingColor(t.Ring.Alpha(0.5))
+		FocusRing(false).
+		DimDisabled(false)
 	if m.square {
 		el.Size(m.height, m.height)
 	} else {
@@ -424,6 +427,12 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	if b.cfg.disabled {
 		el.Disabled(true)
 	}
+	// The stylesheet fades a disabled button to half its opacity over the
+	// transition; mygo dims it at once, so it is dimmed here instead.
+	if on < 1 {
+		el.Opacity(0.5 + 0.5*on)
+	}
+	b.focusRing(el, t, m, focus)
 	if b.cfg.name != "" {
 		el.Label(b.cfg.name)
 	}
@@ -468,11 +477,15 @@ func (b *Button) paintLiquid(t theme.Theme, m metrics) {
 	el := b.Element
 	look := b.liquidLook(t, el.Hovered())
 
+	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
+	focus := el.AnimateTo("gg:focus", boolFloat(el.FocusVisible()), a)
+	on := el.AnimateTo("gg:on", boolFloat(!b.cfg.disabled), a)
+
 	el.Shrink(0).
 		Radius(m.radius).
 		TextColor(look.text).
-		FocusRingOffset(0).
-		FocusRingColor(t.Ring.Alpha(0.5))
+		FocusRing(false).
+		DimDisabled(false)
 	if m.square {
 		el.Size(m.height, m.height)
 	} else {
@@ -481,6 +494,12 @@ func (b *Button) paintLiquid(t theme.Theme, m metrics) {
 	if b.cfg.disabled {
 		el.Disabled(true)
 	}
+	// The stylesheet fades a disabled button to half its opacity over the
+	// transition; mygo dims it at once, so it is dimmed here instead.
+	if on < 1 {
+		el.Opacity(0.5 + 0.5*on)
+	}
+	b.focusRing(el, t, m, focus)
 	if b.cfg.name != "" {
 		el.Label(b.cfg.name)
 	}
@@ -557,6 +576,26 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 		look.underline = hovered
 	}
 	return look
+}
+
+// focusRing draws the focus ring, eased from 0 to 1 as the stylesheet's
+// transition fades its box-shadow: mygo's own ring comes and goes at once, so
+// the button draws one with the theme's width and offset.
+func (b *Button) focusRing(el ui.Element, t theme.Theme, m metrics, focus float32) {
+	if focus <= 0.01 {
+		return
+	}
+	th := b.c.Theme()
+	w := th.FocusRingWidth
+	if w <= 0 {
+		w = 2
+	}
+	d := th.FocusRingOffset + w
+	color := t.Ring.Alpha(0.5 * focus)
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d},
+			color, m.radius+d, w)
+	})
 }
 
 // face paints what the stylesheet paints with background-color, box-shadow

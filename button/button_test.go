@@ -204,6 +204,7 @@ func TestFocusRing(t *testing.T) {
 	r0, g0, b0 := pixel(tt.Image(), int(info.Bounds.X+info.Bounds.W/2), int(info.Bounds.Y-2))
 
 	tt.Key(0, ui.KeyTab) // the first button takes the focus
+	tt.Advance(250 * time.Millisecond)
 	after, ok := tt.Find("Save")
 	if !ok || before != after {
 		t.Errorf("the label moved on focus: %v -> %v", before, after)
@@ -415,5 +416,71 @@ func TestPressEases(t *testing.T) {
 	}
 	if math.Abs(float64(drop(after)-1)) > 0.05 {
 		t.Errorf("the button settled %v DIPs down; want 1", drop(after))
+	}
+}
+
+// TestDisabledFades checks that a button that becomes unavailable fades to half
+// its opacity over the transition, as the stylesheet's does, instead of dimming
+// at once.
+func TestDisabledFades(t *testing.T) {
+	off := false
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
+			button.New(c, "Toggle", button.Outline, button.MD).OnClick(func() { off = !off })
+			button.New(c, "Target", button.Primary, button.MD, button.Disabled(off))
+		})
+	}
+	tt := ui.NewTester(view, 240, 120)
+	tt.SetScale(2)
+	tt.Advance(250 * time.Millisecond)
+
+	info, _ := tt.AccessByRole(ui.RoleButton, "Target")
+	b := info.Bounds
+	face := func() uint8 {
+		r, _, _ := pixel(tt.Image(), int((b.X+b.W/2)*2), int(b.Y*2)+16)
+		return r
+	}
+	full := face()
+	tt.Click("Toggle")
+	tt.Advance(40 * time.Millisecond)
+	mid := face()
+	tt.Advance(300 * time.Millisecond)
+	done := face()
+
+	if !(full < mid && mid < done) {
+		t.Fatalf("the button dimmed in one step: %d, %d, %d", full, mid, done)
+	}
+	// Half its opacity over the page, as the stylesheet has it.
+	if want := 0.5*float64(full) + 0.5*200; math.Abs(float64(done)-want) > 3 {
+		t.Errorf("disabled face = %d; want %.0f", done, want)
+	}
+}
+
+// TestFocusRingEases checks that the focus ring fades in over the transition.
+func TestFocusRingEases(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(2)
+	tt.Advance(250 * time.Millisecond)
+
+	info, _ := tt.AccessByRole(ui.RoleButton, "Save")
+	b := info.Bounds
+	ring := func() uint8 {
+		r, _, _ := pixel(tt.Image(), int((b.X+b.W/2)*2), int(b.Y*2)-4)
+		return r
+	}
+	none := ring()
+	tt.Key(0, ui.KeyTab) // the first button takes the focus
+	tt.Frame()
+	atOnce := ring()
+	tt.Advance(40 * time.Millisecond)
+	mid := ring()
+	tt.Advance(300 * time.Millisecond)
+	settled := ring()
+
+	if atOnce != none {
+		t.Errorf("the ring came at once: %d, was %d", atOnce, none)
+	}
+	if !(settled < mid && mid < none) {
+		t.Errorf("the ring did not fade in: %d, %d, %d", none, mid, settled)
 	}
 }

@@ -207,8 +207,9 @@ are the plugin's.
 - **Everything eases.** The stylesheet's `transition-all` 150 ms is kept: the
   fill, the border and the text ease between states, and pressing settles the
   button a DIP onto the page while the shadow under it gathers and the shade it
-  stands on fades. (The focus ring, drawn by mygo rather than by a shadow, comes
-  on at once, and so does the half opacity of a disabled button.)
+  stands on fades. The focus ring and a disabled button ease too: the button
+  draws mygo's ring itself, so it fades in and out over the transition, and it
+  fades its own opacity where mygo would dim it at once.
 - **The backdrop blur reaches past the edge.** CSS clips a backdrop filter to
   the element's border box, so a pane's blur never sees what lies beside it.
   The glass plugin's blur samples the backdrop around the box as a lens would,
