@@ -357,6 +357,11 @@ const transition = 150 * time.Millisecond
 // wider control.
 const defaultEdgeEnds = 0.45
 
+// edgeSpan is the share of an edge the light's falloff climbs across, centered:
+// 0.7 leaves the outer 15% at the ends' level and gathers the light in the
+// middle 70% of the edge, rather than ramping from corner to corner.
+const edgeSpan float32 = 0.7
+
 func (b *Button) paint(t theme.Theme, m metrics) {
 	el := b.Element
 	hovered := el.Hovered()
@@ -476,12 +481,16 @@ func edgeLine(p *ui.Painter, r ui.Rect, radius float32, l line, ends float32) {
 			p.Fill(band, l.c, 0)
 			return
 		}
+		dim := l.c.Alpha(ends)
+		outer := (1 - edgeSpan) / 2
 		p.FillGradient(band, ui.LinearGradient{
 			Angle: 90, // across the edge, left to right
 			Stops: []ui.GradientStop{
-				{Color: l.c.Alpha(ends), At: 0},
-				{Color: l.c, At: 0.5},
-				{Color: l.c.Alpha(ends), At: 1},
+				{Color: dim, At: 0},
+				{Color: dim, At: outer},
+				{Color: l.c, At: outer + edgeSpan/2},
+				{Color: dim, At: 1 - outer},
+				{Color: dim, At: 1},
 			},
 		}, 0)
 	})

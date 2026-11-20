@@ -164,9 +164,10 @@ only its fill, which is cheaper and still reads as glass on a quiet page.
   are a hair apart, and the line of light follows either.
 - **The line of light tapers toward the ends.** The stylesheet draws a flat 1px
   line across the whole top edge (`inset 0 1px 0`). Here the light gathers in
-  the middle and fades to 45% of it where the rounded corners turn away —
-  `button.EdgeEnds(1)` restores the flat line, and `EdgeEnds(0)` fades it out
-  entirely at the ends. `button.Edge(0.75)` then scales all of it, with the
+  the middle and fades to 45% of it where the rounded corners turn away, with
+  the falloff kept to the middle 70% of the edge so the light gathers there
+  rather than ramping from corner to corner — `button.EdgeEnds(1)` restores the
+  flat line, and `EdgeEnds(0)` fades it out entirely at the ends. `button.Edge(0.75)` then scales all of it, with the
   gallery showing flat, 100%, 75% and 40%. At `Edge(1)` and `EdgeEnds(1)` the
   edge is the stylesheet's own values, checked against Chromium: the top of a
   primary button is 87 at its border and 120 along its line of light, over a
