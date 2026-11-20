@@ -50,6 +50,9 @@ small sizes.
 
 ## Use
 
+Needs Go 1.27.3 or later and mygo v0.10.0, whose native UI and glass plugin it
+builds on.
+
 ```sh
 go get github.com/kevintao/goglass
 ```
@@ -143,6 +146,21 @@ placed with `Absolute` would sample and blur the button's own label.)
 
 Set `theme.Theme.ControlBlur = 0` to draw no backdrop blur: a pane then shows
 only its fill, which is cheaper and still reads as glass on a quiet page.
+
+## Where it differs, and why
+
+- **The type is the desktop's.** solid-glass sets Geist; a mygo app draws in the
+  system's UI font unless a theme names another, and Geist is not bundled. Where
+  it is installed, name it: `u := theme.Light().UI(); u.Font = "Geist"`.
+- **The pointer is a hand.** Tailwind v4 gives buttons the arrow cursor; mygo's
+  buttons take the pointer, as desktop apps do. `Element.Cursor(ui.CursorDefault)`
+  changes it on one button.
+- **Colors ease, shadows do not.** The stylesheet transitions everything over
+  150 ms. The button eases its fill, its border and its text, and swaps its
+  shadows at once, which is invisible at a button's size.
+- **The fill runs under the border.** CSS's `background-clip: padding-box`
+  stops a pane's fill at its border; a mygo element fills its one box and draws
+  the border on it. On a 1 DIP ring the two differ by a few units.
 
 ## Tokens
 
