@@ -50,6 +50,9 @@ func TestLiquidSkin(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
 		t.Fatal("no Primary button")
 	}
+	// The counter sits at the bottom of the scrolling gallery.
+	tt.Scroll(width/2, height/2, 0, 1000)
+	tt.Frame()
 	if err := tt.Click("Clicked 0 times"); err != nil {
 		t.Fatal(err)
 	}

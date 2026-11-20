@@ -1,0 +1,170 @@
+// Package card draws Solid Glass's card: a pane of smoked glass with a header,
+// content and an optional footer — the thickness the design system gives cards,
+// panels and dialogs, a step up from the page and a step down from a popover.
+//
+//	card.New(c,
+//		card.Title("Deploy"),
+//		card.Description("Ship the build to everyone."),
+//		card.Content(func() { ui.Text(c, "…") }),
+//		card.Footer(func() { button.New(c, "Deploy", button.Primary) }),
+//	)
+//
+// A card without sections is a bare pane: card.New(c).Content(…). Liquid(true)
+// draws it on mygo's glass plugin instead.
+package card
+
+import (
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/theme"
+)
+
+// Card is a built card. It is a ui.Element, so Padding, Grow, Key and the rest
+// of mygo's API still apply to it.
+type Card struct{ ui.Element }
+
+// Option configures a card before New builds it. The sections are built in the
+// order they are written, so Title, Description, Content and Footer read top to
+// bottom.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(c *config) { f(c) }
+
+// Title is the card's heading.
+func Title(title string) Option {
+	return optionFunc(func(c *config) { c.title = title })
+}
+
+// Description is the line under the title, in the muted color.
+func Description(text string) Option {
+	return optionFunc(func(c *config) { c.description = text })
+}
+
+// Action builds controls beside the title, at the top right.
+func Action(build func()) Option {
+	return optionFunc(func(c *config) { c.action = build })
+}
+
+// Content builds the card's body.
+func Content(build func()) Option {
+	return optionFunc(func(c *config) { c.content = build })
+}
+
+// Footer builds the row along the bottom, on the quieter fill the design system
+// gives it, with a hairline above.
+func Footer(build func()) Option {
+	return optionFunc(func(c *config) { c.footer = build })
+}
+
+// Small tightens the card's spacing and its title, as the design system's sm
+// size does.
+func Small(small bool) Option {
+	return optionFunc(func(c *config) { c.small = small })
+}
+
+// Liquid draws the card's pane with mygo's glass plugin instead of the
+// stylesheet's: what is behind it shows through, frosted and bent near its
+// edges, with no fill of its own.
+func Liquid(liquid bool) Option {
+	return optionFunc(func(c *config) { c.liquid = liquid })
+}
+
+type config struct {
+	title, description string
+	action, content    func()
+	footer             func()
+	small, liquid      bool
+}
+
+// New builds a card showing the sections its options give, in that order.
+func New(c *ui.Context, opts ...Option) Card {
+	cfg := config{}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+
+	t := theme.Resolve(c)
+	spacing := float32(16)
+	if cfg.small {
+		spacing = 12
+	}
+	radius := t.Radius * 1.4 // rounded-xl
+
+	if cfg.liquid {
+		el := ui.Column(c).Shrink(0).Radius(radius).Material(glass.Glass{})
+		el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
+		sections(c, el, t, cfg, spacing)
+		return Card{Element: el}
+	}
+
+	var inner ui.Element
+	wrap := ui.Box(c).Shrink(0).Radius(radius).Material(glass.Blur{Radius: t.Blur})
+	wrap.Children(func() {
+		inner = ui.Column(c).Shrink(0).Radius(radius).Background(t.Card)
+		inner.InsetShadow(0, 1, 0, 0, t.Rim).
+			InsetShadow(0, 0, 0, 1, t.Inner).
+			Shadow(0, 0, 0, 1, t.Edge).
+			Shadow(0, 1, 2, 0, t.Contact).
+			Shadow(0, 12, 32, -14, t.Shade)
+		sections(c, inner, t, cfg, spacing)
+	})
+	return Card{Element: inner}
+}
+
+// sections builds the card's header, content and footer, with the padding the
+// stylesheet gives each: the card holds no horizontal padding of its own, so the
+// footer's fill and hairline run its full width.
+func sections(c *ui.Context, el ui.Element, t theme.Theme, cfg config, spacing float32) {
+	el.Gap(spacing).Clip().TextColor(t.Foreground)
+	if cfg.footer != nil {
+		el.Padding(spacing, 0, 0, 0)
+	} else {
+		el.Padding(spacing, 0, spacing, 0)
+	}
+	el.Children(func() {
+		if cfg.title != "" || cfg.description != "" || cfg.action != nil {
+			header(c, t, cfg, spacing)
+		}
+		if cfg.content != nil {
+			ui.Column(c).Padding(0, spacing, 0, spacing).Children(cfg.content)
+		}
+		if cfg.footer != nil {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(spacing).
+				BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+				Background(t.Muted.Alpha(0.5)).Children(cfg.footer)
+		}
+	})
+}
+
+// header builds the title and description, with the action beside them.
+func header(c *ui.Context, t theme.Theme, cfg config, spacing float32) {
+	size := float32(16) // text-base
+	if cfg.small {
+		size = 14
+	}
+	titles := func() {
+		if cfg.title != "" {
+			ui.Text(c, cfg.title).FontSize(size).FontWeight(500).
+				LineHeight(1.35).TextColor(t.Foreground)
+		}
+		if cfg.description != "" {
+			ui.Text(c, cfg.description).FontSize(14).LineHeight(1.4).TextColor(t.MutedText)
+		}
+	}
+	ui.Column(c).Padding(0, spacing, 0, spacing).Gap(4).Children(func() {
+		if cfg.action == nil {
+			titles()
+			return
+		}
+		ui.Row(c).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Gap(2).Children(titles)
+			ui.Spacer(c)
+			cfg.action()
+		})
+	})
+}

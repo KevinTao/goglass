@@ -31,6 +31,8 @@ func writeShots(dir string, base *demo) error {
 		{name: "light"},
 		{name: "liquid", liquid: true},
 		{name: "dark", dark: true},
+		{name: "components", do: scrollDown},
+		{name: "components-liquid", liquid: true, do: scrollDown},
 		{name: "hover", do: func(tt *ui.Tester) { hover(tt, "Outline") }},
 		{name: "pressed", do: func(tt *ui.Tester) { press(tt, "Destructive") }},
 		{name: "focus", do: func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }},
@@ -78,6 +80,12 @@ func writeJPEG(path string, tt *ui.Tester) error {
 		return err
 	}
 	return f.Close()
+}
+
+// scrollDown scrolls the gallery to the card and the field.
+func scrollDown(tt *ui.Tester) {
+	tt.Scroll(width/2, height/2, 0, 600)
+	tt.Frame()
 }
 
 // hover moves the pointer to the middle of the element showing text.

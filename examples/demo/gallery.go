@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/button"
+	"github.com/kevintao/goglass/card"
+	"github.com/kevintao/goglass/input"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -49,6 +51,9 @@ type demo struct {
 	backdrop   int
 	skin       int
 	clicks     int
+	email      string
+	name       string
+	bad        string
 	photo      *ui.Bitmap
 
 	light, dark *ui.Theme
@@ -93,14 +98,18 @@ func (app *demo) gallery(c *ui.Context) {
 	ui.Column(c).Fill().Background(t.Background).
 		Draw(func(p *ui.Painter, r ui.Rect) { backdrop(p, r, t, mode, photo) }).
 		Clip().Children(func() {
-		ui.Column(c).Fill().Padding(38, 44, 32, 44).Gap(24).Children(func() {
-			app.header(c, t)
-			app.variants(c, t)
-			app.finish(c, t)
-			app.sizes(c, t)
-			app.icons(c, t)
-			app.states(c, t)
-			app.live(c, t)
+		ui.Column(c).Padding(38, 44, 0, 44).Children(func() { app.header(c, t) })
+		ui.Scroll(c).Fill().Children(func() {
+			ui.Column(c).Padding(24, 44, 32, 44).Gap(24).Children(func() {
+				app.variants(c, t)
+				app.finish(c, t)
+				app.sizes(c, t)
+				app.icons(c, t)
+				app.states(c, t)
+				app.panels(c, t)
+				app.fields(c, t)
+				app.live(c, t)
+			})
 		})
 	})
 }
@@ -133,6 +142,69 @@ func (app *demo) button(c *ui.Context, label string, opts ...button.Option) butt
 		opts = append(opts, button.PressScale(0.97))
 	}
 	return button.New(c, label, opts...)
+}
+
+// card builds a card with the pane the switcher chose.
+func (app *demo) card(c *ui.Context, opts ...card.Option) card.Card {
+	if app.skin == skinLiquid {
+		opts = append(opts, card.Liquid(true))
+	}
+	return card.New(c, opts...)
+}
+
+// field builds a text field with the pane the switcher chose.
+func (app *demo) field(c *ui.Context, value *string, opts ...input.Option) input.Input {
+	if app.skin == skinLiquid {
+		opts = append(opts, input.Liquid(true))
+	}
+	return input.New(c, value, opts...)
+}
+
+// panels shows the card the design system builds panels, dialogs and menus
+// from, with a field and a footer on it.
+func (app *demo) panels(c *ui.Context, t theme.Theme) {
+	section(c, t, app.note(t), "Card", "The thicker pane: a rim on top, a hairline inside the edge, and a shadow gathered underneath.", func() {
+		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+			app.card(c,
+				card.Title("Deploy"),
+				card.Description("Ship the build to everyone on the channel."),
+				card.Content(func() {
+					ui.Column(c).Gap(8).Children(func() {
+						app.field(c, &app.email, input.Placeholder("you@example.com"), input.Name("Email"))
+						app.field(c, &app.name, input.Placeholder("Release name"), input.Name("Release name"))
+					})
+				}),
+				card.Footer(func() {
+					ui.Spacer(c)
+					app.button(c, "Cancel", button.Ghost, button.SM)
+					app.button(c, "Deploy", button.Primary, button.SM)
+				}),
+			).Width(380)
+			app.card(c,
+				card.Title("Storage"),
+				card.Description("12 GB of 50 GB used."),
+				card.Small(true),
+				card.Content(func() {
+					ui.Text(c, "Releases older than ninety days are dropped.").FontSize(14).TextColor(t.MutedText)
+				}),
+				card.Footer(func() {
+					app.button(c, "Manage", button.Secondary, button.SM)
+				}),
+			).Width(240)
+		})
+	})
+}
+
+// fields shows the field on its own: the pane of clear glass to type on.
+func (app *demo) fields(c *ui.Context, t theme.Theme) {
+	section(c, t, app.note(t), "Field", "A field lights only its hairline while it is typed into; the design system draws no ring round it.", func() {
+		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+			app.field(c, &app.name, input.Placeholder("Name"), input.Name("Name")).Width(200)
+			app.field(c, &app.email, input.Placeholder("you@example.com"), input.Name("Email")).Width(240)
+			app.field(c, &app.bad, input.Placeholder("you@example"), input.Name("Invalid"), input.Invalid(true)).Width(200)
+			app.field(c, &app.email, input.Name("Disabled"), input.Disabled(true)).Width(160)
+		})
+	})
 }
 
 // switcher builds a row of small buttons choosing one of names.

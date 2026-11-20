@@ -6,6 +6,9 @@ system for AI applications, material and tactile — to desktop apps written in
 Go with [mygo](https://github.com/egoist/mygo): no HTML, no JavaScript, no
 webview. MyGo draws the interface itself, and `goglass` draws it in glass.
 
+So far: `button`, `card` and `input`, each with a face of the stylesheet's panes
+and a face of mygo's glass plugin.
+
 One pane, one material: a translucent fill, a backdrop blur, a line of light
 along the top edge, a hairline all round and a shadow gathered underneath. The
 finish is at the edge; the face stays flat.
@@ -47,6 +50,45 @@ Sizes are `XS` (24), `SM` (28), `MD` (32, the default) and `LG` (36) DIPs tall,
 with `Icon`, `IconXS`, `IconSM` and `IconLG` square ones. The type is 12, 12.8
 or 14 DIPs, medium; the radius is the control radius, 11.2, or 8.4 for the
 small sizes.
+
+## The card and the field
+
+`card.New` builds the thicker pane the design system makes panels, dialogs and
+menus from, with its sections in the order they are written:
+
+```go
+card.New(c,
+	card.Title("Deploy"),
+	card.Description("Ship the build to everyone on the channel."),
+	card.Content(func() {
+		input.New(c, &app.email, input.Placeholder("you@example.com"), input.Name("Email"))
+	}),
+	card.Footer(func() {
+		button.New(c, "Deploy", button.Primary, button.SM)
+	}),
+)
+```
+
+`card.Liquid(true)` draws the same card on the glass plugin's pane, and
+`card.Small(true)` tightens its spacing and its title. A card with no sections
+is a bare pane: `card.New(c).Content(…).Width(320)`.
+
+`input.New` builds the pane of clear glass to type on. Behaviour — the caret,
+selection, undo, input methods and the clipboard — comes from
+`ui.TextInputBase`, so a field behaves as mygo's own does:
+
+```go
+email := ""
+field := input.New(c, &email, input.Placeholder("you@example.com"), input.Name("Email"))
+if field.Submitted() { app.signIn() }
+```
+
+The design system lights only a field's hairline while it is being typed into,
+with no ring; `input.Invalid(true)` draws it in the color of failure with the
+quiet ring of an invalid field, `input.Disabled`, `input.ReadOnly`,
+`input.Password` and `input.Liquid` do what they say.
+
+![Card and field on the stylesheet's panes, and on the glass plugin's](docs/panes.jpg)
 
 ## Use
 
@@ -137,18 +179,22 @@ pointer, Enter and Space, the focus, the role and the name — comes from
 A browser draws a glass control with `backdrop-filter: blur(14px)` under a
 translucent `background-color`, and the line of light, the hairline and the
 shadow with `box-shadow`. A mygo element fills its box with *either* a
-background *or* a material, so the button is:
+background *or* a material, so a control is:
 
 - a wrapper box painted with `glass.Blur{Radius: 14}`, the backdrop blur;
-- the button on it, whose `Draw` paints what the stylesheet paints with
+- the control on it, whose `Draw` paints what the stylesheet paints with
   `background-color`, `box-shadow` and `border`, in that order: the fill (stopping
   at the padding box, as `background-clip: padding-box` has it), the lines of
   light and shade inside it, then the border over both, and its outer shadow;
-- the label row inside the button.
+- the content inside the control.
 
-All three are in the flow, so a child never paints over the text its parent
+All of it is in the flow, so a child never paints over the text its parent
 holds. (Absolutely positioned layers do paint above the content: a blur layer
-placed with `Absolute` would sample and blur the button's own label.)
+placed with `Absolute` would sample and blur the control's own label.)
+
+`internal/face` paints that second part for the controls that need the
+stylesheet's order — the button and the field; a card has no border, so its
+lines are plain inner shadows on the element.
 
 Set `theme.Theme.ControlBlur = 0` to draw no backdrop blur: a pane then shows
 only its fill, which is cheaper and still reads as glass on a quiet page.
@@ -256,8 +302,12 @@ go run ./examples/demo -shot docs            # PNGs of every state, no window
 ```
 
 `-shot` draws the gallery in `ui.NewTester` — no window, no display — and
-writes `light.jpg`, `dark.jpg`, `hover.jpg`, `pressed.jpg` and `focus.jpg` into
-`docs/`. That is also how the pictures at the top of this file are made.
+writes `light.jpg`, `dark.jpg`, `hover.jpg`, `pressed.jpg`, `focus.jpg`,
+`components.jpg` (scrolled to the card and the field) and the same in Liquid
+into `docs/`. That is also how the pictures at the top of this file are made.
+
+The gallery scrolls: its header stays, and the sections below it — buttons, the
+card, the field — run past the bottom of the window.
 
 The gallery has three switchers in its header: the face (**Solid** for the
 stylesheet's panes, **Liquid** for the glass plugin's), the backdrop and the
@@ -280,18 +330,20 @@ the repository carries no one else's picture; show your own with
 go test ./...
 ```
 
-The button's tests click it, check what assistive technology reads, measure
-every size, and read the pixels of its face back: clear glass is 55% white
-over the page, the primary pane 88% ink, a hovered pane a 12% tint — and the
-label stays sharp, which is the regression a paint layer above the content
-causes.
+Each component's tests click it, check what assistive technology reads, measure
+its sizes, and read the pixels of its face back: clear glass is 55% white over
+the page, the primary pane 88% ink, a hovered pane a 12% tint, a card is its
+token over the page with a hairline outside its edge, a field the same inside
+one — and the label stays sharp, which is the regression a paint layer above the
+content causes. The transitions are held to it too: part way through a press or
+a fade, the value is between the two.
 
 ## What is next
 
-The rest of the design system, one component at a time: `Badge`, `Card`,
-`Input`, `Switch`, `Tabs`, `Dialog`, `Menu`, `Tooltip`. Each one keeps the same
-shape: tokens in `theme`, behaviour from a `ui.*Base`, and the material
-composed from the tokens.
+The rest of the design system, one component at a time: `Badge`, `Switch`,
+`Tabs`, `Dialog`, `Menu`, `Tooltip`. Each one keeps the same shape: tokens in
+`theme`, behaviour from a `ui.*Base`, the material composed from the tokens, and
+`Liquid(true)` for the plugin's pane.
 
 ## License
 

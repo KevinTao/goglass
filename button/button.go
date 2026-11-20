@@ -26,6 +26,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -379,7 +380,8 @@ func boolFloat(b bool) float32 {
 	return 0
 }
 
-// line is one inner or outer shadow of the button's box.
+// line is one inner or outer shadow of the button's box: the lines of light and
+// shade inside it, and the shadows it stands on.
 type line struct {
 	x, y, blur, spread float32
 	c                  ui.Color
@@ -405,11 +407,6 @@ const transition = 150 * time.Millisecond
 // stylesheet's line is flat, and this is the design's intention read into a
 // wider control.
 const defaultEdgeEnds = 0.45
-
-// edgeSpan is the share of an edge the light's falloff climbs across, centered:
-// 0.7 leaves the outer 15% at the ends' level and gathers the light in the
-// middle 70% of the edge, rather than ramping from corner to corner.
-const edgeSpan float32 = 0.7
 
 func (b *Button) paint(t theme.Theme, m metrics) {
 	el := b.Element
@@ -484,8 +481,13 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	// before the content, so the fill can stop inside the border and the
 	// lines can lie over it in the order the stylesheet paints them.
 	if s.fill.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
-		face := s
-		el.Draw(func(p *ui.Painter, r ui.Rect) { b.face(p, r, m, face, b.cfg.edgeEnds) })
+		insets := make([]face.Line, len(s.insets))
+		for i, l := range s.insets {
+			insets[i] = face.Line{X: l.x, Y: l.y, Blur: l.blur, Spread: l.spread, C: l.c}
+		}
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			face.Draw(p, r, m.radius, s.border, s.fill, s.borderColor, insets, b.cfg.edgeEnds)
+		})
 	}
 
 	// The content is the button's child: built inside Children, the context's
@@ -619,74 +621,6 @@ func (b *Button) focusRing(el ui.Element, t theme.Theme, m metrics, focus float3
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d},
 			color, m.radius+d, w)
-	})
-}
-
-// face paints what the stylesheet paints with background-color, box-shadow
-// and border, in its order: the fill (stopping at the padding box, as
-// background-clip: padding-box has it), the lines of light and shade inside it,
-// then the border over both.
-func (b *Button) face(p *ui.Painter, r ui.Rect, m metrics, s style, ends float32) {
-	bw := s.border
-	inner := ui.Rect{
-		X: r.X + bw, Y: r.Y + bw,
-		W: max(r.W-2*bw, 0), H: max(r.H-2*bw, 0),
-	}
-	radius := max(m.radius-bw, 0)
-
-	if s.fill.A > 0 {
-		p.Fill(inner, s.fill, radius)
-	}
-	// As in CSS's box-shadow list, the first line is the topmost: paint them
-	// from the last to the first.
-	for i := len(s.insets) - 1; i >= 0; i-- {
-		edgeLine(p, inner, radius, s.insets[i], ends)
-	}
-	if bw > 0 && s.borderColor.A > 0 {
-		p.Stroke(r, s.borderColor, m.radius, bw)
-	}
-}
-
-// edgeLine paints one of the stylesheet's inner shadows: "inset 0 1px 0" a line
-// of light along the top, "inset 0 -1px 0" a line of shade along the bottom, and
-// "inset 0 0 0 1px" a ring inside the edge. A line along an edge tapers toward
-// its ends by ends, as light does where the pane's rounded corners turn away;
-// 1 leaves it flat, as the stylesheet draws it.
-func edgeLine(p *ui.Painter, r ui.Rect, radius float32, l line, ends float32) {
-	if l.blur > 0 || l.c.A == 0 {
-		return // the design system draws its inner lines without blur
-	}
-	if l.spread > 0 {
-		p.Stroke(r, l.c, radius, l.spread)
-	}
-	if l.y == 0 {
-		return
-	}
-	h := l.y
-	if h < 0 {
-		h = -h
-	}
-	band := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}
-	if l.y < 0 {
-		band.Y = r.Y + r.H - h
-	}
-	p.Clip(r, radius, func() {
-		if ends >= 1 {
-			p.Fill(band, l.c, 0)
-			return
-		}
-		dim := l.c.Alpha(ends)
-		outer := (1 - edgeSpan) / 2
-		p.FillGradient(band, ui.LinearGradient{
-			Angle: 90, // across the edge, left to right
-			Stops: []ui.GradientStop{
-				{Color: dim, At: 0},
-				{Color: dim, At: outer},
-				{Color: l.c, At: outer + edgeSpan/2},
-				{Color: dim, At: 1 - outer},
-				{Color: dim, At: 1},
-			},
-		}, 0)
 	})
 }
 

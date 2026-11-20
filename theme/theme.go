@@ -95,9 +95,13 @@ type Theme struct {
 	PrimaryInner ui.Color
 	PrimaryEdge  ui.Color
 
-	// Field is the fill of a field, FieldRim the light along its top edge.
-	Field    ui.Color
-	FieldRim ui.Color
+	// Field is the fill of a field, FieldRim the light along its top edge and
+	// FieldEdge its hairline. FocusLine draws the hairline of a field being
+	// typed into, which is all the design system lights there.
+	Field     ui.Color
+	FieldRim  ui.Color
+	FieldEdge ui.Color
+	FocusLine ui.Color
 
 	// Radius rounds a pane, ControlRadius a control on it (the two are the
 	// CSS theme's --radius and --radius-control, in DIPs).
@@ -161,8 +165,10 @@ func Light() Theme {
 		PrimaryInner: ui.Oklch(1, 0, 0).Alpha(0.07),
 		PrimaryEdge:  ui.Oklch(0.2, 0, 0).Alpha(0.30),
 
-		Field:    ui.Oklch(1, 0, 0).Alpha(0.60),
-		FieldRim: ui.Oklch(1, 0, 0),
+		Field:     ui.Oklch(1, 0, 0).Alpha(0.60),
+		FieldRim:  ui.Oklch(1, 0, 0),
+		FieldEdge: ui.Oklch(0.3, 0.02, 265).Alpha(0.14),
+		FocusLine: ui.Oklch(0.2, 0, 0).Alpha(0.50),
 
 		Radius:        14,
 		ControlRadius: 11.2,
@@ -221,8 +227,10 @@ func Dark() Theme {
 		PrimaryInner: ui.Oklch(0, 0, 0).Alpha(0.07),
 		PrimaryEdge:  ui.Oklch(1, 0, 0).Alpha(0.26),
 
-		Field:    ui.Oklch(1, 0, 0).Alpha(0.06),
-		FieldRim: ui.Oklch(1, 0, 0).Alpha(0.15),
+		Field:     ui.Oklch(1, 0, 0).Alpha(0.06),
+		FieldRim:  ui.Oklch(1, 0, 0).Alpha(0.15),
+		FieldEdge: ui.Oklch(1, 0, 0).Alpha(0.08),
+		FocusLine: ui.Oklch(1, 0, 0).Alpha(0.40),
 
 		Radius:        14,
 		ControlRadius: 11.2,
