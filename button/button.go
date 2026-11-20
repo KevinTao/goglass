@@ -371,24 +371,76 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 		el.Translate(0, 1)
 	}
 
-	if s.fill.A > 0 {
-		el.Background(s.fill)
-	}
 	// A transparent border still takes its DIP: the focus ring recolors it
 	// then without moving what is inside, as the stylesheet's does.
 	if s.border > 0 {
-		el.Border(s.border, s.borderColor)
-	}
-	for _, in := range s.insets {
-		el.InsetShadow(in.x, in.y, in.blur, in.spread, in.c)
+		el.Border(s.border, ui.Transparent)
 	}
 	for _, l := range s.shadows {
 		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
+	}
+	// The face is painted in Draw, which runs after the backdrop blur and
+	// before the content, so the fill can stop inside the border and the
+	// lines can lie over it in the order the stylesheet paints them.
+	if s.fill.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
+		face := s
+		el.Draw(func(p *ui.Painter, r ui.Rect) { b.face(p, r, m, face) })
 	}
 
 	// The content is the button's child: built inside Children, the context's
 	// parent is the button itself.
 	el.Children(func() { b.content(m, s.underline) })
+}
+
+// face paints what the stylesheet paints with background-color, box-shadow
+// and border, in its order: the fill (stopping at the padding box, as
+// background-clip: padding-box has it), the lines of light and shade inside it,
+// then the border over both.
+func (b *Button) face(p *ui.Painter, r ui.Rect, m metrics, s style) {
+	bw := s.border
+	inner := ui.Rect{
+		X: r.X + bw, Y: r.Y + bw,
+		W: max(r.W-2*bw, 0), H: max(r.H-2*bw, 0),
+	}
+	radius := max(m.radius-bw, 0)
+
+	if s.fill.A > 0 {
+		p.Fill(inner, s.fill, radius)
+	}
+	// As in CSS's box-shadow list, the first line is the topmost: paint them
+	// from the last to the first.
+	for i := len(s.insets) - 1; i >= 0; i-- {
+		insetLine(p, inner, radius, s.insets[i])
+	}
+	if bw > 0 && s.borderColor.A > 0 {
+		p.Stroke(r, s.borderColor, m.radius, bw)
+	}
+}
+
+// insetLine paints one of the stylesheet's inner shadows: "inset 0 1px 0" a
+// line of light along the top, "inset 0 -1px 0" a line of shade along the
+// bottom, and "inset 0 0 0 1px" a ring inside the edge. Each is a hard line, as
+// the design system draws them, following the rounded corners.
+func insetLine(p *ui.Painter, r ui.Rect, radius float32, l line) {
+	if l.blur > 0 || l.c.A == 0 {
+		return // the design system draws its inner lines without blur
+	}
+	if l.spread > 0 {
+		p.Stroke(r, l.c, radius, l.spread)
+	}
+	if l.y != 0 {
+		h := l.y
+		if h < 0 {
+			h = -h
+		}
+		band := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}
+		if l.y < 0 {
+			band.Y = r.Y + r.H - h
+		}
+		p.Clip(r, radius, func() {
+			p.Clip(band, 0, func() { p.Stroke(r, l.c, radius, h) })
+		})
+	}
 }
 
 // content builds the row inside the button: the leading icon, the label or the

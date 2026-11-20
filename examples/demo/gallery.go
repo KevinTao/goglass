@@ -54,8 +54,9 @@ func (app *demo) view(c *ui.Context) {
 
 func (app *demo) gallery(c *ui.Context) {
 	t := theme.Resolve(c)
-	ui.Column(c).Fill().Background(t.Background).Clip().Children(func() {
-		lights(c, t)
+	ui.Column(c).Fill().Background(t.Background).
+		Draw(func(p *ui.Painter, r ui.Rect) { backdrop(p, r, t) }).
+		Clip().Children(func() {
 		ui.Column(c).Fill().Padding(38, 44, 32, 44).Gap(24).Children(func() {
 			app.header(c, t)
 			app.variants(c, t)
@@ -165,24 +166,47 @@ func section(c *ui.Context, t theme.Theme, title, note string, body func()) {
 	})
 }
 
-// lights paints the page's three sources of ambient light, as the design
-// system's stylesheet does: kept faint enough that the page still reads as one
-// even surface. The dark theme has none.
-func lights(c *ui.Context, t theme.Theme) {
-	if t.Dark {
-		return
+// backdrop paints what is behind the glass: a mesh of colored light and a
+// grid, so that a pane has something to show through it. Over a flat page a
+// glass button reads as a plain tinted rectangle; the blur only tells from
+// what it bends.
+func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme) {
+	// Four sources of light, in the design system's own hues: brand green,
+	// the blue of its links, a violet and a warm one. Faint enough that the
+	// page still reads as one surface.
+	lit := func(c ui.Color, x, y, radius float32) {
+		box := ui.Rect{X: r.X + x - radius, Y: r.Y + y - radius, W: 2 * radius, H: 2 * radius}
+		p.FillRadialGradient(box, ui.RadialGradient{
+			Center: ui.Point{X: 0.5, Y: 0.5},
+			Radius: radius,
+			Oklab:  true,
+			Stops:  []ui.GradientStop{{Color: c, At: 0}, {Color: ui.Transparent, At: 1}},
+		}, 0)
 	}
-	glow(c, ui.Oklch(0.68, 0.13, 165).Alpha(0.07), 40, -70, 520, 360)
-	glow(c, ui.Oklch(0.75, 0.08, 240).Alpha(0.11), 470, 10, 460, 330)
-	glow(c, ui.Oklch(0.68, 0.13, 165).Alpha(0.04), 220, 430, 520, 380)
-}
+	light := float32(1)
+	if t.Dark {
+		light = 1.35 // the same pigments over a dark page need more of them
+	}
+	lit(ui.Oklch(0.68, 0.13, 165).Alpha(0.30*light), r.W*0.16, r.H*0.02, r.W*0.52)
+	lit(ui.Oklch(0.62, 0.14, 252).Alpha(0.26*light), r.W*0.88, r.H*0.10, r.W*0.46)
+	lit(ui.Oklch(0.66, 0.11, 305).Alpha(0.20*light), r.W*0.52, r.H*0.98, r.W*0.50)
+	lit(ui.Oklch(0.75, 0.10, 70).Alpha(0.18*light), r.W*0.30, r.H*0.55, r.W*0.34)
 
-func glow(c *ui.Context, color ui.Color, x, y, w, h float32) {
-	ui.Box(c).Absolute().Left(x).Top(y).Size(w, h).PassThrough().
-		RadialGradient(ui.RadialGradient{
-			Stops: []ui.GradientStop{{Color: color, At: 0}, {Color: ui.Transparent, At: 1}},
-			Oklab: true,
-		})
+	// A grid, 32 DIPs apart, that the backdrop blur smears under a pane.
+	step := float32(32)
+	line := t.Foreground.Alpha(0.075)
+	if t.Dark {
+		line = t.Foreground.Alpha(0.09)
+	}
+	start := func(v float32) float32 { return v - float32(int(v/step))*step }
+	p.Clip(r, 0, func() {
+		for x := start(r.X); x < r.W; x += step {
+			p.Line(r.X+x, r.Y, r.X+x, r.Y+r.H, 1, line)
+		}
+		for y := start(r.Y); y < r.H; y += step {
+			p.Line(r.X, r.Y+y, r.X+r.W, r.Y+y, 1, line)
+		}
+	})
 }
 
 // title upper-cases the first letter of a variant's name.

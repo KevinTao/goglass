@@ -136,8 +136,10 @@ shadow with `box-shadow`. A mygo element fills its box with *either* a
 background *or* a material, so the button is:
 
 - a wrapper box painted with `glass.Blur{Radius: 14}`, the backdrop blur;
-- the button on it, painted with the translucent fill, its border, its inset
-  lines of light and shade, and its outer shadow;
+- the button on it, whose `Draw` paints what the stylesheet paints with
+  `background-color`, `box-shadow` and `border`, in that order: the fill (stopping
+  at the padding box, as `background-clip: padding-box` has it), the lines of
+  light and shade inside it, then the border over both, and its outer shadow;
 - the label row inside the button.
 
 All three are in the flow, so a child never paints over the text its parent
@@ -158,9 +160,16 @@ only its fill, which is cheaper and still reads as glass on a quiet page.
 - **Colors ease, shadows do not.** The stylesheet transitions everything over
   150 ms. The button eases its fill, its border and its text, and swaps its
   shadows at once, which is invisible at a button's size.
-- **The fill runs under the border.** CSS's `background-clip: padding-box`
-  stops a pane's fill at its border; a mygo element fills its one box and draws
-  the border on it. On a 1 DIP ring the two differ by a few units.
+- **The backdrop blur reaches past the edge.** CSS clips a backdrop filter to
+  the element's border box, so a pane's blur never sees what lies beside it.
+  The glass plugin's blur samples the backdrop around the box as a lens would,
+  so a pane next to something dark picks up a little of it along its edge. It is
+  a few units, and it is why a pane over a patterned page reads as glass rather
+  than as a tinted rectangle.
+
+The edge itself is not an approximation: its border, the line of light along the
+top and the fill were checked pixel by pixel against the stylesheet rendered in
+Chromium, in both appearances, and match within 1–2 units of 255.
 
 ## Tokens
 
@@ -193,6 +202,12 @@ go run ./examples/demo -shot docs   # PNGs of every state, without a window
 `-shot` draws the gallery in `ui.NewTester` — no window, no display — and
 writes `light.png`, `dark.png`, `hover.png`, `pressed.png` and `focus.png` into
 `docs/`. That is also how the pictures at the top of this file are made.
+
+The gallery stands on a backdrop of its own: four sources of coloured light in
+the design system's hues, and a 32 DIP grid drawn with `Painter` under the
+panes. A flat page hides what glass does — a pane over it reads as a plain tint,
+and its blur has nothing to bend. Drop the `Draw` call in `gallery` to see the
+same buttons on the bare page.
 
 ## Tests
 

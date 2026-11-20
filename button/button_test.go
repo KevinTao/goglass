@@ -228,3 +228,27 @@ func TestPrimaryStandsOnAShadow(t *testing.T) {
 		t.Errorf("no shadow under the primary button: %d under it, %d on the page", under, page)
 	}
 }
+
+// TestBorderSitsOnThePage checks background-clip: padding-box: the hairline
+// is composited over what is behind the button, not over its fill, which is
+// what keeps the edge light and the border apart instead of one heavy outline.
+func TestBorderSitsOnThePage(t *testing.T) {
+	tt := ui.NewTester(gallery(&app{}), 420, 140)
+	tt.SetScale(2)
+	tt.Advance(250 * time.Millisecond)
+
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	b := info.Bounds
+	img := tt.Image()
+	// The primary hairline is the ink mixed with the edge at 68.6% alpha.
+	r, _, _ := pixel(img, int(b.X*2), int((b.Y+b.H/2)*2))
+	overPage := 0.686*22 + 0.314*200
+	overFill := 0.686*22 + 0.314*(0.878*22+0.122*200)
+	if math.Abs(float64(r)-overPage) >= math.Abs(float64(r)-overFill) {
+		t.Errorf("border reads %d; it sits over the fill (%.0f) rather than the page (%.0f)",
+			r, overFill, overPage)
+	}
+}
