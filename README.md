@@ -157,6 +157,9 @@ only its fill, which is cheaper and still reads as glass on a quiet page.
 - **The pointer is a hand.** Tailwind v4 gives buttons the arrow cursor; mygo's
   buttons take the pointer, as desktop apps do. `Element.Cursor(ui.CursorDefault)`
   changes it on one button.
+- **Corners are continuous on macOS.** mygo rounds corners as macOS does, a
+  step closer to a squircle than the web's circular arcs; at these radii the two
+  are a hair apart, and the line of light follows either.
 - **Colors ease, shadows do not.** The stylesheet transitions everything over
   150 ms. The button eases its fill, its border and its text, and swaps its
   shadows at once, which is invisible at a button's size.

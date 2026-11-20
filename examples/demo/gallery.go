@@ -185,12 +185,12 @@ func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme) {
 	}
 	light := float32(1)
 	if t.Dark {
-		light = 1.35 // the same pigments over a dark page need more of them
+		light = 1.5 // the same pigments over a dark page need more of them
 	}
-	lit(ui.Oklch(0.68, 0.13, 165).Alpha(0.30*light), r.W*0.16, r.H*0.02, r.W*0.52)
-	lit(ui.Oklch(0.62, 0.14, 252).Alpha(0.26*light), r.W*0.88, r.H*0.10, r.W*0.46)
-	lit(ui.Oklch(0.66, 0.11, 305).Alpha(0.20*light), r.W*0.52, r.H*0.98, r.W*0.50)
-	lit(ui.Oklch(0.75, 0.10, 70).Alpha(0.18*light), r.W*0.30, r.H*0.55, r.W*0.34)
+	lit(ui.Oklch(0.68, 0.13, 165).Alpha(0.24*light), r.W*0.16, r.H*0.02, r.W*0.52)
+	lit(ui.Oklch(0.62, 0.14, 252).Alpha(0.21*light), r.W*0.88, r.H*0.10, r.W*0.46)
+	lit(ui.Oklch(0.66, 0.11, 305).Alpha(0.16*light), r.W*0.52, r.H*0.98, r.W*0.50)
+	lit(ui.Oklch(0.75, 0.10, 70).Alpha(0.14*light), r.W*0.30, r.H*0.55, r.W*0.34)
 
 	// A grid, 32 DIPs apart, that the backdrop blur smears under a pane.
 	step := float32(32)
