@@ -124,6 +124,7 @@ themselves.
 | `button.IconSize(dips)` | override the icons' size |
 | `button.Edge(strength)` | scale the lines of light and shade along the edges: 1 is the stylesheet's, 0 a flat face |
 | `button.EdgeEnds(brightness)` | how much of a line's light its ends keep, from 0 to 1; 1 is the stylesheet's flat line |
+| `button.Liquid(bool)` | draw the face with mygo's glass plugin (Liquid Glass) instead of the stylesheet's pane |
 
 The result is a `ui.Element`: `Clicked`, `Hovered`, `Focused`, `Padding`,
 `Grow`, `Key` and the rest of mygo's API still apply to it. Behaviour — the
@@ -150,6 +151,35 @@ placed with `Absolute` would sample and blur the button's own label.)
 
 Set `theme.Theme.ControlBlur = 0` to draw no backdrop blur: a pane then shows
 only its fill, which is cheaper and still reads as glass on a quiet page.
+
+## Liquid Glass
+
+The same button can be drawn on mygo's [`glass`](https://github.com/egoist/mygo/blob/main/docs/plugins/glass.md)
+plugin instead of the stylesheet's pane — Liquid Glass, as macOS 26 draws it:
+what is behind the button shows through, frosted and bent near its edges as
+through the rim of a lens, lit along its hairline rim. Sizes, type, icons,
+states, focus and accessibility are unchanged; only the face is the plugin's.
+
+```go
+button.New(c, "Save", button.Primary, button.MD, button.Liquid(true))
+```
+
+Each variant maps to a setting of the plugin's material:
+
+| Variant | Liquid Glass |
+| --- | --- |
+| `Primary` | `glass.Glass{Tint: Primary}`, the ink tinting the glass |
+| `Outline` | `glass.Glass{}`, the regular frost |
+| `Secondary` | `glass.Glass{Clarity: 0.5}`, a clearer pane |
+| `Destructive` | `glass.Glass{Tint: Destructive 12%}`, red text on it as in the stylesheet |
+| `Glass` | `glass.Glass{Style: glass.Clear}`, barely frosted |
+| `Ghost`, `Link` | no pane, as in the stylesheet |
+
+Every pane is `Interactive`, so it grows by about a DIP while pressed, as
+AppKit's does. `Edge` and `EdgeEnds` do nothing here: the rim and the hairline
+are the plugin's.
+
+![The stylesheet's panes and the glass plugin's, side by side](docs/skins.jpg)
 
 ## Where it differs, and why
 
@@ -213,6 +243,7 @@ alpha included. `theme.Resolve(c)` picks one from `c.Theme().Dark`.
 
 ```sh
 go run ./examples/demo                       # the window
+go run ./examples/demo -skin liquid          # the glass plugin's faces
 go run ./examples/demo -backdrop grid        # start on a backdrop
 go run ./examples/demo -photo garden.jpg     # your picture in Photo
 go run ./examples/demo -shot docs            # PNGs of every state, no window
@@ -222,8 +253,11 @@ go run ./examples/demo -shot docs            # PNGs of every state, no window
 writes `light.jpg`, `dark.jpg`, `hover.jpg`, `pressed.jpg` and `focus.jpg` into
 `docs/`. That is also how the pictures at the top of this file are made.
 
-The gallery stands on a backdrop of its own, chosen by the switcher in its
-header: **Mesh** (four sources of coloured light in the design system's hues),
+The gallery has three switchers in its header: the face (**Solid** for the
+stylesheet's panes, **Liquid** for the glass plugin's), the backdrop and the
+appearance.
+
+The gallery stands on a backdrop of its own, chosen by **Mesh** (four sources of coloured light in the design system's hues),
 **Grid** (lines 32 DIPs apart) or **Photo** (a picture behind the panes, with a
 veil of the page's colour so text still reads). A flat page hides what glass
 does — a pane over it reads as a plain tint, and its blur has nothing to bend.

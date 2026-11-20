@@ -40,3 +40,20 @@ func TestBackdropSwitcher(t *testing.T) {
 		}
 	}
 }
+
+// TestLiquidSkin checks the gallery on the glass plugin's panes: the same
+// buttons, and they still take a click.
+func TestLiquidSkin(t *testing.T) {
+	app := newDemo()
+	app.skin = skinLiquid
+	tt := ui.NewTester(app.view, width, height)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
+		t.Fatal("no Primary button")
+	}
+	if err := tt.Click("Clicked 0 times"); err != nil {
+		t.Fatal(err)
+	}
+	if app.clicks != 1 {
+		t.Errorf("clicking the liquid button counted %d", app.clicks)
+	}
+}

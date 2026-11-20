@@ -339,3 +339,48 @@ func TestEdgeTapersTowardTheEnds(t *testing.T) {
 		t.Errorf("EdgeEnds(1) draws %d at the ends and %d at the middle; want a flat line", ends, middle)
 	}
 }
+
+// TestLiquidFace checks the glass plugin's face: it draws, it reads as its own
+// material, and it takes a click.
+func TestLiquidFace(t *testing.T) {
+	app := &app{}
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
+			button.New(c, "Save", button.Primary, button.MD, button.Liquid(true), button.OnClick(app.save))
+			button.New(c, "Save", button.Primary, button.MD)
+		})
+	}
+	tt := ui.NewTester(view, 200, 100)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+
+	all := tt.AccessAll()
+	var liquid, solid ui.Rect
+	for _, a := range all {
+		if a.Role == ui.RoleButton && a.Name == "Save" {
+			if liquid == (ui.Rect{}) {
+				liquid = a.Bounds
+			} else {
+				solid = a.Bounds
+			}
+		}
+	}
+	if liquid == (ui.Rect{}) || solid == (ui.Rect{}) {
+		t.Fatalf("found %v and %v", liquid, solid)
+	}
+	img := tt.Image()
+	// The plugin's pane is not the stylesheet's: its face differs by more than
+	// antialiasing, and it is what shows through the glass, not plain ink.
+	lr, _, _ := pixel(img, int(liquid.X+liquid.W/2), int(liquid.Y+8))
+	sr, _, _ := pixel(img, int(solid.X+solid.W/2), int(solid.Y+8))
+	if lr == sr {
+		t.Errorf("the liquid face is the solid one: %d", lr)
+	}
+
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if app.saved != 1 {
+		t.Errorf("clicking a liquid button ran its action %d times", app.saved)
+	}
+}

@@ -24,16 +24,24 @@ const (
 func main() {
 	shot := flag.String("shot", "", "write PNG snapshots of the gallery to `dir`, without a window")
 	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid or photo (default photo)")
+	skin := flag.String("skin", "", "face to start on: solid or liquid (default solid)")
 	photo := flag.String("photo", "", "show this JPEG or PNG in the Photo backdrop instead of the sample")
 	flag.Parse()
 
 	app := newDemo()
 	if *backdrop != "" {
-		mode, ok := parseBackdrop(*backdrop)
+		mode, ok := parseName(backdropNames, *backdrop)
 		if !ok {
 			log.Fatalf("unknown backdrop %q: use mesh, grid or photo", *backdrop)
 		}
 		app.backdrop = mode
+	}
+	if *skin != "" {
+		s, ok := parseName(skinNames, *skin)
+		if !ok {
+			log.Fatalf("unknown skin %q: use solid or liquid", *skin)
+		}
+		app.skin = s
 	}
 	if *photo != "" {
 		data, err := os.ReadFile(*photo)
@@ -69,9 +77,9 @@ func main() {
 	}
 }
 
-// parseBackdrop names the gallery's backdrops for its flags.
-func parseBackdrop(s string) (int, bool) {
-	for i, name := range backdropNames {
+// parseName matches one of names, ignoring case, for the gallery's flags.
+func parseName(names []string, s string) (int, bool) {
+	for i, name := range names {
 		if strings.EqualFold(name, s) {
 			return i, true
 		}

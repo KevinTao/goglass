@@ -13,9 +13,10 @@ import (
 // snapshot is one picture of the gallery: an appearance and the input that
 // puts it in the state to show.
 type snapshot struct {
-	name string
-	dark bool
-	do   func(*ui.Tester)
+	name   string
+	dark   bool
+	liquid bool
+	do     func(*ui.Tester)
 }
 
 // writeShots draws the gallery in a tester, as fast as a unit test, and writes
@@ -28,6 +29,7 @@ func writeShots(dir string, base *demo) error {
 
 	shots := []snapshot{
 		{name: "light"},
+		{name: "liquid", liquid: true},
 		{name: "dark", dark: true},
 		{name: "hover", do: func(tt *ui.Tester) { hover(tt, "Outline") }},
 		{name: "pressed", do: func(tt *ui.Tester) { press(tt, "Destructive") }},
@@ -38,6 +40,9 @@ func writeShots(dir string, base *demo) error {
 		app := *base
 		if s.dark {
 			app.appearance = appearanceDark
+		}
+		if s.liquid {
+			app.skin = skinLiquid
 		}
 		tt := ui.NewTester(app.view, width, height)
 		tt.SetScale(2)

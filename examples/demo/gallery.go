@@ -28,6 +28,14 @@ const (
 
 var backdropNames = []string{"Mesh", "Grid", "Photo"}
 
+// The faces the gallery offers: the stylesheet's panes, or mygo's glass plugin.
+const (
+	skinSolid = iota
+	skinLiquid
+)
+
+var skinNames = []string{"Solid", "Liquid"}
+
 // backdropJPEG is the sample photograph of the Photo backdrop: a lake at dusk,
 // drawn by assets/backdrop.py so the repository carries no one else's picture.
 // `-photo` shows one of your own instead.
@@ -39,6 +47,7 @@ var backdropJPEG []byte
 type demo struct {
 	appearance int
 	backdrop   int
+	skin       int
 	clicks     int
 	photo      *ui.Bitmap
 
@@ -105,10 +114,21 @@ func (app *demo) header(c *ui.Context, t theme.Theme) {
 		})
 		ui.Spacer(c)
 		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+			app.switcher(c, skinNames, app.skin, func(i int) { app.skin = i })
 			app.switcher(c, backdropNames, app.backdrop, func(i int) { app.backdrop = i })
 			app.switcher(c, appearanceNames, app.appearance, func(i int) { app.appearance = i })
 		})
 	})
+}
+
+// button builds a gallery button with the face the switcher chose. The
+// switchers themselves stay in the stylesheet's look: they are the demo's
+// chrome, not what it shows.
+func (app *demo) button(c *ui.Context, label string, opts ...button.Option) button.Button {
+	if app.skin == skinLiquid {
+		opts = append(opts, button.Liquid(true))
+	}
+	return button.New(c, label, opts...)
 }
 
 // switcher builds a row of small buttons choosing one of names.
@@ -130,7 +150,7 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Variants", "Every look is one pane: the finish is at the edge, never across the face.", func() {
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			for _, v := range button.Variants {
-				button.New(c, title(v.String()), v, button.MD)
+				app.button(c, title(v.String()), v, button.MD)
 			}
 		})
 	})
@@ -139,12 +159,12 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 func (app *demo) finish(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Edge light", "A line of light gathers in the middle of an edge and fades where the corners turn away; Edge scales it.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			button.New(c, "Flat", button.Primary, button.MD, button.EdgeEnds(1))
-			button.New(c, "100", button.Primary, button.MD)
-			button.New(c, "75", button.Primary, button.MD, button.Edge(0.75))
-			button.New(c, "40", button.Primary, button.MD, button.Edge(0.4))
-			button.New(c, "Glass", button.Glass, button.MD)
-			button.New(c, "Outline", button.Outline, button.MD)
+			app.button(c, "Flat", button.Primary, button.MD, button.EdgeEnds(1))
+			app.button(c, "100", button.Primary, button.MD)
+			app.button(c, "75", button.Primary, button.MD, button.Edge(0.75))
+			app.button(c, "40", button.Primary, button.MD, button.Edge(0.4))
+			app.button(c, "Glass", button.Glass, button.MD)
+			app.button(c, "Outline", button.Outline, button.MD)
 		})
 	})
 }
@@ -153,11 +173,11 @@ func (app *demo) sizes(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Sizes", "24, 28, 32 and 36 DIPs tall; the radius follows the size.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			for _, s := range button.Sizes {
-				button.New(c, upper(s.String()), button.Outline, s)
+				app.button(c, upper(s.String()), button.Outline, s)
 			}
 			ui.Spacer(c)
 			for _, s := range button.IconSizes {
-				button.New(c, "", s, button.Outline, button.Name("Settings"), button.Leading(iconSettings))
+				app.button(c, "", s, button.Outline, button.Name("Settings"), button.Leading(iconSettings))
 			}
 		})
 	})
@@ -166,12 +186,12 @@ func (app *demo) sizes(c *ui.Context, t theme.Theme) {
 func (app *demo) icons(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Icons", "The padding narrows on the side an icon sits on, as the stylesheet does.", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			button.New(c, "New file", button.Primary, button.MD, button.Leading(iconPlus))
-			button.New(c, "Continue", button.Secondary, button.MD, button.Trailing(iconChevron))
-			button.New(c, "Move up", button.Outline, button.MD, button.Leading(iconArrowUp))
-			button.New(c, "Delete", button.Destructive, button.MD, button.Leading(iconTrash))
-			button.New(c, "Add", button.Glass, button.Icon, button.Name("Add"), button.Leading(iconPlus))
-			button.New(c, "Settings", button.Ghost, button.IconSM, button.Name("Settings"), button.Leading(iconSettings))
+			app.button(c, "New file", button.Primary, button.MD, button.Leading(iconPlus))
+			app.button(c, "Continue", button.Secondary, button.MD, button.Trailing(iconChevron))
+			app.button(c, "Move up", button.Outline, button.MD, button.Leading(iconArrowUp))
+			app.button(c, "Delete", button.Destructive, button.MD, button.Leading(iconTrash))
+			app.button(c, "Add", button.Glass, button.Icon, button.Name("Add"), button.Leading(iconPlus))
+			app.button(c, "Settings", button.Ghost, button.IconSM, button.Name("Settings"), button.Leading(iconSettings))
 		})
 	})
 }
@@ -179,10 +199,10 @@ func (app *demo) icons(c *ui.Context, t theme.Theme) {
 func (app *demo) states(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "States", "Disabled halves the opacity, as the design system does; the pointer lights the rest.", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			button.New(c, "Disabled", button.Primary, button.MD, button.Disabled(true))
-			button.New(c, "Disabled", button.Outline, button.MD, button.Disabled(true))
-			button.New(c, "Strong glass", button.Glass, button.MD, button.Strong(true))
-			button.New(c, "Read the docs", button.Link, button.MD, button.Trailing(iconChevron))
+			app.button(c, "Disabled", button.Primary, button.MD, button.Disabled(true))
+			app.button(c, "Disabled", button.Outline, button.MD, button.Disabled(true))
+			app.button(c, "Strong glass", button.Glass, button.MD, button.Strong(true))
+			app.button(c, "Read the docs", button.Link, button.MD, button.Trailing(iconChevron))
 			ui.Spacer(c)
 			ui.Text(c, "Tab to see the 3 DIP focus ring").FontSize(12).TextColor(app.note(t))
 		})
@@ -192,11 +212,11 @@ func (app *demo) states(c *ui.Context, t theme.Theme) {
 func (app *demo) live(c *ui.Context, t theme.Theme) {
 	ui.Box(c).Height(1).FillWidth().Background(t.Border)
 	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-		if button.New(c, fmt.Sprintf("Clicked %d times", app.clicks), button.Primary, button.MD,
+		if app.button(c, fmt.Sprintf("Clicked %d times", app.clicks), button.Primary, button.MD,
 			button.Leading(iconPlus)).Clicked() {
 			app.clicks++
 		}
-		if button.New(c, "Reset", button.Ghost, button.MD, button.Disabled(app.clicks == 0)).Clicked() {
+		if app.button(c, "Reset", button.Ghost, button.MD, button.Disabled(app.clicks == 0)).Clicked() {
 			app.clicks = 0
 		}
 		ui.Spacer(c)

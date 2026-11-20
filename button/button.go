@@ -212,6 +212,18 @@ func EdgeEnds(brightness float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
 }
 
+// Liquid draws the button's face with mygo's glass plugin instead of the
+// stylesheet's pane: what is behind the button shows through, frosted and bent
+// along its edges as through a lens, with the variant's color as the glass's
+// tint. Sizes, type, icons, states and accessibility are the same; the lines of
+// light and the hairline are the plugin's then, so Edge and EdgeEnds have no
+// effect.
+//
+//	button.New(c, "Save", button.Primary, button.MD, button.Liquid(true))
+func Liquid(liquid bool) Option {
+	return optionFunc(func(cfg *config) { cfg.liquid = liquid })
+}
+
 // Strong lights a Glass button one step brighter: the button of a group that
 // asks to be pressed. It has no effect on the other variants.
 func Strong(strong bool) Option {
@@ -233,6 +245,7 @@ type config struct {
 	onClick  func()
 	edge     float32
 	edgeEnds float32
+	liquid   bool
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -265,6 +278,14 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 	}
 
 	b := Button{cfg: cfg, c: c}
+	if cfg.liquid {
+		b.Element = ui.ButtonBase(c)
+		if b.Element.Valid() {
+			b.paintLiquid(t, m)
+		}
+		return b
+	}
+
 	blurred := blurs(cfg.variant) && t.ControlBlur > 0
 	if blurred {
 		wrap := ui.Box(c).Shrink(0).Radius(m.radius).
@@ -426,6 +447,105 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	// The content is the button's child: built inside Children, the context's
 	// parent is the button itself.
 	el.Children(func() { b.content(m, s.underline) })
+}
+
+// paintLiquid builds the button on a pane of the glass plugin's Liquid Glass,
+// keeping the layout and behavior of the stylesheet's button: the material is
+// the face, so the fill, the border and the inner lines are the plugin's, and
+// only the outer shadow and the text color are the design system's.
+func (b *Button) paintLiquid(t theme.Theme, m metrics) {
+	el := b.Element
+	look := b.liquidLook(t, el.Hovered())
+
+	el.Shrink(0).
+		Radius(m.radius).
+		TextColor(look.text).
+		FocusRingOffset(0).
+		FocusRingColor(t.Ring.Alpha(0.5))
+	if m.square {
+		el.Size(m.height, m.height)
+	} else {
+		el.Height(m.height)
+	}
+	if b.cfg.disabled {
+		el.Disabled(true)
+	}
+	if b.cfg.name != "" {
+		el.Label(b.cfg.name)
+	}
+	if b.cfg.tooltip != "" {
+		el.Tooltip(b.cfg.tooltip)
+	}
+	if b.cfg.onClick != nil {
+		el.OnClick(b.cfg.onClick)
+	}
+	if look.glass != nil {
+		el.Material(*look.glass)
+	}
+	if look.fill.A > 0 {
+		el.Background(look.fill)
+	}
+	for _, l := range look.shadows {
+		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
+	}
+	if look.underline {
+		el.Children(func() { b.liquidLabel(m, true) })
+		return
+	}
+	el.Children(func() { b.content(m, false) })
+}
+
+// liquidLabel is the content of a liquid Link: the label underlined.
+func (b *Button) liquidLabel(m metrics, underline bool) {
+	text := ui.Text(b.c, b.cfg.label).FontSize(m.font).FontWeight(500).SingleLine()
+	if underline {
+		text.Underline().UnderlineOffset(4)
+	}
+}
+
+// liquid is the glass plugin's face of a variant: the glass itself, what is
+// written on it, and the shadow it stands on.
+type liquid struct {
+	glass     *glass.Glass
+	fill      ui.Color
+	text      ui.Color
+	underline bool
+	shadows   []line
+}
+
+// liquidLook is what the glass plugin's face of a variant is. The variants
+// without a pane keep the stylesheet's look, which is no pane at all.
+func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
+	look := liquid{text: t.Foreground}
+	shade := []line{{0, 1, 2, 0, t.Contact}}
+	switch b.cfg.variant {
+	case Primary:
+		look.glass = &glass.Glass{Tint: t.Primary, Interactive: true}
+		look.text = t.PrimaryText
+		look.shadows = []line{{0, 1, 2, 0, t.Contact}, {0, 8, 18, -9, t.Shade}}
+	case Outline:
+		look.glass = &glass.Glass{Interactive: true}
+		look.shadows = shade
+	case Secondary:
+		// A clearer pane tells a second action from the first.
+		look.glass = &glass.Glass{Clarity: 0.5, Interactive: true}
+		look.shadows = shade
+	case Destructive:
+		// A light tint: the ink of the failure color on it stays legible,
+		// where a deep tint would swallow it.
+		look.glass = &glass.Glass{Tint: t.Destructive.Alpha(0.12), Interactive: true}
+		look.text = t.Destructive
+	case Glass:
+		look.glass = &glass.Glass{Style: glass.Clear, Interactive: true}
+	case Ghost:
+		if hovered {
+			look.fill = t.Muted
+		}
+	case Link:
+		look.text = t.Primary
+		look.underline = hovered
+	}
+	return look
 }
 
 // face paints what the stylesheet paints with background-color, box-shadow
