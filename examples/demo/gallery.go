@@ -102,14 +102,14 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) finish(c *ui.Context, t theme.Theme) {
-	section(c, t, "Edge light", "The stylesheet's line of light and shade, then the same at 75% and at 40%: one option scales them.", func() {
+	section(c, t, "Edge light", "A line of light gathers in the middle of an edge and fades where the corners turn away; Edge scales it.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			button.New(c, "Edge 100", button.Primary, button.MD)
-			button.New(c, "Edge 75", button.Primary, button.MD, button.Edge(0.75))
-			button.New(c, "Edge 40", button.Primary, button.MD, button.Edge(0.4))
-			button.New(c, "100", button.Outline, button.MD)
-			button.New(c, "75", button.Outline, button.MD, button.Edge(0.75))
-			button.New(c, "40", button.Outline, button.MD, button.Edge(0.4))
+			button.New(c, "Flat", button.Primary, button.MD, button.EdgeEnds(1))
+			button.New(c, "100", button.Primary, button.MD)
+			button.New(c, "75", button.Primary, button.MD, button.Edge(0.75))
+			button.New(c, "40", button.Primary, button.MD, button.Edge(0.4))
+			button.New(c, "Glass", button.Glass, button.MD)
+			button.New(c, "Outline", button.Outline, button.MD)
 		})
 	})
 }

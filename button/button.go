@@ -203,6 +203,15 @@ func Edge(strength float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edge = max(strength, 0) })
 }
 
+// EdgeEnds tapers a line along an edge toward its ends: 1 draws it flat, as the
+// stylesheet does, 0 fades it out entirely at the ends, and the default 0.55
+// keeps 55% of its light there. Light gathers in the middle of a pane's edge as
+// its rounded corners turn away from it, and a flat line across a wide button
+// reads as a drawn stroke rather than as light.
+func EdgeEnds(brightness float32) Option {
+	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
+}
+
 // Strong lights a Glass button one step brighter: the button of a group that
 // asks to be pressed. It has no effect on the other variants.
 func Strong(strong bool) Option {
@@ -223,6 +232,7 @@ type config struct {
 	content  func()
 	onClick  func()
 	edge     float32
+	edgeEnds float32
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -241,7 +251,7 @@ type Button struct {
 // the stylesheet composes backdrop-filter and box-shadow. Every element is in
 // the flow, so a child never paints over the text its parent's row holds.
 func New(c *ui.Context, label string, opts ...Option) Button {
-	cfg := config{variant: Primary, size: MD, label: label, edge: 1}
+	cfg := config{variant: Primary, size: MD, label: label, edge: 1, edgeEnds: defaultEdgeEnds}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -342,6 +352,11 @@ type style struct {
 // as the design system's transition-all.
 const transition = 150 * time.Millisecond
 
+// defaultEdgeEnds is how much of a line's light the ends of an edge keep: the
+// stylesheet's line is flat, and this is the design's intention read into a
+// wider control.
+const defaultEdgeEnds = 0.55
+
 func (b *Button) paint(t theme.Theme, m metrics) {
 	el := b.Element
 	hovered := el.Hovered()
@@ -400,7 +415,7 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	// lines can lie over it in the order the stylesheet paints them.
 	if s.fill.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
 		face := s
-		el.Draw(func(p *ui.Painter, r ui.Rect) { b.face(p, r, m, face) })
+		el.Draw(func(p *ui.Painter, r ui.Rect) { b.face(p, r, m, face, b.cfg.edgeEnds) })
 	}
 
 	// The content is the button's child: built inside Children, the context's
@@ -412,7 +427,7 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 // and border, in its order: the fill (stopping at the padding box, as
 // background-clip: padding-box has it), the lines of light and shade inside it,
 // then the border over both.
-func (b *Button) face(p *ui.Painter, r ui.Rect, m metrics, s style) {
+func (b *Button) face(p *ui.Painter, r ui.Rect, m metrics, s style, ends float32) {
 	bw := s.border
 	inner := ui.Rect{
 		X: r.X + bw, Y: r.Y + bw,
@@ -426,37 +441,50 @@ func (b *Button) face(p *ui.Painter, r ui.Rect, m metrics, s style) {
 	// As in CSS's box-shadow list, the first line is the topmost: paint them
 	// from the last to the first.
 	for i := len(s.insets) - 1; i >= 0; i-- {
-		insetLine(p, inner, radius, s.insets[i])
+		edgeLine(p, inner, radius, s.insets[i], ends)
 	}
 	if bw > 0 && s.borderColor.A > 0 {
 		p.Stroke(r, s.borderColor, m.radius, bw)
 	}
 }
 
-// insetLine paints one of the stylesheet's inner shadows: "inset 0 1px 0" a
-// line of light along the top, "inset 0 -1px 0" a line of shade along the
-// bottom, and "inset 0 0 0 1px" a ring inside the edge. Each is a hard line, as
-// the design system draws them, following the rounded corners.
-func insetLine(p *ui.Painter, r ui.Rect, radius float32, l line) {
+// edgeLine paints one of the stylesheet's inner shadows: "inset 0 1px 0" a line
+// of light along the top, "inset 0 -1px 0" a line of shade along the bottom, and
+// "inset 0 0 0 1px" a ring inside the edge. A line along an edge tapers toward
+// its ends by ends, as light does where the pane's rounded corners turn away;
+// 1 leaves it flat, as the stylesheet draws it.
+func edgeLine(p *ui.Painter, r ui.Rect, radius float32, l line, ends float32) {
 	if l.blur > 0 || l.c.A == 0 {
 		return // the design system draws its inner lines without blur
 	}
 	if l.spread > 0 {
 		p.Stroke(r, l.c, radius, l.spread)
 	}
-	if l.y != 0 {
-		h := l.y
-		if h < 0 {
-			h = -h
-		}
-		band := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}
-		if l.y < 0 {
-			band.Y = r.Y + r.H - h
-		}
-		p.Clip(r, radius, func() {
-			p.Clip(band, 0, func() { p.Stroke(r, l.c, radius, h) })
-		})
+	if l.y == 0 {
+		return
 	}
+	h := l.y
+	if h < 0 {
+		h = -h
+	}
+	band := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}
+	if l.y < 0 {
+		band.Y = r.Y + r.H - h
+	}
+	p.Clip(r, radius, func() {
+		if ends >= 1 {
+			p.Fill(band, l.c, 0)
+			return
+		}
+		p.FillGradient(band, ui.LinearGradient{
+			Angle: 90, // across the edge, left to right
+			Stops: []ui.GradientStop{
+				{Color: l.c.Alpha(ends), At: 0},
+				{Color: l.c, At: 0.5},
+				{Color: l.c.Alpha(ends), At: 1},
+			},
+		}, 0)
+	})
 }
 
 // content builds the row inside the button: the leading icon, the label or the

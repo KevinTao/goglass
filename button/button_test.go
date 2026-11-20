@@ -293,3 +293,43 @@ func TestEdgeQuietsTheLines(t *testing.T) {
 		t.Errorf("Edge(0) rim = %d; want the bare fill, %.0f", got, fill)
 	}
 }
+
+// TestEdgeTapersTowardTheEnds checks the light along an edge: brightest at the
+// middle, dimmer where the rounded corners turn away, and flat with EdgeEnds(1).
+func TestEdgeTapersTowardTheEnds(t *testing.T) {
+	rim := func(opts ...button.Option) (ends, middle uint8) {
+		view := func(c *ui.Context) {
+			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+				button.New(c, "Save the document now", append([]button.Option{button.Primary, button.MD}, opts...)...)
+			})
+		}
+		tt := ui.NewTester(view, 420, 80)
+		tt.SetScale(2)
+		tt.Advance(250 * time.Millisecond)
+		info, ok := tt.AccessByRole(ui.RoleButton, "Save the document now")
+		if !ok {
+			t.Fatal("no button")
+		}
+		b := info.Bounds
+		img := tt.Image()
+		at := func(k float32) uint8 {
+			r, _, _ := pixel(img, int((b.X+b.W*k)*2), int(b.Y*2)+2)
+			return r
+		}
+		return at(0.15), at(0.5)
+	}
+
+	ends, middle := rim()
+	if ends >= middle {
+		t.Errorf("the line is %d at the ends and %d at the middle: it does not taper", ends, middle)
+	}
+	// The middle keeps the stylesheet's own light.
+	if want := 0.30*255 + 0.70*(0.07*255+0.93*(0.878*22+0.122*200)); !near(middle, want) {
+		t.Errorf("the middle of the line is %d; want %.0f", middle, want)
+	}
+
+	ends, middle = rim(button.EdgeEnds(1))
+	if ends != middle {
+		t.Errorf("EdgeEnds(1) draws %d at the ends and %d at the middle; want a flat line", ends, middle)
+	}
+}

@@ -123,6 +123,7 @@ themselves.
 | `button.OnClick(func())` | run the action after the view finishes building |
 | `button.IconSize(dips)` | override the icons' size |
 | `button.Edge(strength)` | scale the lines of light and shade along the edges: 1 is the stylesheet's, 0 a flat face |
+| `button.EdgeEnds(brightness)` | how much of a line's light its ends keep, from 0 to 1; 1 is the stylesheet's flat line |
 
 The result is a `ui.Element`: `Clicked`, `Hovered`, `Focused`, `Padding`,
 `Grow`, `Key` and the rest of mygo's API still apply to it. Behaviour — the
@@ -161,11 +162,17 @@ only its fill, which is cheaper and still reads as glass on a quiet page.
 - **Corners are continuous on macOS.** mygo rounds corners as macOS does, a
   step closer to a squircle than the web's circular arcs; at these radii the two
   are a hair apart, and the line of light follows either.
-- **The edge can be quieted.** `button.Edge(0.75)` scales the line of light, the
-  shade and the hairline inside them; the gallery shows the same button at
-  100%, 75% and 40%. At 100% they are the stylesheet's own values, checked
-  against it pixel by pixel — the top of a primary button is 87 at its border
-  and 120 along its line of light, over a fill of 47, in both renderings.
+- **The line of light tapers toward the ends.** The stylesheet draws a flat 1px
+  line across the whole top edge (`inset 0 1px 0`). Here the light gathers in
+  the middle and fades to 55% of it where the rounded corners turn away —
+  `button.EdgeEnds(1)` restores the flat line, and `EdgeEnds(0)` fades it out
+  entirely at the ends. `button.Edge(0.75)` then scales all of it, with the
+  gallery showing flat, 100%, 75% and 40%. At `Edge(1)` and `EdgeEnds(1)` the
+  edge is the stylesheet's own values, checked against Chromium: the top of a
+  primary button is 87 at its border and 120 along its line of light, over a
+  fill of 47, in both renderings.
+![The line of light: flat, then at 100%, 75% and 40%, then a glass and an outline button](docs/edge.png)
+
 - **Colors ease, shadows do not.** The stylesheet transitions everything over
   150 ms. The button eases its fill, its border and its text, and swaps its
   shadows at once, which is invisible at a button's size.
