@@ -484,3 +484,37 @@ func TestFocusRingEases(t *testing.T) {
 		t.Errorf("the ring did not fade in: %d, %d, %d", none, mid, settled)
 	}
 }
+
+// TestPressScaleShrinks checks the optional shrink: pressed, the button gives up
+// the pixels at its edge, and not before.
+func TestPressScaleShrinks(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+			button.New(c, "Wide button", button.Outline, button.MD, button.PressScale(0.8))
+		})
+	}
+	tt := ui.NewTester(view, 240, 80)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+
+	info, _ := tt.AccessByRole(ui.RoleButton, "Wide button")
+	b := info.Bounds
+	// A few DIPs inside the left edge, half way up: the face at rest.
+	edge := func() uint8 {
+		r, _, _ := pixel(tt.Image(), int(b.X+6), int(b.Y+b.H/2))
+		return r
+	}
+	rest := edge()
+	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(250 * time.Millisecond)
+	pressed := edge()
+
+	if rest == pressed {
+		t.Errorf("the button did not shrink: %d at rest and pressed", rest)
+	}
+	// Shrunk by a fifth, its left edge moved in by a tenth of its width, so
+	// the pixel there is the page again.
+	if !near(pressed, 200) {
+		t.Errorf("pressed edge = %d; want the page's 200", pressed)
+	}
+}

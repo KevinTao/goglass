@@ -127,6 +127,10 @@ func (app *demo) header(c *ui.Context, t theme.Theme) {
 func (app *demo) button(c *ui.Context, label string, opts ...button.Option) button.Button {
 	if app.skin == skinLiquid {
 		opts = append(opts, button.Liquid(true))
+	} else {
+		// The stylesheet does not shrink a pressed button; the gallery does,
+		// a little, to show the option.
+		opts = append(opts, button.PressScale(0.97))
 	}
 	return button.New(c, label, opts...)
 }

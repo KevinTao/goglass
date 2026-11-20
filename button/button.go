@@ -212,6 +212,22 @@ func EdgeEnds(brightness float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
 }
 
+// PressScale shrinks the button while it is pressed, by this factor: 1, the
+// default, leaves its size to the stylesheet; 0.97 shrinks it by 3% as it
+// settles, which reads as weight under the finger. The shrink eases with the
+// press.
+//
+// It has no effect on a Liquid button, whose pane already grows when pressed.
+func PressScale(scale float32) Option {
+	return optionFunc(func(cfg *config) {
+		if scale > 0 && scale < 1 {
+			cfg.pressScale = scale
+			return
+		}
+		cfg.pressScale = 1
+	})
+}
+
 // Liquid draws the button's face with mygo's glass plugin instead of the
 // stylesheet's pane: what is behind the button shows through, frosted and bent
 // along its edges as through a lens, with the variant's color as the glass's
@@ -231,21 +247,22 @@ func Strong(strong bool) Option {
 }
 
 type config struct {
-	variant  Variant
-	size     Size
-	label    string
-	name     string
-	tooltip  string
-	disabled bool
-	strong   bool
-	leading  *ui.SVG
-	trailing *ui.SVG
-	iconSize float32
-	content  func()
-	onClick  func()
-	edge     float32
-	edgeEnds float32
-	liquid   bool
+	variant    Variant
+	size       Size
+	label      string
+	name       string
+	tooltip    string
+	disabled   bool
+	strong     bool
+	leading    *ui.SVG
+	trailing   *ui.SVG
+	iconSize   float32
+	content    func()
+	onClick    func()
+	edge       float32
+	edgeEnds   float32
+	pressScale float32
+	liquid     bool
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -264,7 +281,10 @@ type Button struct {
 // the stylesheet composes backdrop-filter and box-shadow. Every element is in
 // the flow, so a child never paints over the text its parent's row holds.
 func New(c *ui.Context, label string, opts ...Option) Button {
-	cfg := config{variant: Primary, size: MD, label: label, edge: 1, edgeEnds: defaultEdgeEnds}
+	cfg := config{
+		variant: Primary, size: MD, label: label,
+		edge: 1, edgeEnds: defaultEdgeEnds, pressScale: 1,
+	}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -446,6 +466,10 @@ func (b *Button) paint(t theme.Theme, m metrics) {
 	// shadow under it gathers closer.
 	if press > 0 {
 		el.Translate(0, press)
+		if b.cfg.pressScale < 1 {
+			scale := 1 - (1-b.cfg.pressScale)*press
+			el.Scale(scale, scale)
+		}
 	}
 
 	// A transparent border still takes its DIP: the focus ring recolors it

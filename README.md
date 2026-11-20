@@ -124,6 +124,7 @@ themselves.
 | `button.IconSize(dips)` | override the icons' size |
 | `button.Edge(strength)` | scale the lines of light and shade along the edges: 1 is the stylesheet's, 0 a flat face |
 | `button.EdgeEnds(brightness)` | how much of a line's light its ends keep, from 0 to 1; 1 is the stylesheet's flat line |
+| `button.PressScale(scale)` | shrink the button to this factor while pressed, easing with it; 1 is the stylesheet's size |
 | `button.Liquid(bool)` | draw the face with mygo's glass plugin (Liquid Glass) instead of the stylesheet's pane |
 
 The result is a `ui.Element`: `Clicked`, `Hovered`, `Focused`, `Padding`,
@@ -209,7 +210,9 @@ are the plugin's.
   button a DIP onto the page while the shadow under it gathers and the shade it
   stands on fades. The focus ring and a disabled button ease too: the button
   draws mygo's ring itself, so it fades in and out over the transition, and it
-  fades its own opacity where mygo would dim it at once.
+  fades its own opacity where mygo would dim it at once. A button can also
+  settle by a few percent as it is pressed — `button.PressScale(0.97)`, which
+  the gallery uses; the stylesheet only moves it a DIP.
 - **The backdrop blur reaches past the edge.** CSS clips a backdrop filter to
   the element's border box, so a pane's blur never sees what lies beside it.
   The glass plugin's blur samples the backdrop around the box as a lens would,
