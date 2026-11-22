@@ -16,6 +16,7 @@ type snapshot struct {
 	name   string
 	dark   bool
 	liquid bool
+	lens   bool
 	do     func(*ui.Tester)
 }
 
@@ -30,21 +31,29 @@ func writeShots(dir string, base *demo) error {
 	shots := []snapshot{
 		{name: "light"},
 		{name: "liquid", liquid: true},
+		{name: "lens", lens: true},
 		{name: "dark", dark: true},
 		{name: "components", do: scrollDown},
 		{name: "components-liquid", liquid: true, do: scrollDown},
+		{name: "components-lens", lens: true, do: scrollDown},
 		{name: "hover", do: func(tt *ui.Tester) { hover(tt, "Outline") }},
 		{name: "pressed", do: func(tt *ui.Tester) { press(tt, "Destructive") }},
 		{name: "focus", do: func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }},
+		{name: "tabs", do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
+		{name: "tabs-dark", dark: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
 	}
 
 	for _, s := range shots {
 		app := *base
+		app.softwareLens = true
 		if s.dark {
 			app.appearance = appearanceDark
 		}
 		if s.liquid {
 			app.skin = skinLiquid
+		}
+		if s.lens {
+			app.skin = skinLens
 		}
 		tt := ui.NewTester(app.view, width, height)
 		tt.SetScale(2)
@@ -86,6 +95,22 @@ func writeJPEG(path string, tt *ui.Tester) error {
 func scrollDown(tt *ui.Tester) {
 	tt.Scroll(width/2, height/2, 0, 600)
 	tt.Frame()
+}
+
+// scrollToText scrolls the gallery until the text is in the middle of the
+// window, for a snapshot of the section it heads.
+func scrollToText(tt *ui.Tester, text string) {
+	for range 8 {
+		r, ok := tt.Find(text)
+		if !ok {
+			return
+		}
+		if r.Y < 121 && r.Y > 119 {
+			return
+		}
+		tt.Scroll(width/2, height/2, 0, r.Y-120)
+		tt.Frame()
+	}
 }
 
 // hover moves the pointer to the middle of the element showing text.

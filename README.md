@@ -6,8 +6,11 @@ system for AI applications, material and tactile — to desktop apps written in
 Go with [mygo](https://github.com/egoist/mygo): no HTML, no JavaScript, no
 webview. MyGo draws the interface itself, and `goglass` draws it in glass.
 
-So far: `button`, `card` and `input`, each with a face of the stylesheet's panes
-and a face of mygo's glass plugin.
+So far: `button`, `card`, `input` and `tabs`, each with a face of the
+stylesheet's panes and a face of mygo's glass plugin; the tab bar has a third
+face, goglass's own Liquid Glass. Every one of them grows a little when pressed,
+its content with it, follows the pointer while it is held and moved, and wears a
+light where the pointer is.
 
 One pane, one material: a translucent fill, a backdrop blur, a line of light
 along the top edge, a hairline all round and a shadow gathered underneath. The
@@ -90,9 +93,92 @@ quiet ring of an invalid field, `input.Disabled`, `input.ReadOnly`,
 
 ![Card and field on the stylesheet's panes, and on the glass plugin's](docs/panes.jpg)
 
+## The tab bar, sliding
+
+`tabs.New` draws the tab bar Liquid Glass draws: a tray of glass, and a pane of
+glass that slides to the tab chosen. The whole bar grows a little under a
+press, catching a slight highlight, and settles back smoothly; the pane
+stretches, squashes and leans after the tab it slides to, settling on the
+nearest tab when it is dragged.
+
+Behaviour — the pointer, the arrows, Home and End, and assistive technology's
+tab list — comes from `ui.TabsBase`.
+
+```go
+tab := 0
+tabs.New(c, &tab, []tabs.Item{
+	{Label: "Overview", Leading: iconGrid},
+	{Label: "Analytics", Leading: iconChart},
+	{Label: "Reports", Disabled: true},
+	{Label: "Settings", Leading: iconSettings},
+}, tabs.LG)
+switch tab {
+case 0:
+	app.overview(c)
+…
+}
+```
+
+`tabs.Labels("Overview", "Analytics")` is a bar of labels alone. An item shown
+as an icon alone names itself with `Name`. The bar has the gallery's three
+faces:
+
+| Option | The tray | The tab chosen |
+| --- | --- | --- |
+| the default, `tabs.Solid(true)` | the stylesheet's muted tray, shaded under its upper lip and lit along its lower one | clear glass, 55% white in a hairline, with the line of light along its top edge |
+| `tabs.Liquid(true)` | `glass.Glass{Style: glass.Clear}`, mygo's glass plugin | clear glass on the plugin, nesting its lens in the tray's |
+| `tabs.Lens(true)` | `liquid.Material{Style: liquid.Regular}`, goglass's Liquid Glass | a clearer `liquid.Material` on it |
+| `tabs.LiquidWith(face)` | materials of your own for both: `func(theme.Theme) (bar, pane ui.Material)` | — |
+
+The Solid tray is the one pane the stylesheet draws without a backdrop filter:
+its muted fill sits in the groove, and the tab chosen is clear glass over it.
+Sizes are `SM` (28 DIPs), `MD` (32, the default) and `LG` (36). The tray keeps
+its 3 DIP padding, so its tabs are 22, 26 and 30 DIPs tall. The pane is painted
+in the tray's draw pass, under the labels: the type stays sharp while the glass
+slides beneath it, and an offscreen renderer draws the same. `tabs.Lens(true)`
+draws the reference optics on an accelerated renderer; an offline snapshot that
+needs them on a software renderer passes `tabs.LiquidWith` with
+`liquid.Material{SoftwareLens: true}`, as the gallery does.
+
+| Daylight | Dark |
+| --- | --- |
+| ![Solid, Liquid and Lens tab bars](docs/tabs.jpg) | ![The same in the dark](docs/tabs-dark.jpg) |
+
+## Following the pointer
+
+Pressed and moved, every component follows the pointer a little until it is let
+go: a button, a card and a field lean toward it by a few DIPs and stretch along
+the drag, then spring back. A card follows a press on a part of its own, not one
+on a control inside it, and a field keeps the movement small so selecting text
+still reads as selecting text. The tab bar does the same through its pane, which
+leads and stretches, and its bar, which leans and widens with it.
+
+The press also grows the control, as the reference's interactive glass does, and
+the scale carries the content with it: a button's label and icons, a card's
+title, a field's text and a tab bar's tabs all grow with the pane. The step
+follows the control's size — about 15% for a button, 3–4% for a card or a field,
+and 3% on a tab bar that already grows 6% of its own. The growth eases without a
+bounce.
+
+The same press lights the control: a soft white glow at the pointer, which
+follows the pointer as the component is moved and fades when it is let go. It is
+the reference's interactive glass highlight — faint on a pale card, clear on the
+ink of a primary button and on a tab bar's tray.
+
+```go
+button.New(c, "Save", button.Primary)   // press and move: it follows
+card.New(c, card.Title("Deploy"))       // press its own surface: it follows
+input.New(c, &app.email)                // press and drag: it follows, quietly
+tabs.New(c, &tab, items)                // drag a tab: the bar and pane follow
+```
+
+Nothing is copied and no drag source is started: the control stays live, keeps
+the press, and returns of its own accord. A press without movement does not
+follow: only the control's own press state, or a tab bar's pane, moves.
+
 ## Use
 
-Needs Go 1.27.3 or later and mygo v0.10.0, whose native UI and glass plugin it
+Needs Go 1.27.4 or later and mygo v0.10.0, whose native UI and glass plugin it
 builds on.
 
 ```sh
@@ -165,14 +251,32 @@ themselves.
 | `button.OnClick(func())` | run the action after the view finishes building |
 | `button.IconSize(dips)` | override the icons' size |
 | `button.Edge(strength)` | scale the lines of light and shade along the edges: 1 is the stylesheet's, 0 a flat face |
-| `button.EdgeEnds(brightness)` | how much of a line's light its ends keep, from 0 to 1; 1 is the stylesheet's flat line |
-| `button.PressScale(scale)` | shrink the button to this factor while pressed, easing with it; 1 is the stylesheet's size |
+| `button.EdgeEnds(brightness)` | how much of a line's light its ends keep, from 0 to 1; 1 (default) is the stylesheet's flat line |
+| `button.PressScale(scale)` | below 1, replace the default press growth with a shrink to this factor, easing with it |
 | `button.Liquid(bool)` | draw the face with mygo's glass plugin (Liquid Glass) instead of the stylesheet's pane |
 
 The returned button embeds the interactive `ui.Element`. Layout methods such as
 `Grow` and `Width` apply to that element in every variant and skin. For a
 button in a keyed list, use `button.New(c.Key(id), label, opts...)` so its
 identity is set before it reads focus, hover and animation state.
+
+`tabs.New(c, &tab, items, opts...)` takes the same shape: a `Size` is an option
+itself, and `tabs.Changed()` reports the choice as `button.Clicked()` reports a
+click.
+
+| Option | Effect |
+| --- | --- |
+| `tabs.SM`, `MD`, `LG` | the size |
+| `tabs.Solid(bool)` | the stylesheet's tray and pane: the default |
+| `tabs.Liquid(bool)` | draw the tray and pane on mygo's glass plugin |
+| `tabs.Lens(bool)` | draw them with goglass's own Liquid Glass |
+| `tabs.LiquidWith(face)` | materials of the caller's for the tray and the pane |
+| `tabs.Name(name)` | the accessible name of the tab list, "Sections" by default |
+| `tabs.OnChange(func(index))` | run with the tab chosen, as it changes |
+
+A bar starts on the tab `*tab` names, slides its pane when the app sets
+another, and marks `Changed` when the pointer or the keys choose one. The
+returned `Tabs` is the tab list element, and `Selected` reads the choice.
 
 ## How the glass is composed
 
@@ -182,7 +286,18 @@ and shade, and the hairline. The label and icons are children drawn over the
 finished face. Changing variant or skin keeps the same layout and focus node.
 
 `internal/face` draws the edges of Solid buttons and fields. The Solid card
-composes its blur and tint in one material beneath its inset shadows.
+composes its blur and tint in one material beneath its inset shadows. The tab
+bar paints its sliding pane in the list's draw callback, between the tray and
+the labels, so a glass pane reads the tray below it as the reference's nested
+surface does.
+
+`internal/follow` is the one reaction every component shares while it is pressed
+and moved: it reads the pointer's movement from the element that took the press,
+eases the component after it with a soft limit, and stretches the component
+along the drag. It draws nothing; each component keeps its own face.
+`internal/glow` is the light the press leaves: it reads where the pointer is
+while the press lasts, eases the light in and out, and draws a soft radial white
+over the component's face, under its content.
 
 To turn off backdrop blur for Solid buttons in a subtree, pass the customized
 tokens through `Theme.UI()`:
@@ -222,6 +337,11 @@ Every pane is `Interactive`, so it grows by about a DIP while pressed, as
 AppKit's does. `Edge` and `EdgeEnds` do nothing here: the rim and the hairline
 are the plugin's.
 
+The tab bar has its own two glass faces: `tabs.Liquid(true)` draws the tray and
+its pane on the plugin, and `tabs.Lens(true)` on goglass's Liquid Glass — a
+Regular tray with a Clear pane on it. `tabs.LiquidWith` takes the two materials
+apart, for a face that tunes each.
+
 ![The stylesheet's panes and the glass plugin's, side by side](docs/skins.jpg)
 
 ## Where it differs, and why
@@ -235,26 +355,19 @@ are the plugin's.
 - **Corners are continuous on macOS.** mygo rounds corners as macOS does, a
   step closer to a squircle than the web's circular arcs; at these radii the two
   are a hair apart, and the line of light follows either.
-- **The line of light tapers toward the ends.** The stylesheet draws a flat 1px
-  line across the whole top edge (`inset 0 1px 0`). Here the light gathers in
-  the middle and fades to 45% of it where the rounded corners turn away, with
-  the falloff kept to the middle 70% of the edge so the light gathers there
-  rather than ramping from corner to corner — `button.EdgeEnds(1)` restores the
-  flat line, and `EdgeEnds(0)` fades it out entirely at the ends. `button.Edge(0.75)` then scales all of it, with the
-  gallery showing flat, 100%, 75% and 40%. At `Edge(1)` and `EdgeEnds(1)` the
-  edge is the stylesheet's own values, checked against Chromium: the top of a
-  primary button is 87 at its border and 120 along its line of light, over a
-  fill of 47, in both renderings.
-![The line of light: flat, then at 100%, 75% and 40%, then a glass and an outline button](docs/edge.png)
+- **The line of light is uniform by default.** A Solid button draws a 1 DIP
+  highlight along its top edge. `button.EdgeEnds(0.45)` keeps 45% of the light
+  at the ends, and `button.Edge(0.75)` scales the strength of the whole rim.
+
+![Tapered edge beside uniform rims at 100%, 75% and 40% strength](docs/edge.png)
 
 - **Everything eases.** The stylesheet's `transition-all` 150 ms is kept: the
   fill, the border and the text ease between states, and pressing settles the
   button a DIP onto the page while the shadow under it gathers and the shade it
-  stands on fades. The focus ring and a disabled button ease too: the button
-  draws mygo's ring itself, so it fades in and out over the transition, and it
-  fades its own opacity where mygo would dim it at once. A button can also
-  settle by a few percent as it is pressed — `button.PressScale(0.97)`, which
-  the gallery uses; the stylesheet only moves it a DIP.
+  stands on fades. Keyboard focus fades in with a 1 DIP band of the page color and a
+  2 DIP outer stroke in the theme's focus-line color. Disabled buttons fade to
+  half opacity. The gallery's **Press feedback** example demonstrates the
+  optional `button.PressScale(0.97)` alongside the default press.
 - **The backdrop blur reaches past the edge.** CSS clips a backdrop filter to
   the element's border box, so a pane's blur never sees what lies beside it.
   The glass plugin's blur samples the backdrop around the box as a lens would,
@@ -281,6 +394,7 @@ alpha included. Both return independent copies of the cached tokens.
 | `--primary`, `--primary-foreground` | `Primary`, `PrimaryText` |
 | `--glass-rim`, `--glass-inner`, `--glass-edge` | `Rim`, `Inner`, `Edge` |
 | `--glass-shade`, `--glass-contact` | `Shade`, `Contact` |
+| `--well-shade`, `--well-rim` | `WellShade`, `WellRim` |
 | `--glass-control`, `--glass-control-rim` | `Control`, `ControlRim` |
 | `--primary-solid`, `--primary-rim`, `--primary-under` | `PrimarySolid`, `PrimaryRim`, `PrimaryUnder` |
 | `--radius`, `--radius-control` | `Radius`, `ControlRadius` |
@@ -294,6 +408,7 @@ alpha included. Both return independent copies of the cached tokens.
 ```sh
 go run ./examples/demo                       # the window
 go run ./examples/demo -skin liquid          # the glass plugin's faces
+go run ./examples/demo -skin lens            # goglass's own Liquid Glass
 go run ./examples/demo -backdrop grid        # start on a backdrop
 go run ./examples/demo -photo garden.jpg     # your picture in Photo
 go run ./examples/demo -shot docs            # PNGs of every state, no window
@@ -301,15 +416,17 @@ go run ./examples/demo -shot docs            # PNGs of every state, no window
 
 `-shot` draws the gallery in `ui.NewTester` — no window, no display — and
 writes `light.jpg`, `dark.jpg`, `hover.jpg`, `pressed.jpg`, `focus.jpg`,
-`components.jpg` (scrolled to the card and the field) and the same in Liquid
-into `docs/`. That is also how the pictures at the top of this file are made.
+`components.jpg` (scrolled to the card and the field), `tabs.jpg` (the three
+faces of the tab bar) and the same in Liquid and Lens into `docs/`. That is also
+how the pictures at the top of this file are made.
 
 The gallery scrolls: its header stays, and the sections below it — buttons, the
 card, the field — run past the bottom of the window.
 
 The gallery has three switchers in its header: the face (**Solid** for the
-stylesheet's panes, **Liquid** for the glass plugin's), the backdrop and the
-appearance.
+stylesheet's panes, **Liquid** for the glass plugin's, **Lens** for goglass's
+own Liquid Glass), the backdrop and the appearance. The tab bar section shows
+all three faces at once, sharing a choice.
 
 The gallery stands on a backdrop of its own, chosen by **Mesh** (four sources of coloured light in the design system's hues),
 **Grid** (lines 32 DIPs apart) or **Photo** (a picture behind the panes, with a
@@ -333,13 +450,16 @@ its sizes, and read the pixels of its face back: clear glass is 55% white over
 the page, the primary pane 88% ink, a hovered pane a 12% tint, a card is its
 token over the page with a hairline outside its edge, a field the same inside
 one — and the label stays sharp, which is the regression a paint layer above the
-content causes. The transitions are held to it too: part way through a press or
-a fade, the value is between the two.
+content causes. The tab bar's pane is checked against its tray, moved by a
+click, a key and a drag, stretched and leaned on its way, and drawn on all three
+faces. Every component is held and dragged in a test too, and checked to follow
+the pointer, light where it is, grow its content with it, and settle back. The transitions are held
+to it too: part way through a press or a fade, the value is between the two.
 
 ## What is next
 
 The rest of the design system, one component at a time: `Badge`, `Switch`,
-`Tabs`, `Dialog`, `Menu`, `Tooltip`. Each one keeps the same shape: tokens in
+`Dialog`, `Menu`, `Tooltip`. Each one keeps the same shape: tokens in
 `theme`, behaviour from a `ui.*Base`, the material composed from the tokens, and
 `Liquid(true)` for the plugin's pane.
 

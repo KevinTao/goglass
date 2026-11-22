@@ -10,13 +10,18 @@
 //	)
 //
 // A card without sections is a bare pane: card.New(c).Children(…). Liquid(true)
-// draws it on mygo's glass plugin instead.
+// draws it on mygo's glass plugin instead. Pressed on a part of its own, a card
+// grows a little, its content with it; moved, it follows the pointer and lights
+// where it is. A press on a control inside it is the control's, and leaves the
+// card where it is.
 package card
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/follow"
+	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -72,11 +77,21 @@ func Liquid(liquid bool) Option {
 	return optionFunc(func(c *config) { c.liquid = liquid })
 }
 
+// LiquidWith draws the card's pane with m instead of the glass plugin's, for a
+// material of the caller's: goglass's liquid package, for instance.
+func LiquidWith(m ui.Material) Option {
+	return optionFunc(func(c *config) {
+		c.liquid = true
+		c.liquidWith = m
+	})
+}
+
 type config struct {
 	title, description string
 	action, content    func()
 	footer             func()
 	small, liquid      bool
+	liquidWith         ui.Material
 }
 
 // New builds a card showing the sections its options give, in that order.
@@ -97,7 +112,11 @@ func New(c *ui.Context, opts ...Option) Card {
 
 	el := ui.Column(c).Shrink(0).Radius(radius)
 	if cfg.liquid {
-		el.Material(glass.Glass{})
+		if cfg.liquidWith != nil {
+			el.Material(cfg.liquidWith)
+		} else {
+			el.Material(glass.Glass{})
+		}
 	} else {
 		if t.Blur > 0 {
 			el.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Card})
@@ -110,6 +129,19 @@ func New(c *ui.Context, opts ...Option) Card {
 	}
 	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
 	sections(c, el, t, cfg, spacing)
+	// A press on the card's own surface lights it where the pointer is;
+	// a press on a control inside it lights that control instead.
+	button, held := el.PressedButton()
+	gs, gx, gy := glow.Apply(el, held && button == 0)
+	if gs > 0.004 {
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			glow.Draw(p, r, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+		})
+	}
+	// Pressed on a area of its own and moved, the card follows the pointer
+	// a little. A press on a control inside it is the control's, not the
+	// card's, so the card stays where it is then.
+	follow.Apply(c, el, el, follow.Options{})
 	return Card{Element: el}
 }
 

@@ -216,6 +216,34 @@ func TestFocusRing(t *testing.T) {
 	}
 }
 
+func TestFocusRingBands(t *testing.T) {
+	backdrop := ui.RGB(96, 108, 120)
+	for _, tokens := range []theme.Theme{theme.Light(), theme.Dark()} {
+		u := tokens.UI()
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Themed(c, u).Fill().Background(backdrop).Padding(12).Children(func() {
+				button.New(c, "Focus", button.Ghost)
+			})
+		}, 180, 80)
+		tt.SetScale(2)
+		b, ok := tt.AccessByRole(ui.RoleButton, "Focus")
+		if !ok {
+			t.Fatal("missing button")
+		}
+		tt.Key(0, ui.KeyTab)
+		tt.Advance(300 * time.Millisecond)
+		x, top := int((b.Bounds.X+b.Bounds.W/2)*2), int(b.Bounds.Y*2)
+		// Sample every device pixel outward from the edge at 2x scale.
+		outer := tokens.FocusLine.Over(backdrop)
+		for i, want := range []ui.Color{tokens.Background, tokens.Background, outer, outer, outer, outer, backdrop} {
+			got := tt.Image().RGBAAt(x, top-1-i)
+			if !near(got.R, float64(want.R)) || !near(got.G, float64(want.G)) || !near(got.B, float64(want.B)) {
+				t.Errorf("dark=%v, pixel %d outside button: got %v, want %v", tokens.Dark, i+1, got, want)
+			}
+		}
+	}
+}
+
 // TestPrimaryStandsOnAShadow checks the shadow under the solid pane.
 func TestPrimaryStandsOnAShadow(t *testing.T) {
 	tt := ui.NewTester(gallery(&app{}), 420, 140)
@@ -296,9 +324,8 @@ func TestEdgeQuietsTheLines(t *testing.T) {
 	}
 }
 
-// TestEdgeTapersTowardTheEnds checks the light along an edge: brightest at the
-// middle, dimmer where the rounded corners turn away, and flat with EdgeEnds(1).
-func TestEdgeTapersTowardTheEnds(t *testing.T) {
+// The default rim is flat. An explicit taper dims its ends.
+func TestEdgeEnds(t *testing.T) {
 	rim := func(opts ...button.Option) (ends, middle uint8) {
 		view := func(c *ui.Context) {
 			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
@@ -321,24 +348,17 @@ func TestEdgeTapersTowardTheEnds(t *testing.T) {
 		return at(0.15), at(0.5)
 	}
 
-	rimDefaultEnds, _ := rim(button.EdgeEnds(0.45))
 	ends, middle := rim()
-	if ends >= middle {
-		t.Errorf("the line is %d at the ends and %d at the middle: it does not taper", ends, middle)
+	flatEnd, flatMiddle := rim(button.EdgeEnds(1))
+	if ends != middle || ends != flatEnd || middle != flatMiddle {
+		t.Errorf("default rim (%d, %d), explicit flat rim (%d, %d)", ends, middle, flatEnd, flatMiddle)
 	}
-	// The middle keeps the stylesheet's own light.
 	if want := 0.30*255 + 0.70*(0.07*255+0.93*(0.878*22+0.122*200)); !near(middle, want) {
-		t.Errorf("the middle of the line is %d; want %.0f", middle, want)
+		t.Errorf("center of rim = %d; want %.0f", middle, want)
 	}
-
-	// The default is the documented 0.45: the same light as asking for it.
-	if end, _ := rim(); end != rimDefaultEnds {
-		t.Errorf("the default keeps %d at the ends; EdgeEnds(0.45) keeps %d", end, rimDefaultEnds)
-	}
-
-	ends, middle = rim(button.EdgeEnds(1))
-	if ends != middle {
-		t.Errorf("EdgeEnds(1) draws %d at the ends and %d at the middle; want a flat line", ends, middle)
+	tapered, center := rim(button.EdgeEnds(0.45))
+	if tapered >= ends || !near(center, float64(middle)) {
+		t.Errorf("tapered rim (%d, %d), flat rim (%d, %d)", tapered, center, ends, middle)
 	}
 }
 
@@ -393,30 +413,33 @@ func TestLiquidFace(t *testing.T) {
 func TestPressEases(t *testing.T) {
 	tt := ui.NewTester(gallery(&app{}), 420, 140)
 	tt.SetScale(1)
-	before, ok := tt.Find("Save")
-	if !ok {
-		t.Fatal("no Save button")
-	}
 	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
 	if !ok {
 		t.Fatal("no Save button")
 	}
-	tt.Press(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	before := info.Bounds
+	tt.Press(before.X+before.W/2, before.Y+before.H/2)
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
-	mid, _ := tt.Find("Save")
+	mid, _ := tt.AccessByRole(ui.RoleButton, "Save")
 	tt.Advance(250 * time.Millisecond)
-	after, _ := tt.Find("Save")
+	after, _ := tt.AccessByRole(ui.RoleButton, "Save")
 
-	drop := func(r ui.Rect) float32 { return r.Y - before.Y }
-	if drop(mid) <= 0 {
-		t.Errorf("after 40 ms the label had not moved: %v -> %v", before, mid)
+	// The button's middle: the press growth scales around it, which leaves it
+	// where it is, while the press moves it down.
+	drop := func(r ui.Rect) float32 {
+		return (r.Y + r.H/2) - (before.Y + before.H/2)
 	}
-	if drop(mid) >= drop(after) {
-		t.Errorf("the press did not ease: %v at 40 ms, %v settled", drop(mid), drop(after))
+	if drop(mid.Bounds) <= 0 {
+		t.Errorf("after 40 ms the button had not moved: %v -> %v", before, mid.Bounds)
 	}
-	if math.Abs(float64(drop(after)-1)) > 0.05 {
-		t.Errorf("the button settled %v DIPs down; want 1", drop(after))
+	if drop(mid.Bounds) >= drop(after.Bounds) {
+		t.Errorf("the press did not ease: %v at 40 ms, %v settled", drop(mid.Bounds), drop(after.Bounds))
+	}
+	// The press moves it a DIP, and the press growth scales that step with
+	// the rest of the button.
+	if drop := drop(after.Bounds); drop < 0.9 || drop > 1.3 {
+		t.Errorf("the button settled %v DIPs down; want about 1", drop)
 	}
 }
 
@@ -628,5 +651,159 @@ func TestCustomControlBlurReachesButton(t *testing.T) {
 	clear, blurred := render(0), render(14)
 	if clear != 0 || blurred < 20 {
 		t.Fatalf("at backdrop boundary: blur 0 = %d, blur 14 = %d", clear, blurred)
+	}
+}
+
+// TestFollowsThePointer checks that a button pressed and moved follows the
+// pointer a little, and springs back when let go.
+func TestFollowsThePointer(t *testing.T) {
+	tt := newTester(&app{}, 420, 140)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	before := info.Bounds
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
+	beforeCenter := before.X + before.W/2
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+2 {
+		t.Errorf("the button's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
+	}
+	if info.Bounds.W <= before.W+0.3 {
+		t.Errorf("the button is %v wide after the drag; want it stretched from %v", info.Bounds.W, before.W)
+	}
+	tt.Release(x+30, y)
+	tt.Advance(700 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
+	if math.Abs(float64(info.Bounds.X+info.Bounds.W/2-beforeCenter)) > 0.75 {
+		t.Errorf("the button settled at %v; want its place %v", info.Bounds.X+info.Bounds.W/2, beforeCenter)
+	}
+}
+
+// TestFollowStopsWithReduceMotion checks that less motion leaves the button
+// still while it is pressed and dragged.
+func TestFollowStopsWithReduceMotion(t *testing.T) {
+	tt := newTester(&app{}, 420, 140)
+	tt.SetScale(1)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+	if !ok {
+		t.Fatal("no Save button")
+	}
+	before := info.Bounds
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
+	if math.Abs(float64(info.Bounds.X-before.X)) > 0.5 {
+		t.Errorf("the button moved to %v from %v under reduce motion", info.Bounds.X, before.X)
+	}
+}
+
+// TestPressedButtonLightsThePointer checks the highlight on a pressed button:
+// the face at the pointer is brighter than at rest, on either face.
+func TestPressedButtonLightsThePointer(t *testing.T) {
+	for _, liquid := range []bool{false, true} {
+		view := func(c *ui.Context) {
+			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+				button.New(c, "Save", button.Primary, button.MD, button.Liquid(liquid))
+			})
+		}
+		tt := ui.NewTester(view, 240, 100)
+		tt.SetScale(1)
+		tt.Advance(250 * time.Millisecond)
+		info, ok := tt.AccessByRole(ui.RoleButton, "Save")
+		if !ok {
+			t.Fatal("no Save button")
+		}
+		b := info.Bounds
+		at := func(r ui.Rect) uint8 {
+			img := tt.Image()
+			i := img.PixOffset(int(r.X+5), int(r.Y+r.H/2))
+			return img.Pix[i]
+		}
+		rest := at(b)
+		tt.Press(b.X+b.W/2, b.Y+b.H/2)
+		tt.Advance(200 * time.Millisecond)
+		pressed, _ := tt.AccessByRole(ui.RoleButton, "Save")
+		if lit := at(pressed.Bounds); lit <= rest+3 {
+			t.Errorf("liquid=%v: the pressed button is %d at the pointer; want more than %d", liquid, lit, rest+3)
+		}
+	}
+}
+
+// TestPressGrowthCarriesTheLabel checks that the press grows the whole button,
+// its label with it.
+func TestPressGrowthCarriesTheLabel(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+			button.New(c, "Wide button", button.Outline, button.MD)
+		})
+	}
+	tt := ui.NewTester(view, 240, 80)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+	info, _ := tt.AccessByRole(ui.RoleButton, "Wide button")
+	b := info.Bounds
+	glyphs := func(r ui.Rect) (int, int) {
+		img := tt.Image()
+		x0, y0, x1, y1 := 10000, 10000, -1, -1
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y).R < 80 {
+					x0, y0 = min(x0, x), min(y0, y)
+					x1, y1 = max(x1, x), max(y1, y)
+				}
+			}
+		}
+		return x1 - x0 + 1, y1 - y0 + 1
+	}
+	w0, h0 := glyphs(b)
+	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(300 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleButton, "Wide button")
+	w1, h1 := glyphs(info.Bounds)
+	if w1 <= w0+1 {
+		t.Errorf("the label is %d wide pressed, was %d; want it to grow with the button", w1, w0)
+	}
+	if h1 <= h0 {
+		t.Errorf("the label is %d tall pressed, was %d; want it to grow with the button", h1, h0)
+	}
+}
+
+// TestClearGlassEdge checks that a pane of clear glass has an edge that reads
+// against the page: the hairline is the theme's Border, and it is firmer than
+// the stylesheet's so that a pane on a busy page still shows where it ends.
+func TestClearGlassEdge(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
+			button.New(c, "Outline", button.Outline, button.MD)
+		})
+	}
+	tt := ui.NewTester(view, 240, 80)
+	tt.SetScale(2)
+	tt.Advance(250 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleButton, "Outline")
+	if !ok {
+		t.Fatal("no Outline button")
+	}
+	b := info.Bounds
+	// The left border, over the page rather than over the fill.
+	r, _, _ := pixel(tt.Image(), int(b.X*2), int((b.Y+b.H/2)*2))
+	if int(200)-int(r) < 20 {
+		t.Errorf("the outline's hairline reads %d over a page of 200; want at least 20 darker", r)
 	}
 }

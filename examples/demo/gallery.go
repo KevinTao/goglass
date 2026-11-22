@@ -9,6 +9,8 @@ import (
 	"github.com/kevintao/goglass/button"
 	"github.com/kevintao/goglass/card"
 	"github.com/kevintao/goglass/input"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/tabs"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -30,13 +32,15 @@ const (
 
 var backdropNames = []string{"Mesh", "Grid", "Photo"}
 
-// The faces the gallery offers: the stylesheet's panes, or mygo's glass plugin.
+// The faces the gallery offers: the stylesheet's panes, mygo's glass plugin, or
+// goglass's own Liquid Glass, drawn with the reference implementation's optics.
 const (
 	skinSolid = iota
 	skinLiquid
+	skinLens
 )
 
-var skinNames = []string{"Solid", "Liquid"}
+var skinNames = []string{"Solid", "Liquid", "Lens"}
 
 // backdropJPEG is the sample photograph of the Photo backdrop: a lake at dusk,
 // drawn by assets/backdrop.py so the repository carries no one else's picture.
@@ -55,6 +59,9 @@ type demo struct {
 	name       string
 	bad        string
 	photo      *ui.Bitmap
+	tab        int
+
+	softwareLens bool // full optics for offline snapshots
 
 	light, dark *ui.Theme
 }
@@ -105,7 +112,11 @@ func (app *demo) gallery(c *ui.Context) {
 				app.finish(c, t)
 				app.sizes(c, t)
 				app.icons(c, t)
+				app.tabBars(c, t)
 				app.states(c, t)
+				if app.skin == skinSolid {
+					app.pressExample(c, t)
+				}
 				app.panels(c, t)
 				app.fields(c, t)
 				app.live(c, t)
@@ -115,14 +126,22 @@ func (app *demo) gallery(c *ui.Context) {
 }
 
 func (app *demo) header(c *ui.Context, t theme.Theme) {
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
+	header := ui.Row(c).AlignItems(ui.Center)
+	width, _ := c.Size()
+	compact := width < 740
+	if compact {
+		header.Column().AlignItems(ui.Start).Gap(8)
+	}
+	header.Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Solid Glass").FontSize(26).FontWeight(600).TextColor(t.Foreground)
-			ui.Text(c, "Buttons for mygo's native UI.").FontSize(13).
+			ui.Text(c, "Glass for mygo's native UI.").FontSize(13).
 				TextColor(app.note(t)).SingleLine()
 		})
-		ui.Spacer(c)
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+		if !compact {
+			ui.Spacer(c)
+		}
+		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
 			app.switcher(c, skinNames, app.skin, func(i int) { app.skin = i })
 			app.switcher(c, backdropNames, app.backdrop, func(i int) { app.backdrop = i })
 			app.switcher(c, appearanceNames, app.appearance, func(i int) { app.appearance = i })
@@ -134,30 +153,63 @@ func (app *demo) header(c *ui.Context, t theme.Theme) {
 // switchers themselves stay in the stylesheet's look: they are the demo's
 // chrome, not what it shows.
 func (app *demo) button(c *ui.Context, label string, opts ...button.Option) button.Button {
-	if app.skin == skinLiquid {
+	switch app.skin {
+	case skinLiquid:
 		opts = append(opts, button.Liquid(true))
-	} else {
-		// The stylesheet does not shrink a pressed button; the gallery does,
-		// a little, to show the option.
-		opts = append(opts, button.PressScale(0.97))
+	case skinLens:
+		opts = append(opts, button.LiquidWith(app.lensFace))
 	}
 	return button.New(c, label, opts...)
 }
 
 // card builds a card with the pane the switcher chose.
 func (app *demo) card(c *ui.Context, opts ...card.Option) card.Card {
-	if app.skin == skinLiquid {
+	switch app.skin {
+	case skinLiquid:
 		opts = append(opts, card.Liquid(true))
+	case skinLens:
+		opts = append(opts, card.LiquidWith(liquid.Material{
+			SoftwareLens: app.softwareLens, Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true,
+		}))
 	}
 	return card.New(c, opts...)
 }
 
 // field builds a text field with the pane the switcher chose.
 func (app *demo) field(c *ui.Context, value *string, opts ...input.Option) input.Input {
-	if app.skin == skinLiquid {
+	switch app.skin {
+	case skinLiquid:
 		opts = append(opts, input.Liquid(true))
+	case skinLens:
+		opts = append(opts, input.LiquidWith(liquid.Material{
+			SoftwareLens: app.softwareLens, Style: liquid.Clear, Refraction: 14, Bezel: 10, Specular: true,
+		}))
 	}
 	return input.New(c, value, opts...)
+}
+
+// lensFace is the Liquid button's face for the Lens skin: a clear pane whose
+// tint follows the variant, with the reference's specular rim and press growth.
+func (app *demo) lensFace(t theme.Theme, v button.Variant, hovered bool) ui.Material {
+	m := liquid.Material{
+		SoftwareLens: app.softwareLens,
+		Style:        liquid.Clear,
+		Refraction:   30,
+		Bezel:        16,
+		Specular:     true,
+		Interactive:  true,
+	}
+	switch v {
+	case button.Primary:
+		m.Tint = t.Primary
+	case button.Destructive:
+		m.Tint = t.Destructive.Alpha(0.12)
+	case button.Secondary:
+		m.Refraction = 24
+	case button.Glass:
+		m.Refraction = 20
+	}
+	return m
 }
 
 // panels shows the card the design system builds panels, dialogs and menus
@@ -209,7 +261,7 @@ func (app *demo) fields(c *ui.Context, t theme.Theme) {
 
 // switcher builds a row of small buttons choosing one of names.
 func (app *demo) switcher(c *ui.Context, names []string, chosen int, set func(int)) {
-	ui.Row(c).Gap(2).Children(func() {
+	ui.Row(c).Shrink(0).Gap(2).Children(func() {
 		for i, name := range names {
 			variant := button.Ghost
 			if chosen == i {
@@ -233,9 +285,9 @@ func (app *demo) variants(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) finish(c *ui.Context, t theme.Theme) {
-	section(c, t, app.note(t), "Edge light", "A line of light gathers in the middle of an edge and fades where the corners turn away; Edge scales it.", func() {
+	section(c, t, app.note(t), "Edge light", "Edge sets the strength of the rim. EdgeEnds can taper it toward the corners.", func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			app.button(c, "Flat", button.Primary, button.MD, button.EdgeEnds(1))
+			app.button(c, "Tapered", button.Primary, button.MD, button.EdgeEnds(0.45))
 			app.button(c, "100", button.Primary, button.MD)
 			app.button(c, "75", button.Primary, button.MD, button.Edge(0.75))
 			app.button(c, "40", button.Primary, button.MD, button.Edge(0.4))
@@ -272,6 +324,63 @@ func (app *demo) icons(c *ui.Context, t theme.Theme) {
 	})
 }
 
+// The tabs the gallery's bars show: an icon, a label, and one tab that cannot
+// be chosen, so the disabled look is beside the others.
+var tabLabels = []string{"Overview", "Analytics", "Reports", "Settings"}
+
+var tabItems = []tabs.Item{
+	{Label: tabLabels[0], Leading: iconGrid},
+	{Label: tabLabels[1], Leading: iconChart},
+	{Label: tabLabels[2], Disabled: true},
+	{Label: tabLabels[3], Leading: iconSettings},
+}
+
+// tabBars shows the three faces of one tab bar side by side, sharing a choice:
+// the stylesheet's tray and pane, mygo's glass plugin, and goglass's Liquid
+// Glass. Each bar moves its pane to the tab clicked in any of them.
+func (app *demo) tabBars(c *ui.Context, t theme.Theme) {
+	section(c, t, app.note(t), "Tab bar", "A tray and a pane that slides between tabs, on the stylesheet's glass, mygo's and goglass's.", func() {
+		ui.Column(c).Gap(10).Children(func() {
+			for _, face := range []struct {
+				name string
+				opts []tabs.Option
+			}{
+				{"Solid", []tabs.Option{tabs.Solid(true)}},
+				{"Liquid", []tabs.Option{tabs.Liquid(true)}},
+				{"Lens", []tabs.Option{tabs.LiquidWith(app.tabLensFace)}},
+			} {
+				app.tabRow(c, t, face.name, face.opts)
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Showing").FontSize(12).TextColor(app.note(t))
+				ui.Text(c, tabLabels[app.tab]).FontSize(12).FontWeight(600).TextColor(t.Foreground)
+			})
+		})
+	})
+}
+
+func (app *demo) tabRow(c *ui.Context, t theme.Theme, name string, opts []tabs.Option) {
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, name).FontSize(12).Width(48).TextColor(app.note(t))
+		opts = append(append([]tabs.Option{}, opts...), tabs.Name(name+" tabs"))
+		tabs.New(c, &app.tab, tabItems, opts...)
+	})
+}
+
+// tabLensFace is the Lens bar's two materials: a frosted bar with a clearer
+// pane lying on it, with the full optics an offline snapshot asks for.
+func (app *demo) tabLensFace(t theme.Theme) (ui.Material, ui.Material) {
+	bar := liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Regular,
+		Refraction: 30, Bezel: 16, Specular: true,
+	}
+	pane := liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Clear,
+		Refraction: 24, Bezel: 14, Specular: true,
+	}
+	return bar, pane
+}
+
 func (app *demo) states(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "States", "Disabled halves the opacity, as the design system does; the pointer lights the rest.", func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -280,7 +389,16 @@ func (app *demo) states(c *ui.Context, t theme.Theme) {
 			app.button(c, "Strong glass", button.Glass, button.MD, button.Strong(true))
 			app.button(c, "Read the docs", button.Link, button.MD, button.Trailing(iconChevron))
 			ui.Spacer(c)
-			ui.Text(c, "Tab to see the 3 DIP focus ring").FontSize(12).TextColor(app.note(t))
+			ui.Text(c, "Tab to see the focus ring").FontSize(12).TextColor(app.note(t))
+		})
+	})
+}
+
+func (app *demo) pressExample(c *ui.Context, t theme.Theme) {
+	section(c, t, app.note(t), "Press feedback", "Hold either button to compare the default press growth with a 3% shrink.", func() {
+		ui.Row(c).Gap(8).Children(func() {
+			app.button(c, "Default press", button.Primary)
+			app.button(c, "Press scale 97%", button.Primary, button.PressScale(0.97))
 		})
 	})
 }

@@ -24,7 +24,7 @@ const (
 func main() {
 	shot := flag.String("shot", "", "write PNG snapshots of the gallery to `dir`, without a window")
 	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid or photo (default photo)")
-	skin := flag.String("skin", "", "face to start on: solid or liquid (default solid)")
+	skin := flag.String("skin", "", "face to start on: solid, liquid or lens (default solid)")
 	photo := flag.String("photo", "", "show this JPEG or PNG in the Photo backdrop instead of the sample")
 	flag.Parse()
 
@@ -39,7 +39,7 @@ func main() {
 	if *skin != "" {
 		s, ok := parseName(skinNames, *skin)
 		if !ok {
-			log.Fatalf("unknown skin %q: use solid or liquid", *skin)
+			log.Fatalf("unknown skin %q: use solid, liquid or lens", *skin)
 		}
 		app.skin = s
 	}
@@ -64,7 +64,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "goglass — Button",
+			Title:     "goglass",
 			Width:     width,
 			Height:    height,
 			MinWidth:  600,

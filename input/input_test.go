@@ -75,9 +75,10 @@ func TestFieldFace(t *testing.T) {
 	if want := 0.6*255 + 0.4*200; math.Abs(float64(r)-want) > 3 {
 		t.Errorf("field face = %d; want %.0f", r, want)
 	}
-	// The hairline sits on its edge, over the page (background-clip).
-	if r, _, _ := at(20, 36); r > 210 {
-		t.Errorf("no hairline at the field's edge: %d", r)
+	// The hairline sits on its edge, over the page (background-clip), and
+	// reads against it.
+	if r, _, _ := at(20, 36); r > 180 {
+		t.Errorf("the field's hairline reads %d over a page of 200; want at least 20 darker", r)
 	}
 }
 
@@ -130,5 +131,137 @@ func TestFocusHairline(t *testing.T) {
 				t.Errorf("liquid=%v keyboard=%v: edge after blur %d, want %d", liquid, keyboard, edge(), idle)
 			}
 		}
+	}
+}
+
+// TestFollowsThePointer checks that a field pressed and dragged follows the
+// pointer just enough to read as glass, and settles back.
+func TestFollowsThePointer(t *testing.T) {
+	value := ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			input.New(c, &value, input.Name("Email"), input.Placeholder("you@example.com"))
+		})
+	}, 420, 120)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	before, ok := tt.AccessByRole(ui.RoleTextField, "Email")
+	if !ok {
+		t.Fatal("no field")
+	}
+	x, y := before.Bounds.X+before.Bounds.W/2, before.Bounds.Y+before.Bounds.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	after, _ := tt.AccessByRole(ui.RoleTextField, "Email")
+	beforeCenter := before.Bounds.X + before.Bounds.W/2
+	if center := after.Bounds.X + after.Bounds.W/2; center <= beforeCenter+1 {
+		t.Errorf("the field's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
+	}
+	if after.Bounds.W <= before.Bounds.W+0.2 {
+		t.Errorf("the field is %v wide after the drag; want it stretched from %v", after.Bounds.W, before.Bounds.W)
+	}
+	tt.Release(x+30, y)
+	tt.Advance(700 * time.Millisecond)
+	settled, _ := tt.AccessByRole(ui.RoleTextField, "Email")
+	if math.Abs(float64(settled.Bounds.X+settled.Bounds.W/2-beforeCenter)) > 0.75 {
+		t.Errorf("the field settled at %v; want its place %v", settled.Bounds.X+settled.Bounds.W/2, beforeCenter)
+	}
+}
+
+// TestDraggingStillSelectsText checks that the little follow a field makes does
+// not take over the drag: pressing and moving still selects text.
+func TestDraggingStillSelectsText(t *testing.T) {
+	value := "hello world"
+	start, end := 0, 0
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			field := input.New(c, &value, input.Name("Email"))
+			start, end = field.TextSelection()
+		})
+	}
+	tt := ui.NewTester(view, 420, 120)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	a, ok := tt.AccessByRole(ui.RoleTextField, "Email")
+	if !ok {
+		t.Fatal("no field")
+	}
+	x, y := a.Bounds.X+12, a.Bounds.Y+a.Bounds.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 3; i++ {
+		tt.Move(x+40*float32(i)/3, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	if start == end {
+		t.Errorf("dragging left the caret at %d; want a selected range", start)
+	}
+	tt.Release(x+40, y)
+	tt.Frame()
+}
+
+// TestPressedFieldLightsThePointer checks the highlight on a pressed field.
+func TestPressedFieldLightsThePointer(t *testing.T) {
+	value := ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			input.New(c, &value, input.Name("Email"), input.Placeholder("you@example.com"))
+		})
+	}, 420, 120)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleTextField, "Email")
+	if !ok {
+		t.Fatal("no field")
+	}
+	at := func(r ui.Rect) uint8 {
+		img := tt.Image()
+		i := img.PixOffset(int(r.X+r.W-12), int(r.Y+r.H/2))
+		return img.Pix[i]
+	}
+	rest := at(info.Bounds)
+	tt.Press(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Advance(200 * time.Millisecond)
+	pressed, _ := tt.AccessByRole(ui.RoleTextField, "Email")
+	if lit := at(pressed.Bounds); lit <= rest+2 {
+		t.Errorf("the pressed field is %d at the pointer; want more than %d", lit, rest+2)
+	}
+}
+
+// TestPressGrowthCarriesTheText checks that a pressed field grows its text with
+// it.
+func TestPressGrowthCarriesTheText(t *testing.T) {
+	value := "hello world"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			input.New(c, &value, input.Name("Email"))
+		})
+	}, 420, 120)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	info, _ := tt.AccessByRole(ui.RoleTextField, "Email")
+	b := info.Bounds
+	glyphs := func(r ui.Rect) int {
+		img := tt.Image()
+		x0, x1 := 10000, -1
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y).R < 80 {
+					x0, x1 = min(x0, x), max(x1, x)
+				}
+			}
+		}
+		return x1 - x0 + 1
+	}
+	w0 := glyphs(b)
+	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(300 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleTextField, "Email")
+	if w1 := glyphs(info.Bounds); w1 <= w0+1 {
+		t.Errorf("the text is %d wide pressed, was %d; want it to grow with the field", w1, w0)
 	}
 }

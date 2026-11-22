@@ -81,6 +81,12 @@ type Theme struct {
 	Contact ui.Color
 	Lift    ui.Color
 
+	// WellShade is the shadow under the upper lip of a tray or a track, and
+	// WellRim the light along its lower one: a groove the page recedes into,
+	// where a pane stands on the page.
+	WellShade ui.Color
+	WellRim   ui.Color
+
 	// Control is the fill of clear glass, ControlRim the light along its top
 	// edge. Hover and HoverFaint tint what the pointer is over; State is the
 	// one state of a chosen or expanded control.
@@ -152,16 +158,19 @@ func makeLight() Theme {
 		Destructive: ui.Oklch(0.577, 0.245, 27.325),
 		Link:        ui.Oklch(0.5, 0.17, 255),
 
-		Border: ui.Oklch(0.3, 0.02, 265).Alpha(0.13),
+		Border: ui.Oklch(0.3, 0.02, 265).Alpha(0.20),
 		Input:  ui.Oklch(0.3, 0.02, 265).Alpha(0.15),
 		Ring:   ui.Oklch(0.7, 0, 0),
 
 		Rim:     ui.Oklch(1, 0, 0).Alpha(0.90),
-		Inner:   ui.Oklch(1, 0, 0).Alpha(0.35),
-		Edge:    ui.Oklch(0.38, 0.03, 265).Alpha(0.10),
+		Inner:   ui.Oklch(1, 0, 0).Alpha(0.50),
+		Edge:    ui.Oklch(0.38, 0.03, 265).Alpha(0.20),
 		Shade:   ui.Oklch(0.3, 0.06, 265).Alpha(0.28),
 		Contact: ui.Oklch(0.25, 0.03, 265).Alpha(0.06),
 		Lift:    ui.Oklch(0.25, 0.03, 265).Alpha(0.14),
+
+		WellShade: ui.Oklch(0.3, 0.06, 265).Alpha(0.14),
+		WellRim:   ui.Oklch(1, 0, 0).Alpha(0.85),
 
 		Control:    ui.Oklch(1, 0, 0).Alpha(0.55),
 		ControlRim: ui.Oklch(1, 0, 0).Alpha(0.80),
@@ -177,7 +186,7 @@ func makeLight() Theme {
 
 		Field:     ui.Oklch(1, 0, 0).Alpha(0.60),
 		FieldRim:  ui.Oklch(1, 0, 0),
-		FieldEdge: ui.Oklch(0.3, 0.02, 265).Alpha(0.14),
+		FieldEdge: ui.Oklch(0.3, 0.02, 265).Alpha(0.20),
 		FocusLine: ui.Oklch(0.2, 0, 0).Alpha(0.50),
 
 		Radius:        14,
@@ -218,16 +227,19 @@ func makeDark() Theme {
 		Destructive: ui.Oklch(0.704, 0.191, 22.216),
 		Link:        ui.Oklch(0.76, 0.12, 250),
 
-		Border: ui.Oklch(1, 0, 0).Alpha(0.11),
+		Border: ui.Oklch(1, 0, 0).Alpha(0.18),
 		Input:  ui.Oklch(1, 0, 0).Alpha(0.13),
 		Ring:   ui.Oklch(0.52, 0, 0),
 
 		Rim:     ui.Oklch(1, 0, 0).Alpha(0.16),
-		Inner:   ui.Oklch(1, 0, 0).Alpha(0.04),
-		Edge:    ui.Oklch(1, 0, 0).Alpha(0.06),
+		Inner:   ui.Oklch(1, 0, 0).Alpha(0.08),
+		Edge:    ui.Oklch(1, 0, 0).Alpha(0.14),
 		Shade:   ui.Oklch(0, 0, 0).Alpha(0.60),
 		Contact: ui.Oklch(0, 0, 0).Alpha(0.10),
 		Lift:    ui.Oklch(0, 0, 0).Alpha(0.22),
+
+		WellShade: ui.Oklch(0, 0, 0).Alpha(0.38),
+		WellRim:   ui.Oklch(1, 0, 0).Alpha(0.09),
 
 		Control:    ui.Oklch(1, 0, 0).Alpha(0.07),
 		ControlRim: ui.Oklch(1, 0, 0).Alpha(0.11),
@@ -243,7 +255,7 @@ func makeDark() Theme {
 
 		Field:     ui.Oklch(1, 0, 0).Alpha(0.06),
 		FieldRim:  ui.Oklch(1, 0, 0).Alpha(0.15),
-		FieldEdge: ui.Oklch(1, 0, 0).Alpha(0.08),
+		FieldEdge: ui.Oklch(1, 0, 0).Alpha(0.14),
 		FocusLine: ui.Oklch(1, 0, 0).Alpha(0.40),
 
 		Radius:        14,
@@ -272,8 +284,8 @@ func Resolve(c *ui.Context) Theme {
 var customThemes sync.Map // weak.Pointer[ui.Theme] -> Theme
 
 // UI returns the tokens as a *ui.Theme, for ui.Themed and for mygo's own
-// widgets: the page's colors, the accent the ink's, and a 3 DIP focus ring
-// with no offset, as Solid Glass draws it.
+// widgets: the page's colors, the accent the ink's, and a 2 DIP focus ring
+// with a 1 DIP offset, as Solid Glass draws it.
 func (t Theme) UI() *ui.Theme {
 	var u *ui.Theme
 	if t.Dark {
@@ -294,9 +306,9 @@ func (t Theme) UI() *ui.Theme {
 	u.AccentText = t.PrimaryText
 	u.Danger = t.Destructive
 	u.Selection = t.Ring.Alpha(0.35)
-	u.Focus = t.Ring.Alpha(0.50)
-	u.FocusRingWidth = 3
-	u.FocusRingOffset = 0
+	u.Focus = t.FocusLine
+	u.FocusRingWidth = 2
+	u.FocusRingOffset = 1
 	u.Scrollbar = t.Foreground.Alpha(0.28)
 	u.Radius = 8
 	if t != light && t != dark {

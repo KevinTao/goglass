@@ -16,7 +16,10 @@
 //		Tooltip("Delete")
 //
 // The returned Button is a ui.Element, so everything mygo styles an element
-// with — Padding, Grow, OnClick, Label — still applies to it.
+// with — Padding, Grow, OnClick, Label — still applies to it. Pressed, it grows
+// a little, its label and icons with it; pressed and moved, it follows the
+// pointer, leaning and stretching, and wears a soft light where the pointer is.
+// It settles when let go.
 package button
 
 import (
@@ -27,6 +30,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/follow"
+	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -204,19 +209,17 @@ func Edge(strength float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edge = max(strength, 0) })
 }
 
-// EdgeEnds tapers a line along an edge toward its ends: 1 draws it flat, as the
-// stylesheet does, 0 fades it out entirely at the ends, and the default 0.45
-// keeps 45% of its light there. Light gathers in the middle of a pane's edge as
-// its rounded corners turn away from it, and a flat line across a wide button
-// reads as a drawn stroke rather than as light.
+// EdgeEnds sets how much light an edge keeps toward its ends. The default, 1,
+// draws the stylesheet's uniform line. A value of 0.45 keeps 45% at the ends,
+// and 0 fades the line out there.
 func EdgeEnds(brightness float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
 }
 
-// PressScale shrinks the button while it is pressed, by this factor: 1, the
-// default, leaves its size to the stylesheet; 0.97 shrinks it by 3% as it
-// settles, which reads as weight under the finger. The shrink eases with the
-// press.
+// PressScale shrinks the button while it is pressed, by this factor, in place
+// of the press growth every button has: 1, the default, keeps that growth; 0.97
+// shrinks it by 3% as it settles, which reads as weight under the finger. The
+// shrink eases with the press.
 //
 // It has no effect on a Liquid button, whose pane already grows when pressed.
 func PressScale(scale float32) Option {
@@ -241,6 +244,28 @@ func Liquid(liquid bool) Option {
 	return optionFunc(func(cfg *config) { cfg.liquid = liquid })
 }
 
+// LiquidFace builds the material a Liquid button's pane is drawn with, for the
+// variant and the state being built. It lets a caller put another glass on the
+// button, as goglass's liquid package does, without changing the button's
+// sizes, type, icons, focus or accessibility.
+//
+// It is called for the variants that draw a pane — Primary, Outline,
+// Secondary, Destructive and Glass — and its material replaces the glass
+// plugin's. Ghost and Link draw no pane and are left as they are.
+//
+//	button.New(c, "Save", button.Primary, button.LiquidWith(func(t theme.Theme, v button.Variant, hovered bool) ui.Material {
+//		return liquid.Material{Style: liquid.Clear, Specular: true, Interactive: true}
+//	}))
+func LiquidWith(face LiquidFace) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.liquid = true
+		cfg.liquidFace = face
+	})
+}
+
+// LiquidFace builds a Liquid button's material.
+type LiquidFace func(t theme.Theme, v Variant, hovered bool) ui.Material
+
 // Strong lights a Glass button one step brighter: the button of a group that
 // asks to be pressed. It has no effect on the other variants.
 func Strong(strong bool) Option {
@@ -264,6 +289,7 @@ type config struct {
 	edgeEnds   float32
 	pressScale float32
 	liquid     bool
+	liquidFace LiquidFace
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -279,7 +305,7 @@ type Button struct {
 func New(c *ui.Context, label string, opts ...Option) Button {
 	cfg := config{
 		variant: Primary, size: MD, label: label,
-		edge: 1, edgeEnds: defaultEdgeEnds, pressScale: 1,
+		edge: 1, edgeEnds: 1, pressScale: 1,
 	}
 	for _, o := range opts {
 		if o != nil {
@@ -363,14 +389,14 @@ type style struct {
 	shadows     []line
 }
 
+// glowInfo is the highlight a pressed button wears, and where it is.
+type glowInfo struct {
+	strength, x, y float32
+}
+
 // transition is how long a color of the button takes to reach its new value,
 // as the design system's transition-all.
 const transition = 150 * time.Millisecond
-
-// defaultEdgeEnds is how much of a line's light the ends of an edge keep: the
-// stylesheet's line is flat, and this is the design's intention read into a
-// wider control.
-const defaultEdgeEnds = 0.45
 
 func (b *Button) build(t theme.Theme, m metrics) {
 	el := b.Element
@@ -405,16 +431,29 @@ func (b *Button) build(t theme.Theme, m metrics) {
 	if b.cfg.onClick != nil {
 		el.OnClick(b.cfg.onClick)
 	}
+	var g glowInfo
+	if paneVariant(b.cfg.variant) && !b.cfg.disabled {
+		button, held := el.PressedButton()
+		g.strength, g.x, g.y = glow.Apply(el, held && button == 0)
+	}
 	var underline bool
 	if b.cfg.liquid {
-		underline = b.paintLiquid(t)
+		underline = b.paintLiquid(t, m, g)
 	} else {
-		underline = b.paintSolid(t, m, focused, a)
+		underline = b.paintSolid(t, m, focused, a, g)
 	}
 	el.Children(func() { b.content(m, underline) })
+	// Pressed, the button grows a little, the content with it; pressed and
+	// moved, it follows the pointer too. A PressScale below 1 is the
+	// button's own press feedback instead, so it is not grown as well.
+	opts := follow.Options{}
+	if !b.cfg.liquid && b.cfg.pressScale < 1 {
+		opts.NoGrow = true
+	}
+	follow.Apply(b.c, el, el, opts)
 }
 
-func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animation) bool {
+func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animation, g glowInfo) bool {
 	el := b.Element
 	hovered := el.Hovered()
 	pressed := el.Pressed()
@@ -460,18 +499,25 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 	if s.fill.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, m.radius, s.border, s.fill, s.borderColor, s.insets, b.cfg.edgeEnds)
+			if g.strength > 0.004 {
+				inner := ui.Rect{
+					X: r.X + s.border, Y: r.Y + s.border,
+					W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0),
+				}
+				glow.Draw(p, inner, max(m.radius-s.border, 0), r.X+g.x, r.Y+g.y, g.strength, t.Dark)
+			}
 		})
 	}
 
 	return s.underline
 }
 
-func (b *Button) paintLiquid(t theme.Theme) bool {
+func (b *Button) paintLiquid(t theme.Theme, m metrics, g glowInfo) bool {
 	el := b.Element
 	look := b.liquidLook(t, el.Hovered())
 	el.TextColor(look.text)
-	if look.glass != nil {
-		el.Material(*look.glass)
+	if look.material != nil {
+		el.Material(look.material)
 	}
 	if look.fill.A > 0 {
 		el.Background(look.fill)
@@ -479,13 +525,18 @@ func (b *Button) paintLiquid(t theme.Theme) bool {
 	for _, l := range look.shadows {
 		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
 	}
+	if g.strength > 0.004 {
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			glow.Draw(p, r, m.radius, r.X+g.x, r.Y+g.y, g.strength, t.Dark)
+		})
+	}
 	return look.underline
 }
 
 // liquid is the glass plugin's face of a variant: the glass itself, what is
 // written on it, and the shadow it stands on.
 type liquid struct {
-	glass     *glass.Glass
+	material  ui.Material
 	fill      ui.Color
 	text      ui.Color
 	underline bool
@@ -499,23 +550,23 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 	shade := []line{{0, 1, 2, 0, t.Contact}}
 	switch b.cfg.variant {
 	case Primary:
-		look.glass = &glass.Glass{Tint: t.Primary, Interactive: true}
+		look.material = &glass.Glass{Tint: t.Primary, Interactive: true}
 		look.text = t.PrimaryText
 		look.shadows = []line{{0, 1, 2, 0, t.Contact}, {0, 8, 18, -9, t.Shade}}
 	case Outline:
-		look.glass = &glass.Glass{Interactive: true}
+		look.material = &glass.Glass{Interactive: true}
 		look.shadows = shade
 	case Secondary:
 		// A clearer pane tells a second action from the first.
-		look.glass = &glass.Glass{Clarity: 0.5, Interactive: true}
+		look.material = &glass.Glass{Clarity: 0.5, Interactive: true}
 		look.shadows = shade
 	case Destructive:
 		// A light tint: the ink of the failure color on it stays legible,
 		// where a deep tint would swallow it.
-		look.glass = &glass.Glass{Tint: t.Destructive.Alpha(0.12), Interactive: true}
+		look.material = &glass.Glass{Tint: t.Destructive.Alpha(0.12), Interactive: true}
 		look.text = t.Destructive
 	case Glass:
-		look.glass = &glass.Glass{Style: glass.Clear, Interactive: true}
+		look.material = &glass.Glass{Style: glass.Clear, Interactive: true}
 	case Ghost:
 		if hovered {
 			look.fill = t.Muted
@@ -524,7 +575,19 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 		look.text = t.Primary
 		look.underline = hovered
 	}
+	if b.cfg.liquidFace != nil && paneVariant(b.cfg.variant) {
+		look.material = b.cfg.liquidFace(t, b.cfg.variant, hovered)
+	}
 	return look
+}
+
+// paneVariant reports whether v draws a pane of glass in the Liquid face.
+func paneVariant(v Variant) bool {
+	switch v {
+	case Primary, Outline, Secondary, Destructive, Glass:
+		return true
+	}
+	return false
 }
 
 // focusRing draws the focus ring, eased from 0 to 1 as the stylesheet's
@@ -539,11 +602,18 @@ func (b *Button) focusRing(el ui.Element, t theme.Theme, m metrics, focus float3
 	if w <= 0 {
 		w = 2
 	}
-	d := th.FocusRingOffset + w
-	color := t.Ring.Alpha(0.5 * focus)
+	offset := th.FocusRingOffset
+	outer := t.FocusLine.Alpha(focus)
+	gap := t.Background.Alpha(focus)
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d},
-			color, m.radius+d, w)
+		stroke := func(distance, width float32, color ui.Color) {
+			box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
+			p.Stroke(box, color, m.radius+distance, width)
+		}
+		stroke(offset+w, w, outer)
+		if offset > 0 {
+			stroke(offset, offset, gap)
+		}
 	})
 }
 

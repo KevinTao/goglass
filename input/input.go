@@ -8,7 +8,10 @@
 //	if input.New(c, &email).Submitted() { … }
 //
 // Behaviour — the caret, selection, undo, input methods and the clipboard —
-// comes from ui.TextInputBase, so a field behaves as mygo's own does.
+// comes from ui.TextInputBase, so a field behaves as mygo's own does. Pressed,
+// it grows a little, its text with it; dragged, it follows the pointer a few
+// DIPs and lights where it is, quietly enough that selecting text still reads as
+// selecting text.
 package input
 
 import (
@@ -18,6 +21,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/follow"
+	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -70,11 +75,21 @@ func Liquid(liquid bool) Option {
 	return optionFunc(func(c *config) { c.liquid = liquid })
 }
 
+// LiquidWith draws the field's pane with m instead of the glass plugin's, for a
+// material of the caller's: goglass's liquid package, for instance.
+func LiquidWith(m ui.Material) Option {
+	return optionFunc(func(c *config) {
+		c.liquid = true
+		c.liquidWith = m
+	})
+}
+
 type config struct {
 	placeholder                 string
 	name                        string
 	password, disabled, invalid bool
 	readOnly, liquid            bool
+	liquidWith                  ui.Material
 }
 
 // The field's distances, in DIPs.
@@ -146,8 +161,20 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 	if on < 1 {
 		el.Opacity(opacity + (1-opacity)*on)
 	}
+	button, held := el.PressedButton()
+	gs, gx, gy := glow.Apply(el, held && button == 0 && !cfg.disabled)
 	if cfg.liquid {
-		el.Material(glass.Glass{}).Border(1, border)
+		if cfg.liquidWith != nil {
+			el.Material(cfg.liquidWith).Border(1, border)
+		} else {
+			el.Material(glass.Glass{}).Border(1, border)
+		}
+		if gs > 0.004 {
+			el.Draw(func(p *ui.Painter, r ui.Rect) {
+				inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(r.W-2, 0), H: max(r.H-2, 0)}
+				glow.Draw(p, inner, max(radius-1, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			})
+		}
 	} else {
 		// Reserve the hairline in layout. The face paints it around the fill.
 		el.Border(1, ui.Transparent)
@@ -158,6 +185,10 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 		rim := t.FieldRim
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, 1, fill, border, []face.Line{{Y: 1, C: rim}}, 1)
+			if gs > 0.004 {
+				inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(r.W-2, 0), H: max(r.H-2, 0)}
+				glow.Draw(p, inner, max(radius-1, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			}
 		})
 	}
 	if cfg.invalid {
@@ -167,6 +198,10 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 			p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, radius+d, d)
 		})
 	}
+	// A field follows the pointer a little while it is pressed and dragged;
+	// the movement is kept small so that selecting text still reads as
+	// selecting text.
+	follow.Apply(c, el, el, follow.Options{Max: 4, Deform: 0.03})
 	return Input{Element: el}
 }
 

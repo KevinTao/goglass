@@ -83,9 +83,10 @@ func TestPane(t *testing.T) {
 			t.Errorf("card face channel %d = %d; want %.0f", i, got, want)
 		}
 	}
-	// The hairline stands just outside the card, over the page.
-	if _, _, edge := at(19, 56); edge > 200 {
-		t.Errorf("no hairline at the card's edge: %d", edge)
+	// The hairline stands just outside the card, over the page, and reads:
+	// a pane on a busy page needs an edge, not a hint of one.
+	if edge, _, _ := at(19, 56); edge > 180 {
+		t.Errorf("the card's hairline reads %d over a page of 200; want at least 20 darker", edge)
 	}
 }
 
@@ -116,5 +117,172 @@ func TestFooterDividerIsAboveFooter(t *testing.T) {
 	inside := img.RGBAAt(120, 27).R
 	if int(inside)-int(top) < 10 {
 		t.Fatalf("footer top %d, fill %d; expected a divider above the fill", top, inside)
+	}
+}
+
+// TestFollowsThePointer checks that a card pressed on a part of its own and
+// moved follows the pointer a little, then settles.
+func TestFollowsThePointer(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Deploy"), card.Content(func() { ui.Box(c).Height(40).FillWidth() })).
+				Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	before := info.Bounds
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	beforeCenter := before.X + before.W/2
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+1.5 {
+		t.Errorf("the card's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
+	}
+	if info.Bounds.W <= before.W+0.2 {
+		t.Errorf("the card is %v wide after the drag; want it stretched from %v", info.Bounds.W, before.W)
+	}
+	tt.Release(x+30, y)
+	tt.Advance(700 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	if math.Abs(float64(info.Bounds.X+info.Bounds.W/2-beforeCenter)) > 0.75 {
+		t.Errorf("the card settled at %v; want its place %v", info.Bounds.X+info.Bounds.W/2, beforeCenter)
+	}
+}
+
+// TestAChildKeepsThePress checks that a press on a control inside a card is the
+// control's: the control follows, and the card stays where it is.
+func TestAChildKeepsThePress(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Footer(func() {
+					button.New(c, "Ship it", button.Primary, button.MD)
+				}),
+			)
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	title, ok := tt.Find("Deploy")
+	if !ok {
+		t.Fatal("no title")
+	}
+	ship, ok := tt.Find("Ship it")
+	if !ok {
+		t.Fatal("no footer button")
+	}
+	x, y := ship.X+ship.W/2, ship.Y+ship.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	titleAfter, _ := tt.Find("Deploy")
+	if math.Abs(float64(titleAfter.X-title.X)) > 0.5 {
+		t.Errorf("the card moved to %v from %v for a press on its button", titleAfter.X, title.X)
+	}
+	shipAfter, _ := tt.Find("Ship it")
+	if shipAfter.X <= ship.X+1 {
+		t.Errorf("the footer button is at %v after a drag from %v; want it to follow", shipAfter.X, ship.X)
+	}
+}
+
+// TestPressedCardLightsThePointer checks the highlight: it appears where the
+// card is pressed and follows the pointer as it is dragged.
+func TestPressedCardLightsThePointer(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c).Width(300).Height(160).Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 380, 240)
+	tt.SetScale(1)
+	tt.SetDark(true) // the highlight needs headroom to show
+	tt.Advance(300 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	a := info.Bounds
+	bright := func(r ui.Rect, at float32) uint8 {
+		img := tt.Image()
+		i := img.PixOffset(int(r.X+at), int(r.Y+r.H/2))
+		return img.Pix[i]
+	}
+	left, right := float32(40), a.W-40
+	rest := bright(a, right)
+	x, y := a.X+left, a.Y+a.H/2
+	tt.Press(x, y)
+	tt.Advance(200 * time.Millisecond)
+	pressed, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	if lit := bright(pressed.Bounds, left); lit <= rest+3 {
+		t.Errorf("the pressed card is %d at the pointer; want more than %d", lit, rest+3)
+	}
+	if far := bright(pressed.Bounds, right); far > rest+3 {
+		t.Errorf("the card is %d away from the pointer; want the page's %d", far, rest)
+	}
+
+	// Drag the pointer across the card: the light goes with it.
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+(a.X+right-x)*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	moved, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	if lit := bright(moved.Bounds, right); lit <= rest+3 {
+		t.Errorf("after the drag the card is %d at the pointer; want more than %d", lit, rest+3)
+	}
+	tt.Release(a.X+right, y)
+}
+
+// TestPressGrowthCarriesTheTitle checks that a pressed card grows its title
+// with it.
+func TestPressGrowthCarriesTheTitle(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Deploy"), card.Content(func() { ui.Box(c).Height(40).FillWidth() })).
+				Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	info, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	b := info.Bounds
+	glyphs := func(r ui.Rect) int {
+		img := tt.Image()
+		x0, x1 := 10000, -1
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y).R < 80 {
+					x0, x1 = min(x0, x), max(x1, x)
+				}
+			}
+		}
+		return x1 - x0 + 1
+	}
+	title, ok := tt.Find("Deploy")
+	if !ok {
+		t.Fatal("no title")
+	}
+	w0 := glyphs(title)
+	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(300 * time.Millisecond)
+	title, _ = tt.Find("Deploy")
+	if w1 := glyphs(title); w1 <= w0 {
+		t.Errorf("the title is %d wide pressed, was %d; want it to grow with the card", w1, w0)
 	}
 }

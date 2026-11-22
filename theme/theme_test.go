@@ -34,6 +34,15 @@ func TestAppearances(t *testing.T) {
 	if l.Radius != 14 || l.ControlRadius != 11.2 {
 		t.Errorf("radii: %v and %v; want 14 and 11.2", l.Radius, l.ControlRadius)
 	}
+	// A tray is a groove: a shade under its upper lip and a light along its
+	// lower one, in both appearances.
+	for name, pair := range map[string][2]ui.Color{
+		"light": {l.WellShade, l.WellRim}, "dark": {d.WellShade, d.WellRim},
+	} {
+		if pair[0].A == 0 || pair[1].A == 0 {
+			t.Errorf("%s: well tokens are %v and %v; want a shade and a light", name, pair[0], pair[1])
+		}
+	}
 }
 
 func TestPrimaryFillThinsUnderThePointer(t *testing.T) {
@@ -86,12 +95,12 @@ func TestUI(t *testing.T) {
 	if u.Background != d.Background || u.Text != d.Foreground {
 		t.Errorf("UI() background and text do not follow the tokens")
 	}
-	if u.FocusRingWidth != 3 || u.FocusRingOffset != 0 {
-		t.Errorf("focus ring %v at %v; want 3 at 0, as the design system draws it",
+	if u.FocusRingWidth != 2 || u.FocusRingOffset != 1 {
+		t.Errorf("focus ring %v at %v; want 2 at 1, as the design system draws it",
 			u.FocusRingWidth, u.FocusRingOffset)
 	}
-	if u.Focus != d.Ring.Alpha(0.5) {
-		t.Errorf("focus ring color %v; want the ring at half alpha", u.Focus)
+	if u.Focus != d.FocusLine {
+		t.Errorf("focus ring color %v; want the focus line", u.Focus)
 	}
 }
 
