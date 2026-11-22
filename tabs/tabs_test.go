@@ -399,3 +399,266 @@ func liquidBar() ui.Material {
 func liquidPane() ui.Material {
 	return liquid.Material{Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, SoftwareLens: true}
 }
+
+// TestDragChoosesTheNearestTab drags the pane between tabs, as the reference's
+// tab bars do, and leaves the focus on the tab it settles on.
+func TestDragChoosesTheNearestTab(t *testing.T) {
+	for _, tc := range []struct {
+		start, end string
+		choose     int
+	}{
+		{"Overview", "Analytics", 1},
+		{"Reports", "Overview", 0},
+		{"Overview", "Reports", 2},
+	} {
+		t.Run(tc.start+" to "+tc.end, func(t *testing.T) {
+			selected := 0
+			tt := ui.NewTester(bar(&selected), 420, 100)
+			from, ok := tt.AccessByRole(ui.RoleTab, tc.start)
+			if !ok {
+				t.Fatalf("no %s tab", tc.start)
+			}
+			to, ok := tt.AccessByRole(ui.RoleTab, tc.end)
+			if !ok {
+				t.Fatalf("no %s tab", tc.end)
+			}
+			x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
+			x1 := to.Bounds.X + to.Bounds.W/2
+			tt.Press(x0, y0)
+			tt.Frame()
+			for i := 1; i <= 8; i++ {
+				tt.Move(x0+(x1-x0)*float32(i)/8, y0)
+				tt.Advance(16 * time.Millisecond)
+			}
+			tt.Release(x1, y0)
+			tt.Frame()
+			if selected != tc.choose {
+				t.Errorf("dragging the pane to %s chose %d; want %d", tc.end, selected, tc.choose)
+			}
+			if a, ok := tt.AccessByRole(ui.RoleTab, tc.end); !ok || !a.Focused {
+				t.Errorf("the focus did not follow the drag to %s: %+v, found %v", tc.end, a, ok)
+			}
+		})
+	}
+}
+
+// TestDragSkipsDisabledTabs checks that a pane dragged over a disabled tab
+// settles on the enabled one it came from.
+func TestDragSkipsDisabledTabs(t *testing.T) {
+	selected := 0
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
+			tabs.New(c, &selected, []tabs.Item{
+				{Label: "Overview"},
+				{Label: "Settings", Disabled: true},
+			})
+		})
+	}
+	tt := ui.NewTester(view, 420, 100)
+	from, ok := tt.AccessByRole(ui.RoleTab, "Overview")
+	if !ok {
+		t.Fatal("no Overview tab")
+	}
+	to, ok := tt.AccessByRole(ui.RoleTab, "Settings")
+	if !ok {
+		t.Fatal("no Settings tab")
+	}
+	x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
+	x1 := to.Bounds.X + to.Bounds.W/2
+	tt.Press(x0, y0)
+	tt.Frame()
+	for i := 1; i <= 5; i++ {
+		tt.Move(x0+(x1-x0)*float32(i)/5, y0)
+		tt.Frame()
+	}
+	tt.Release(x1, y0)
+	tt.Frame()
+	if selected != 0 {
+		t.Errorf("a drag over the disabled tab chose %d; want the tab it came from, 0", selected)
+	}
+}
+
+// TestPaneStretchesWhileDragging checks that the pane visibly stretches on its
+// way, rather than only sliding: its flat run grows past the tab's width.
+func TestPaneStretchesWhileDragging(t *testing.T) {
+	selected := 0
+	tt := ui.NewTester(bar(&selected), 420, 100)
+	tt.SetScale(1)
+	tt.Advance(400 * time.Millisecond)
+	list, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	from, _ := tt.AccessByRole(ui.RoleTab, "Overview")
+	to, _ := tt.AccessByRole(ui.RoleTab, "Analytics")
+	// A row clear of the line of light along the top edge and of the label.
+	y := int(from.Bounds.Y + 6)
+	base := tt.Image().RGBAAt(int(from.Bounds.X+from.Bounds.W/2), y)
+	run := func() int {
+		img := tt.Image()
+		best, cur := 0, 0
+		for x := int(list.Bounds.X); x < int(list.Bounds.X+list.Bounds.W); x++ {
+			c := img.RGBAAt(x, y)
+			if abs8(c.R, base.R) < 12 && abs8(c.G, base.G) < 12 && abs8(c.B, base.B) < 12 {
+				cur++
+				best = max(best, cur)
+			} else {
+				cur = 0
+			}
+		}
+		return best
+	}
+	tt.Press(from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.Frame()
+	tt.Move(to.Bounds.X+to.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	stretched := 0
+	for range 8 {
+		tt.Advance(16 * time.Millisecond)
+		stretched = max(stretched, run())
+	}
+	if float64(stretched) < float64(from.Bounds.W)*1.15 {
+		t.Errorf("the pane's run is %d wide at its most stretched; want more than %v, its tab's width", stretched, from.Bounds.W*1.15)
+	}
+}
+
+func abs8(a, b uint8) uint8 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+// TestBarGrowsUnderPress checks that the whole bar grows under a press, and
+// settles back without overshooting: no bounce.
+func TestBarGrowsUnderPress(t *testing.T) {
+	selected := 0
+	tt := ui.NewTester(bar(&selected), 420, 100)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	rest, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if !ok {
+		t.Fatal("no tab list")
+	}
+	tab, ok := tt.AccessByRole(ui.RoleTab, "Overview")
+	if !ok {
+		t.Fatal("no tab")
+	}
+	x, y := tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2
+	restR := tt.Image().RGBAAt(int(rest.Bounds.X+rest.Bounds.W/2), int(rest.Bounds.Y+2)).R
+	tt.Press(x, y)
+	tt.Advance(120 * time.Millisecond)
+	pressed, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if pressed.Bounds.W <= rest.Bounds.W {
+		t.Errorf("the bar is %v wide pressed; want more than %v at rest", pressed.Bounds.W, rest.Bounds.W)
+	}
+	pressedR := tt.Image().RGBAAt(int(pressed.Bounds.X+pressed.Bounds.W/2), int(pressed.Bounds.Y+2)).R
+	if pressedR <= restR+2 {
+		t.Errorf("the grown bar's top is %d bright; want more than %d, its highlight", pressedR, restR+2)
+	}
+	grown := pressed.Bounds.W
+	for range 30 {
+		tt.Advance(10 * time.Millisecond)
+		a, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+		grown = max(grown, a.Bounds.W)
+	}
+	if limit := rest.Bounds.W*1.10 + 0.5; grown > limit {
+		t.Errorf("the bar grew to %v; want at most %v, its press growth with no bounce", grown, limit)
+	}
+	tt.Release(x, y)
+	tt.Advance(700 * time.Millisecond)
+	settled, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if math.Abs(float64(settled.Bounds.W-rest.Bounds.W)) > 0.5 {
+		t.Errorf("the bar settled %v wide; want %v", settled.Bounds.W, rest.Bounds.W)
+	}
+}
+
+// TestClickGrowsTheBar checks that a quick click still grows the bar, and that
+// it settles without a bounce.
+func TestClickGrowsTheBar(t *testing.T) {
+	selected := 0
+	tt := ui.NewTester(bar(&selected), 420, 100)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	rest, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if err := tt.Click("Analytics"); err != nil {
+		t.Fatal(err)
+	}
+	grown := float32(0)
+	for range 12 {
+		tt.Advance(20 * time.Millisecond)
+		a, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+		grown = max(grown, a.Bounds.W)
+	}
+	if grown <= rest.Bounds.W {
+		t.Errorf("a click left the bar %v wide; want more than %v", grown, rest.Bounds.W)
+	}
+	if limit := rest.Bounds.W*1.14 + 0.5; grown > limit {
+		t.Errorf("the bar grew to %v on a click; want at most %v", grown, limit)
+	}
+	tt.Advance(700 * time.Millisecond)
+	settled, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if math.Abs(float64(settled.Bounds.W-rest.Bounds.W)) > 0.5 {
+		t.Errorf("the bar settled %v wide after a click; want %v", settled.Bounds.W, rest.Bounds.W)
+	}
+}
+
+// TestBarFollowsThePointer checks that the whole bar follows the pointer while
+// a tab is pressed and dragged, and settles back when let go.
+func TestBarFollowsThePointer(t *testing.T) {
+	selected := 0
+	tt := ui.NewTester(bar(&selected), 420, 100)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	rest, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	tab, _ := tt.AccessByRole(ui.RoleTab, "Overview")
+	x, y := tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+40*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	moved, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	restCenter := rest.Bounds.X + rest.Bounds.W/2
+	movedCenter := moved.Bounds.X + moved.Bounds.W/2
+	if movedCenter <= restCenter+1.5 {
+		t.Errorf("the bar's middle is at %v after a drag from %v; want it to follow", movedCenter, restCenter)
+	}
+	tt.Release(x+40, y)
+	tt.Advance(700 * time.Millisecond)
+	settled, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if math.Abs(float64(settled.Bounds.X+settled.Bounds.W/2-restCenter)) > 0.75 {
+		t.Errorf("the bar settled at %v; want its place %v", settled.Bounds.X+settled.Bounds.W/2, restCenter)
+	}
+}
+
+// TestPressGrowthCarriesTheLabels checks that the bar's press grows its labels
+// with it.
+func TestPressGrowthCarriesTheLabels(t *testing.T) {
+	selected := 0
+	tt := ui.NewTester(bar(&selected), 420, 100)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	tab, _ := tt.AccessByRole(ui.RoleTab, "Overview")
+	glyphs := func(r ui.Rect) (int, int) {
+		img := tt.Image()
+		x0, y0, x1, y1 := 10000, 10000, -1, -1
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y).R < 80 {
+					x0, y0 = min(x0, x), min(y0, y)
+					x1, y1 = max(x1, x), max(y1, y)
+				}
+			}
+		}
+		return x1 - x0 + 1, y1 - y0 + 1
+	}
+	w0, h0 := glyphs(tab.Bounds)
+	tt.Press(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Advance(300 * time.Millisecond)
+	tab, _ = tt.AccessByRole(ui.RoleTab, "Overview")
+	w1, h1 := glyphs(tab.Bounds)
+	if w1 <= w0+1 {
+		t.Errorf("the tab's label is %d wide pressed, was %d; want it to grow with the bar", w1, w0)
+	}
+	if h1 <= h0 {
+		t.Errorf("the tab's label is %d tall pressed, was %d; want it to grow with the bar", h1, h0)
+	}
+}

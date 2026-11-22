@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -242,12 +243,72 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 		}
 	})
 
+	// A press holds the bar down; a drag that moves between tabs chooses the
+	// one it is over. mygo reports the press on the tab it started on, and the
+	// drag through Dragged, which lasts until the pointer lets go.
+	pointerX, _, _ := list.PointerPosition()
+	pressedIndex, dragging := -1, false
+	for i := range tabs {
+		if pressedIndex < 0 && tabs[i].Pressed() {
+			pressedIndex = i
+		}
+		if _, _, ok := tabs[i].Dragged(); ok {
+			dragging = true
+		}
+	}
+	down := pressedIndex >= 0 || dragging
+	hold := ui.Local(list, "gg:tabs-hold", func() time.Time { return time.Time{} })
+	if down {
+		*hold = c.Now().Add(80 * time.Millisecond)
+	}
+	// A click, which lets go at once, still gives the bar its bump.
+	grown := down || c.Now().Before(*hold)
+	grow := list.AnimateTo("gg:tabs-grow", boolFloat(grown), ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut})
+
+	press := ui.Local(list, "gg:tabs-press", func() drag { return drag{from: *selected} })
+	switch {
+	case pressedIndex >= 0 && !press.active:
+		press.active, press.moved = true, false
+		press.from, press.start, press.x = pressedIndex, pointerX, pointerX
+	case press.active && (dragging || pressedIndex >= 0):
+		press.x = pointerX
+		if abs(pointerX-press.start) > 4 {
+			press.moved = true
+		}
+		if press.moved {
+			if i := tabAt(tabs, list.LayoutBounds().X, pointerX); i >= 0 && i != *selected && !items[i].Disabled {
+				*selected = i
+			}
+		}
+	case press.active:
+		// The pointer let go: the tab it settled on takes the focus.
+		press.active = false
+		if press.moved && *selected >= 0 && *selected < len(tabs) {
+			tabs[*selected].Focus()
+		}
+	}
+
+	reduceMotion := c.Preferences().ReduceMotion
+	if grow > 0 && !reduceMotion {
+		scale := 1 + 0.06*grow
+		list.Scale(scale, scale)
+		if press.active {
+			// The bar leans after the pointer, a little and no further.
+			lean := max(-8, min((pointerX-press.start)*0.12*grow, 8))
+			list.Translate(lean, 0)
+		}
+	}
+	// The highlight the bar wears while it is held, at the pointer, as the
+	// reference's interactive glass does.
+	light, lightX, lightY := glow.Apply(list, down)
+
 	state := ui.Local(list, "gg:tabs-pane", func() indicator { return indicator{} })
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		if cfg.style == styleSolid && cfg.face == nil {
 			p.Stroke(r, t.Edge, radius, 1)
 		}
-		drawPane(p, r, tabs, *selected, cfg, t, state)
+		drawPane(p, r, tabs, *selected, cfg, t, state, press)
+		glow.Draw(p, r, radius, r.X+lightX, r.Y+lightY, light, t.Dark)
 	})
 
 	if cfg.onChange != nil {
@@ -348,11 +409,28 @@ func (s *indicator) step(now time.Time, x, y, w, h float32, snap bool) bool {
 	return moving
 }
 
+// drag is a press that may move between tabs: where it started, where the
+// pointer is, and whether it moved far enough to be a drag rather than a click.
+type drag struct {
+	active bool
+	moved  bool
+	from   int
+	start  float32
+	x      float32
+}
+
 // drawPane paints the pane under the labels of the chosen tab.
 // tabs[i].LayoutBounds is the layout of this frame, while r is the list's box.
-func drawPane(p *ui.Painter, r ui.Rect, items []ui.Element, selected int, cfg config, t theme.Theme, s *indicator) {
+func drawPane(p *ui.Painter, r ui.Rect, items []ui.Element, selected int, cfg config, t theme.Theme, s *indicator, d *drag) {
 	if s == nil || selected < 0 || selected >= len(items) {
 		return
+	}
+	if d != nil && d.active && d.moved {
+		if band(d, r, items) {
+			paintPane(p, bandBox(d, r, items), cfg, t)
+			p.AnimationFrame()
+			return
+		}
 	}
 	b := items[selected].LayoutBounds()
 	if b.W <= 0 || b.H <= 0 || r.W <= 0 || r.H <= 0 {
@@ -364,9 +442,47 @@ func drawPane(p *ui.Painter, r ui.Rect, items []ui.Element, selected int, cfg co
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
+	paintPane(p, box, cfg, t)
+	if moving {
+		p.AnimationFrame()
+	}
+}
+
+// band reports whether a drag has a pane to draw between the tab it started on
+// and the pointer.
+func band(d *drag, r ui.Rect, items []ui.Element) bool {
+	if d.from < 0 || d.from >= len(items) || r.W <= 0 {
+		return false
+	}
+	b := items[d.from].LayoutBounds()
+	return b.W > 0 && b.H > 0
+}
+
+// bandBox is the pane while a drag moves it: a band from the tab the press
+// started on to the pointer, so the bar shows what would be chosen, rather than
+// a pane that jumps when the press is let go.
+func bandBox(d *drag, r ui.Rect, items []ui.Element) ui.Rect {
+	b := items[d.from].LayoutBounds()
+	w := b.W
+	left := b.X - r.X
+	right := left + b.W
+	if d.x > left+b.W/2 {
+		right = max(right, d.x+w/2)
+	} else {
+		left = min(left, d.x-w/2)
+	}
+	left = max(0, min(left, r.W))
+	right = max(0, min(right, r.W))
+	return ui.Rect{X: r.X + left, Y: b.Y, W: max(right-left, w*0.5), H: b.H}
+}
+
+// paintPane paints the pane of the chosen tab in the bar's style.
+func paintPane(p *ui.Painter, box ui.Rect, cfg config, t theme.Theme) {
+	if box.W <= 0 || box.H <= 0 {
+		return
+	}
 	radius := box.H / 2
 	radii := [4]float32{radius, radius, radius, radius}
-
 	if cfg.face != nil {
 		_, pane := cfg.face(t)
 		pane.PaintMaterial(p, box, radii)
@@ -384,9 +500,27 @@ func drawPane(p *ui.Painter, r ui.Rect, items []ui.Element, selected int, cfg co
 				[]face.Line{{Y: 1, C: t.ControlRim}}, 1)
 		}
 	}
-	if moving {
-		p.AnimationFrame()
+}
+
+// tabAt returns the tab under the pointer, whose x is relative to the list's
+// box, or -1 when it is past the bar.
+func tabAt(items []ui.Element, listX, x float32) int {
+	at := listX + x
+	for i, tab := range items {
+		b := tab.LayoutBounds()
+		if at >= b.X && at < b.X+b.W {
+			return i
+		}
 	}
+	return -1
+}
+
+// boolFloat is 1 where b is true, 0 where it is false, for an animation.
+func boolFloat(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func abs(v float32) float32 {

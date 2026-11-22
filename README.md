@@ -96,10 +96,15 @@ quiet ring of an invalid field, `input.Disabled`, `input.ReadOnly`,
 ## The tab bar, sliding
 
 `tabs.New` draws the tab bar Liquid Glass draws: a tray of glass, and a pane of
-glass that slides to the tab chosen. The whole bar grows a little under a
-press, catching a slight highlight, and settles back smoothly; the pane
-stretches, squashes and leans after the tab it slides to, settling on the
-nearest tab when it is dragged.
+glass that slides to the tab chosen. The whole bar grows 6% under a press,
+catching a highlight at the pointer that follows it across the bar, and leans
+after the pointer by up to 8 DIPs; it settles back without a bounce, and a click
+gives it the same bump for a moment. Reduce Motion leaves the growth and the
+lean out.
+
+Pressed and dragged across the tabs, the pane becomes a band from the tab it
+started on; let go, it settles on the nearest enabled tab — a disabled one it
+passes is stepped over — and that tab takes the focus.
 
 Behaviour — the pointer, the arrows, Home and End, and assistive technology's
 tab list — comes from `ui.TabsBase`.
