@@ -1,0 +1,361 @@
+// Package avatar draws Solid Glass's avatar and overlapping avatar group —
+// circular or rounded-square glass frames showing an image or initials with an
+// optional presence dot — for mygo's native UI.
+//
+//	avatar.New(c, "Ada Lovelace", avatar.MD, avatar.Status(avatar.Online))
+//	avatar.Group(c, []avatar.Member{{Name: "Ada"}, {Name: "Grace"}, {Name: "Linus"}}, avatar.SM)
+package avatar
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+// Size selects an avatar's diameter and initials font size.
+type Size int
+
+const (
+	SM Size = iota // 28 DIPs
+	MD             // 36 DIPs (default)
+	LG             // 44 DIPs
+	XL             // 56 DIPs
+)
+
+// Sizes lists all avatar sizes.
+var Sizes = []Size{SM, MD, LG, XL}
+
+func (s Size) String() string {
+	switch s {
+	case SM:
+		return "sm"
+	case MD:
+		return "md"
+	case LG:
+		return "lg"
+	case XL:
+		return "xl"
+	}
+	return "size(" + strconv.Itoa(int(s)) + ")"
+}
+
+func (s Size) apply(cfg *config) { cfg.size = s }
+
+// Presence indicates an optional status dot in the bottom-right corner.
+type Presence int
+
+const (
+	None Presence = iota
+	Online
+	Away
+	Busy
+	Offline
+)
+
+// Option configures an avatar before New or Group builds it.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Image sets a bitmap photo for the avatar. When nil, initials are shown.
+func Image(img *ui.Bitmap) Option {
+	return optionFunc(func(cfg *config) { cfg.image = img })
+}
+
+// Status draws a presence indicator dot on the bottom-right edge.
+func Status(status Presence) Option {
+	return optionFunc(func(cfg *config) { cfg.status = status })
+}
+
+// Square uses rounded-square corners instead of a circle.
+func Square(square bool) Option {
+	return optionFunc(func(cfg *config) { cfg.square = square })
+}
+
+// Tint tints the fallback initials avatar surface.
+func Tint(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.tint = color })
+}
+
+// Solid draws the avatar frame as the stylesheet does (default).
+func Solid(solid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if solid {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Liquid draws the avatar frame on mygo's glass plugin.
+func Liquid(liquid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if liquid {
+			cfg.skin = skinLiquid
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Lens draws the avatar frame with goglass's Liquid Glass.
+func Lens(lens bool) Option {
+	return optionFunc(func(cfg *config) {
+		if lens {
+			cfg.skin = skinLens
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// LiquidWith draws the avatar frame with a caller-provided material.
+func LiquidWith(m ui.Material) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinCustom
+		cfg.face = m
+	})
+}
+
+type skin uint8
+
+const (
+	skinSolid skin = iota
+	skinLiquid
+	skinLens
+	skinCustom
+)
+
+type config struct {
+	size   Size
+	image  *ui.Bitmap
+	status Presence
+	square bool
+	tint   ui.Color
+	skin   skin
+	face   ui.Material
+}
+
+// Avatar is a built avatar element.
+type Avatar struct{ ui.Element }
+
+// Member describes one item in an avatar Group.
+type Member struct {
+	Name   string
+	Image  *ui.Bitmap
+	Status Presence
+	Tint   ui.Color
+}
+
+type metrics struct {
+	dim, font, dot float32
+}
+
+func metricsFor(s Size) metrics {
+	switch s {
+	case SM:
+		return metrics{dim: 28, font: 11, dot: 7}
+	case LG:
+		return metrics{dim: 44, font: 15, dot: 10}
+	case XL:
+		return metrics{dim: 56, font: 19, dot: 12}
+	default:
+		return metrics{dim: 36, font: 13, dot: 9}
+	}
+}
+
+// New builds a glass avatar for name (rendering Image if provided, otherwise
+// up to two initials derived from name).
+func New(c *ui.Context, name string, opts ...Option) Avatar {
+	cfg := config{size: MD}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+
+	t := theme.Resolve(c)
+	m := metricsFor(cfg.size)
+	radius := m.dim / 2
+	if cfg.square {
+		radius = m.dim * 0.28
+	}
+
+	el := ui.Box(c).Size(m.dim, m.dim).Shrink(0).Radius(radius).
+		AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleImage)
+	if !el.Valid() {
+		return Avatar{Element: el}
+	}
+	if name != "" {
+		el.Label(name)
+	}
+
+	textColor := t.Foreground
+	if cfg.tint.A > 0 {
+		textColor = cfg.tint
+	}
+
+	mat := materialFor(cfg, m)
+	if cfg.image != nil {
+		img := cfg.image
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Clip(r, radius, func() {
+				p.Image(img, r, ui.Cover)
+			})
+			p.Stroke(r, t.Edge, radius, t.Hairline)
+		})
+	} else if mat != nil {
+		el.Material(mat)
+	} else {
+		fill := t.Control
+		edge := t.Edge
+		rim := t.ControlRim
+		if cfg.tint.A > 0 {
+			pct := float32(16)
+			if t.Dark {
+				pct = 24
+			}
+			fill = theme.Solid(cfg.tint, pct)
+			edge = theme.Mix(cfg.tint, t.Border, 45)
+			rim = theme.Solid(cfg.tint, 35)
+		}
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+		})
+	}
+
+	if cfg.image == nil {
+		if init := initials(name); init != "" {
+			el.Children(func() {
+				ui.Text(c, init).FontSize(m.font).FontWeight(600).TextColor(textColor).SingleLine()
+			})
+		}
+	}
+
+	if cfg.status != None {
+		dotColor := presenceColor(t, cfg.status)
+		dotScale := motion.Enter(el, "gg:avatar-dot", motion.Toggle)
+		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if dotScale <= 0.01 {
+				return
+			}
+			d := m.dot * dotScale
+			cx := r.X + r.W - m.dot/2
+			cy := r.Y + r.H - m.dot/2
+			ring := float32(1.5) * dotScale
+			p.Fill(ui.Rect{X: cx - d/2 - ring, Y: cy - d/2 - ring, W: d + 2*ring, H: d + 2*ring}, t.Background, (d+2*ring)/2)
+			p.Fill(ui.Rect{X: cx - d/2, Y: cy - d/2, W: d, H: d}, dotColor, d/2)
+		})
+	}
+
+	return Avatar{Element: el}
+}
+
+// Group builds a horizontal overlapping stack of avatars. When maxVisible > 0
+// and len(members) > maxVisible, a "+N" overflow avatar is shown at the end.
+func Group(c *ui.Context, members []Member, maxVisible int, opts ...Option) ui.Element {
+	cfg := config{size: MD}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+	m := metricsFor(cfg.size)
+	overlap := m.dim * 0.28
+
+	shown := members
+	overflow := 0
+	if maxVisible > 0 && len(members) > maxVisible {
+		shown = members[:maxVisible]
+		overflow = len(members) - maxVisible
+	}
+
+	row := ui.Row(c).AlignItems(ui.Center)
+	row.Children(func() {
+		for i, mem := range shown {
+			itemOpts := append([]Option{}, opts...)
+			if mem.Image != nil {
+				itemOpts = append(itemOpts, Image(mem.Image))
+			}
+			if mem.Status != None {
+				itemOpts = append(itemOpts, Status(mem.Status))
+			}
+			if mem.Tint.A > 0 {
+				itemOpts = append(itemOpts, Tint(mem.Tint))
+			}
+			av := New(c, mem.Name, itemOpts...)
+			if i > 0 {
+				av.Margin(0, 0, 0, -overlap)
+			}
+		}
+		if overflow > 0 {
+			av := New(c, "+"+strconv.Itoa(overflow), opts...)
+			if len(shown) > 0 {
+				av.Margin(0, 0, 0, -overlap)
+			}
+		}
+	})
+	return row
+}
+
+func initials(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "+") {
+		return trimmed
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 1 {
+		runes := []rune(fields[0])
+		if len(runes) >= 2 {
+			return string([]rune{unicode.ToUpper(runes[0]), unicode.ToUpper(runes[1])})
+		}
+		return string(unicode.ToUpper(runes[0]))
+	}
+	r1 := []rune(fields[0])[0]
+	r2 := []rune(fields[len(fields)-1])[0]
+	return string([]rune{unicode.ToUpper(r1), unicode.ToUpper(r2)})
+}
+
+func presenceColor(t theme.Theme, s Presence) ui.Color {
+	switch s {
+	case Online:
+		return ui.Oklch(0.65, 0.17, 150)
+	case Away:
+		return ui.Oklch(0.74, 0.16, 78)
+	case Busy:
+		return t.Destructive
+	default: // Offline
+		return t.MutedText
+	}
+}
+
+func materialFor(cfg config, m metrics) ui.Material {
+	var tint ui.Color
+	if cfg.tint.A > 0 {
+		tint = cfg.tint.Alpha(0.18)
+	}
+	switch cfg.skin {
+	case skinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: tint}
+	case skinLens:
+		return liquid.Material{
+			Style: liquid.Clear, Tint: tint,
+			Refraction: m.dim * 0.5, Bezel: m.dim * 0.32, Specular: true,
+		}
+	case skinCustom:
+		return cfg.face
+	}
+	return nil
+}

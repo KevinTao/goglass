@@ -3,8 +3,8 @@
 // the interactive glass of the reference implementation does. Both carry the
 // content with them, and both settle when the press is let go.
 //
-// It is how every component gets the same reaction to a press that moves,
-// without a drag source or a copy of the element:
+// It is how a component gets its reaction to a press that moves, without a
+// drag source or a copy of the element:
 //
 //	follow.Apply(c, el, el, follow.Options{})
 package follow

@@ -1,0 +1,82 @@
+// Package motion defines Solid Glass's shared animation curves and timing
+// helpers so every component moves with the same tactile rhythm and honours
+// ReduceMotion consistently.
+package motion
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// Shared animation presets used across goglass components.
+var (
+	// Color cross-fades fills, borders, text, focus rings and hover highlights.
+	// NonMotion is true so color feedback remains smooth under ReduceMotion.
+	Color = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+
+	// FastFade handles quick opacity transitions such as backdrop scrims.
+	FastFade = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+
+	// Press gives interactive controls a crisp springy press/release feel.
+	Press = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+
+	// Toggle drives state indicators: checkmarks, radio dots, chevrons, sort
+	// arrows and active pills.
+	Toggle = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.18}}
+
+	// Pop drives modal, popover, menu, command palette and card entrances.
+	Pop = ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.07}}
+
+	// Slide drives edge sheets (drawer) and toast notifications.
+	Slide = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.04}}
+)
+
+// Bool converts a boolean state to 0 or 1 for Element.AnimateTo.
+func Bool(v bool) float32 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// Clamp01 clamps v to [0, 1] for opacity or color mixing.
+func Clamp01(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// Enter animates an element's first appearance from 0 to 1 using anim.
+// Subsequent frames stay settled at 1.
+func Enter(el ui.Element, key string, anim ui.Animation) float32 {
+	if !el.Valid() {
+		return 1
+	}
+	entered := ui.Local(el, key+":init", func() bool { return false })
+	if entered == nil {
+		return 1
+	}
+	if !*entered {
+		*entered = true
+		el.Jump(key, 0)
+	}
+	return el.AnimateTo(key, 1, anim)
+}
+
+// PressScale animates el's scale toward pressedScale while pressed, returning
+// the current scale factor (1.0 at rest).
+func PressScale(el ui.Element, key string, pressed bool, pressedScale float32) float32 {
+	if !el.Valid() {
+		return 1
+	}
+	target := float32(1)
+	if pressed {
+		target = pressedScale
+	}
+	return el.AnimateTo(key, target, Press)
+}

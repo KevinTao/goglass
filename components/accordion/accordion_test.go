@@ -1,0 +1,59 @@
+package accordion_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/accordion"
+)
+
+func TestSingleAndMultipleToggle(t *testing.T) {
+	toggled := -1
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			accordion.New(c, []accordion.Item{
+				{Title: "First", DefaultOpen: true, Body: func() { ui.Text(c, "Body 1") }},
+				{Title: "Second", Badge: "2", Body: func() { ui.Text(c, "Body 2") }},
+			}, accordion.OnToggle(func(i int, open bool) { toggled = i })).Width(320)
+		})
+	}, 380, 240)
+	if !tt.HasText("Body 1") || tt.HasText("Body 2") {
+		t.Fatalf("initial state wrong: %v", tt.Texts())
+	}
+	if err := tt.Click("Second"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if toggled != 1 || tt.HasText("Body 1") || !tt.HasText("Body 2") {
+		t.Errorf("after clicking Second: toggled=%d texts=%v", toggled, tt.Texts())
+	}
+}
+
+func TestFacesAndMultiple(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []accordion.Option
+	}{
+		{"solid", []accordion.Option{accordion.Lens(true), accordion.Solid(true)}},
+		{"liquid", []accordion.Option{accordion.Liquid(true)}},
+		{"lens", []accordion.Option{accordion.Lens(true)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(20).Children(func() {
+					opts := append([]accordion.Option{accordion.Multiple(true), accordion.Small(true)}, tc.opts...)
+					accordion.New(c, []accordion.Item{
+						{Title: "A", DefaultOpen: true, Body: func() { ui.Text(c, "Content A") }},
+						{Title: "B", DefaultOpen: true, Body: func() { ui.Text(c, "Content B") }},
+					}, opts...).Width(260)
+				})
+			}, 320, 220)
+			tt.Advance(150 * time.Millisecond)
+			if !tt.HasText("Content A") || !tt.HasText("Content B") || tt.Image() == nil {
+				t.Fatalf("%s accordion failed", tc.name)
+			}
+		})
+	}
+}

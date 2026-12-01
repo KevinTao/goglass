@@ -45,6 +45,22 @@ func TestAppearances(t *testing.T) {
 	}
 }
 
+// TestHairline checks the finish's thickness: half a DIP, which a 2x display
+// shows as the one device pixel a native hairline is, and which mygo rounds to
+// a whole pixel rather than away. A hairline carries more ink than the edge of
+// the stylesheet did, so that thinning it does not make the pane's outline
+// disappear.
+func TestHairline(t *testing.T) {
+	for name, tk := range map[string]Theme{"light": Light(), "dark": Dark()} {
+		if tk.Hairline != 0.5 {
+			t.Errorf("%s: hairline %v DIPs; want 0.5", name, tk.Hairline)
+		}
+		if a := float32(tk.Edge.A) / 255; a < 0.2 {
+			t.Errorf("%s: edge is %.0f%% ink; want at least 20%%", name, a*100)
+		}
+	}
+}
+
 func TestPrimaryFillThinsUnderThePointer(t *testing.T) {
 	l := Light()
 	rest, hover := l.PrimaryFill(false), l.PrimaryFill(true)
@@ -152,5 +168,51 @@ func BenchmarkLight(b *testing.B) {
 	}
 	if got.ControlBlur != 14 {
 		b.Fatal(got.ControlBlur)
+	}
+}
+
+// TestProgressColor checks the progress bar's fill: a bright azure in both
+// appearances, and not the ink the panes are drawn in.
+func TestProgressColor(t *testing.T) {
+	for name, tk := range map[string]Theme{"light": Light(), "dark": Dark()} {
+		p := tk.Progress
+		if p.A != 255 {
+			t.Errorf("%s: progress color is %v; want it opaque", name, p)
+		}
+		if !(p.B > p.G && p.G > p.R) {
+			t.Errorf("%s: progress color %v is not azure: want blue over green over red", name, p)
+		}
+		if p == tk.Primary {
+			t.Errorf("%s: progress color is the ink; want a bright azure of its own", name)
+		}
+		if sum := int(p.R) + int(p.G) + int(p.B); sum < 300 {
+			t.Errorf("%s: progress color sums %d; want a bright fill", name, sum)
+		}
+	}
+}
+
+// TestPopoverAndStateTokens checks the tokens the select composes from: the
+// thickest pane's firmer hairline and shade, and the one state's fill, light and
+// hairline.
+func TestPopoverAndStateTokens(t *testing.T) {
+	for name, tk := range map[string]Theme{"light": Light(), "dark": Dark()} {
+		for token, c := range map[string]ui.Color{
+			"popover-edge": tk.PopoverEdge,
+			"glass-state":  tk.State,
+			"state-rim":    tk.StateRim,
+			"state-edge":   tk.StateEdge,
+		} {
+			if c.A == 0 {
+				t.Errorf("%s: %s is transparent; want a line or a fill", name, token)
+			}
+		}
+	}
+	// The shade along the popover's foot is the light theme's; the dark theme
+	// leaves it out, as a dark page needs no second shade.
+	if Light().PopoverUnder.A == 0 {
+		t.Error("light: popover-under is transparent; want a shade")
+	}
+	if Dark().PopoverUnder.A != 0 {
+		t.Errorf("dark: popover-under is %v; want no shade", Dark().PopoverUnder)
 	}
 }

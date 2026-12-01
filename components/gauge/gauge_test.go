@@ -1,0 +1,456 @@
+package gauge_test
+
+import (
+	"math"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/gauge"
+	"github.com/kevintao/goglass/liquid"
+)
+
+func TestGaugeSkinsAndReadouts(t *testing.T) {
+	speed, revs, fuel, load := 128.0, 4.6, 72.0, 64.0
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+			gauge.New(c, &speed, 0, 240,
+				gauge.Title("Solid Speed"),
+				gauge.Description("Kilometres per hour"),
+				gauge.Caption("SPEED"),
+				gauge.Unit("km/h"),
+				gauge.Zones(
+					gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.62, 0.15, 160)},
+					gauge.Zone{From: 160, To: 200, Color: ui.Oklch(0.72, 0.15, 70)},
+					gauge.Zone{From: 200, To: 240, Color: ui.Oklch(0.60, 0.20, 25)},
+				),
+				gauge.Solid(true),
+			)
+			gauge.New(c, &revs, 0, 8,
+				gauge.Title("Liquid Revs"),
+				gauge.Caption("RPM"),
+				gauge.Unit("×1000"),
+				gauge.Redline(6.5),
+				gauge.Liquid(true),
+			)
+			gauge.New(c, &fuel, 0, 100,
+				gauge.Title("Lens Fuel"),
+				gauge.Unit("%"),
+				gauge.Ticks(5),
+				gauge.MinorTicks(3),
+				gauge.Lens(true),
+			)
+			gauge.New(c, &load, 0, 100,
+				gauge.Title("Custom Load"),
+				gauge.Progress(true),
+				gauge.Tint(ui.Oklch(0.63, 0.19, 255)),
+				gauge.LiquidWith(liquid.Material{Style: liquid.Regular, SoftwareLens: true}),
+			)
+		})
+	}, 620, 1240)
+
+	for _, want := range []string{"Solid Speed", "Kilometres per hour", "Liquid Revs", "Lens Fuel", "Custom Load"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in %v", want, tt.Texts())
+		}
+	}
+	if tt.Image() == nil {
+		t.Fatal("the gauge drew nothing")
+	}
+}
+
+func TestGaugeEmptyAndBounds(t *testing.T) {
+	var held gauge.Gauge
+	tt := ui.NewTester(func(c *ui.Context) {
+		held = gauge.New(c, nil, 0, 100)
+		v := 250.0
+		gauge.New(c, &v, 0, 100,
+			gauge.Title("Clamped"),
+			gauge.Unit("%"),
+			gauge.Animated(false),
+		)
+		same := 5.0
+		gauge.New(c, &same, 5, 5, gauge.Title("One Value"), gauge.Animated(false))
+		nan := math.NaN()
+		gauge.New(c, &nan, 0, 1, gauge.Title("Not a Number"), gauge.Animated(false))
+		half := 21.5
+		gauge.New(c, &half, -10, 40,
+			gauge.Title("Half Dial"),
+			gauge.Angles(180, 180),
+			gauge.Ticks(6),
+			gauge.Readout(false),
+			gauge.Animated(false),
+		)
+	}, 480, 1100)
+
+	if held.Valid() {
+		t.Error("a gauge without a value should be invalid")
+	}
+	info, ok := tt.AccessByRole(ui.RoleProgress, "Clamped")
+	if !ok {
+		t.Fatal("no accessible gauge named Clamped")
+	}
+	if info.Now != 100 {
+		t.Errorf("the clamped gauge reads %v; want 100", info.Now)
+	}
+	if info.Value != "100 %" {
+		t.Errorf("the accessible value is %q; want %q", info.Value, "100 %")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "One Value"); !ok {
+		t.Error("a gauge whose bounds are equal did not build")
+	}
+	if !tt.HasText("Not a Number") {
+		t.Error("a gauge of a NaN value did not build")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleProgress, "Not a Number"); !ok || info.Now != 0 {
+		t.Errorf("the NaN gauge reads %+v; want 0", info)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Half Dial"); !ok {
+		t.Error("a half dial did not build")
+	}
+}
+
+func TestGaugeKeyboard(t *testing.T) {
+	value := 40.0
+	changes := []float64{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			gauge.New(c, &value, 0, 100,
+				gauge.Title("Speed"),
+				gauge.Interactive(true),
+				gauge.Step(2),
+				gauge.Animated(false),
+				gauge.Height(300),
+				gauge.OnChange(func(v float64) { changes = append(changes, v) }),
+			)
+		})
+	}, 400, 400)
+
+	info, ok := tt.AccessByRole(ui.RoleSlider, "Speed")
+	if !ok {
+		t.Fatal("no interactive gauge named Speed")
+	}
+	if !info.Focusable || info.Step != 2 || info.Min != 0 || info.Max != 100 || info.Now != 40 {
+		t.Fatalf("the slider reads %+v", info)
+	}
+
+	// A click on the hub gives the gauge the focus and no value.
+	r := info.Bounds
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if value != 40 {
+		t.Fatalf("a click on the hub set %v; want 40", value)
+	}
+	if !tt.Focused("Speed") {
+		t.Fatal("the gauge did not take the focus")
+	}
+
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if value != 100 {
+		t.Errorf("End left %v; want 100", value)
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Frame()
+	if value != 0 {
+		t.Errorf("Home left %v; want 0", value)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if value != 2 {
+		t.Errorf("Right left %v; want 2", value)
+	}
+	tt.Key(ui.Shift, ui.KeyRight)
+	tt.Frame()
+	if value != 22 {
+		t.Errorf("Shift+Right left %v; want 22", value)
+	}
+	tt.Key(0, ui.KeyPageUp)
+	tt.Frame()
+	if value != 42 {
+		t.Errorf("PageUp left %v; want 42", value)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if value != 40 {
+		t.Errorf("Left left %v; want 40", value)
+	}
+	if len(changes) == 0 || changes[len(changes)-1] != 40 {
+		t.Errorf("OnChange reported %v; want the last value 40", changes)
+	}
+}
+
+func TestGaugePointer(t *testing.T) {
+	value := 50.0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			gauge.New(c, &value, 0, 100,
+				gauge.Name("Dial"),
+				gauge.Frameless(true),
+				gauge.Interactive(true),
+				gauge.Animated(false),
+				gauge.Height(400),
+			)
+		})
+	}, 420, 420)
+
+	info, ok := tt.AccessByRole(ui.RoleSlider, "Dial")
+	if !ok {
+		t.Fatal("no interactive gauge named Dial")
+	}
+	r := info.Bounds
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+
+	// Three o'clock is 5/6 of a 270-degree sweep from 135 degrees.
+	tt.ClickAt(cx+r.W*0.36, cy)
+	tt.Frame()
+	if math.Abs(value-83.33) > 2 {
+		t.Errorf("a click at three o'clock set %v; want about 83.3", value)
+	}
+
+	// Twelve o'clock is the middle of the sweep.
+	tt.ClickAt(cx, cy-r.H*0.36)
+	tt.Frame()
+	if math.Abs(value-50) > 2 {
+		t.Errorf("a click at twelve o'clock set %v; want about 50", value)
+	}
+
+	// The opening below the scale takes no value.
+	before := value
+	tt.ClickAt(cx, cy+r.H*0.30)
+	tt.Frame()
+	if value != before {
+		t.Errorf("a click in the opening set %v; want %v", value, before)
+	}
+
+	// A drag round the dial sets the value as it goes.
+	tt.Press(cx, cy-r.H*0.30)
+	tt.Frame()
+	tt.Move(cx+r.W*0.30, cy)
+	tt.Frame()
+	tt.Release(cx+r.W*0.30, cy)
+	tt.Frame()
+	if math.Abs(value-83.33) > 3 {
+		t.Errorf("a drag from twelve to three o'clock set %v; want about 83.3", value)
+	}
+
+	// A disabled gauge takes neither the pointer nor the keys.
+	locked := 40.0
+	tt3 := ui.NewTester(func(c *ui.Context) {
+		gauge.New(c, &locked, 0, 100,
+			gauge.Name("Locked"),
+			gauge.Frameless(true),
+			gauge.Interactive(true),
+			gauge.Disabled(true),
+			gauge.Animated(false),
+			gauge.Height(360),
+		)
+	}, 380, 380)
+	info3, ok := tt3.AccessByRole(ui.RoleSlider, "Locked")
+	if !ok || !info3.Disabled {
+		t.Fatalf("the disabled gauge reads %+v", info3)
+	}
+	r3 := info3.Bounds
+	tt3.ClickAt(r3.X+r3.W/2+r3.W*0.36, r3.Y+r3.H/2)
+	tt3.Frame()
+	if locked != 40 {
+		t.Errorf("a disabled gauge set %v; want 40", locked)
+	}
+
+	// A gauge that only reads takes no pointer.
+	readonly := 20.0
+	tt2 := ui.NewTester(func(c *ui.Context) {
+		gauge.New(c, &readonly, 0, 100, gauge.Name("Read Only"), gauge.Frameless(true), gauge.Height(360))
+	}, 380, 380)
+	info2, ok := tt2.AccessByRole(ui.RoleProgress, "Read Only")
+	if !ok {
+		t.Fatal("no reading gauge named Read Only")
+	}
+	r2 := info2.Bounds
+	tt2.ClickAt(r2.X+r2.W/2+r2.W*0.36, r2.Y+r2.H/2)
+	tt2.Frame()
+	if readonly != 20 {
+		t.Errorf("a gauge that only reads set %v; want 20", readonly)
+	}
+}
+
+func TestGaugeChanged(t *testing.T) {
+	value := 50.0
+	changed := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		g := gauge.New(c, &value, 0, 100,
+			gauge.Name("Changed Dial"),
+			gauge.Frameless(true),
+			gauge.Interactive(true),
+			gauge.Animated(false),
+			gauge.Height(360),
+		)
+		if g.Changed() {
+			changed = true
+		}
+	}, 380, 380)
+
+	info, ok := tt.AccessByRole(ui.RoleSlider, "Changed Dial")
+	if !ok {
+		t.Fatal("no interactive gauge named Changed Dial")
+	}
+	changed = false
+	r := info.Bounds
+	tt.ClickAt(r.X+r.W/2+r.W*0.36, r.Y+r.H/2)
+	tt.Frame()
+	if !changed {
+		t.Error("Changed did not report the value the pointer chose")
+	}
+	if math.Abs(value-83.33) > 2 {
+		t.Errorf("a click at three o'clock set %v; want about 83.3", value)
+	}
+
+	changed = false
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if !changed {
+		t.Error("Changed did not report the value a key chose")
+	}
+	if value != 100 {
+		t.Errorf("End left %v; want 100", value)
+	}
+}
+
+func TestGaugeReduceTransparency(t *testing.T) {
+	for _, skin := range []struct {
+		name string
+		opt  gauge.Option
+	}{
+		{"liquid", gauge.Liquid(true)},
+		{"lens", gauge.Lens(true)},
+	} {
+		value := 128.0
+		tt := ui.NewTester(func(c *ui.Context) {
+			gauge.New(c, &value, 0, 240,
+				gauge.Name("Opaque Dial"),
+				gauge.Frameless(true),
+				gauge.Animated(false),
+				gauge.Height(400),
+				gauge.Zones(
+					gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.56, 0.16, 158)},
+					gauge.Zone{From: 160, To: 240, Color: ui.Oklch(0.54, 0.22, 25)},
+				),
+				skin.opt,
+			)
+		}, 420, 420)
+		tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+		tt.Frame()
+
+		info, ok := tt.AccessByRole(ui.RoleProgress, "Opaque Dial")
+		if !ok {
+			t.Fatalf("%s: no gauge", skin.name)
+		}
+		r := info.Bounds
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		radius := min(r.W, r.H)/2 - 4
+		bandW := max(7, min(16, radius*0.095))
+		bandOuter := radius - max(9, min(21, radius*0.13))
+		bandInner := bandOuter - bandW
+		bandMid := (bandOuter + bandInner) / 2
+		img := tt.Image()
+		if img == nil {
+			t.Fatalf("%s: no image", skin.name)
+		}
+		// The upper left of the band is green, away from the needle at the top.
+		x := cx + bandMid*float32(math.Cos(225*math.Pi/180))
+		y := cy + bandMid*float32(math.Sin(225*math.Pi/180))
+		red, green, blue, _ := img.At(int(x), int(y)).RGBA()
+		if green < 0x6000 || green <= red || green <= blue {
+			t.Errorf("%s: the zone under the opaque cover at (%.0f, %.0f) reads r=%d g=%d b=%d; want its green",
+				skin.name, x, y, red>>8, green>>8, blue>>8)
+		}
+	}
+}
+
+func TestGaugeProgressCanBeHidden(t *testing.T) {
+	value, show := 80.0, true
+	tt := ui.NewTester(func(c *ui.Context) {
+		gauge.New(c, &value, 0, 100,
+			gauge.Frameless(true), gauge.Height(300), gauge.Animated(false),
+			gauge.Readout(false), gauge.Ticks(0), gauge.Tint(ui.RGB(32, 100, 240)),
+			gauge.Progress(show),
+		)
+	}, 300, 300)
+
+	blueContrast := func() int {
+		// The groove at 225° falls inside the progress arc, away from the needle.
+		const sample = 64
+		red, _, blue, _ := tt.Image().At(sample, sample).RGBA()
+		return int(blue) - int(red)
+	}
+	active := blueContrast()
+	show = false
+	tt.Frame()
+	if hidden := blueContrast(); active-hidden < 0x4000 {
+		t.Errorf("Progress(false) should remove the blue fill, got contrast %d with it on and %d with it off", active, hidden)
+	}
+}
+
+func TestGaugeTicksFollowTheDialRadius(t *testing.T) {
+	const size = 400
+	value, ticks := 50.0, 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		gauge.New(c, &value, 0, 100,
+			gauge.Frameless(true), gauge.Height(size), gauge.Animated(false),
+			gauge.Angles(210, 120), gauge.Ticks(ticks), gauge.MinorTicks(1),
+			gauge.TickLabels(false), gauge.Progress(false),
+		)
+	}, size, size)
+	tt.SetScale(2)
+	withoutTicks := tt.Image()
+	ticks = 3
+	tt.Frame()
+	withTicks := tt.Image()
+
+	radius := float64(size)/2 - 4
+	bandInner := radius - min(21, radius*0.13) - min(16, radius*0.095)
+	for _, mark := range []struct {
+		angle, depth float64
+	}{
+		{210, 9}, {240, 5}, {300, 5}, {330, 9},
+	} {
+		// Sample inside the mark at a diagonal angle, where an axis-aligned
+		// stroke would miss the radial line.
+		angle := mark.angle * math.Pi / 180
+		r := bandInner - mark.depth
+		x := int(math.Floor(size + 2*r*math.Cos(angle)))
+		y := int(math.Floor(size + 2*r*math.Sin(angle)))
+		if withTicks.RGBAAt(x, y) == withoutTicks.RGBAAt(x, y) {
+			t.Errorf("missing radial tick at %g° (pixel %d,%d)", mark.angle, x, y)
+		}
+	}
+}
+
+func TestGaugeReduceMotion(t *testing.T) {
+	value := 66.0
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		gauge.New(c, &value, 0, 100,
+			gauge.Title("Still"),
+			gauge.Interactive(true),
+			gauge.Animated(true),
+		)
+	}, 420, 420, ui.TesterOptions{})
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if tt.Image() == nil {
+		t.Fatal("the gauge drew nothing with Reduce Motion")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleSlider, "Still"); ok {
+		r := info.Bounds
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+	} else {
+		t.Fatal("no interactive gauge named Still")
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if value != 100 {
+		t.Errorf("End with Reduce Motion left %v; want 100", value)
+	}
+}

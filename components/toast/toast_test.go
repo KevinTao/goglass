@@ -1,0 +1,57 @@
+package toast_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/toast"
+)
+
+func TestStackShowDismissAndExpire(t *testing.T) {
+	var stack toast.Stack
+	stack.Push(toast.Item{
+		Title:       "Saved",
+		Description: "Changes synced.",
+		Variant:     toast.Success,
+		Duration:    500 * time.Millisecond,
+	})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			toast.Show(c, &stack, toast.BottomRight)
+		})
+	}, 480, 300)
+
+	if !tt.HasText("Saved") {
+		t.Fatalf("toast not shown: %v", tt.Texts())
+	}
+	tt.Advance(600 * time.Millisecond)
+	if stack.Len() != 0 {
+		t.Errorf("toast did not auto-expire after 600ms; len=%d", stack.Len())
+	}
+}
+
+func TestInlineNewAndAction(t *testing.T) {
+	acted, dismissed := false, false
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
+			toast.New(c, "Build failed",
+				toast.Description("Check logs."),
+				toast.Destructive,
+				toast.Action("Retry", func() { acted = true }),
+				toast.OnDismiss(func() { dismissed = true }),
+			)
+		})
+	}, 420, 140)
+
+	if err := tt.Click("Retry"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Dismiss"); err != nil {
+		t.Fatal(err)
+	}
+	if !acted || !dismissed {
+		t.Errorf("acted=%v dismissed=%v; want true, true", acted, dismissed)
+	}
+}

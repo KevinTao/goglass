@@ -74,6 +74,102 @@ func TestRefractionMovesTheEdgeOnly(t *testing.T) {
 	}
 }
 
+// TestGlowBoxFollowsThePress checks that an interactive pane reports the box
+// it grows into, so a highlight drawn over it can reach the grown edge: a light
+// on the element's own box would leave a ring of unlit glass between them.
+func TestGlowBoxFollowsThePress(t *testing.T) {
+	m := liquid.Material{Style: liquid.Clear, Interactive: true, SoftwareLens: true}
+	const radius = float32(20)
+	phase := 0
+	var rest, pressed, still, boxAtPress ui.Rect
+	var restRadius, pressedRadius, stillRadius float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			el := ui.ButtonBase(c).Size(40, 40).Radius(radius).Material(m)
+			box := el.LayoutBounds()
+			if phase == 0 {
+				rest, restRadius = m.GlowBox(el, box, radius)
+				return
+			}
+			boxAtPress = box
+			pressed, pressedRadius = m.GlowBox(el, box, radius)
+			// A pane that does not grow keeps its box, whatever the element
+			// does.
+			still, stillRadius = liquid.Material{Style: liquid.Clear}.GlowBox(el, box, radius)
+		})
+	}, 100, 100)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if rest.W <= 0 || rest.H <= 0 {
+		t.Fatalf("no box at rest: %v", rest)
+	}
+	if restRadius != radius {
+		t.Errorf("at rest GlowBox radius = %v; want %v", restRadius, radius)
+	}
+
+	phase = 1
+	tt.Press(rest.X+rest.W/2, rest.Y+rest.H/2)
+	tt.Advance(800 * time.Millisecond)
+	tt.Frame()
+	if pressed.W <= rest.W || pressed.H <= rest.H {
+		t.Errorf("pressed GlowBox = %v; want more than %v", pressed, rest)
+	}
+	if pressedRadius <= radius {
+		t.Errorf("pressed GlowBox radius = %v; want more than %v", pressedRadius, radius)
+	}
+	// The pane grows around its middle, as PaintMaterial draws it.
+	if dx := (pressed.X + pressed.W/2) - (rest.X + rest.W/2); math.Abs(float64(dx)) > 0.01 {
+		t.Errorf("the grown box moved %v DIPs sideways from the middle", dx)
+	}
+	if still != boxAtPress || stillRadius != radius {
+		t.Errorf("a still pane's GlowBox = %v by %v; want the element's box, %v by %v", still, stillRadius, boxAtPress, radius)
+	}
+}
+
+// TestSpecularIsAHairlineTopAndBottom checks the lens's light: the first
+// device pixel of the pane along its top and bottom edges, and nothing on the
+// sides, which keep the pane's shade. It is drawn that way by the shader and by
+// the software fallback, so a snapshot matches an accelerated frame.
+func TestSpecularIsAHairlineTopAndBottom(t *testing.T) {
+	render := func(m liquid.Material) *image.RGBA {
+		view := func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, ui.RGB(120, 120, 120), 0)
+				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 80, H: 60}, [4]float32{12, 12, 12, 12})
+			})
+		}
+		tt := ui.NewTester(view, 120, 100)
+		tt.SetScale(2)
+		return tt.Image()
+	}
+	for _, tt := range []struct {
+		name string
+		m    liquid.Material
+	}{
+		{"the lens", liquid.Material{Style: liquid.Clear, Specular: true, SoftwareLens: true, Refraction: 8, Bezel: 8}},
+		{"the fallback", liquid.Material{Style: liquid.Clear, Specular: true, Refraction: 8, Bezel: 8}},
+	} {
+		img := render(tt.m)
+		at := func(x, y int) int { return int(img.RGBAAt(x, y).R) }
+		// The pane covers [40, 200) by [40, 160) in device pixels.
+		mid, top, underTop := at(120, 100), at(120, 40), at(120, 41)
+		bottom, overBottom := at(120, 159), at(120, 158)
+		left := at(40, 100)
+		if top < mid+30 || bottom < mid+30 {
+			t.Errorf("%s: the light reads %d at the top and %d at the bottom over a pane of %d; want a lit hairline on both",
+				tt.name, top, bottom, mid)
+		}
+		if underTop > mid+5 || overBottom > mid+5 {
+			t.Errorf("%s: the rows beside the light read %d and %d over a pane of %d; want one device pixel of it",
+				tt.name, underTop, overBottom, mid)
+		}
+		if left > mid {
+			t.Errorf("%s: the side reads %d over a pane of %d; want the shade, not the light", tt.name, left, mid)
+		}
+	}
+}
+
 // TestReduceTransparencyIsOpaque checks that the fallback is the same opaque
 // pane over black and over white. goglass's Card is translucent, so filling it
 // as it is would let each background through differently.
@@ -180,11 +276,45 @@ func TestLensLargeSingleCorner(t *testing.T) {
 func TestLensCornerCoverage(t *testing.T) {
 	m := liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: ui.RGB(255, 255, 255)}
 	img := renderMaterial(m, [4]float32{20, 20, 20, 20}, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme())
-	// The sample at (15.5,16.5) lies on the arc centered at (30,30).
+	// The sample at (15.5,16.5) lies on the arc centered at (30,30), which is
+	// in the circular middle of the Apple squircle (phi <= pa).
 	coverage := 0.5 + 20 - math.Hypot(14.5, 13.5)
 	want := coverage * float64(img.RGBAAt(50, 50).R)
 	if got := img.RGBAAt(15, 16).R; math.Abs(float64(got)-want) > 2 {
 		t.Errorf("edge gray level %d, want %.1f from a single coverage mask", got, want)
+	}
+}
+
+func TestLensContinuousCornerTransition(t *testing.T) {
+	// With box [10,90)x[10,90) and r=20, the circular arc ends at x=30 (20 DIPs
+	// from the top-left corner), whereas the Apple continuous corner (SQUIRCLE =
+	// 0.8125) eases into the top edge all the way to x = 10 + 1.8125*20 = 46.25.
+	// Just inside the top edge along that transition (x=28, y=10), the squircle
+	// curves further inward than a circular arc.
+	radii := [4]float32{20, 20, 20, 20}
+	squircleImg := renderMaterial(
+		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: ui.RGB(255, 255, 255)},
+		radii, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme(),
+	)
+	circularImg := renderMaterial(
+		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Circular: true, Tint: ui.RGB(255, 255, 255)},
+		radii, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme(),
+	)
+	if sq, circ := squircleImg.RGBAAt(28, 10).R, circularImg.RGBAAt(28, 10).R; sq >= circ {
+		t.Errorf("squircle shoulder at (28,10): squircle=%d, circular=%d; want squircle to ease inward earlier", sq, circ)
+	}
+}
+
+func TestConcentricRadiiExport(t *testing.T) {
+	got := liquid.ConcentricRadii(
+		ui.Rect{X: 4, Y: 4, W: 192, H: 40},
+		200, 200,
+		[4]float32{28, 28, 28, 28},
+		[4]float32{8, 8, 8, 8},
+	)
+	want := [4]float32{24, 24, 8, 8}
+	if got != want {
+		t.Errorf("liquid.ConcentricRadii = %v; want %v", got, want)
 	}
 }
 

@@ -1,0 +1,326 @@
+# goglass
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/kevintao/goglass.svg)](https://pkg.go.dev/github.com/kevintao/goglass)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[English](README.md) | **简体中文** | [日本語](README.ja.md)
+
+**面向 [mygo](https://github.com/egoist/mygo) 原生桌面应用的 Solid Glass & Liquid Glass UI 组件库。**
+
+`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 37 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
+
+| 浅色模式 (Light) | 深色模式 (Dark) |
+| --- | --- |
+| ![Light](docs/light.jpg) | ![Dark](docs/dark.jpg) |
+
+| Liquid（磨砂玻璃插件） | Lens（液态玻璃光学折射） |
+| --- | --- |
+| ![Liquid](docs/liquid.jpg) | ![Lens](docs/lens.jpg) |
+
+---
+
+## 核心特性
+
+- **37 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
+- **统一的三套玻璃皮肤** — 所有组件均支持无缝切换：
+  - **Solid（默认）**：烟熏半透明玻璃面板，带有清晰的顶部高光线、外描边与柔和景深阴影。
+  - **Liquid**：基于 `mygo/plugins/glass` 的实时背景毛玻璃效果。
+  - **Lens**：基于 `goglass/liquid` 的实时边缘光学折射、连续超椭圆（Squircle）圆角与镜面高光。
+  - **自定义（`LiquidWith`）**：支持传入自定义 `ui.Material`。
+- **细腻的弹簧物理动效** — 按压放大、柔体拖动跟随与拉伸变形、光标跟随玻璃光晕、弹簧驱动的滑块/标签栏/仪表盘指针以及液体晃动波浪。
+- **无障碍与系统偏好适配** — 自动跟随系统浅色/深色外观，完善的辅助功能角色/范围/标签与键盘导航，全面尊重系统的 `ReduceMotion`（减弱动态效果）与 `ReduceTransparency`（降低透明度）。
+
+---
+
+## 安装
+
+需要 **Go 1.24+** 与 [mygo](https://github.com/egoist/mygo)。
+
+```bash
+go get github.com/kevintao/goglass
+```
+
+---
+
+## 快速开始
+
+```go
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/input"
+	"github.com/kevintao/goglass/theme"
+)
+
+type App struct {
+	email string
+}
+
+func (a *App) view(c *ui.Context) {
+	t := theme.Resolve(c)
+	ui.Column(c).Fill().Background(t.Background).Center().Padding(24).Children(func() {
+		card.New(c,
+			card.Title("Deploy"),
+			card.Description("Ship the build to everyone on the channel."),
+			card.Content(func() {
+				input.New(c, &a.email,
+					input.Placeholder("you@example.com"),
+					input.Name("Email"),
+					input.Clearable(true),
+				).Width(260)
+			}),
+			card.Footer(func() {
+				ui.Spacer(c)
+				if button.New(c, "Deploy", button.Primary, button.MD).Clicked() {
+					// 触发部署
+				}
+			}),
+		).Width(320)
+	})
+}
+
+func main() {
+	app := &App{}
+	ui.Run(ui.WindowOptions{
+		Title:  "goglass",
+		Width:  640,
+		Height: 420,
+	}, func(c *ui.Context) {
+		t := theme.Light().UI()
+		if c.Theme().Dark {
+			t = theme.Dark().UI()
+		}
+		ui.Themed(c, t).Fill().Children(func() { app.view(c) })
+	})
+}
+```
+
+---
+
+## 交互式 Gallery 示例
+
+仓库在 [`examples/gallery`](examples/gallery) 提供了全部 37 个组件的交互式展示画廊：
+
+```bash
+go run ./examples/gallery
+```
+
+常用启动参数：
+
+```bash
+# 指定默认皮肤、背景材质或直接打开某个组件页
+go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
+go run ./examples/gallery -skin liquid -backdrop glitter -page "Gauge"
+
+# 使用自定义图片作为背景
+go run ./examples/gallery -photo /path/to/wallpaper.jpg
+
+# 无窗口离线渲染全部示例截图
+go run ./examples/gallery -shot ./out
+```
+
+| 滑块与进度 | 仪表盘与时间轴 |
+| --- | --- |
+| ![Sliders](docs/sliders.jpg) | ![Gauge](docs/gauge-lens.jpg) |
+
+| 吸附式标签栏 | 侧边导航栏 |
+| --- | --- |
+| ![Tabs](docs/tabs-docked.jpg) | ![Sidebar](docs/sidebar-lens.jpg) |
+
+---
+
+## 组件示例截图
+
+### 基础控件与容器
+
+| 按钮 (Button) | 卡片 (Card) |
+| --- | --- |
+| ![Buttons](docs/buttons.jpg) | ![Cards](docs/cards.jpg) |
+
+| 圆形玻璃按钮 (Round Buttons) | 下拉选择器 (Dropdown / Select) |
+| --- | --- |
+| ![Round Buttons](docs/rounds.jpg) | ![Selects](docs/selects.jpg) |
+
+### 进度、液态胶囊与滑块
+
+| 液态胶囊 (Capsule 浅色) | 液态胶囊 (Capsule 深色) |
+| --- | --- |
+| ![Capsule](docs/capsule.jpg) | ![Capsule Dark](docs/capsule-dark.jpg) |
+
+| 进度条 (Progress) | 滑块按压形变 (Slider Pressed) |
+| --- | --- |
+| ![Progress](docs/progress.jpg) | ![Sliders Pressed](docs/sliders-pressed.jpg) |
+
+### 导航与布局
+
+| 分段控制器 (Segmented) | 堆叠模块导航器 (Navigator) |
+| --- | --- |
+| ![Segmented](docs/segmented.jpg) | ![Modules](docs/modules-stacked.jpg) |
+
+| 贴边时间轴 (Timebar) | 星尘微光背景 (Glitter Backdrop) |
+| --- | --- |
+| ![Timebar](docs/timebar.jpg) | ![Glitter](docs/glitter.jpg) |
+
+### 图表与数据表格
+
+| 折线图与面积图 (Line Chart) | 柱状图 (Bar Chart) |
+| --- | --- |
+| ![Line Chart](docs/linechart.jpg) | ![Bar Chart](docs/barchart.jpg) |
+
+| 饼图 / 环形图 / 玫瑰图 (Pie Chart) | 数据表格 (Table) |
+| --- | --- |
+| ![Pie Chart](docs/piechart.jpg) | ![Table](docs/table.jpg) |
+
+---
+
+## 组件一览
+
+所有 UI 组件统一位于 `github.com/kevintao/goglass/components/<name>`，遵循一致的 `Option`、`Size`、`Solid`/`Liquid`/`Lens`/`LiquidWith` 接口规范，并内嵌 `ui.Element`。
+
+### 表单与输入控件
+| 包路径 | 说明 |
+| --- | --- |
+| `components/button` | 7 种变体（`Primary`/`Outline`/`Secondary`/`Ghost`/`Destructive`/`Glass`/`Link`）、8 种尺寸、圆形图标按钮、加载态、按压放大与拖动跟随 |
+| `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
+| `components/textarea` | 多行玻璃文本域，支持行数配置、字数统计与校验态 |
+| `components/dropdown` | 玻璃下拉选择器与动画弹层，支持搜索、分组、分割线与选中标记 |
+| `components/checkbox` | 玻璃复选框，支持半选态（indeterminate）、描述文案、自定义着色与校验态 |
+| `components/radio` | 纵向/横向单选框组，带平滑动画指示器与描述文案 |
+| `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
+| `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
+| `components/stepper` | 数值步进器，支持上下限、小数步长与自定义格式化 |
+
+### 导航与结构
+| 包路径 | 说明 |
+| --- | --- |
+| `components/tabs` | 悬浮式或贴边吸附式（`Top`/`Bottom`）标签栏，带平滑滑动玻璃胶囊 |
+| `components/segmented` | 受控 2–4 项分段控制器，支持异步 Pending 预览与拒绝抖动反馈 |
+| `components/sidebar` | 可折叠侧边导航栏，支持分组、徽章、子菜单与滑动选中面板 |
+| `components/navigator` | 折叠书脊式多模块导航器，支持弹簧宽度切换 |
+| `components/breadcrumb` | 玻璃胶囊或纯文本面包屑导航，支持图标与自定义分隔符 |
+| `components/pagination` | 智能省略折叠分页栏，支持多尺寸配置 |
+| `components/command` | `⌘K` 命令面板，支持实时搜索过滤、分组与快捷键提示 |
+| `components/timebar` | 贴边日期时间轴，按天绘制刻度、指针悬停预览、拖拽滚动与自动隐藏 |
+
+### 容器、反馈与浮层
+| 包路径 | 说明 |
+| --- | --- |
+| `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
+| `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
+| `components/drawer` | 左/右侧滑出式玻璃抽屉，支持滚动内容 |
+| `components/popover` | 锚定任意触发元素的悬浮玻璃气泡层，支持多方向定位 |
+| `components/menu` | 操作/右键菜单，支持图标、快捷键、可勾选菜单项、分组与危险操作 |
+| `components/toast` | 自动消失的浮层消息队列与内联通知横幅 |
+| `components/alert` | 内联语义提示条，支持操作按钮与关闭 |
+| `components/accordion` | 单开/多开可折叠玻璃手风琴面板 |
+| `components/badge` | 语义状态徽章、状态圆点与可关闭标签 |
+| `components/avatar` | 图片/首字母头像，支持在线状态点与重叠头像组 |
+| `components/skeleton` | 带玻璃扫光动画的骨架屏占位符 |
+| `components/empty` | 居中空状态占位组件，支持图标、说明与操作按钮 |
+| `components/separator` | 水平、带标签及垂直玻璃发丝分割线 |
+
+### 进度与数据可视化
+| 包路径 | 说明 |
+| --- | --- |
+| `components/progress` | 确定进度弹簧动画条与不确定滑动进度条 |
+| `components/capsule` | 液态玻璃垂直胶囊计量条，支持单层动态波浪、悬停/按压放大/拖动变形与自动语义着色 |
+| `components/gauge` | 仪表盘表盘，支持分区着色、红线警示、弹簧指针与鼠标/键盘交互 |
+| `components/linechart` | 平滑/折线/阶梯折线图与面积图，支持参考线、悬浮提示与交互图例 |
+| `components/barchart` | 分组、堆叠、百分比堆叠及水平玻璃柱状图 |
+| `components/piechart` | 饼图、环形图与南丁格尔玫瑰图，支持径向弹开与平滑形变 |
+| `components/table` | 玻璃数据表格，支持列排序、行选择、斑马纹与紧凑模式 |
+
+### 基础能力层
+| 包路径 | 说明 |
+| --- | --- |
+| `theme` | 明暗两套设计 Token（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
+| `liquid` | 可复用的 Liquid Glass 光学 `ui.Material`（折射、倒角、镜面高光与连续超椭圆圆角） |
+
+---
+
+## 切换玻璃皮肤
+
+所有组件默认采用 **Solid** 风格，可按需单独或全局切换：
+
+```go
+// Solid（默认）
+button.New(c, "Save", button.Primary)
+
+// Liquid（mygo 毛玻璃插件）
+button.New(c, "Save", button.Primary, button.Liquid(true))
+
+// Lens（goglass 液态玻璃光学折射）
+button.New(c, "Save", button.Primary, button.Lens(true))
+
+// 自定义材质
+capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
+	return liquid.Material{
+		Style:      liquid.Clear,
+		Refraction: 16,
+		Bezel:      11,
+		Specular:   true,
+	}
+}))
+```
+
+---
+
+## 项目结构
+
+```text
+goglass/
+├── components/         # 37 个原生 UI 组件包
+│   ├── accordion/
+│   ├── button/
+│   ├── capsule/
+│   ├── card/
+│   ├── gauge/
+│   ├── ...
+│   └── toggle/
+├── examples/
+│   └── gallery/        # 全组件交互式展示画廊示例
+├── theme/              # 明暗色设计 Token
+├── liquid/             # Liquid Glass 光学折射 ui.Material
+├── internal/           # 共享渲染与交互物理原语
+│   ├── chart/          # 图表比例尺、色板与坐标轴
+│   ├── corner/         # 连续超椭圆圆角绘制与裁剪
+│   ├── face/           # Solid Glass 边线、高光与发丝边框渲染
+│   ├── follow/         # 按压放大与柔体拖动变形
+│   ├── glow/           # 光标跟随径向玻璃光晕
+│   └── motion/         # 共享弹簧/缓动曲线预设
+├── docs/               # 展示截图与光学设计文档
+├── doc.go
+├── CONTRIBUTING.md
+├── LICENSE
+├── README.md
+├── README.zh-CN.md
+└── README.ja.md
+```
+
+---
+
+## 运行测试
+
+```bash
+go test ./...
+go vet ./...
+```
+
+---
+
+## 参与贡献
+
+欢迎提交 Issue、功能建议与 Pull Request！提交前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 了解代码规范与组件设计约定。
+
+## 致谢
+
+- [mygo](https://github.com/egoist/mygo) — 原生 GPU 加速 Go UI 框架。
+- [solid-glass](https://deeplethe.github.io/solid-glass) — Solid Glass 材质与设计系统灵感来源。
+- [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) — 连续超椭圆折射与高光参考实现。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

@@ -64,6 +64,9 @@ type Theme struct {
 
 	Destructive ui.Color
 	Link        ui.Color
+	// Progress is the fill of a progress bar: a bright azure, so that work
+	// under way catches the eye on either appearance.
+	Progress ui.Color
 
 	// Border outlines controls, Input a field, Ring marks the focus.
 	Border ui.Color
@@ -89,12 +92,21 @@ type Theme struct {
 
 	// Control is the fill of clear glass, ControlRim the light along its top
 	// edge. Hover and HoverFaint tint what the pointer is over; State is the
-	// one state of a chosen or expanded control.
+	// one state of a chosen or expanded control, StateRim the light along its
+	// top edge and StateEdge its hairline.
 	Control    ui.Color
 	ControlRim ui.Color
 	Hover      ui.Color
 	HoverFaint ui.Color
 	State      ui.Color
+	StateRim   ui.Color
+	StateEdge  ui.Color
+
+	// PopoverEdge is the hairline round a popover and PopoverUnder the shade
+	// along its bottom edge: the thickest pane keeps a firmer hairline than a
+	// card, since nearly white glass would lose its edge in the light.
+	PopoverEdge  ui.Color
+	PopoverUnder ui.Color
 
 	// PrimarySolid is how much of Primary the solid pane keeps, from 0 to 1:
 	// 88% in daylight, 86% in the dark, and 10 points less under the pointer.
@@ -119,6 +131,14 @@ type Theme struct {
 	// CSS theme's --radius and --radius-control, in DIPs).
 	Radius        float32
 	ControlRadius float32
+
+	// Hairline is the thickness of the lines that make a pane read: its
+	// edge, the line of light along its top, the ring inside it and the mark
+	// of a field. Half a DIP is one device pixel on a 2x display, and one
+	// where a DIP is a pixel; mygo rounds a line to a whole device pixel and
+	// never to nothing, so the hairline is a crisp pixel at either scale,
+	// where a whole DIP is a band two pixels thick on a Retina display.
+	Hairline float32
 
 	// Blur is how much what is behind a pane blurs, in DIPs (a Gaussian's
 	// standard deviation, as CSS's blur() takes it), ControlBlur the same for
@@ -157,6 +177,7 @@ func makeLight() Theme {
 
 		Destructive: ui.Oklch(0.577, 0.245, 27.325),
 		Link:        ui.Oklch(0.5, 0.17, 255),
+		Progress:    ui.Oklch(0.63, 0.16, 245),
 
 		Border: ui.Oklch(0.3, 0.02, 265).Alpha(0.20),
 		Input:  ui.Oklch(0.3, 0.02, 265).Alpha(0.15),
@@ -164,7 +185,7 @@ func makeLight() Theme {
 
 		Rim:     ui.Oklch(1, 0, 0).Alpha(0.90),
 		Inner:   ui.Oklch(1, 0, 0).Alpha(0.50),
-		Edge:    ui.Oklch(0.38, 0.03, 265).Alpha(0.20),
+		Edge:    ui.Oklch(0.38, 0.03, 265).Alpha(0.30),
 		Shade:   ui.Oklch(0.3, 0.06, 265).Alpha(0.28),
 		Contact: ui.Oklch(0.25, 0.03, 265).Alpha(0.06),
 		Lift:    ui.Oklch(0.25, 0.03, 265).Alpha(0.14),
@@ -177,6 +198,11 @@ func makeLight() Theme {
 		Hover:      ui.Oklch(0.3, 0.02, 265).Alpha(0.10),
 		HoverFaint: ui.Oklch(0.3, 0.02, 265).Alpha(0.055),
 		State:      ui.Oklch(0.3, 0.02, 265).Alpha(0.09),
+		StateRim:   ui.Oklch(1, 0, 0).Alpha(0.85),
+		StateEdge:  ui.Oklch(0.3, 0.02, 265).Alpha(0.13),
+
+		PopoverEdge:  ui.Oklch(0.38, 0.03, 265).Alpha(0.22),
+		PopoverUnder: ui.Oklch(0.38, 0.03, 265).Alpha(0.16),
 
 		PrimarySolid: 0.88,
 		PrimaryRim:   ui.Oklch(1, 0, 0).Alpha(0.30),
@@ -191,6 +217,7 @@ func makeLight() Theme {
 
 		Radius:        14,
 		ControlRadius: 11.2,
+		Hairline:      0.5,
 
 		Blur:        26,
 		ControlBlur: 14,
@@ -226,6 +253,7 @@ func makeDark() Theme {
 
 		Destructive: ui.Oklch(0.704, 0.191, 22.216),
 		Link:        ui.Oklch(0.76, 0.12, 250),
+		Progress:    ui.Oklch(0.73, 0.15, 245),
 
 		Border: ui.Oklch(1, 0, 0).Alpha(0.18),
 		Input:  ui.Oklch(1, 0, 0).Alpha(0.13),
@@ -233,7 +261,7 @@ func makeDark() Theme {
 
 		Rim:     ui.Oklch(1, 0, 0).Alpha(0.16),
 		Inner:   ui.Oklch(1, 0, 0).Alpha(0.08),
-		Edge:    ui.Oklch(1, 0, 0).Alpha(0.14),
+		Edge:    ui.Oklch(1, 0, 0).Alpha(0.22),
 		Shade:   ui.Oklch(0, 0, 0).Alpha(0.60),
 		Contact: ui.Oklch(0, 0, 0).Alpha(0.10),
 		Lift:    ui.Oklch(0, 0, 0).Alpha(0.22),
@@ -246,6 +274,11 @@ func makeDark() Theme {
 		Hover:      ui.Oklch(1, 0, 0).Alpha(0.08),
 		HoverFaint: ui.Oklch(1, 0, 0).Alpha(0.04),
 		State:      ui.Oklch(1, 0, 0).Alpha(0.07),
+		StateRim:   ui.Oklch(1, 0, 0).Alpha(0.11),
+		StateEdge:  ui.Oklch(1, 0, 0).Alpha(0.06),
+
+		PopoverEdge:  ui.Oklch(1, 0, 0).Alpha(0.06),
+		PopoverUnder: ui.Oklch(0, 0, 0).Alpha(0),
 
 		PrimarySolid: 0.86,
 		PrimaryRim:   ui.Oklch(1, 0, 0),
@@ -260,6 +293,7 @@ func makeDark() Theme {
 
 		Radius:        14,
 		ControlRadius: 11.2,
+		Hairline:      0.5,
 
 		Blur:        26,
 		ControlBlur: 14,

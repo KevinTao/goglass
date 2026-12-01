@@ -1,0 +1,399 @@
+// Package progress draws Solid Glass's progress bar: a track of glass with a
+// fill lying in it, for mygo's native UI.
+//
+//	p := progress.New(c, app.done/app.total, progress.Label("Uploading"))
+//	progress.New(c, -1, progress.Liquid(true)) // of unknown length
+//
+// The bar has the three faces the tab bar and the sidebar have: the
+// stylesheet's groove with a pane of ink lying in it, the default;
+// progress.Liquid(true) draws the track and the fill with mygo's glass plugin;
+// progress.Lens(true) draws them with goglass's own Liquid Glass. LiquidWith
+// puts materials of the caller's on the track and the fill.
+//
+// A value from 0 to 1 fills that share of the track; 0 draws none of it and 1
+// fills it. A negative value is activity of unknown length: a segment slides
+// across the track while it shows, painted again at the display's rate without
+// building the view. Sizes are SM (4 DIPs), MD (8, the default) and LG (12);
+// the bar rounds into a pill and fills from the start, the right in a
+// right-to-left layout, or from the other side with Reverse.
+//
+// The returned Bar is a ui.Element, so Width, Grow and the rest of mygo's API
+// apply to it. Assistive technology sees a progress bar of the value, or of
+// unknown length, named by Label.
+package progress
+
+import (
+	"math"
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+// Size selects a bar's thickness.
+type Size int
+
+const (
+	// SM is 4 DIPs thick.
+	SM Size = iota
+	// MD is 8 DIPs thick: the default.
+	MD
+	// LG is 12 DIPs thick.
+	LG
+)
+
+// Sizes lists the thicknesses of a progress bar.
+var Sizes = []Size{SM, MD, LG}
+
+func (s Size) String() string {
+	switch s {
+	case SM:
+		return "sm"
+	case MD:
+		return "md"
+	case LG:
+		return "lg"
+	}
+	return "size(" + strconv.Itoa(int(s)) + ")"
+}
+
+// apply makes a Size an Option, as a button's size is one.
+func (s Size) apply(cfg *config) { cfg.size = s }
+
+// Option configures a progress bar before New builds it.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Solid draws the track and the fill as the stylesheet does: a muted groove,
+// shaded under its upper lip and lit along its lower one, and the ink's solid
+// pane lying in it. It is the default, so it is only needed to take a bar back
+// from another face.
+func Solid(solid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if solid {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Liquid draws the track and the fill with mygo's glass plugin instead of the
+// design system's groove: what is behind the bar shows through, frosted, with
+// the fill tinted in the bar's color. Sizes, the value and accessibility are
+// unchanged.
+//
+//	progress.New(c, app.done/app.total, progress.Liquid(true))
+func Liquid(liquid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if liquid {
+			cfg.skin = skinLiquid
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Lens draws the track and the fill with goglass's own Liquid Glass, the
+// reference implementation's optics: a frosted track, and a clearer fill
+// tinted in the bar's color lying on it.
+//
+//	progress.New(c, app.done/app.total, progress.Lens(true))
+func Lens(lens bool) Option {
+	return optionFunc(func(cfg *config) {
+		if lens {
+			cfg.skin = skinLens
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Face builds the two materials a glass progress bar is drawn with: the
+// track's and the fill's. A nil material leaves that part to the stylesheet.
+type Face func(t theme.Theme) (track, fill ui.Material)
+
+// LiquidWith draws the track and the fill with materials of the caller's, for
+// another glass: goglass's liquid package with the full optics an offline
+// snapshot asks for, a tuned glass plugin, or a material that follows the
+// window's own appearance. A material it returns nil for is drawn as the
+// stylesheet draws that part.
+//
+//	progress.New(c, done, progress.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material) {
+//		return liquid.Material{Style: liquid.Regular}, liquid.Material{Style: liquid.Clear, Tint: t.Primary}
+//	}))
+func LiquidWith(face Face) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinCustom
+		cfg.face = face
+	})
+}
+
+// Label is what screen readers call the bar: what it is showing progress of.
+func Label(name string) Option {
+	return optionFunc(func(cfg *config) { cfg.label = name })
+}
+
+// Tint is the color of the fill: the theme's bright progress color by default,
+// or a product's own, as a quota bar in green. A Transparent tint keeps the
+// default.
+func Tint(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.tint = color })
+}
+
+// Reverse fills the bar from the other side: from the right, where the layout
+// runs left to right. It is a bar's alone; setting it has no effect on the
+// direction the layout runs.
+func Reverse(reverse bool) Option {
+	return optionFunc(func(cfg *config) { cfg.reverse = reverse })
+}
+
+// Animated smoothly interpolates the bar's fill when its determinate value
+// changes, respecting ReduceMotion.
+func Animated(animated bool) Option {
+	return optionFunc(func(cfg *config) { cfg.animated = animated })
+}
+
+type skin int
+
+const (
+	skinSolid skin = iota
+	skinLiquid
+	skinLens
+	skinCustom
+)
+
+type config struct {
+	size     Size
+	label    string
+	tint     ui.Color
+	reverse  bool
+	animated bool
+	skin     skin
+	face     Face
+}
+
+// Bar is a built progress bar. It is a ui.Element, so Width, Grow, Label and the
+// rest of mygo's API still apply to it.
+type Bar struct{ ui.Element }
+
+// metrics are the distances a size is laid out by, in DIPs.
+type metrics struct {
+	height     float32 // the track's
+	radius     float32 // the track's, half its height
+	inset      float32 // the groove between the track and the fill
+	fillRadius float32
+}
+
+func metricsFor(s Size) metrics {
+	h := float32(8)
+	switch s {
+	case SM:
+		h = 4
+	case LG:
+		h = 12
+	}
+	// A hairline of groove at the smallest size, a DIP and a half at the
+	// largest: the fill lies in the track rather than covering it.
+	inset := h / 8
+	return metrics{
+		height:     h,
+		radius:     h / 2,
+		inset:      inset,
+		fillRadius: (h - 2*inset) / 2,
+	}
+}
+
+// indeterminateMs is how long a segment of unknown length takes to cross the
+// track once, and indeterminateShare how much of the track it covers.
+const (
+	indeterminateMs    = 1400
+	indeterminateShare = 0.3
+)
+
+// New builds a progress bar filled to value, with opts applied in order. A
+// value from 0 to 1 fills that share of the track; a negative value shows a
+// segment sliding across it, for work of unknown length. Use c.Key(id) before
+// construction when the bar needs a stable key.
+func New(c *ui.Context, value float64, opts ...Option) Bar {
+	cfg := config{size: MD}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+
+	t := theme.Resolve(c)
+	m := metricsFor(cfg.size)
+	tint := cfg.tint
+	if tint == ui.Transparent {
+		tint = t.Progress
+	}
+
+	el := ui.Box(c)
+	if !el.Valid() {
+		return Bar{Element: el}
+	}
+	el.Height(m.height).
+		Radius(m.radius).
+		Role(ui.RoleProgress)
+	if cfg.label != "" {
+		el.Label(cfg.label)
+	}
+
+	known, indeterminate, frac := fraction(value)
+	displayFrac := frac
+	if known {
+		el.Range(0, 1, frac)
+		if cfg.animated {
+			displayFrac = float64(el.AnimateTo("gg:progress-frac", float32(frac),
+				ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond}}))
+			displayFrac = max(0, min(1, displayFrac))
+		}
+	} else {
+		// Below the minimum, as mygo's own progress bar tells unknown
+		// length to assistive technology.
+		el.Range(0, 1, -1)
+	}
+
+	track, fill := materials(t, cfg, m, tint)
+	if track != nil {
+		el.Material(track)
+	}
+
+	// The fill is painted in the bar's draw pass, after the track's material
+	// and under nothing else, so that a glass fill reads the track under it.
+	// The right-to-left layout takes the start to the right, and Reverse
+	// puts it on the other side.
+	fromRight := cfg.reverse != (c.Direction() == ui.RightToLeft)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		draw(p, r, t, m, tint, track != nil, fill, fromRight, known, indeterminate, displayFrac)
+	})
+	return Bar{Element: el}
+}
+
+// fraction reads a value as a share of the track: a negative value is
+// indeterminate (activity of unknown length), and a NaN draws no fill and
+// reports no value.
+func fraction(value float64) (known, indeterminate bool, frac float64) {
+	if math.IsNaN(value) {
+		return false, false, 0
+	}
+	if value < 0 {
+		return false, true, 0
+	}
+	return true, false, min(value, 1)
+}
+
+// materials returns the track's material and the fill's. A nil material is
+// drawn as the stylesheet draws that part.
+func materials(t theme.Theme, cfg config, m metrics, tint ui.Color) (track, fill ui.Material) {
+	// A lens band of a thin bar is thin: the glass plugin and goglass's
+	// Liquid Glass both clamp their optics to the bar's height.
+	refraction := m.height * 0.8
+	bezel := m.height * 0.45
+	switch cfg.skin {
+	case skinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: t.Muted},
+			glass.Glass{Tint: tint}
+	case skinLens:
+		return liquid.Material{
+			Style: liquid.Regular, Refraction: refraction, Bezel: bezel, Specular: true,
+		}, liquid.Material{
+			Style: liquid.Clear, Tint: tint, Refraction: refraction, Bezel: bezel, Specular: true,
+		}
+	case skinCustom:
+		if cfg.face != nil {
+			return cfg.face(t)
+		}
+	}
+	return nil, nil
+}
+
+// draw paints the track, unless its material already did, and the fill.
+func draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, tint ui.Color, trackPainted bool,
+	fill ui.Material, fromRight, known, indeterminate bool, frac float64,
+) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	// The stylesheet's groove: the muted fill, a shadow under the upper lip
+	// and a line of light along the lower one, in a hairline. It is painted
+	// under a glass track too when the desktop reduces transparency, where
+	// clear glass would fall back to the page's own color and the track
+	// would disappear.
+	if !trackPainted || p.Preferences().ReduceTransparency {
+		face.Draw(p, r, min(m.radius, min(r.W, r.H)/2), t.Hairline, t.Muted, t.Edge, []face.Line{
+			{Y: t.Hairline, C: t.WellShade},
+			{Y: -t.Hairline, C: t.WellRim},
+		}, 1)
+	}
+	inner := ui.Rect{
+		X: r.X + m.inset, Y: r.Y + m.inset,
+		W: r.W - 2*m.inset, H: r.H - 2*m.inset,
+	}
+	if inner.W <= 0 || inner.H <= 0 {
+		return
+	}
+	radius := min(m.fillRadius, inner.H/2)
+
+	if indeterminate {
+		// A segment slides across the track while it shows, painted again
+		// without building the view. It is clipped to the groove so that it
+		// comes in and leaves through the rounded ends. Under Reduce Motion
+		// the segment rests centered without scheduling animation frames.
+		w := min(max(inner.W*indeterminateShare, inner.H*3), inner.W)
+		phase := float32(0.5)
+		if !p.Preferences().ReduceMotion {
+			p.AnimationFrame()
+			phase = float32(p.Now().UnixMilli()%indeterminateMs) / indeterminateMs
+		}
+		x := inner.X - w + (inner.W+w)*phase
+		if fromRight {
+			x = inner.X + inner.W - (inner.W+w)*phase
+		}
+		box := ui.Rect{X: x, Y: inner.Y, W: w, H: inner.H}
+		p.Clip(inner, radius, func() {
+			paintFill(p, box, t, tint, fill, radius)
+		})
+		return
+	}
+	if !known || frac <= 0 {
+		return
+	}
+	w := inner.W * float32(frac)
+	x := inner.X
+	if fromRight {
+		x = inner.X + inner.W - w
+	}
+	paintFill(p, ui.Rect{X: x, Y: inner.Y, W: w, H: inner.H}, t, tint, fill, radius)
+}
+
+// paintFill paints the fill in box: with its material where it has one, or as
+// the progress color's solid pane in the stylesheet's face, lit along its top
+// edge and shaded along its bottom one.
+func paintFill(p *ui.Painter, box ui.Rect, t theme.Theme, tint ui.Color, fill ui.Material, radius float32) {
+	if box.W <= 0 || box.H <= 0 {
+		return
+	}
+	radius = min(radius, min(box.W, box.H)/2)
+	if fill != nil {
+		fill.PaintMaterial(p, box, [4]float32{radius, radius, radius, radius})
+		return
+	}
+	hairline := theme.Mix(tint, t.PrimaryEdge, 55)
+	border := t.Hairline
+	if box.W <= 2*border {
+		border = 0
+	}
+	face.Draw(p, box, radius, border, tint.Alpha(t.PrimarySolid), hairline, []face.Line{
+		{Y: t.Hairline, C: t.PrimaryRim},
+		{Y: -t.Hairline, C: t.PrimaryUnder},
+	}, 1)
+}

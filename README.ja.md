@@ -1,0 +1,311 @@
+# goglass
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/kevintao/goglass.svg)](https://pkg.go.dev/github.com/kevintao/goglass)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
+
+**[mygo](https://github.com/egoist/mygo) ネイティブデスクトップアプリ向けの Solid Glass & Liquid Glass UI コンポーネントライブラリ。**
+
+`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 37 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
+
+| ライト (Light) | ダーク (Dark) |
+| --- | --- |
+| ![Light](docs/light.jpg) | ![Dark](docs/dark.jpg) |
+
+| Liquid（グラスプラグイン） | Lens（Liquid Glass 光学屈折） |
+| --- | --- |
+| ![Liquid](docs/liquid.jpg) | ![Lens](docs/lens.jpg) |
+
+---
+
+## 主な特徴
+
+- **37 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
+- **3 つの統一グラススタイル** — すべてのコンポーネントで切り替え可能：
+  - **Solid（デフォルト）**：上端のスペキュラライン、ヘアライン枠線、柔らかな影を備えたスモークガラスパネル。
+  - **Liquid**：`mygo/plugins/glass` によるリアルタイム背景すりガラス表現。
+  - **Lens**：`goglass/liquid` によるリアルタイムエッジ屈折、連続スーパー楕円（Squircle）コーナー、スペキュラハイライト。
+  - **カスタム（`LiquidWith`）**：任意の `ui.Material` を注入可能。
+- **心地よいスプリング物理アニメーション** — 押下時の拡大、ドラッグ追従とソフトボディ変形、ポインター追従グロウ、スプリング駆動のスライダー/タブ/針、揺らぐ液体ウェーブ。
+- **アクセシビリティとシステム設定対応** — ライト/ダーク自動追従、スクリーンリーダー向けロール/レンジ/ラベル、キーボード操作、および `ReduceMotion` / `ReduceTransparency` に完全対応。
+
+---
+
+## インストール
+
+**Go 1.24+** と [mygo](https://github.com/egoist/mygo) が必要です。
+
+```bash
+go get github.com/kevintao/goglass
+```
+
+---
+
+## クイックスタート
+
+```go
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/input"
+	"github.com/kevintao/goglass/theme"
+)
+
+type App struct {
+	email string
+}
+
+func (a *App) view(c *ui.Context) {
+	t := theme.Resolve(c)
+	ui.Column(c).Fill().Background(t.Background).Center().Padding(24).Children(func() {
+		card.New(c,
+			card.Title("Deploy"),
+			card.Description("Ship the build to everyone on the channel."),
+			card.Content(func() {
+				input.New(c, &a.email,
+					input.Placeholder("you@example.com"),
+					input.Name("Email"),
+					input.Clearable(true),
+				).Width(260)
+			}),
+			card.Footer(func() {
+				ui.Spacer(c)
+				if button.New(c, "Deploy", button.Primary, button.MD).Clicked() {
+					// デプロイ処理
+				}
+			}),
+		).Width(320)
+	})
+}
+
+func main() {
+	app := &App{}
+	ui.Run(ui.WindowOptions{
+		Title:  "goglass",
+		Width:  640,
+		Height: 420,
+	}, func(c *ui.Context) {
+		t := theme.Light().UI()
+		if c.Theme().Dark {
+			t = theme.Dark().UI()
+		}
+		ui.Themed(c, t).Fill().Children(func() { app.view(c) })
+	})
+}
+```
+
+---
+
+## インタラクティブ Gallery サンプル
+
+[`examples/gallery`](examples/gallery) に全 37 コンポーネントを一覧できるデモアプリを収録しています：
+
+```bash
+go run ./examples/gallery
+```
+
+主な起動オプション：
+
+```bash
+# スキン・背景・表示ページを指定して起動
+go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
+go run ./examples/gallery -skin liquid -backdrop glitter -page "Gauge"
+
+# 任意の画像を背景に使用
+go run ./examples/gallery -photo /path/to/wallpaper.jpg
+
+# ウィンドウを開かずにスナップショット画像を書き出し
+go run ./examples/gallery -shot ./out
+```
+
+| スライダー & プログレス | ゲージ & タイムバー |
+| --- | --- |
+| ![Sliders](docs/sliders.jpg) | ![Gauge](docs/gauge-lens.jpg) |
+
+| ドック式タブバー | サイドバー |
+| --- | --- |
+| ![Tabs](docs/tabs-docked.jpg) | ![Sidebar](docs/sidebar-lens.jpg) |
+
+---
+
+## コンポーネントスクリーンショット
+
+### コントロール & サーフェス
+
+| ボタン (Button) | カード (Card) |
+| --- | --- |
+| ![Buttons](docs/buttons.jpg) | ![Cards](docs/cards.jpg) |
+
+| 丸型ガラスボタン (Round Buttons) | ドロップダウン (Dropdown / Select) |
+| --- | --- |
+| ![Round Buttons](docs/rounds.jpg) | ![Selects](docs/selects.jpg) |
+
+### プログレス・カプセル・スライダー
+
+| カプセルメーター (Light) | カプセルメーター (Dark) |
+| --- | --- |
+| ![Capsule](docs/capsule.jpg) | ![Capsule Dark](docs/capsule-dark.jpg) |
+
+| プログレスバー (Progress) | スライダー押下時 (Slider Pressed) |
+| --- | --- |
+| ![Progress](docs/progress.jpg) | ![Sliders Pressed](docs/sliders-pressed.jpg) |
+
+### ナビゲーション & レイアウト
+
+| セグメントコントロール (Segmented) | モジュールナビゲーター (Navigator) |
+| --- | --- |
+| ![Segmented](docs/segmented.jpg) | ![Modules](docs/modules-stacked.jpg) |
+
+| タイムバー (Timebar) | グリッター背景 (Glitter Backdrop) |
+| --- | --- |
+| ![Timebar](docs/timebar.jpg) | ![Glitter](docs/glitter.jpg) |
+
+### チャート & データテーブル
+
+| ラインチャート (Line Chart) | バーチャート (Bar Chart) |
+| --- | --- |
+| ![Line Chart](docs/linechart.jpg) | ![Bar Chart](docs/barchart.jpg) |
+
+| パイ / ドーナツ / ローズチャート (Pie Chart) | データテーブル (Table) |
+| --- | --- |
+| ![Pie Chart](docs/piechart.jpg) | ![Table](docs/table.jpg) |
+
+---
+
+## コンポーネント一覧
+
+すべての UI コンポーネントは `github.com/kevintao/goglass/components/<name>` に配置され、統一された `Option`、`Size`、`Solid`/`Liquid`/`Lens`/`LiquidWith` API と `ui.Element` 埋め込みを備えています。
+
+### 入力・フォーム
+| パッケージ | 説明 |
+| --- | --- |
+| `components/button` | 7 バリアント、8 サイズ、丸型アイコンボタン、ローディング、押下拡大・ドラッグ追従 |
+| `components/input` | アイコン、クリアボタン、パスワード切替、バリデーション対応のテキスト入力 |
+| `components/textarea` | 行数指定・文字数カウンター・バリデーション対応の複数行入力 |
+| `components/dropdown` | 検索・グループ・区切り線・チェックマーク対応のガラスセレクト |
+| `components/checkbox` | 不確定状態（indeterminate）・説明文・カスタム色対応チェックボックス |
+| `components/radio` | 縦横レイアウト・アニメーション対応ラジオボタングループ |
+| `components/toggle` | スプリングアニメーション付きガラストグルスイッチ |
+| `components/slider` | ドラッグ時に変形・発光するノブ、目盛り、ツールチップ付きスライダー |
+| `components/stepper` | 最小/最大値・小数ステップ・カスタムフォーマット対応ステッパー |
+
+### ナビゲーション・構造
+| パッケージ | 説明 |
+| --- | --- |
+| `components/tabs` | フローティングおよび上下ドック対応のスライド式タブバー |
+| `components/segmented` | 非同期 Pending プレビュー・拒否シェイク付き 2〜4 項目セグメントコントロール |
+| `components/sidebar` | セクション・バッジ・サブメニュー・折りたたみ対応サイドバー |
+| `components/navigator` | スプリング幅アニメーションで切り替えるデッキ型モジュールナビゲーター |
+| `components/breadcrumb` | アイコン・カスタム区切り対応のパンくずリスト |
+| `components/pagination` | 自動省略記号付きページネーションバー |
+| `components/command` | ライブ検索・グループ・ショートカット表示付き `⌘K` コマンドパレット |
+| `components/timebar` | 画面端に配置する日付スクラバー（ホバープレビュー・ドラッグスクロール・自動非表示） |
+
+### サーフェス・フィードバック・オーバーレイ
+| パッケージ | 説明 |
+| --- | --- |
+| `components/card` | ヘッダー・説明・アクション・本文・フッター構成のガラスカード |
+| `components/dialog` | モーダルおよび確認アラート用ガラスダイアログ |
+| `components/drawer` | 左右エッジからスライド表示するガラスドロワー |
+| `components/popover` | 任意の要素にアンカー配置できるフローティングポップオーバー |
+| `components/menu` | アイコン・ショートカット・チェック可能項目・グループ対応メニュー |
+| `components/toast` | 自動消去オーバーレイ通知スタックおよびインラインバナー |
+| `components/alert` | アクション・閉じるボタン付きインラインコールアウト |
+| `components/accordion` | 単一/複数展開対応の折りたたみガラスパネル |
+| `components/badge` | ステータスドット・削除ボタン付きセマンティックバッジ |
+| `components/avatar` | 画像/イニシャルアバター、プレゼンスドット、重ね表示グループ |
+| `components/skeleton` | シマー光沢アニメーション付きスケルトンローダー |
+| `components/empty` | アイコン・説明・アクション付き空状態プレースホルダー |
+| `components/separator` | 水平・ラベル付き・垂直のヘアライン区切り線 |
+
+### 進捗・データ可視化
+| パッケージ | 説明 |
+| --- | --- |
+| `components/progress` | 確定進捗（スプリング補間）および不確定スライドプログレスバー |
+| `components/capsule` | 揺らぐ単層ウェーブ・ホバー/押下拡大/ドラッグ変形・自動配色対応のカプセルメーター |
+| `components/gauge` | ゾーン色分け・レッドライン・スプリング針・ドラッグ/キーボード操作対応ゲージ |
+| `components/linechart` | スムーズ/折れ線/階段状のライン & エリアチャート |
+| `components/barchart` | グループ・積み上げ・100% 積み上げ・横向きガラス棒グラフ |
+| `components/piechart` | 円グラフ・ドーナツ・ローズチャート（スプリング展開・滑らかな変形） |
+| `components/table` | ソート・行選択・ストライプ・コンパクト表示対応データテーブル |
+
+### コア基盤
+| パッケージ | 説明 |
+| --- | --- |
+| `theme` | ライト/ダークのデザイントークン（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
+| `liquid` | 再利用可能な Liquid Glass 光学 `ui.Material`（屈折・ベゼル・スペキュラ・Squircle） |
+
+---
+
+## グラススタイルの切り替え
+
+```go
+// Solid（デフォルト）
+button.New(c, "Save", button.Primary)
+
+// Liquid（mygo グラスプラグイン）
+button.New(c, "Save", button.Primary, button.Liquid(true))
+
+// Lens（goglass Liquid Glass 光学屈折）
+button.New(c, "Save", button.Primary, button.Lens(true))
+
+// カスタムマテリアル
+capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
+	return liquid.Material{
+		Style:      liquid.Clear,
+		Refraction: 16,
+		Bezel:      11,
+		Specular:   true,
+	}
+}))
+```
+
+---
+
+## ディレクトリ構成
+
+```text
+goglass/
+├── components/         # 37 種類のネイティブ UI コンポーネント
+├── examples/
+│   └── gallery/        # 全コンポーネント収録のインタラクティブギャラリー
+├── theme/              # ライト & ダーク デザイントークン
+├── liquid/             # Liquid Glass 光学 ui.Material
+├── internal/           # 共通描画・物理演算ヘルパー (chart, corner, face, follow, glow, motion)
+├── docs/               # スクリーンショットと設計資料
+├── doc.go
+├── CONTRIBUTING.md
+├── LICENSE
+├── README.md
+├── README.zh-CN.md
+└── README.ja.md
+```
+
+---
+
+## テスト実行
+
+```bash
+go test ./...
+go vet ./...
+```
+
+---
+
+## コントリビューション
+
+Issue や Pull Request を歓迎します。提出前に [CONTRIBUTING.md](CONTRIBUTING.md) をご確認ください。
+
+## 謝辞
+
+- [mygo](https://github.com/egoist/mygo) — ネイティブ GPU アクセラレーション対応 Go UI フレームワーク
+- [solid-glass](https://deeplethe.github.io/solid-glass) — Solid Glass デザインシステムの着想元
+- [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) — 連続 Squircle 屈折とスペキュラの参考実装
+
+## ライセンス
+
+[MIT License](LICENSE) の下で公開されています。

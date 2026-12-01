@@ -1,0 +1,1428 @@
+// Package gauge draws a dashboard gauge — a car's speedometer, a console's
+// tachometer — for mygo's native UI: a band of glass around a dial, its zones
+// tinted, its scale ticked and numbered, and a needle that springs to the
+// value.
+//
+//	speed := 128.0
+//	gauge.New(c, &speed, 0, 240,
+//		gauge.Title("Speed"),
+//		gauge.Caption("SPEED"),
+//		gauge.Unit("km/h"),
+//		gauge.Zones(
+//			gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.62, 0.15, 160)},
+//			gauge.Zone{From: 160, To: 200, Color: ui.Oklch(0.72, 0.15, 70)},
+//			gauge.Zone{From: 200, To: 240, Color: ui.Oklch(0.60, 0.20, 25)},
+//		),
+//	)
+//
+// The gauge has the three faces the charts have: the stylesheet's pane and
+// its groove, mygo's glass plugin, or goglass's own Liquid Glass. On every
+// face the groove is cut into the dial, with a shadow under its outer lip and
+// a light on its inner wall; on the glass faces the band, the zones and the
+// needle are glass, and a circular cover of glass lies over the colored fills,
+// so that the page bends under the scale as it does under the card.
+// gauge.Interactive(true) lets the pointer drag the needle round the dial, and
+// gives it the arrows, Home and End, and the value assistive technology reads;
+// without it the gauge only reads.
+package gauge
+
+import (
+	"math"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+// Zone colours a span of the band, as a car's green, amber and red zones do.
+// The parts of From and To outside the gauge's range are cut away; a zone
+// whose From is above its To is drawn the other way round. A zero Color takes
+// the next of the chart palette.
+type Zone struct {
+	From, To float64
+	Color    ui.Color
+}
+
+// Option configures a gauge before New builds it.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Title sets the card's header title.
+func Title(title string) Option {
+	return optionFunc(func(cfg *config) { cfg.title = title })
+}
+
+// Description sets the muted subtitle shown beneath Title.
+func Description(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.description = text })
+}
+
+// HeaderAction places custom controls on the top-right beside the title.
+func HeaderAction(build func()) Option {
+	return optionFunc(func(cfg *config) { cfg.headerAction = build })
+}
+
+// Frameless removes the outer glass card, so the gauge can sit directly in
+// another container.
+func Frameless(frameless bool) Option {
+	return optionFunc(func(cfg *config) { cfg.frameless = frameless })
+}
+
+// Height sets the dial's canvas height in DIPs (default 220, or 176 when
+// Small). The dial is as wide as the canvas allows, and round.
+func Height(dip float32) Option {
+	return optionFunc(func(cfg *config) { cfg.height = dip })
+}
+
+// Small uses compact typography, tighter padding and a shorter default dial.
+func Small(small bool) Option {
+	return optionFunc(func(cfg *config) { cfg.small = small })
+}
+
+// Radius overrides the outer card's corner radius (<= 0 uses the theme's).
+func Radius(dip float32) Option {
+	return optionFunc(func(cfg *config) { cfg.radius = dip })
+}
+
+// Caption is the small tracked label above the value in the dial, as a
+// speedometer's "SPEED". It is set in capitals; an empty caption draws none.
+func Caption(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.caption = text })
+}
+
+// Unit is the label under the value in the dial, as "km/h" or "%".
+func Unit(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.unit = text })
+}
+
+// Format customizes the value, the tick labels and what assistive technology
+// reads. The default is the charts' compact number.
+func Format(fn func(value float64) string) Option {
+	return optionFunc(func(cfg *config) { cfg.format = fn })
+}
+
+// Angles sets where the scale starts and how far round it runs, in degrees
+// clockwise from three o'clock, as the dial is drawn. The default is 135 for
+// 270 degrees: the sweep of a speedometer, from the lower left round the top
+// to the lower right. The sweep is kept between 30 and 340 degrees, so that
+// the dial keeps an opening.
+func Angles(start, sweep float32) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.start, cfg.sweep = start, sweep
+	})
+}
+
+// Ticks sets how many numbered ticks the scale has, the two ends included
+// (default 6), at most 12. Fewer than two hides the scale.
+func Ticks(count int) Option {
+	return optionFunc(func(cfg *config) { cfg.major = count })
+}
+
+// MinorTicks sets how many unnumbered ticks lie between two numbered ones
+// (default 4), at most 10. Zero draws none.
+func MinorTicks(count int) Option {
+	return optionFunc(func(cfg *config) { cfg.minor = count })
+}
+
+// TickLabels shows or hides the numbers beside the scale (default true).
+func TickLabels(show bool) Option {
+	return optionFunc(func(cfg *config) { cfg.tickLabels = show })
+}
+
+// Zones colours spans of the band, in the order given, so that a redline and
+// the green, amber and red of a dashboard read at a glance.
+func Zones(zones ...Zone) Option {
+	return optionFunc(func(cfg *config) { cfg.zones = append(cfg.zones, zones...) })
+}
+
+// Redline colours the band from at to the gauge's upper bound in the color of
+// failure, as a tachometer's redline. It is drawn over the zones.
+func Redline(at float64) Option {
+	return optionFunc(func(cfg *config) { cfg.redline = &at })
+}
+
+// Progress draws the part of the band from the lower bound to the value. It
+// is the default when no zone colours the band, and off when one does, so
+// that a car's zones read as themselves; Progress(true) draws it over zones
+// too, as a thin arc inside the band.
+func Progress(show bool) Option {
+	return optionFunc(func(cfg *config) {
+		if show {
+			cfg.progress = 1
+		} else {
+			cfg.progress = -1
+		}
+	})
+}
+
+// Readout shows or hides the value in the dial (default true).
+func Readout(show bool) Option {
+	return optionFunc(func(cfg *config) { cfg.readout = show })
+}
+
+// Tint is the color of the value's arc, the needle and the hub's dot: the
+// progress bar's azure by default, or a product's own.
+func Tint(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.tint = color })
+}
+
+// Interactive lets the pointer drag the needle round the dial, and gives the
+// gauge the arrows, Home and End, a focus mark, and the value assistive
+// technology reads. A gauge without it only reads, and takes no input.
+func Interactive(interactive bool) Option {
+	return optionFunc(func(cfg *config) { cfg.interactive = interactive })
+}
+
+// Step makes the values the lower bound and the multiples of step from it, as
+// a stepped scale's: a drag snaps to them, and the arrows move by one. The
+// keyboard moves the value by a hundredth of the range otherwise.
+func Step(step float64) Option {
+	return optionFunc(func(cfg *config) { cfg.step = step })
+}
+
+// Disabled dims an interactive gauge and takes it out of the pointer's and
+// the keys' way.
+func Disabled(disabled bool) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+}
+
+// OnChange runs fn with the value chosen, as the pointer or the keys choose
+// another. The app can read the same change from the value it passed.
+func OnChange(fn func(value float64)) Option {
+	return optionFunc(func(cfg *config) { cfg.onChange = fn })
+}
+
+// Animated enables the needle's spring and the scale's sweep at first sight,
+// respecting Reduce Motion (default true).
+func Animated(animated bool) Option {
+	return optionFunc(func(cfg *config) { cfg.animated = animated })
+}
+
+// Name is what assistive technology calls the gauge: "Gauge" by default, or
+// the title when one is set.
+func Name(name string) Option {
+	return optionFunc(func(cfg *config) { cfg.name = name })
+}
+
+// Solid draws the card and the dial as the stylesheet does: it is the
+// default, so it is only needed to take a gauge back from another face.
+func Solid(solid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if solid {
+			cfg.skin = chart.SkinSolid
+		}
+	})
+}
+
+// Liquid draws the card and the dial with mygo's glass plugin.
+func Liquid(liq bool) Option {
+	return optionFunc(func(cfg *config) {
+		if liq {
+			cfg.skin = chart.SkinLiquid
+		} else {
+			cfg.skin = chart.SkinSolid
+		}
+	})
+}
+
+// Lens draws the card and the dial with goglass's own Liquid Glass, the
+// reference's optics.
+func Lens(lens bool) Option {
+	return optionFunc(func(cfg *config) {
+		if lens {
+			cfg.skin = chart.SkinLens
+		} else {
+			cfg.skin = chart.SkinSolid
+		}
+	})
+}
+
+// LiquidWith draws the card with a caller-provided material; the dial keeps
+// the stylesheet's finish.
+func LiquidWith(m ui.Material) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = chart.SkinCustom
+		cfg.custom = m
+	})
+}
+
+// config is everything the options can change.
+type config struct {
+	title, description string
+	caption, unit      string
+	headerAction       func()
+	frameless          bool
+	height             float32
+	small              bool
+	radius             float32
+
+	lo, hi       float64
+	start, sweep float32
+	major, minor int
+	tickLabels   bool
+	zones        []Zone
+	redline      *float64
+	progress     int
+	readout      bool
+	format       func(float64) string
+
+	tint        ui.Color
+	interactive bool
+	step        float64
+	disabled    bool
+	onChange    func(float64)
+
+	animated bool
+	name     string
+	skin     chart.Skin
+	custom   ui.Material
+}
+
+// Gauge is a built gauge. It is a ui.Element — the card — so Width, Grow,
+// Changed, Focused and the rest of mygo's API still apply to it.
+type Gauge struct {
+	ui.Element
+	cfg   config
+	value *float64
+	lo    float64
+	hi    float64
+}
+
+// Value returns the gauge's value, clamped to its range.
+func (g Gauge) Value() float64 {
+	if g.value == nil {
+		return 0
+	}
+	return clampValue(*g.value, g.lo, g.hi)
+}
+
+// state is what a gauge keeps from one frame to the next: whether the needle
+// has started, whether a value is waiting for OnChange, and whether a value
+// was written between frames, which the next build reports as changed.
+type state struct {
+	initDone bool
+	changed  bool
+	pending  bool
+}
+
+// dial is the distances a gauge is drawn by, in the element's local axes.
+type dial struct {
+	cx, cy    float32
+	radius    float32 // to the dial's outer edge
+	bandOuter float32
+	bandInner float32
+	bandWidth float32
+	labelR    float32
+	tipR      float32
+	baseR     float32
+	rootR     float32
+	baseHalf  float32
+	rootHalf  float32
+	hubR      float32
+	readoutR  float32
+}
+
+// dialFor measures a dial in a box of w by h DIPs.
+func dialFor(w, h float32, small bool) dial {
+	r := max(0, min(w, h)/2-4)
+	bandW := max(7, min(16, r*0.095))
+	if small {
+		bandW *= 0.92
+	}
+	labelOut := max(9, min(21, r*0.13))
+	bandOuter := max(0, r-labelOut)
+	bandInner := max(0, bandOuter-bandW)
+	hubR := max(6, min(12, r*0.078))
+	return dial{
+		cx:        w / 2,
+		cy:        h / 2,
+		radius:    r,
+		bandOuter: bandOuter,
+		bandInner: bandInner,
+		bandWidth: bandW,
+		labelR:    max(0, r-6),
+		tipR:      bandInner + bandW*0.35,
+		baseR:     hubR * 2.1,
+		rootR:     -hubR * 1.9,
+		baseHalf:  max(2.2, min(4.5, r*0.022)),
+		rootHalf:  max(1.6, min(3.2, r*0.017)),
+		hubR:      hubR,
+		readoutR:  min(r*0.49, bandInner*0.66),
+	}
+}
+
+// The springs of the needle: a drag follows the pointer closely, and a value
+// chosen by a click or a key settles into place after it.
+var (
+	needleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.14}}
+	dragSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
+)
+
+// fade is how the focus mark, the hover light and the readout follow their
+// state. They move nothing, so they keep easing under Reduce Motion.
+var fade = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+
+// glassy reports whether the gauge's dial is made of glass: mygo's plugin or
+// goglass's own Liquid Glass. The stylesheet's face keeps its flat finish.
+func glassy(cfg config) bool {
+	return cfg.skin == chart.SkinLiquid || cfg.skin == chart.SkinLens
+}
+
+// bandGlass is the material the groove is made of: clear glass with the muted
+// tint on the plugin, and a regular lens on goglass's, as the progress bar's
+// track is.
+func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
+	switch cfg.skin {
+	case chart.SkinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
+	case chart.SkinLens:
+		return liquid.Material{
+			Style:      liquid.Regular,
+			Refraction: max(8, g.bandWidth*0.8),
+			Bezel:      max(5, g.bandWidth*0.45),
+			Specular:   true,
+		}
+	}
+	return nil
+}
+
+// inkGlass tints a filled arc. The groove supplies its edge lighting.
+func inkGlass(cfg config, g dial, tint ui.Color) ui.Material {
+	switch cfg.skin {
+	case chart.SkinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: tint}
+	case chart.SkinLens:
+		return liquid.Material{
+			Style: liquid.Clear, Tint: tint,
+			Refraction: max(6, g.bandWidth*0.8),
+			Bezel:      max(3, g.bandWidth*0.45),
+		}
+	}
+	return nil
+}
+
+// needleGlass is the material the needle is made of, a lens a little shallower
+// than the band's: a blade has little room to bend what is behind it.
+func needleGlass(cfg config, tint ui.Color) ui.Material {
+	switch cfg.skin {
+	case chart.SkinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: tint}
+	case chart.SkinLens:
+		return liquid.Material{
+			Style: liquid.Clear, Tint: tint,
+			Refraction: 6, Bezel: 3,
+		}
+	}
+	return nil
+}
+
+// paintGlass paints a material within path, on a box of the dial's size, so
+// that the material's rim and lens stay at the dial's edge while the path cuts
+// the shape it fills. A nil material draws nothing.
+func paintGlass(p *ui.Painter, path *ui.Path, box ui.Rect, radii [4]float32, m ui.Material) {
+	if path == nil || m == nil {
+		return
+	}
+	p.ClipPath(path, func() { m.PaintMaterial(p, box, radii) })
+}
+
+// New builds a gauge of value between lo and hi, with opts applied in order.
+// Use c.Key(id) before construction when the gauge needs a stable key. Bounds
+// that are equal are widened by one, so that the dial has a scale; bounds that
+// are NaN or infinite become 0 and 100.
+func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
+	cfg := config{
+		start:      135,
+		sweep:      270,
+		major:      6,
+		minor:      4,
+		tickLabels: true,
+		readout:    true,
+		animated:   true,
+	}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+	if value == nil {
+		return Gauge{}
+	}
+	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		lo, hi = 0, 100
+	}
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+	if hi == lo {
+		hi = lo + 1
+	}
+	cfg.lo, cfg.hi = lo, hi
+	cfg.sweep = clamp(cfg.sweep, 30, 340)
+	cfg.major = max(0, min(12, cfg.major))
+	cfg.minor = max(0, min(10, cfg.minor))
+
+	t := theme.Resolve(c)
+	spacing := float32(14)
+	if cfg.small {
+		spacing = 10
+	}
+	plotH := cfg.height
+	if plotH <= 0 {
+		if cfg.small {
+			plotH = 176
+		} else {
+			plotH = 220
+		}
+	}
+	radius := cfg.radius
+	if radius <= 0 {
+		radius = t.Radius * 1.4
+	}
+
+	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
+	if !cfg.frameless {
+		chart.ApplyFrame(el, t, radius, cfg.skin, cfg.custom)
+		el.Padding(spacing).Gap(spacing * 0.85).Clip()
+	} else {
+		el.Gap(spacing * 0.75)
+	}
+
+	st := ui.Local(el, "gg:gauge-state", func() state { return state{} })
+
+	name := cfg.name
+	if name == "" {
+		name = cfg.title
+	}
+	if name == "" {
+		name = "Gauge"
+	}
+
+	tint := cfg.tint
+	if tint == ui.Transparent {
+		tint = t.Progress
+	}
+	fmtVal := cfg.format
+	if fmtVal == nil {
+		fmtVal = chart.FormatNumber
+	}
+	fromZone := len(cfg.zones) > 0 || cfg.redline != nil
+	showProgress := cfg.progress > 0 || (cfg.progress == 0 && !fromZone)
+	accessValue := func(v float64) string {
+		text := fmtVal(clampValue(v, lo, hi))
+		if cfg.unit != "" {
+			return text + " " + cfg.unit
+		}
+		return text
+	}
+	nudge := cfg.step
+	if nudge <= 0 {
+		nudge = (hi - lo) / 100
+	}
+
+	var dialEl ui.Element
+	// setValue writes a value chosen by the pointer or the keys: snap it,
+	// keep it in range, and report whether it moved. The element it is
+	// written on is told in the build that follows, so that a key handled
+	// between frames never touches a handle that has expired.
+	setValue := func(v float64) bool {
+		if cfg.disabled {
+			return false
+		}
+		v = clampValue(v, lo, hi)
+		if cfg.step > 0 {
+			v = snapToStep(v, lo, hi, cfg.step)
+		}
+		if math.Abs(v-*value) <= max(1e-9, math.Abs(hi-lo)*1e-6) {
+			return false
+		}
+		*value = v
+		return true
+	}
+	// commit is setValue for a value chosen in this build, where the dial's
+	// element is at hand to mark changed and to re-read.
+	commit := func(v float64) {
+		if setValue(v) {
+			dialEl.SetChanged().Range(lo, hi, *value).Value(accessValue(*value))
+			el.SetChanged() // the card is the element the caller holds
+			if st != nil {
+				st.changed = true
+			}
+		}
+	}
+
+	el.Children(func() {
+		if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
+			titleSize := float32(15.5)
+			descSize := float32(12.5)
+			if cfg.small {
+				titleSize = 13.5
+				descSize = 11.5
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+					if cfg.title != "" {
+						ui.Text(c, cfg.title).FontSize(titleSize).FontWeight(600).TextColor(t.Foreground)
+					}
+					if cfg.description != "" {
+						ui.Text(c, cfg.description).FontSize(descSize).TextColor(t.MutedText)
+					}
+				})
+				if cfg.headerAction != nil {
+					cfg.headerAction()
+				}
+			})
+		}
+
+		if cfg.interactive {
+			dialEl = ui.Box(c).FillWidth().Height(plotH).
+				Focusable().FocusRing(false).
+				Role(ui.RoleSlider).Label(name).
+				Range(lo, hi, clampValue(*value, lo, hi)).
+				Value(accessValue(*value))
+			if cfg.step > 0 {
+				dialEl.Step(cfg.step)
+			}
+			if cfg.disabled {
+				dialEl.Disabled(true)
+			} else {
+				dialEl.Cursor(ui.CursorPointer)
+			}
+		} else {
+			dialEl = ui.Box(c).FillWidth().Height(plotH).
+				Role(ui.RoleProgress).Label(name).
+				Range(lo, hi, clampValue(*value, lo, hi)).
+				Value(accessValue(*value))
+		}
+
+		// A drag across the dial, or a click anywhere on it, sets the value
+		// by the angle the pointer makes with the hub.
+		if cfg.interactive && !cfg.disabled {
+			dialEl.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind != ui.InputKeyDown || ev.Mods&^ui.Shift != 0 {
+					return false
+				}
+				step := nudge
+				if ev.Mods&ui.Shift != 0 {
+					step *= 10
+				}
+				v := *value
+				switch ev.Key {
+				case ui.KeyLeft, ui.KeyDown:
+					v -= step
+				case ui.KeyRight, ui.KeyUp:
+					v += step
+				case ui.KeyPageDown:
+					v -= step * 10
+				case ui.KeyPageUp:
+					v += step * 10
+				case ui.KeyHome:
+					v = lo
+				case ui.KeyEnd:
+					v = hi
+				default:
+					return false
+				}
+				if setValue(v) && st != nil {
+					st.changed, st.pending = true, true
+				}
+				return true
+			})
+		}
+		if st != nil && st.pending {
+			st.pending = false
+			dialEl.SetChanged()
+			el.SetChanged() // the card is the element the caller holds
+		}
+
+		bounds := dialEl.LayoutBounds()
+		g := dialFor(bounds.W, bounds.H, cfg.small)
+		button, pressed := dialEl.PressedButton()
+		held := cfg.interactive && !cfg.disabled && pressed && button == 0
+		clicked := cfg.interactive && !cfg.disabled && dialEl.Clicked()
+		if held || clicked {
+			px, py, _ := dialEl.PointerPosition()
+			if f, ok := fractionAt(g, cfg, px, py); ok {
+				commit(lo + (hi-lo)*float64(f))
+			}
+		}
+
+		// The needle follows the value on a spring; at first sight it swings
+		// up from the lower bound as a dashboard's does.
+		target := fractionAtValue(clampValue(*value, lo, hi), lo, hi)
+		frac := target
+		entry := float32(1)
+		reduce := c.Preferences().ReduceMotion
+		if cfg.animated && !reduce {
+			if st != nil && !st.initDone {
+				st.initDone = true
+				dialEl.Jump("gg:gauge-frac", 0)
+			}
+			spring := needleSpring
+			if held {
+				spring = dragSpring
+			}
+			frac = dialEl.AnimateTo("gg:gauge-frac", target, spring)
+			entry = motion.Enter(dialEl, "gg:gauge-enter", ui.Animation{
+				Duration: 620 * time.Millisecond,
+				Ease:     ui.EaseOut,
+			})
+		}
+
+		hover := float32(0)
+		if cfg.interactive && !cfg.disabled {
+			_, _, over := dialEl.PointerPosition()
+			hover = dialEl.AnimateTo("gg:gauge-hover", motion.Bool(over && !held), fade)
+		}
+		focus := dialEl.AnimateTo("gg:gauge-focus",
+			motion.Bool(cfg.interactive && !cfg.disabled && dialEl.FocusVisible()), fade)
+		reading := clampValue(*value, lo, hi)
+
+		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
+			drawGauge(p, r, t, cfg, dialFor(r.W, r.H, cfg.small),
+				frac, entry, hover, focus, reading, tint, fmtVal, fromZone, showProgress)
+		})
+	})
+
+	if st != nil && st.changed {
+		st.changed = false
+		if cfg.onChange != nil {
+			cfg.onChange(clampValue(*value, lo, hi))
+		}
+	}
+
+	return Gauge{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
+}
+
+// drawGauge paints the scale and the needle of one gauge.
+func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, cfg config, g dial,
+	frac, entry, hover, focus float32, reading float64, tint ui.Color,
+	fmtVal func(float64) string, fromZone, showProgress bool,
+) {
+	if r.W <= 0 || r.H <= 0 || g.radius < 8 {
+		return
+	}
+	cx, cy := r.X+g.cx, r.Y+g.cy
+	start := cfg.start * float32(math.Pi) / 180
+	sweep := cfg.sweep * float32(math.Pi) / 180
+	entry = clamp(entry, 0, 1)
+	frac = clamp(frac, 0, 1)
+	zoneAlpha := float32(0.90)
+	if cfg.skin == chart.SkinLiquid {
+		zoneAlpha = 0.96
+	} else if cfg.skin == chart.SkinLens {
+		zoneAlpha = 0.94
+	}
+	glassBand := glassy(cfg)
+	dialBox := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
+	dialRadii := [4]float32{g.radius, g.radius, g.radius, g.radius}
+
+	// The groove: a band recessed in the pane, lit along its upper edge. On
+	// the glass faces the band itself is glass, so that the page bends under
+	// the scale as it does under the card.
+	trackPath := annulusPath(cx, cy, g.bandInner, g.bandOuter, start, start+sweep*entry)
+	if trackPath != nil {
+		if glassBand {
+			paintGlass(p, trackPath, dialBox, dialRadii, bandGlass(cfg, t, g))
+		} else {
+			p.FillPath(trackPath, t.Muted)
+			p.FillPathGradient(trackPath, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: t.Rim.Alpha(0.10), At: 0},
+					{Color: ui.Transparent, At: 0.55},
+					{Color: t.Shade.Alpha(0.06), At: 1},
+				},
+			})
+		}
+		p.StrokePath(trackPath.Cap(ui.ButtCap), max(t.Hairline, 0.5), t.Edge.Alpha(0.45))
+	}
+
+	// The zones: bands of product color lying in the groove, cut apart by
+	// the page showing between them. On glass they are a tint over the glass
+	// band, so that the bend of the band still reads through their color.
+	if fromZone {
+		drawZones(p, t, cfg, g, cx, cy, start, sweep, entry, zoneAlpha)
+	}
+
+	// The value's arc. Over a plain groove it fills the band; over zones it
+	// is a thin arc inside it, so that both read.
+	if showProgress && frac > 0.0005 {
+		end := start + sweep*frac*entry
+		if !fromZone {
+			bar := annulusPath(cx, cy, g.bandInner, g.bandOuter, start, end)
+			if bar != nil {
+				if glassBand {
+					paintGlass(p, bar, dialBox, dialRadii, inkGlass(cfg, g, tint))
+				} else {
+					light := theme.Mix(tint, ui.RGB(255, 255, 255), 80)
+					dark := theme.Mix(tint, ui.RGB(0, 0, 0), 88)
+					p.FillPathGradient(bar, ui.LinearGradient{
+						Angle: 170,
+						Stops: []ui.GradientStop{
+							{Color: light, At: 0},
+							{Color: tint, At: 0.45},
+							{Color: dark, At: 1},
+						},
+					})
+				}
+			}
+		} else {
+			inner := g.bandInner + g.bandWidth*0.28
+			p.StrokePath(arcPath(cx, cy, inner, start, end).Cap(ui.RoundCap),
+				max(2, g.bandWidth*0.22), tint.Alpha(0.9))
+		}
+	}
+
+	// The instrument's cover, over the colors rather than under them: the
+	// band and its fills are read through a circle of glass, whose rim
+	// frames the scale as a lens frames a dial. The ticks, the needle and
+	// the readout are painted over it, so the type stays sharp.
+	drawCover(p, t, cfg, g, cx, cy, dialBox, dialRadii)
+
+	// The groove's light: a shadow under its outer lip, a light along its
+	// inner wall and a cool fall across it, so that the band reads as cut
+	// into the dial rather than laid on it. The colored fills take the same
+	// light, which is what makes them panes of glass in the channel.
+	drawGroove(p, t, g, cx, cy, start, sweep, entry, trackPath, dialBox)
+
+	// The scale: numbers outside the band, ticks inside it.
+	drawScale(p, t, cfg, g, cx, cy, start, sweep, entry, fmtVal)
+
+	// The readout occupies the middle of the dial. With the readout hidden,
+	// the needle spans the scale and its full counterweight is visible.
+	hasReadout := cfg.readout && g.readoutR >= 12
+	if hasReadout {
+		g.rootR = g.readoutR + max(2, g.radius*0.022)
+		g.baseR = g.rootR + max(2, g.radius*0.04)
+		g.rootHalf = g.baseHalf * 0.75
+	}
+	angle := start + sweep*frac
+	drawNeedle(p, t, cfg, g, cx, cy, angle, tint)
+	if hasReadout {
+		drawReadout(p, t, cfg, g.readoutR, cx, cy, reading, tint, fmtVal)
+	} else if g.radius >= g.hubR*1.5 {
+		drawHub(p, t, cfg, g, cx, cy, tint)
+	}
+
+	// A quiet light where the pointer rests, and the ring the keys leave.
+	if hover > 0.01 {
+		p.StrokePath(arcPath(cx, cy, g.bandOuter+max(2, g.radius*0.015), start, start+sweep),
+			max(1.2, g.bandWidth*0.12), tint.Alpha(0.18*hover))
+	}
+	if focus > 0.01 {
+		ring := ui.Rect{
+			X: cx - g.radius - 1, Y: cy - g.radius - 1,
+			W: 2 * (g.radius + 1), H: 2 * (g.radius + 1),
+		}
+		color := t.FocusLine
+		if cfg.skin != chart.SkinSolid && cfg.skin != chart.SkinCustom {
+			color = t.Ring.Alpha(0.55)
+		}
+		p.Stroke(ring, color.Alpha(focus), g.radius+1, 2)
+	}
+}
+
+// drawZones paints the zone bands, cut to the arc the entry has reached.
+func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
+	cx, cy, start, sweep, entry, zoneAlpha float32,
+) {
+	span := cfg.hi - cfg.lo
+	if span <= 0 {
+		return
+	}
+	palette := chart.DefaultPalette(t.Dark)
+	total := len(cfg.zones)
+	if cfg.redline != nil {
+		total++
+	}
+	for i := 0; i < total; i++ {
+		z := Zone{}
+		if i < len(cfg.zones) {
+			z = cfg.zones[i]
+		} else if cfg.redline != nil {
+			z = Zone{From: *cfg.redline, To: cfg.hi, Color: t.Destructive}
+		}
+		a, b := z.From, z.To
+		if math.IsNaN(a) || math.IsNaN(b) || math.IsInf(a, 0) || math.IsInf(b, 0) {
+			continue
+		}
+		if b < a {
+			a, b = b, a
+		}
+		a = max(a, cfg.lo)
+		b = min(b, cfg.hi)
+		if b <= a {
+			continue
+		}
+		a0 := start + sweep*float32((a-cfg.lo)/span)
+		a1 := start + sweep*float32((b-cfg.lo)/span)
+		a1 = min(a1, start+sweep*entry)
+		if a1 <= a0 {
+			continue
+		}
+		color := z.Color
+		if color.A == 0 {
+			color = palette[i%len(palette)]
+		}
+		path := annulusPath(cx, cy, g.bandInner, g.bandOuter, a0, a1)
+		if path == nil {
+			continue
+		}
+		if glassy(cfg) {
+			// The zone is a pane of tinted glass lying on the band's glass,
+			// so that the page bends through its color as well.
+			box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
+			radii := [4]float32{g.radius, g.radius, g.radius, g.radius}
+			tint := color.Alpha(zoneAlpha * float32(color.A) / 255)
+			paintGlass(p, path, box, radii, inkGlass(cfg, g, tint))
+		} else {
+			light := theme.Mix(color, ui.RGB(255, 255, 255), 84)
+			dark := theme.Mix(color, ui.RGB(0, 0, 0), 86)
+			alpha := zoneAlpha * float32(color.A) / 255
+			p.FillPathGradient(path, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: light.Alpha(alpha), At: 0},
+					{Color: color.Alpha(alpha), At: 0.5},
+					{Color: dark.Alpha(alpha), At: 1},
+				},
+			})
+		}
+		// A cut of the page between two zones, so they read as separate
+		// bands rather than one painted arc.
+		var dividers ui.Path
+		appendRadialLine(&dividers, cx, cy, g.bandInner, g.bandOuter, a0)
+		appendRadialLine(&dividers, cx, cy, g.bandInner, g.bandOuter, a1)
+		p.StrokePath(dividers.Cap(ui.ButtCap), max(1, t.Hairline*2), t.Background.Alpha(0.55))
+	}
+}
+
+// drawCover lays the dial's glass cover over the band and the colored fills,
+// so that they are read through it as a car's instrument is read through its
+// lens. On the glass faces the cover is the face's material; on Solid it is
+// the stylesheet's clear pane, with its lit top edge and its sheen.
+func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
+	dialBox ui.Rect, dialRadii [4]float32,
+) {
+	if glassy(cfg) && !p.Preferences().ReduceTransparency {
+		var cover ui.Material = glass.Glass{Style: glass.Clear}
+		if cfg.skin == chart.SkinLens {
+			cover = liquid.Material{
+				Style: liquid.Clear, Refraction: 30, Bezel: 20, Specular: true,
+			}
+		}
+		cover.PaintMaterial(p, dialBox, dialRadii)
+	} else {
+		// Solid's pane, and the one every face keeps when the desktop asks
+		// for opaque surfaces: a pane over the fills must not hide them.
+		face.Draw(p, dialBox, g.radius, t.Hairline, t.Control.Alpha(0.08), t.Edge.Alpha(0.35), []face.Line{
+			{Y: t.Hairline, C: t.Rim.Alpha(0.45)},
+			{Y: -t.Hairline, C: t.Shade.Alpha(0.10)},
+		}, 1)
+	}
+
+	// A reflection across the cover, from the upper left: what tells a
+	// circle of clear glass from a hole in the dial.
+	var circle ui.Path
+	circle.Circle(cx, cy, max(0, g.radius-max(t.Hairline, 0.5)))
+	p.ClipPath(&circle, func() {
+		p.FillGradient(dialBox, ui.LinearGradient{
+			Angle: 135,
+			Stops: []ui.GradientStop{
+				{Color: t.Rim.Alpha(0.10), At: 0},
+				{Color: t.Rim.Alpha(0.16), At: 0.12},
+				{Color: ui.Transparent, At: 0.34},
+				{Color: ui.Transparent, At: 0.72},
+				{Color: t.Rim.Alpha(0.04), At: 1},
+			},
+		}, 0)
+	})
+
+	rim := arcPath(cx, cy, g.radius-1, 0, 2*float32(math.Pi))
+	p.StrokePathGradient(rim, max(1, g.radius*0.012), ui.LinearGradient{
+		Angle: 150,
+		Stops: []ui.GradientStop{
+			{Color: ui.RGBA(222, 240, 255, 0.48), At: 0},
+			{Color: ui.RGBA(222, 240, 255, 0.27), At: 0.28},
+			{Color: t.Edge.Alpha(0.22), At: 0.58},
+			{Color: ui.RGBA(222, 240, 255, 0.19), At: 1},
+		},
+	})
+}
+
+// drawGroove lights the channel the band lies in: a shadow under its outer
+// lip, a light along its inner wall and a cool fall across it, so that the
+// band reads as cut into the dial rather than laid on it. The colored fills
+// take the same light, which is what makes them panes of glass in the channel.
+func drawGroove(p *ui.Painter, t theme.Theme, g dial, cx, cy, start, sweep, entry float32,
+	path *ui.Path, dialBox ui.Rect,
+) {
+	if path == nil {
+		return
+	}
+	end := start + sweep*entry
+	if end <= start {
+		return
+	}
+
+	// A fall of light from above: the top of the channel darker, and the
+	// lower wall catching what comes down.
+	p.ClipPath(path, func() {
+		p.FillGradient(dialBox, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: t.Shade.Alpha(0.10), At: 0},
+				{Color: t.Rim.Alpha(0.12), At: 0.18},
+				{Color: t.Rim.Alpha(0.16), At: 0.30},
+				{Color: ui.Transparent, At: 0.55},
+				{Color: t.WellRim.Alpha(0.10), At: 1},
+			},
+		}, 0)
+	})
+
+	// The shadow under the outer lip, softening inward in steps, as the
+	// design system's groove shades under its upper lip.
+	for _, s := range []struct{ width, alpha float32 }{
+		{0.50, 0.14},
+		{0.32, 0.22},
+		{0.16, 0.30},
+	} {
+		w := g.bandWidth * s.width
+		r := g.bandOuter - max(t.Hairline, 0.5) - w*0.5
+		p.StrokePathGradient(arcPath(cx, cy, r, start, end), w, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: t.WellShade.Alpha(s.alpha), At: 0},
+				{Color: t.WellShade.Alpha(s.alpha * 0.40), At: 1},
+			},
+		})
+	}
+
+	// The light along the inner wall, the far lip's catch, stepped the same
+	// way so that it gathers toward the inner edge.
+	for _, s := range []struct{ width, alpha float32 }{
+		{0.34, 0.10},
+		{0.18, 0.18},
+		{0.09, 0.26},
+	} {
+		w := g.bandWidth * s.width
+		r := g.bandInner + max(t.Hairline, 0.5) + w*0.5
+		p.StrokePathGradient(arcPath(cx, cy, r, start, end), w, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: t.WellRim.Alpha(s.alpha * 0.35), At: 0},
+				{Color: t.WellRim.Alpha(s.alpha), At: 1},
+			},
+		})
+	}
+
+	// The lip's line of light, and the hairlines that keep the channel's
+	// edges crisp at every scale.
+	lip := max(0.8, g.bandWidth*0.08)
+	p.StrokePathGradient(arcPath(cx, cy, g.bandOuter-lip*0.5, start, end), lip, ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: t.Rim.Alpha(0.62), At: 0},
+			{Color: t.Rim.Alpha(0.24), At: 1},
+		},
+	})
+	p.StrokePath(arcPath(cx, cy, g.bandOuter, start, end), max(t.Hairline, 0.5), t.Edge.Alpha(0.55))
+	p.StrokePath(arcPath(cx, cy, g.bandInner, start, end), max(t.Hairline, 0.5), t.Edge.Alpha(0.50))
+}
+
+// drawScale paints the numbered and unnumbered ticks and their labels.
+func drawScale(p *ui.Painter, t theme.Theme, cfg config, g dial,
+	cx, cy, start, sweep, entry float32, fmtVal func(float64) string,
+) {
+	if cfg.major < 2 || g.bandInner < 12 {
+		return
+	}
+	majorColor := t.Foreground.Alpha(0.84 * entry)
+	minorColor := t.Foreground.Alpha(0.38 * entry)
+	majorW := max(1.4, g.radius*0.013)
+	minorW := max(0.8, g.radius*0.008)
+	outer := g.bandInner - max(2, g.radius*0.012)
+	majorInner := g.bandInner - max(9, g.radius*0.06)
+	minorInner := g.bandInner - max(6, g.radius*0.038)
+	var major, minor ui.Path
+	for i := 0; i < cfg.major; i++ {
+		f := float32(i) / float32(cfg.major-1)
+		appendRadialLine(&major, cx, cy, majorInner, outer, start+sweep*f)
+	}
+	p.StrokePath(major.Cap(ui.ButtCap), majorW, majorColor)
+
+	for i := 0; i < cfg.major-1; i++ {
+		for j := 1; j < cfg.minor+1; j++ {
+			f := (float32(i) + float32(j)/float32(cfg.minor+1)) / float32(cfg.major-1)
+			appendRadialLine(&minor, cx, cy, minorInner, outer, start+sweep*f)
+		}
+	}
+	if cfg.minor > 0 {
+		p.StrokePath(minor.Cap(ui.ButtCap), minorW, minorColor)
+	}
+	if cfg.tickLabels {
+		drawScaleLabels(p, t, cfg, g, cx, cy, start, sweep, entry, fmtVal)
+	}
+}
+
+func drawScaleLabels(p *ui.Painter, t theme.Theme, cfg config, g dial,
+	cx, cy, start, sweep, entry float32, fmtVal func(float64) string,
+) {
+	size := clamp(g.radius*0.09, 9, 12.5)
+	if cfg.major > 8 {
+		size = min(size, 11)
+	}
+	label := ui.Span{Size: size, Weight: 600, Features: "tnum",
+		Color: theme.Mix(t.Foreground, t.MutedText, 30).Alpha(entry)}
+	placed := make([]ui.Rect, 0, cfg.major)
+	place := func(i int) {
+		f := float64(i) / float64(cfg.major-1)
+		label.Text = fmtVal(cfg.lo + (cfg.hi-cfg.lo)*f)
+		w, h := p.MeasureText(0, label)
+		if w <= 0 || w > g.cx*2-4 || h > g.cy*2-4 {
+			return
+		}
+		lx, ly := pointOn(cx, cy, g.labelR, start+sweep*float32(f))
+		x := clamp(lx-w/2, cx-g.cx+2, cx+g.cx-w-2)
+		y := clamp(ly-h/2, cy-g.cy+2, cy+g.cy-h-2)
+		for _, r := range placed {
+			if x < r.X+r.W+2 && x+w+2 > r.X && y < r.Y+r.H+1 && y+h+1 > r.Y {
+				return
+			}
+		}
+		placed = append(placed, ui.Rect{X: x, Y: y, W: w, H: h})
+		p.RichText(x, y, 0, label)
+	}
+	// Reserve room for the bounds first, then label the ticks that fit
+	// between them without crowding a short sweep or a compact dial.
+	place(0)
+	place(cfg.major - 1)
+	for i := 1; i < cfg.major-1; i++ {
+		place(i)
+	}
+}
+
+// drawNeedle paints the tapered blade and its shadow.
+func drawNeedle(p *ui.Painter, t theme.Theme, cfg config, g dial,
+	cx, cy, angle float32, tint ui.Color,
+) {
+	if g.tipR <= g.baseR+2 {
+		return
+	}
+	path := needlePath(cx, cy, g, angle, 0, 0)
+	p.FillPath(needlePath(cx, cy, g, angle, 1, 2), t.Shade.Alpha(0.28))
+
+	if glassy(cfg) {
+		box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
+		radii := [4]float32{g.radius, g.radius, g.radius, g.radius}
+		paintGlass(p, path, box, radii, needleGlass(cfg, tint))
+		p.FillPath(path, tint.Alpha(0.38))
+	} else {
+		deg := float64(angle) * 180 / math.Pi
+		light := theme.Mix(tint, ui.RGB(255, 255, 255), 72)
+		dark := theme.Mix(tint, ui.RGB(0, 0, 0), 80)
+		p.FillPathGradient(path, ui.LinearGradient{
+			Angle: float32(deg) + 180,
+			Stops: []ui.GradientStop{
+				{Color: light, At: 0},
+				{Color: tint, At: 0.45},
+				{Color: dark, At: 1},
+			},
+		})
+	}
+	p.StrokePath(path, max(0.75, t.Hairline*1.6), theme.Mix(tint, t.Foreground, 75).Alpha(0.58))
+}
+
+// needlePath builds a slender blade from its root to the scale. dx and dy
+// shift it for the shadow.
+func needlePath(cx, cy float32, g dial, angle, dx, dy float32) *ui.Path {
+	tipX, tipY := pointOn(cx+dx, cy+dy, g.tipR, angle)
+	baseX, baseY := pointOn(cx+dx, cy+dy, g.baseR, angle)
+	rootX, rootY := pointOn(cx+dx, cy+dy, g.rootR, angle)
+	perp := angle + float32(math.Pi/2)
+	px, py := float32(math.Cos(float64(perp))), float32(math.Sin(float64(perp)))
+
+	brX, brY := baseX+px*g.baseHalf, baseY+py*g.baseHalf
+	blX, blY := baseX-px*g.baseHalf, baseY-py*g.baseHalf
+	trX, trY := rootX+px*g.rootHalf, rootY+py*g.rootHalf
+	tlX, tlY := rootX-px*g.rootHalf, rootY-py*g.rootHalf
+	// The blade's sides bend toward its spine, so that it tapers rather
+	// than reading as a triangle.
+	midR := g.baseR + (g.tipR-g.baseR)*0.55
+	midX, midY := pointOn(cx+dx, cy+dy, midR, angle)
+	c1X, c1Y := midX+px*g.baseHalf*0.45, midY+py*g.baseHalf*0.45
+	c2X, c2Y := midX-px*g.baseHalf*0.45, midY-py*g.baseHalf*0.45
+
+	var path ui.Path
+	path.MoveTo(tipX, tipY)
+	path.QuadTo(c1X, c1Y, brX, brY)
+	path.LineTo(trX, trY)
+	path.LineTo(tlX, tlY)
+	path.LineTo(blX, blY)
+	path.QuadTo(c2X, c2Y, tipX, tipY)
+	path.Close()
+	return &path
+}
+
+// drawHub paints the cap the needle turns on: a small pane of glass, its
+// center in the needle's tint.
+func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, tint ui.Color) {
+	box := ui.Rect{
+		X: cx - g.hubR, Y: cy - g.hubR,
+		W: 2 * g.hubR, H: 2 * g.hubR,
+	}
+	radii := [4]float32{g.hubR, g.hubR, g.hubR, g.hubR}
+	p.Shadow(box, g.hubR, 0, 2, 6, -1, t.Shade.Alpha(0.35))
+	switch cfg.skin {
+	case chart.SkinLiquid:
+		glass.Glass{}.PaintMaterial(p, box, radii)
+		face.Draw(p, box, g.hubR, t.Hairline, ui.Transparent, t.Edge, []face.Line{
+			{Y: t.Hairline, C: t.Rim.Alpha(0.5)},
+		}, 1)
+	case chart.SkinLens:
+		liquid.Material{
+			Style: liquid.Clear, Refraction: g.hubR * 0.6,
+			Bezel: g.hubR * 0.55, Specular: true,
+		}.PaintMaterial(p, box, radii)
+		face.Draw(p, box, g.hubR, t.Hairline, ui.Transparent, t.Edge, []face.Line{
+			{Y: t.Hairline, C: t.Rim.Alpha(0.6)},
+		}, 1)
+	default:
+		face.Draw(p, box, g.hubR, t.Hairline, t.Popover.Alpha(0.97), t.Edge, []face.Line{
+			{Y: t.Hairline, C: t.Rim.Alpha(0.75)},
+			{Y: -t.Hairline, C: t.Shade.Alpha(0.18)},
+		}, 1)
+	}
+	dot := max(2.4, g.hubR*0.3)
+	p.Fill(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, tint.Alpha(0.92), dot)
+	p.Stroke(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, t.Rim.Alpha(0.4), dot, max(0.7, t.Hairline*1.4))
+
+	// A glint on the hub's upper left, as a machined cap has.
+	glint := max(0.8, g.hubR*0.14)
+	p.Fill(ui.Rect{
+		X: cx - g.hubR*0.42 - glint, Y: cy - g.hubR*0.42 - glint,
+		W: 2 * glint, H: 2 * glint,
+	}, t.Rim.Alpha(0.55), glint)
+}
+
+// drawReadout sets the value in a frosted inset. The caption and unit are
+// secondary so the value stays legible in compact dials and at any sweep.
+func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float32,
+	reading float64, tint ui.Color, fmtVal func(float64) string,
+) {
+	box := ui.Rect{X: cx - radius, Y: cy - radius, W: 2 * radius, H: 2 * radius}
+	radii := [4]float32{radius, radius, radius, radius}
+	base := theme.Mix(t.Popover, tint, 92)
+	prefs := p.Preferences()
+	p.Shadow(box, radius, 0, 3, min(14, radius*0.22), 0, t.Shade.Alpha(0.30))
+	if prefs.ReduceTransparency || prefs.HighContrast {
+		base.A = 255
+		p.Fill(box, base, radius)
+	} else {
+		if glassy(cfg) {
+			glass.Blur{Radius: min(10, radius*0.16)}.PaintMaterial(p, box, radii)
+		}
+		light := theme.Mix(ui.RGB(245, 250, 255), tint, 80)
+		p.FillGradient(box, ui.LinearGradient{
+			Angle: 155,
+			From:  theme.Mix(base, light, 78).Alpha(0.86),
+			To:    base.Alpha(0.94),
+		}, radius)
+	}
+
+	p.Stroke(box, t.Edge.Alpha(0.42), radius, max(0.8, t.Hairline))
+	p.StrokePathGradient(arcPath(cx, cy, radius-1, 0, 2*float32(math.Pi)), max(0.9, radius*0.022), ui.LinearGradient{
+		Angle: 155,
+		Stops: []ui.GradientStop{
+			{Color: ui.RGBA(235, 246, 255, 0.62), At: 0},
+			{Color: ui.RGBA(235, 246, 255, 0.24), At: 0.48},
+			{Color: ui.RGBA(235, 246, 255, 0.09), At: 1},
+		},
+	})
+
+	secondary := theme.Mix(t.Foreground, t.MutedText, 25)
+	var lines []ui.Span
+	if cfg.caption != "" && radius >= 22 {
+		lines = append(lines, ui.Span{Text: strings.ToUpper(cfg.caption), Size: clamp(radius*0.16, 8.5, 11),
+			Weight: 600, Color: secondary, LetterSpacing: 1})
+	}
+	lines = append(lines, ui.Span{Text: fmtVal(reading), Size: clamp(radius*0.74, 10, 48),
+		Weight: 700, Color: t.Foreground, Features: "tnum"})
+	if cfg.unit != "" && radius >= 16 {
+		lines = append(lines, ui.Span{Text: cfg.unit, Size: clamp(radius*0.20, 8, 14),
+			Weight: 500, Color: secondary})
+	}
+
+	gap := min(3, radius*0.045)
+	widths, heights := [3]float32{}, [3]float32{}
+	height := gap * float32(len(lines)-1)
+	for i, line := range lines {
+		available := radius * 1.38
+		if line.Weight == 700 {
+			available = radius * 1.73
+		}
+		w, h := p.MeasureText(0, line)
+		if w > available {
+			scale := available / w
+			line.Size *= scale
+			line.LetterSpacing *= scale
+			lines[i] = line
+			w, h = p.MeasureText(0, line)
+		}
+		widths[i], heights[i] = w, h
+		height += h
+	}
+
+	// Extremely long formatted values can still exceed the circle, for example
+	// when the formatter explicitly inserts a newline.
+	p.Clip(box, radius-1, func() {
+		y := cy - height/2
+		for i, line := range lines {
+			p.RichText(cx-widths[i]/2, y, 0, line)
+			y += heights[i] + gap
+		}
+	})
+}
+
+// fractionAtValue maps a value in [lo, hi] to a place along the sweep.
+func fractionAtValue(v, lo, hi float64) float32 {
+	if hi <= lo {
+		return 0
+	}
+	return clamp(float32((v-lo)/(hi-lo)), 0, 1)
+}
+
+// fractionAt maps the pointer's place in the dial to a place along the sweep,
+// or reports that it lies in the opening below the scale.
+func fractionAt(g dial, cfg config, px, py float32) (float32, bool) {
+	dx, dy := px-g.cx, py-g.cy
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	if dist < max(10, g.radius*0.18) || dist > g.radius+max(2, g.radius*0.04) {
+		return 0, false
+	}
+	twoPi := 2 * math.Pi
+	start := math.Mod(float64(cfg.start)*math.Pi/180, twoPi)
+	if start < 0 {
+		start += twoPi
+	}
+	sweep := float64(cfg.sweep) * math.Pi / 180
+	ang := math.Atan2(float64(dy), float64(dx))
+	for ang < start {
+		ang += twoPi
+	}
+	for ang >= start+twoPi {
+		ang -= twoPi
+	}
+	rel := ang - start
+	if rel > sweep {
+		return 0, false // the opening below the scale
+	}
+	return clamp(float32(rel/sweep), 0, 1), true
+}
+
+// snapToStep returns v at the nearest step from lo, kept between lo and hi.
+func snapToStep(v, lo, hi, step float64) float64 {
+	if step <= 0 {
+		return v
+	}
+	v = max(lo, min(hi, v))
+	v = lo + math.Round((v-lo)/step)*step
+	if v > hi {
+		v -= step
+	}
+	return max(lo, min(hi, v))
+}
+
+// clampValue keeps v in [lo, hi], reading a NaN as the lower bound.
+func clampValue(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
+	return max(lo, min(hi, v))
+}
+
+func clamp(v, lo, hi float32) float32 {
+	return max(lo, min(hi, v))
+}
+
+// pointOn returns the point r DIPs from cx, cy at angle a, in radians.
+func pointOn(cx, cy, r, a float32) (float32, float32) {
+	return cx + r*float32(math.Cos(float64(a))), cy + r*float32(math.Sin(float64(a)))
+}
+
+func appendRadialLine(path *ui.Path, cx, cy, inner, outer, angle float32) {
+	x0, y0 := pointOn(cx, cy, inner, angle)
+	x1, y1 := pointOn(cx, cy, outer, angle)
+	path.MoveTo(x0, y0).LineTo(x1, y1)
+}
+
+// arcPath returns the open arc of radius r from a0 to a1, for a stroke.
+func arcPath(cx, cy, r, a0, a1 float32) *ui.Path {
+	var path ui.Path
+	if a1 <= a0 || r <= 0 {
+		return &path
+	}
+	x, y := pointOn(cx, cy, r, a0)
+	path.MoveTo(x, y)
+	appendArc(&path, cx, cy, r, a0, a1)
+	path.Cap(ui.ButtCap)
+	return &path
+}
+
+// annulusPath returns the band between inner and outer from a0 to a1.
+func annulusPath(cx, cy, inner, outer, a0, a1 float32) *ui.Path {
+	if a1 <= a0 || outer <= 0 || outer <= inner {
+		return nil
+	}
+	var path ui.Path
+	x, y := pointOn(cx, cy, outer, a0)
+	path.MoveTo(x, y)
+	appendArc(&path, cx, cy, outer, a0, a1)
+	if inner > 0.5 {
+		x, y = pointOn(cx, cy, inner, a1)
+		path.LineTo(x, y)
+		appendArc(&path, cx, cy, inner, a1, a0)
+	} else {
+		path.LineTo(cx, cy)
+	}
+	path.Close()
+	return &path
+}
+
+// appendArc draws a circular arc as cubic Bézier segments of at most 45
+// degrees, so that the band's edges stay smooth at every radius.
+func appendArc(p *ui.Path, cx, cy, r, a0, a1 float32) {
+	delta := float64(a1 - a0)
+	if math.Abs(delta) < 1e-6 {
+		return
+	}
+	steps := max(1, int(math.Ceil(math.Abs(delta)/(math.Pi/4))))
+	step := delta / float64(steps)
+	cur := float64(a0)
+	for i := 0; i < steps; i++ {
+		next := cur + step
+		alpha := (4.0 / 3.0) * math.Tan(step/4.0)
+		cos0, sin0 := math.Cos(cur), math.Sin(cur)
+		cos1, sin1 := math.Cos(next), math.Sin(next)
+		fr := float64(r)
+		c1x := float64(cx) + fr*(cos0-alpha*sin0)
+		c1y := float64(cy) + fr*(sin0+alpha*cos0)
+		c2x := float64(cx) + fr*(cos1+alpha*sin1)
+		c2y := float64(cy) + fr*(sin1-alpha*cos1)
+		x1 := float64(cx) + fr*cos1
+		y1 := float64(cy) + fr*sin1
+		p.CubeTo(float32(c1x), float32(c1y), float32(c2x), float32(c2y), float32(x1), float32(y1))
+		cur = next
+	}
+}

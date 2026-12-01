@@ -1,0 +1,365 @@
+package card_test
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/theme"
+)
+
+func TestSections(t *testing.T) {
+	clicked := 0
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Description("Ship the build to everyone."),
+				card.Content(func() { ui.Text(c, "Ready when you are.") }),
+				card.Footer(func() {
+					button.New(c, "Ship it", button.Primary, button.MD, button.OnClick(func() { clicked++ }))
+				}),
+			)
+		})
+	}
+	tt := ui.NewTester(view, 420, 300)
+	for _, want := range []string{"Deploy", "Ship the build to everyone.", "Ready when you are."} {
+		if !tt.HasText(want) {
+			t.Errorf("no %q in the card: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("Ship it"); err != nil {
+		t.Fatal(err)
+	}
+	if clicked != 1 {
+		t.Errorf("the footer's button ran %d times", clicked)
+	}
+}
+
+// TestLiquid checks that a card on the glass plugin's pane draws and keeps its
+// sections.
+func TestLiquid(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Liquid"), card.Content(func() { ui.Text(c, "Through the glass.") }), card.Liquid(true))
+		})
+	}
+	tt := ui.NewTester(view, 420, 240)
+	tt.Advance(200e6)
+	if !tt.HasText("Liquid") || tt.Image() == nil {
+		t.Error("the liquid card drew nothing")
+	}
+}
+
+// TestPane checks the card's face: the design system's card fill over the page,
+// with its hairline outside the edge.
+func TestPane(t *testing.T) {
+	page := ui.RGB(200, 210, 220)
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
+			card.New(c, card.Content(func() { ui.Box(c).Height(40).FillWidth() }))
+		})
+	}
+	tt := ui.NewTester(view, 320, 160)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+	img := tt.Image()
+
+	at := func(x, y int) (uint8, uint8, uint8) {
+		i := img.PixOffset(x, y)
+		return img.Pix[i], img.Pix[i+1], img.Pix[i+2]
+	}
+	// The content box, clear of text: the card fill over the page.
+	token := theme.Light().Card
+	a := float64(token.A) / 255
+	r, g, b := at(160, 56) // the middle of the pane, clear of the corners
+	for i, got := range []uint8{r, g, b} {
+		want := a*float64([]uint8{token.R, token.G, token.B}[i]) + (1-a)*float64([]uint8{200, 210, 220}[i])
+		if math.Abs(float64(got)-want) > 3 {
+			t.Errorf("card face channel %d = %d; want %.0f", i, got, want)
+		}
+	}
+	// The hairline stands just outside the card, over the page, and reads:
+	// a pane on a busy page needs an edge, not a hint of one.
+	if edge, _, _ := at(19, 56); edge > 180 {
+		t.Errorf("the card's hairline reads %d over a page of 200; want at least 20 darker", edge)
+	}
+}
+
+// TestHairlineIsOnePixel checks the finish is drawn in hairlines: the edge
+// round a pane and the line of light along its top are one device pixel each at
+// the window's scale. A whole DIP would be two device pixels on a Retina
+// display, and a pane would read as a band rather than as an edge.
+func TestHairlineIsOnePixel(t *testing.T) {
+	page := ui.RGB(200, 210, 220)
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
+			card.New(c, card.Content(func() { ui.Box(c).Height(40).FillWidth() }))
+		})
+	}
+	for _, scale := range []int{1, 2} {
+		tt := ui.NewTester(view, 320, 160)
+		tt.SetScale(float32(scale))
+		tt.Advance(250 * time.Millisecond)
+		img := tt.Image()
+		x := 160 * scale
+		edge, light := 0, 0
+		for y := 18 * scale; y < 24*scale; y++ {
+			switch r := int(img.RGBAAt(x, y).R); {
+			case r < 180: // the hairline, darker than the page and its shadows
+				edge++
+			case r > 240: // the line of light, brighter than the fill
+				light++
+			}
+		}
+		if edge != 1 || light != 1 {
+			t.Errorf("at scale %d the edge covers %d device pixels and the light %d; want one each",
+				scale, edge, light)
+		}
+	}
+}
+
+func TestGrowAppliesToCard(t *testing.T) {
+	for _, liquid := range []bool{false, true} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Children(func() {
+				card.New(c, card.Title("Title"), card.Liquid(liquid)).Grow(1).Role(ui.RoleGroup).Label("card")
+			})
+		}, 320, 100)
+		a, ok := tt.AccessByRole(ui.RoleGroup, "card")
+		if !ok || a.Bounds.W != 320 {
+			t.Fatalf("liquid=%v: card bounds %v", liquid, a.Bounds)
+		}
+	}
+}
+
+func TestFooterDividerIsAboveFooter(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(10).Background(ui.RGB(220, 220, 220)).Children(func() {
+			card.New(c, card.Footer(func() { ui.Box(c).Size(4, 10) }))
+		})
+	}, 240, 100)
+	tt.SetScale(1)
+	img := tt.Image()
+	// The footer starts after the card's 16-DIP top padding.
+	top := img.RGBAAt(120, 26).R
+	inside := img.RGBAAt(120, 27).R
+	if int(inside)-int(top) < 10 {
+		t.Fatalf("footer top %d, fill %d; expected a divider above the fill", top, inside)
+	}
+}
+
+// TestFollowsThePointer checks that a card pressed on a part of its own and
+// moved follows the pointer a little, then settles.
+func TestFollowsThePointer(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Deploy"), card.Content(func() { ui.Box(c).Height(40).FillWidth() })).
+				Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	before := info.Bounds
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	beforeCenter := before.X + before.W/2
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+1.5 {
+		t.Errorf("the card's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
+	}
+	if info.Bounds.W <= before.W+0.2 {
+		t.Errorf("the card is %v wide after the drag; want it stretched from %v", info.Bounds.W, before.W)
+	}
+	tt.Release(x+30, y)
+	tt.Advance(700 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	if math.Abs(float64(info.Bounds.X+info.Bounds.W/2-beforeCenter)) > 0.75 {
+		t.Errorf("the card settled at %v; want its place %v", info.Bounds.X+info.Bounds.W/2, beforeCenter)
+	}
+}
+
+// TestAChildKeepsThePress checks that a press on a control inside a card is the
+// control's: the control follows, and the card stays where it is.
+func TestAChildKeepsThePress(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Footer(func() {
+					button.New(c, "Ship it", button.Primary, button.MD)
+				}),
+			)
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	title, ok := tt.Find("Deploy")
+	if !ok {
+		t.Fatal("no title")
+	}
+	ship, ok := tt.Find("Ship it")
+	if !ok {
+		t.Fatal("no footer button")
+	}
+	x, y := ship.X+ship.W/2, ship.Y+ship.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	titleAfter, _ := tt.Find("Deploy")
+	if math.Abs(float64(titleAfter.X-title.X)) > 0.5 {
+		t.Errorf("the card moved to %v from %v for a press on its button", titleAfter.X, title.X)
+	}
+	shipAfter, _ := tt.Find("Ship it")
+	if shipAfter.X <= ship.X+1 {
+		t.Errorf("the footer button is at %v after a drag from %v; want it to follow", shipAfter.X, ship.X)
+	}
+}
+
+// TestPressedCardLightsThePointer checks the highlight: it appears where the
+// card is pressed and follows the pointer as it is dragged.
+func TestPressedCardLightsThePointer(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c).Width(300).Height(160).Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 380, 240)
+	tt.SetScale(1)
+	tt.SetDark(true) // the highlight needs headroom to show
+	tt.Advance(300 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	a := info.Bounds
+	bright := func(r ui.Rect, at float32) uint8 {
+		img := tt.Image()
+		i := img.PixOffset(int(r.X+at), int(r.Y+r.H/2))
+		return img.Pix[i]
+	}
+	left, right := float32(40), a.W-40
+	rest := bright(a, right)
+	x, y := a.X+left, a.Y+a.H/2
+	tt.Press(x, y)
+	tt.Advance(200 * time.Millisecond)
+	pressed, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	if lit := bright(pressed.Bounds, left); lit <= rest+3 {
+		t.Errorf("the pressed card is %d at the pointer; want more than %d", lit, rest+3)
+	}
+	if far := bright(pressed.Bounds, right); far > rest+3 {
+		t.Errorf("the card is %d away from the pointer; want the page's %d", far, rest)
+	}
+
+	// Drag the pointer across the card: the light goes with it.
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+(a.X+right-x)*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	moved, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	if lit := bright(moved.Bounds, right); lit <= rest+3 {
+		t.Errorf("after the drag the card is %d at the pointer; want more than %d", lit, rest+3)
+	}
+	tt.Release(a.X+right, y)
+}
+
+// TestPressGrowthCarriesTheTitle checks that a pressed card grows its title
+// with it.
+func TestPressGrowthCarriesTheTitle(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Deploy"), card.Content(func() { ui.Box(c).Height(40).FillWidth() })).
+				Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	info, _ := tt.AccessByRole(ui.RoleGroup, "card")
+	b := info.Bounds
+	glyphs := func(r ui.Rect) int {
+		img := tt.Image()
+		x0, x1 := 10000, -1
+		for y := int(r.Y); y < int(r.Y+r.H); y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y).R < 80 {
+					x0, x1 = min(x0, x), max(x1, x)
+				}
+			}
+		}
+		return x1 - x0 + 1
+	}
+	title, ok := tt.Find("Deploy")
+	if !ok {
+		t.Fatal("no title")
+	}
+	w0 := glyphs(title)
+	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Advance(300 * time.Millisecond)
+	title, _ = tt.Find("Deploy")
+	if w1 := glyphs(title); w1 <= w0 {
+		t.Errorf("the title is %d wide pressed, was %d; want it to grow with the card", w1, w0)
+	}
+}
+
+// TestFaces checks Solid, Liquid and Lens skins on a card.
+func TestFaces(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []card.Option
+	}{
+		{"solid", []card.Option{card.Lens(true), card.Solid(true)}},
+		{"liquid", []card.Option{card.Liquid(true)}},
+		{"lens", []card.Option{card.Lens(true)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(20).Children(func() {
+					opts := append([]card.Option{
+						card.Title("Deploy"),
+						card.Content(func() { ui.Text(c, "Ready.") }),
+					}, tc.opts...)
+					card.New(c, opts...)
+				})
+			}, 360, 180)
+			tt.Advance(200 * time.Millisecond)
+			if !tt.HasText("Deploy") || tt.Image() == nil {
+				t.Fatalf("%s card drew nothing", tc.name)
+			}
+		})
+	}
+}
+
+// TestInteractiveCard checks that an interactive card fires OnClick and Clicked.
+func TestInteractiveCard(t *testing.T) {
+	clicks := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c, card.Title("Open project"), card.OnClick(func() { clicks++ }))
+		})
+	}, 320, 140)
+	if err := tt.Click("Open project"); err != nil {
+		t.Fatal(err)
+	}
+	if clicks != 1 {
+		t.Errorf("interactive card OnClick ran %d times; want 1", clicks)
+	}
+}

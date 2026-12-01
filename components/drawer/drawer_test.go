@@ -1,0 +1,83 @@
+package drawer_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/drawer"
+)
+
+func TestOpenAndCloseButton(t *testing.T) {
+	open := true
+	dismissed := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			drawer.New(c, &open,
+				drawer.Title("Inspector"),
+				drawer.Description("Layer settings"),
+				drawer.Content(func() { ui.Text(c, "Body text") }),
+				drawer.OnDismiss(func() { dismissed++ }),
+			)
+		})
+	}, 800, 600)
+	tt.Advance(300 * time.Millisecond)
+
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "Inspector"); !ok {
+		t.Fatalf("expected drawer dialog: %v", tt.Texts())
+	}
+	if !tt.HasText("Body text") {
+		t.Fatal("expected drawer content when open")
+	}
+
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
+	if open || dismissed != 1 {
+		t.Fatalf("expected open=false dismissed=1, got %v %d", open, dismissed)
+	}
+	if tt.HasText("Inspector") {
+		t.Fatal("expected drawer hidden when closed")
+	}
+}
+
+func TestLeftSideAndSkins(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []drawer.Option
+	}{
+		{"left-solid", []drawer.Option{drawer.Left, drawer.Solid(true), drawer.Width(300)}},
+		{"right-liquid", []drawer.Option{drawer.Right, drawer.Liquid(true)}},
+		{"right-lens", []drawer.Option{drawer.Right, drawer.Lens(true), drawer.Closable(false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open := true
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					opts := append([]drawer.Option{drawer.Title(tc.name)}, tc.opts...)
+					drawer.New(c, &open, opts...)
+				})
+			}, 800, 600)
+			tt.Advance(250 * time.Millisecond)
+			if !tt.HasText(tc.name) {
+				t.Fatalf("expected title %q", tc.name)
+			}
+		})
+	}
+}
+
+func TestEscapeDismisses(t *testing.T) {
+	open := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			drawer.New(c, &open, drawer.Title("Escape Drawer"))
+		})
+	}, 800, 600)
+	tt.Advance(250 * time.Millisecond)
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(100 * time.Millisecond)
+	if open {
+		t.Fatal("expected Escape to dismiss drawer")
+	}
+}

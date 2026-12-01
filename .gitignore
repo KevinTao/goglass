@@ -1,11 +1,20 @@
 # Go caches kept inside the workspace for sandboxed builds.
 .cache/
 
-
-# Build output.
+# Build output & local binaries.
 build/
 dist/
+/demo
+/gallery
+*.exe
+*.test
+*.out
 
 # A vendor tree, should one be made locally.
 vendor/
 
+# OS & editor files.
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

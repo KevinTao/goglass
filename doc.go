@@ -1,35 +1,36 @@
-// Package goglass is Solid Glass for mygo's native UI: the design system of
-// https://deeplethe.github.io/solid-glass, drawn in Go.
+// Package goglass provides a Solid Glass & Liquid Glass component library for
+// mygo's native UI, bringing the material and tactile design language of
+// https://deeplethe.github.io/solid-glass to native Go desktop applications.
 //
-// The repository holds these packages:
+// The repository is organized into:
 //
-//   - theme: solid-glass's design tokens — its panes, its finish and the
-//     distances its controls are laid out by — as mygo colors, in the two
-//     appearances the desktop asks for.
-//   - button: the design system's button, one component for its seven
-//     variants and eight sizes, built on ui.ButtonBase.
-//   - card: the design system's card, a pane of its thickness, with sections.
-//   - input: its field, a pane of clear glass to type on, on ui.TextInputBase.
-//   - tabs: its tab bar, a tray with a pane that slides to the tab chosen,
-//     built on ui.TabsBase, on the stylesheet's glass, mygo's glass plugin or
-//     goglass's Liquid Glass.
-//   - liquid: Liquid Glass's optics, as a ui.Material for any element.
+//   - theme: design tokens (panes, rims, shadows, radii, semantic colors) for
+//     Light and Dark appearances.
+//   - liquid: Liquid Glass optical refraction, continuous squircle corners and
+//     specular rim lighting as a reusable ui.Material.
+//   - components/*: 37 native UI components (buttons, cards, forms, overlays,
+//     navigation, charts, gauges, capsules, timebars and more), each supporting
+//     Solid, Liquid and Lens glass faces.
+//   - examples/gallery: interactive showcase of every component across skins,
+//     appearances and backdrops.
 //
-// A window draws its page with the tokens and its controls with the
-// components:
+// Quick start:
 //
-//	t := theme.Resolve(c)
-//	ui.Column(c).Fill().Background(t.Background).Padding(16).Gap(8).Children(func() {
-//		ui.Text(c, "Glass")
-//		if button.New(c, "Save", button.Primary, button.MD).Clicked() {
-//			app.save()
-//		}
-//	})
+//	import (
+//		"github.com/egoist/mygo/ui"
+//		"github.com/kevintao/goglass/components/button"
+//		"github.com/kevintao/goglass/theme"
+//	)
 //
-// Every component grows a little when it is pressed, its content with it, and
-// follows the pointer while it is held and moved, as the reference's
-// interactive glass does; it wears a light where the pointer is, and springs
-// back when let go.
+//	func view(c *ui.Context) {
+//		t := theme.Resolve(c)
+//		ui.Column(c).Fill().Background(t.Background).Padding(16).Gap(8).Children(func() {
+//			ui.Text(c, "Glass")
+//			if button.New(c, "Save", button.Primary, button.MD).Clicked() {
+//				save()
+//			}
+//		})
+//	}
 //
-// See examples/demo for the gallery, and README.md for the component API.
+// See README.md for the full component catalog and examples/gallery for live demos.
 package goglass
