@@ -27,12 +27,12 @@ import (
 	"github.com/kevintao/goglass/components/gauge"
 	"github.com/kevintao/goglass/components/input"
 	"github.com/kevintao/goglass/components/linechart"
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/navigator"
 	"github.com/kevintao/goglass/components/pagination"
 	"github.com/kevintao/goglass/components/piechart"
 	"github.com/kevintao/goglass/components/popover"
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/components/radio"
 	"github.com/kevintao/goglass/components/segmented"
@@ -44,10 +44,11 @@ import (
 	"github.com/kevintao/goglass/components/table"
 	"github.com/kevintao/goglass/components/tabs"
 	"github.com/kevintao/goglass/components/textarea"
-	"github.com/kevintao/goglass/theme"
 	"github.com/kevintao/goglass/components/timebar"
 	"github.com/kevintao/goglass/components/toast"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
 )
 
 // The appearances the gallery offers. Auto follows the desktop.
@@ -98,6 +99,7 @@ const (
 	pageTextArea
 	pageMenu
 	pagePopover
+	pagePopup
 	pageAccordion
 	pageAlert
 	pageAvatar
@@ -125,7 +127,7 @@ const (
 var pageNames = []string{
 	"Overview", "Buttons", "Cards", "Fields", "Selects", "Progress", "Capsule", "Slider",
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
-	"Textarea", "Menu", "Popover", "Accordion",
+	"Textarea", "Menu", "Popover", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
 	"Drawer", "Command", "Stepper", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab",
@@ -149,6 +151,7 @@ var pageNotes = []string{
 	"Multiline glass inputs with configurable rows, character counter and validation states.",
 	"Action menus with icons, shortcuts, checkable items, groups, dividers and destructive actions.",
 	"Floating glass popovers anchored to any trigger with custom placements and interactive content.",
+	"Liquid Glass popup layers that separate from buttons via metaball smooth-minimum morphing and re-merge on dismiss.",
 	"Single-open and multi-open collapsible glass panels with subtitles, badges and icons.",
 	"Persistent inline callouts with semantic variants, inline actions and dismissal.",
 	"Photo and initials avatars with sizes, square shape, presence dots and overlapping groups.",
@@ -176,7 +179,7 @@ var pageNotes = []string{
 var pageIcons = []*ui.SVG{
 	iconGrid, iconPointer, iconCard, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
-	iconTextArea, iconMenu, iconPopover, iconAccordion,
+	iconTextArea, iconMenu, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
 	iconDrawer, iconCommand, iconStepper, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle,
@@ -275,6 +278,12 @@ type demo struct {
 	menuRulers   bool
 	popoverOpen  bool
 	popoverRight bool
+	popupShare   bool
+	popupRight   bool
+	popupCircle  bool
+	popupTinted  bool
+	popupTune    popupTuneState
+	popupLast    popup.Popup
 
 	// alert and breadcrumb demo states.
 	alertDismissed bool
@@ -383,6 +392,7 @@ func newDemo() *demo {
 	d.gaugeThrottle = 55
 	d.crumbDepth = 3
 	d.sideSubOpen = true
+	d.popupTune = defaultPopupTune()
 	d.iridescent = newIridescentState()
 	if photo, err := ui.DecodeBitmap(backdropJPEG); err == nil {
 		d.photo = photo
@@ -498,6 +508,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.menus(c, t)
 	case pagePopover:
 		app.popovers(c, t)
+	case pagePopup:
+		app.popups(c, t)
 	case pageAccordion:
 		app.accordions(c, t)
 	case pageAlert:
@@ -567,7 +579,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 			item(pageProgress), item(pageCapsule), item(pageSlider), item(pageSwitch),
 			item(pageCheckbox), item(pageRadio), item(pageBadge),
 			item(pageDialog), item(pageToast),
-			item(pageTextArea), item(pageMenu), item(pagePopover), item(pageAccordion),
+			item(pageTextArea), item(pageMenu), item(pagePopover), item(pagePopup), item(pageAccordion),
 			item(pageAlert), item(pageAvatar), item(pageSkeleton), item(pageBreadcrumb), item(pageSeparator),
 			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
 			item(pageGauge), item(pageTabBars), item(pageSegmented), item(pageModules), item(pageTimeBar),
@@ -2221,6 +2233,269 @@ func (app *demo) popovers(c *ui.Context, t theme.Theme) {
 				popover.RightStart,
 			)...)
 		})
+	})
+}
+
+type popupTuneState struct {
+	openMs        float64
+	closeMs       float64
+	bounce        float64
+	gap           float64
+	merge         float64
+	pinchStart    float64
+	pinchEnd      float64
+	leadPower     float64
+	sizeStart     float64
+	refraction    float64
+	bezel         float64
+	dispersion    float64
+	radius        float64
+	excludeAnchor bool
+	scrub         bool
+	scrubVal      float64
+}
+
+func defaultPopupTune() popupTuneState {
+	return popupTuneState{
+		openMs:        700,
+		closeMs:       400,
+		bounce:        0.24,
+		gap:           20,
+		merge:         56,
+		pinchStart:    0.60,
+		pinchEnd:      0.95,
+		leadPower:     0.88,
+		sizeStart:     0.10,
+		refraction:    38,
+		bezel:         18,
+		dispersion:    0.18,
+		radius:        20,
+		excludeAnchor: true,
+		scrub:         false,
+		scrubVal:      0.45,
+	}
+}
+
+func (app *demo) popupOptions() []popup.Option {
+	p := app.popupTune
+	opts := []popup.Option{
+		popup.OpenDuration(time.Duration(p.openMs) * time.Millisecond),
+		popup.CloseDuration(time.Duration(p.closeMs) * time.Millisecond),
+		popup.Bounce(p.bounce),
+		popup.Gap(float32(p.gap)),
+		popup.Merge(float32(p.merge)),
+		popup.PinchStart(float32(p.pinchStart)),
+		popup.PinchEnd(float32(p.pinchEnd)),
+		popup.LeadPower(float32(p.leadPower)),
+		popup.SizeStart(float32(p.sizeStart)),
+		popup.Refraction(float32(p.refraction)),
+		popup.Bezel(float32(p.bezel)),
+		popup.Dispersion(float32(p.dispersion)),
+		popup.Radius(float32(p.radius)),
+		popup.ExcludeAnchor(p.excludeAnchor),
+	}
+	switch app.skin {
+	case skinLiquid:
+		opts = append(opts, popup.Liquid(true))
+	case skinSolid:
+		opts = append(opts, popup.Solid(true))
+	default:
+		opts = append(opts, popup.Lens(true))
+	}
+	return opts
+}
+
+func (app *demo) popupSliderRow(c *ui.Context, t theme.Theme, label string, val *float64, lo, hi, step float64, format func(float64) string) {
+	ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(t.Foreground).SingleLine()
+			ui.Text(c, format(*val)).FontSize(11.5).TextColor(t.MutedText).SingleLine()
+		})
+		opts := append(app.sliderOptions(), slider.SM, slider.Step(step), slider.Label(label))
+		slider.New(c, val, lo, hi, opts...).FillWidth()
+	})
+}
+
+func (app *demo) popups(c *ui.Context, t theme.Theme) {
+	p := &app.popupTune
+	track := func(pop popup.Popup) {
+		if pop.Progress() > 0 || pop.Elapsed() > 0 {
+			app.popupLast = pop
+		}
+	}
+
+	section(c, t, app.note(t), "Liquid separation from buttons", "Use the slow-motion presets to compare how the panel moves and the liquid bridge lets go.", func() {
+		// Live telemetry readout + quick slow-mo speed presets.
+		ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+			status := fmt.Sprintf("t = %.2fs  ·  travel = %.2f  ·  merge = %.1f DIP",
+				app.popupLast.Elapsed().Seconds(), app.popupLast.Progress(), app.popupLast.MergeRadius())
+			badge.New(c, status, badge.Outline, badge.SM)
+			if app.button(c, "0.70s", button.Ghost, button.XS).Clicked() {
+				p.openMs = 700
+				p.closeMs = 400
+				p.scrub = false
+			}
+			if app.button(c, "2.0s Slow", button.Ghost, button.XS).Clicked() {
+				p.openMs = 2000
+				p.closeMs = 1500
+				p.scrub = false
+			}
+			if app.button(c, "4.0s Ultra-Slow", button.Ghost, button.XS).Clicked() {
+				p.openMs = 4000
+				p.closeMs = 3000
+				p.scrub = false
+			}
+			if app.button(c, "Reset defaults", button.Outline, button.XS).Clicked() {
+				*p = defaultPopupTune()
+			}
+		})
+
+		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
+			btnShare := app.button(c, "Share", button.Glass, button.MD, button.Leading(iconSparkle))
+			if btnShare.Clicked() {
+				app.popupShare = !app.popupShare
+			}
+			shareOpts := append(app.popupOptions(),
+				popup.Title("Share document"),
+				popup.Description("Emerges from the button without covering it."),
+				popup.Closable(true),
+				popup.Width(270),
+				popup.BottomStart,
+				popup.Footer(func() {
+					if app.button(c, "Cancel", button.Ghost, button.XS).Clicked() {
+						app.popupShare = false
+					}
+					if app.button(c, "Copy link", button.Primary, button.XS).Clicked() {
+						app.popupShare = false
+						app.toasts.Success("Link copied", "Ready to paste anywhere.")
+					}
+				}),
+			)
+			if p.scrub {
+				shareOpts = append(shareOpts, popup.ManualProgress(float32(p.scrubVal)))
+			}
+			track(popup.New(c, btnShare, &app.popupShare, func() {
+				checkbox.New(c, &app.menuGrid, append(app.checkboxOptions(), checkbox.Label("Allow editing"))...)
+				checkbox.New(c, &app.menuRulers, append(app.checkboxOptions(), checkbox.Label("Notify collaborators"))...)
+			}, shareOpts...))
+
+			btnRight := app.button(c, "Expand right", button.Outline, button.MD, button.Trailing(iconChevron))
+			if btnRight.Clicked() {
+				app.popupRight = !app.popupRight
+			}
+			track(popup.New(c, btnRight, &app.popupRight, func() {
+				ui.Text(c, "Separates horizontally with popup.RightStart.").FontSize(13).TextColor(t.MutedText)
+				if app.button(c, "Close", button.Secondary, button.XS).Clicked() {
+					app.popupRight = false
+				}
+			}, append(app.popupOptions(),
+				popup.Title("Inspector"),
+				popup.Width(240),
+				popup.RightStart,
+			)...))
+
+			btnCircle := app.button(c, "", button.Glass, button.IconLG, button.Circle(true), button.Name("Quick controls"), button.Leading(iconSettings))
+			if btnCircle.Clicked() {
+				app.popupCircle = !app.popupCircle
+			}
+			track(popup.New(c, btnCircle, &app.popupCircle, func() {
+				checkbox.New(c, &app.menuGrid, append(app.checkboxOptions(), checkbox.Label("Snap to grid"))...)
+				checkbox.New(c, &app.menuRulers, append(app.checkboxOptions(), checkbox.Label("Show guides"))...)
+			}, append(app.popupOptions(),
+				popup.Title("Quick controls"),
+				popup.Description("Morphed from a circular icon button."),
+				popup.Width(240),
+				popup.BottomCenter,
+			)...))
+
+			btnTint := app.button(c, "Tinted glass", button.Primary, button.MD, button.Circle(true))
+			if btnTint.Clicked() {
+				app.popupTinted = !app.popupTinted
+			}
+			track(popup.New(c, btnTint, &app.popupTinted, func() {
+				ui.Text(c, "Luminance-modulated tint matching Glass-HQ/liquid-glass optics.").FontSize(13).TextColor(t.MutedText)
+			}, append(app.popupOptions(),
+				popup.Title("Accent surface"),
+				popup.Closable(true),
+				popup.Width(250),
+				popup.Tint(t.Primary.Alpha(0.28)),
+				popup.BottomStart,
+			)...))
+		})
+	})
+
+	section(c, t, app.note(t), "Parameter tuning lab", "Adjust timing, separation trajectory, adhesion pinch-off and glass optics live. Enable Manual scrub to freeze and drag Share's progress.", func() {
+		app.card(c, card.Content(func() {
+			ui.Column(c).Gap(12).Children(func() {
+				// Toggles row: ExcludeAnchor + Manual scrub.
+				ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
+					toggle.New(c, &p.excludeAnchor, append(app.switchOptions(), toggle.SM, toggle.Label("Exclude button interior"))...)
+					toggle.New(c, &p.scrub, append(app.switchOptions(), toggle.SM, toggle.Label("Manual scrub (Share)"))...)
+				})
+				if p.scrub {
+					app.popupSliderRow(c, t, "Scrub progress (Share)", &p.scrubVal, 0, 1, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+				}
+
+				// Row 1: Timing & Spring
+				ui.Row(c).Gap(16).Children(func() {
+					app.popupSliderRow(c, t, "Open duration", &p.openMs, 200, 5000, 50, func(v float64) string {
+						return fmt.Sprintf("%.2fs", v/1000)
+					})
+					app.popupSliderRow(c, t, "Close duration", &p.closeMs, 200, 4000, 50, func(v float64) string {
+						return fmt.Sprintf("%.2fs", v/1000)
+					})
+					app.popupSliderRow(c, t, "Spring bounce", &p.bounce, 0, 0.45, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+				})
+
+				// Row 2: Gap, Merge, PinchStart, PinchEnd
+				ui.Row(c).Gap(16).Children(func() {
+					app.popupSliderRow(c, t, "Gap (distance)", &p.gap, 4, 80, 1, func(v float64) string {
+						return fmt.Sprintf("%.0f DIP", v)
+					})
+					app.popupSliderRow(c, t, "Merge (adhesion)", &p.merge, 0, 120, 1, func(v float64) string {
+						return fmt.Sprintf("%.0f DIP", v)
+					})
+				})
+				ui.Row(c).Gap(16).Children(func() {
+					app.popupSliderRow(c, t, "Pinch start", &p.pinchStart, 0.20, 0.95, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+					app.popupSliderRow(c, t, "Pinch end", &p.pinchEnd, 0.40, 1.00, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+				})
+
+				// Row 3: Trajectory curves
+				ui.Row(c).Gap(16).Children(func() {
+					app.popupSliderRow(c, t, "Lead power (pull curve)", &p.leadPower, 0.25, 1.50, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+					app.popupSliderRow(c, t, "Size grow start", &p.sizeStart, 0.00, 0.60, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+				})
+
+				// Row 4: Optics
+				ui.Row(c).Gap(16).Children(func() {
+					app.popupSliderRow(c, t, "Refraction", &p.refraction, 0, 80, 1, func(v float64) string {
+						return fmt.Sprintf("%.0f DIP", v)
+					})
+					app.popupSliderRow(c, t, "Bezel depth", &p.bezel, 4, 40, 1, func(v float64) string {
+						return fmt.Sprintf("%.0f DIP", v)
+					})
+					app.popupSliderRow(c, t, "Dispersion", &p.dispersion, 0, 0.45, 0.01, func(v float64) string {
+						return fmt.Sprintf("%.2f", v)
+					})
+					app.popupSliderRow(c, t, "Corner radius", &p.radius, 6, 36, 1, func(v float64) string {
+						return fmt.Sprintf("%.0f DIP", v)
+					})
+				})
+			})
+		})).FillWidth()
 	})
 }
 

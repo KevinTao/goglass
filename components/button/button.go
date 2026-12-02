@@ -362,8 +362,34 @@ type config struct {
 // element's: Clicked, Hovered, Focused and the rest.
 type Button struct {
 	ui.Element
-	cfg config
-	c   *ui.Context
+	cfg    config
+	c      *ui.Context
+	radius float32
+	tint   ui.Color
+}
+
+// CornerRadius returns the button's resolved corner radius in DIPs.
+func (b Button) CornerRadius() float32 {
+	return b.radius
+}
+
+// SurfaceTint returns the color of the button's current face.
+func (b Button) SurfaceTint() ui.Color {
+	return b.tint
+}
+
+// ReplaceSurface paints a temporary face below the button's existing content.
+// It leaves the label, layout, focus and input on the original element.
+func (b Button) ReplaceSurface(paint func(*ui.Painter, ui.Rect)) {
+	if paint != nil {
+		b.Element.NoShadow().Draw(nil).Material(buttonSurface(paint))
+	}
+}
+
+type buttonSurface func(*ui.Painter, ui.Rect)
+
+func (s buttonSurface) PaintMaterial(p *ui.Painter, box ui.Rect, _ [4]float32) {
+	s(p, box)
 }
 
 // New builds a button showing label, with opts applied in order.
@@ -389,6 +415,7 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 		if cfg.circle {
 			m.radius = m.height / 2
 		}
+		b.radius = m.radius
 		b.build(t, m)
 	}
 	return b
@@ -545,6 +572,7 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 	}
 
 	s.fill = el.AnimateColor("gg:fill", s.fill, a)
+	b.tint = s.fill
 	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
 	el.TextColor(el.AnimateColor("gg:text", s.text, a))
 
@@ -592,6 +620,21 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 func (b *Button) paintLiquid(t theme.Theme, m metrics, g glowInfo) (bool, bool) {
 	el := b.Element
 	look := b.liquidLook(t, el.Hovered())
+	b.tint = look.fill
+	switch mat := look.material.(type) {
+	case glass.Glass:
+		b.tint = mat.Tint
+	case *glass.Glass:
+		if mat != nil {
+			b.tint = mat.Tint
+		}
+	case liquidglass.Material:
+		b.tint = mat.Tint
+	case *liquidglass.Material:
+		if mat != nil {
+			b.tint = mat.Tint
+		}
+	}
 	el.TextColor(look.text)
 	if look.material != nil {
 		el.Material(look.material)

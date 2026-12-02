@@ -1,0 +1,984 @@
+// Package popup draws a Liquid Glass popup layer that emerges from a
+// components/button trigger via liquid separation (metaball smooth-minimum SDF
+// morphing) and re-merges back into the button on dismissal.
+//
+//	btn := button.New(c, "Share", button.Glass, button.MD)
+//	if btn.Clicked() {
+//		app.shareOpen = !app.shareOpen
+//	}
+//	popup.New(c, btn, &app.shareOpen, func() {
+//		ui.Text(c, "Anyone with the link can view.")
+//	}, popup.Title("Share document"), popup.Width(280))
+//
+// The optical model follows Glass-HQ/liquid-glass: continuous squircle corners
+// (SQUIRCLE = 0.8125), 20 DIP lens refraction along the rim and liquid bridge,
+// calibrated tone curves, luminance-modulated tint and springy motion.
+package popup
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+// Placement controls where the popup separates to relative to its trigger
+// button.
+type Placement int
+
+const (
+	BottomStart Placement = iota
+	BottomCenter
+	BottomEnd
+	TopStart
+	TopCenter
+	TopEnd
+	RightStart
+	LeftStart
+)
+
+func (p Placement) apply(cfg *config) { cfg.placement = p }
+
+// Option configures a popup before New builds it.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Title sets an optional heading at the top of the popup.
+func Title(title string) Option {
+	return optionFunc(func(cfg *config) { cfg.title = title })
+}
+
+// Description sets an optional muted line below the title.
+func Description(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.description = text })
+}
+
+// Footer builds an optional action row along the bottom of the popup.
+func Footer(build func()) Option {
+	return optionFunc(func(cfg *config) { cfg.footer = build })
+}
+
+// Closable shows a circular close button in the top-right corner of the header.
+func Closable(closable bool) Option {
+	return optionFunc(func(cfg *config) { cfg.closable = closable })
+}
+
+// Width sets an explicit width for the popup panel in DIPs (260 by default).
+func Width(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.width = dips })
+}
+
+// Padding sets the panel's inner padding in DIPs (16 by default).
+func Padding(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.padding = dips })
+}
+
+// Gap sets the resting separation distance between the trigger button and the
+// popup in DIPs (20 by default).
+func Gap(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips >= 0 {
+			cfg.gap = dips
+		}
+	})
+}
+
+// Merge sets the liquid-bridge smooth-minimum radius in DIPs during separation
+// (56 by default). Larger values stretch a thicker, longer liquid neck between
+// the button and the popup before snapping cleanly apart.
+func Merge(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips >= 0 {
+			cfg.merge = dips
+		}
+	})
+}
+
+// Radius overrides the popup's resting corner radius in DIPs.
+func Radius(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips >= 0 {
+			cfg.radius = dips
+			cfg.hasRadius = true
+		}
+	})
+}
+
+// Tint colors the popup's Liquid Glass surface.
+func Tint(c ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.tint = c })
+}
+
+// OnDismiss runs fn when the popup is closed via Escape, clicking outside, or
+// its close button.
+func OnDismiss(fn func()) Option {
+	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
+}
+
+// Lens draws the popup with goglass's Liquid Glass shader and liquid-bridge
+// optics (the default).
+func Lens(lens bool) Option {
+	return optionFunc(func(cfg *config) {
+		if lens {
+			cfg.skin = skinLens
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Liquid draws the popup with clear refracting liquid glass tuned for bright
+// backdrops.
+func Liquid(liq bool) Option {
+	return optionFunc(func(cfg *config) {
+		if liq {
+			cfg.skin = skinLiquid
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Solid draws the popup with the Solid Glass smoky popover finish while keeping
+// the liquid-separation morph transition.
+func Solid(solid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if solid {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// LiquidWith draws the popup with a caller-provided liquid.Material.
+func LiquidWith(m liquid.Material) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinCustom
+		cfg.customMat = m
+	})
+}
+
+// SoftwareLens forces the full optical liquid-morph shader on software
+// renderers (useful for offline snapshots and visual tests).
+func SoftwareLens(enable bool) Option {
+	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
+}
+
+// OpenDuration sets the opening spring duration (700ms by default).
+func OpenDuration(d time.Duration) Option {
+	return optionFunc(func(cfg *config) {
+		if d > 0 {
+			cfg.openDuration = d
+		}
+	})
+}
+
+// CloseDuration sets the closing/re-merge spring duration (400ms by default).
+func CloseDuration(d time.Duration) Option {
+	return optionFunc(func(cfg *config) {
+		if d > 0 {
+			cfg.closeDuration = d
+		}
+	})
+}
+
+// Bounce sets the opening spring bounce in [0, 0.6] (0.24 by default).
+func Bounce(bounce float64) Option {
+	return optionFunc(func(cfg *config) {
+		if bounce < 0 {
+			bounce = 0
+		} else if bounce > 0.6 {
+			bounce = 0.6
+		}
+		cfg.bounce = bounce
+	})
+}
+
+// PinchStart sets the normalized bridge phase [0, 1] at which the liquid bridge
+// begins thinning toward separation (0.60 by default).
+func PinchStart(p float32) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.pinchStart = motion.Clamp01(p)
+	})
+}
+
+// PinchEnd sets the normalized bridge phase [0, 1] at which the liquid bridge
+// finishes recoiling into the two surfaces (0.95 by default).
+func PinchEnd(p float32) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.pinchEnd = motion.Clamp01(p)
+	})
+}
+
+// LeadPower controls how quickly the popup's near edge pulls away from the
+// button (p^LeadPower, 0.88 by default). Smaller values open the gap earlier;
+// larger values keep the popup closer to the button longer.
+func LeadPower(exp float32) Option {
+	return optionFunc(func(cfg *config) {
+		if exp > 0.05 {
+			cfg.leadPower = exp
+		}
+	})
+}
+
+// SizeStart sets the normalized progress [0, 0.8] at which the emerging drop
+// begins growing from its initial size (0.10 by default).
+func SizeStart(p float32) Option {
+	return optionFunc(func(cfg *config) {
+		if p < 0 {
+			p = 0
+		} else if p > 0.8 {
+			p = 0.8
+		}
+		cfg.sizeStart = p
+	})
+}
+
+// Refraction overrides the glass lens refraction displacement in DIPs.
+func Refraction(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips >= 0 {
+			cfg.refraction = dips
+			cfg.hasRefraction = true
+		}
+	})
+}
+
+// Bezel overrides the glass lens bezel depth in DIPs.
+func Bezel(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips > 0 {
+			cfg.bezel = dips
+		}
+	})
+}
+
+// Dispersion sets the R/G/B chromatic refraction split along the curved bezel
+// and liquid meniscus (0.18 by default; 0 disables chromatic dispersion).
+func Dispersion(amount float32) Option {
+	return optionFunc(func(cfg *config) {
+		if amount < 0 {
+			amount = 0
+		} else if amount > 0.5 {
+			amount = 0.5
+		}
+		cfg.dispersion = amount
+	})
+}
+
+// ExcludeAnchor controls whether the overlay is clipped away from the button
+// whenever the two surfaces are painted separately (true by default).
+func ExcludeAnchor(exclude bool) Option {
+	return optionFunc(func(cfg *config) { cfg.excludeAnchor = exclude })
+}
+
+// ManualProgress sets the travel, growth and bridge animation channels to the
+// same fixed progress in [0, 1] for inspecting the morph.
+func ManualProgress(p float32) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.manualProgress = motion.Clamp01(p)
+		cfg.hasManual = true
+	})
+}
+
+type skin uint8
+
+const (
+	skinLens skin = iota
+	skinLiquid
+	skinSolid
+	skinCustom
+)
+
+type config struct {
+	title          string
+	description    string
+	footer         func()
+	closable       bool
+	width          float32
+	padding        float32
+	gap            float32
+	merge          float32
+	radius         float32
+	hasRadius      bool
+	tint           ui.Color
+	placement      Placement
+	onDismiss      func()
+	skin           skin
+	customMat      liquid.Material
+	softwareLens   bool
+	openDuration   time.Duration
+	closeDuration  time.Duration
+	bounce         float64
+	pinchStart     float32
+	pinchEnd       float32
+	leadPower      float32
+	sizeStart      float32
+	refraction     float32
+	hasRefraction  bool
+	bezel          float32
+	dispersion     float32
+	excludeAnchor  bool
+	manualProgress float32
+	hasManual      bool
+}
+
+// Popup is a built liquid-separation popup element (invalid while fully closed).
+type Popup struct {
+	ui.Element
+	dismissed   bool
+	progress    float32
+	elapsed     time.Duration
+	mergeRadius float32
+}
+
+// Dismissed reports whether the popup was dismissed during this frame.
+func (p Popup) Dismissed() bool {
+	return p.dismissed
+}
+
+// Progress returns the panel travel progress (0 = at the trigger button,
+// 1 = at the resting panel position). A spring can overshoot either end.
+func (p Popup) Progress() float32 {
+	return p.progress
+}
+
+// Elapsed returns how long the current open/close transition has been running.
+func (p Popup) Elapsed() time.Duration {
+	return p.elapsed
+}
+
+// MergeRadius returns the active liquid-bridge merge radius in DIPs for this
+// frame.
+func (p Popup) MergeRadius() float32 {
+	return p.mergeRadius
+}
+
+type animState struct {
+	lastTarget ui.Rect
+	lastOpen   bool
+	inited     bool
+	toggledAt  time.Time
+	settledAt  time.Duration
+}
+
+type popupMotion struct {
+	travel, size, adhesion, root float32
+}
+
+func animatePopup(trigger ui.Element, open bool, cfg config) (popupMotion, bool) {
+	const (
+		travelKey   = "gg:popup-morph"
+		sizeKey     = "gg:popup-size"
+		adhesionKey = "gg:popup-adhesion"
+		rootKey     = "gg:popup-root"
+	)
+	if cfg.hasManual {
+		progress := cfg.manualProgress
+		return popupMotion{
+			travel:   trigger.Jump(travelKey, progress),
+			size:     trigger.Jump(sizeKey, progress),
+			adhesion: trigger.Jump(adhesionKey, progress),
+			root:     trigger.Jump(rootKey, 1),
+		}, false
+	}
+
+	travel := ui.Animation{Spring: ui.SpringOptions{Duration: cfg.closeDuration}}
+	size := ui.Animation{Spring: ui.SpringOptions{Duration: max(1, cfg.closeDuration-cfg.closeDuration/4)}}
+	// As the panel returns, delay the adhesion until the gap has narrowed.
+	adhesion := ui.Animation{Duration: max(1, cfg.closeDuration/9*4), Ease: ui.EaseIn}
+	if open {
+		travel.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce}
+		size.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce * 0.6}
+		adhesion.Duration = max(1, cfg.openDuration/2)
+		adhesion.Ease = ui.Linear
+	}
+	target := motion.Bool(open)
+	// Bring the full-width root in before the drop emerges. A quick fade
+	// also releases it gracefully when an opening is reversed.
+	root := ui.Animation{Duration: 40 * time.Millisecond, Ease: ui.EaseInOut}
+	root.Duration = min(root.Duration, max(1, travel.Spring.Duration/8))
+	progress := popupMotion{
+		travel:   trigger.AnimateTo(travelKey, target, travel),
+		size:     trigger.AnimateTo(sizeKey, target, size),
+		adhesion: trigger.AnimateTo(adhesionKey, target, adhesion),
+		root:     trigger.AnimateTo(rootKey, target, root),
+	}
+	for _, key := range [...]string{travelKey, sizeKey, adhesionKey, rootKey} {
+		if !trigger.Settled(key) || trigger.Arrived(key) {
+			return progress, true
+		}
+	}
+	return progress, false
+}
+
+var (
+	closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
+)
+
+// New shows a Liquid Glass popup that separates from trigger while *open is
+// true, and smoothly merges back into trigger when *open becomes false.
+func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts ...Option) Popup {
+	cfg := config{
+		width:         260,
+		padding:       16,
+		gap:           20,
+		merge:         56,
+		placement:     BottomStart,
+		skin:          skinLens,
+		openDuration:  700 * time.Millisecond,
+		closeDuration: 400 * time.Millisecond,
+		bounce:        0.24,
+		pinchStart:    0.60,
+		pinchEnd:      0.95,
+		leadPower:     0.88,
+		sizeStart:     0.10,
+		dispersion:    0.18,
+		excludeAnchor: true,
+	}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+	cfg.pinchStart = min(cfg.pinchStart, 0.98)
+	cfg.pinchEnd = max(cfg.pinchEnd, cfg.pinchStart+0.02)
+	if open == nil || !trigger.Valid() {
+		return Popup{}
+	}
+
+	st := ui.Local(trigger.Element, "gg:popup-state", func() animState { return animState{} })
+	if !st.inited {
+		st.inited = true
+		st.lastOpen = *open
+		st.toggledAt = c.Now()
+	} else if st.lastOpen != *open {
+		st.lastOpen = *open
+		st.toggledAt = c.Now()
+		st.settledAt = 0
+	}
+
+	channels, animating := animatePopup(trigger.Element, *open, cfg)
+	var elapsed time.Duration
+	if !cfg.hasManual {
+		if animating {
+			st.settledAt = c.Now().Sub(st.toggledAt)
+		}
+		elapsed = st.settledAt
+	}
+
+	if !cfg.hasManual && !*open && channels.travel <= 0.008 && channels.size <= 0.008 {
+		return Popup{progress: 0, elapsed: elapsed}
+	}
+	if cfg.hasManual && channels.travel <= 0.001 {
+		return Popup{progress: 0}
+	}
+
+	t := theme.Resolve(c)
+	targetRadius := t.Radius * 1.25
+	if cfg.hasRadius {
+		targetRadius = cfg.radius
+	}
+	fromRadius := trigger.CornerRadius()
+	if fromRadius <= 0 {
+		fromRadius = t.ControlRadius
+	}
+	// Use the resting layout to identify circles. The visual bounds can
+	// already be stretched by the trigger's press animation.
+	anchorLayout := trigger.LayoutBounds()
+	circularAnchor := anchorLayout.W > 0 && anchorLayout.H > 0 &&
+		math.Abs(float64(anchorLayout.W-anchorLayout.H)) <= 0.5 &&
+		2*fromRadius >= max(anchorLayout.W, anchorLayout.H)-0.5
+
+	var panel ui.Element
+	dismissed := false
+	var curMerge float32
+	openBeforeOverlay := *open
+
+	ui.Overlay(c, func() {
+		// 1. Liquid separation glass canvas (non-interactive, paints the
+		// smooth-minimum union of the trigger button and the expanding popup).
+		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
+
+		// 2. Popup content container anchored to the trigger button.
+		panel = ui.Box(c).Role(ui.RolePopup).FocusRing(false).TextColor(t.Foreground)
+		attachPanel(panel, trigger.Element, cfg.placement, cfg.gap)
+		if cfg.width > 0 {
+			panel.Width(cfg.width)
+		}
+		if cfg.title != "" {
+			panel.Label(cfg.title)
+		}
+		panel.Radius(targetRadius).Clip()
+		mat := materialFor(cfg, t)
+		pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
+		replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
+			!c.Preferences().ReduceTransparency
+		var paintedAt time.Time
+		var sharedSurface liquid.Morph
+		var overlayClip ui.Rect
+		// Reveal the content once the glass has room for it. The text follows
+		// the center of the pane at its natural size and stays inside its rim.
+		// A quicker size spring on close lets the contents recede before
+		// the glass pulls back into the trigger.
+		bloom := panelBloom(cfg.sizeStart, channels.size)
+		contentAlpha := smoothstep(0.80, 0.99, bloom)
+		inert := !cfg.hasManual && (!*open || contentAlpha < 0.5)
+		panel.IgnoreInput(inert).AccessHidden(inert)
+		anchorNow := rectOf(trigger.Element)
+		targetNow := st.lastTarget
+		measured := panel.LayoutBounds()
+		if measured.W > 0 && measured.H > 0 {
+			targetNow = measured
+			st.lastTarget = measured
+		} else if cfg.hasManual && replaceFace && measured.W <= 0 && anchorNow.W > 0 {
+			// A scrub can jump directly into a joined frame before the
+			// overlay has had a chance to lay out.
+			c.AnimationFrame()
+		}
+		if anchorNow.W > 0 && anchorNow.H > 0 && targetNow.W > 0 && targetNow.H > 0 {
+			frame := morphGeometry(anchorNow, targetNow, targetRadius, cfg, channels, replaceFace)
+			curRect := frame.rect
+			curMerge = frame.merge
+			dx := (curRect.X + curRect.W/2) - (targetNow.X + targetNow.W/2)
+			dy := (curRect.Y + curRect.H/2) - (targetNow.Y + targetNow.H/2)
+			panel.Translate(dx, dy)
+			if curRect != targetNow {
+				insetX := max(0, (targetNow.W-curRect.W)/2)
+				insetY := max(0, (targetNow.H-curRect.H)/2)
+				panel.ClipInset(insetY, insetX, insetY, insetX, frame.radius)
+			}
+			if replaceFace && frame.merge > 0.25 {
+				tint := trigger.SurfaceTint()
+				sharedSurface = liquid.Morph{
+					Material:    mat,
+					From:        frame.stretchedAnchor(anchorNow),
+					FromRadii:   frame.anchorRadii(fromRadius),
+					FromEllipse: circularAnchor,
+					FromTint:    &tint,
+					To:          curRect,
+					ToRadii:     corner.Uniform(frame.radius),
+					Direction:   frame.direction,
+					Merge:       frame.merge,
+					RootSpread:  frame.rootSpread,
+					NeckBias:    frame.neckBias,
+					AnchorAlpha: 1,
+					Dispersion:  cfg.dispersion,
+				}
+				anchorClip, frontClip := splitAtTrigger(anchorNow, curRect, frame.direction)
+				overlayClip = frontClip
+				// Clip one contour at the original trigger edge. Its rear
+				// half is under the label, and its front half is in the
+				// overlay so neighbouring controls can't cover the drop.
+				trigger.ReplaceSurface(func(p *ui.Painter, box ui.Rect) {
+					sx, sy := box.W/anchorNow.W, box.H/anchorNow.H
+					toLocal := func(r ui.Rect) ui.Rect {
+						return ui.Rect{
+							X: box.X + (r.X-anchorNow.X)*sx,
+							Y: box.Y + (r.Y-anchorNow.Y)*sy,
+							W: r.W * sx,
+							H: r.H * sy,
+						}
+					}
+					scale := min(sx, sy)
+					surface := sharedSurface
+					surface.From = toLocal(surface.From)
+					surface.To = toLocal(surface.To)
+					for i := range surface.FromRadii {
+						surface.FromRadii[i] *= scale
+					}
+					surface.ToRadii = corner.Uniform(frame.radius * scale)
+					surface.Merge *= scale
+					p.Clip(toLocal(anchorClip), 0, func() { surface.Paint(p) })
+					paintedAt = p.Now()
+				})
+			}
+		}
+		panel.Opacity(contentAlpha)
+
+		// Paint the liquid-separated glass surface on the canvas behind panel.
+		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+			anchorRect := rectOf(trigger.Element)
+			targetRect := panel.LayoutBounds()
+			if targetRect.W <= 0 || targetRect.H <= 0 {
+				targetRect = st.lastTarget
+			} else {
+				st.lastTarget = targetRect
+			}
+			if targetRect.W <= 0 || targetRect.H <= 0 {
+				return
+			}
+			if overlayClip.W > 0 && paintedAt.Equal(p.Now()) {
+				p.Clip(overlayClip, 0, func() { sharedSurface.Paint(p) })
+				return
+			}
+			frame := morphGeometry(anchorRect, targetRect, targetRadius, cfg, channels, false)
+			curRect, curR, mergeK := frame.rect, frame.radius, frame.merge
+
+			// The shadow follows the glass itself and arrives after pinch-off.
+			if shadow := smoothstep(0.80, 1, channels.size); shadow > 0 {
+				p.Shadow(curRect, curR, 0, 22*shadow, 54*shadow, -16*shadow, t.Shade.Alpha(shadow))
+				p.Shadow(curRect, curR, 0, 6*shadow, 16*shadow, -6*shadow, t.Lift.Alpha(shadow))
+			}
+
+			liquid.Morph{
+				Material:      mat,
+				From:          anchorRect,
+				FromRadii:     corner.Uniform(fromRadius),
+				FromEllipse:   circularAnchor,
+				To:            curRect,
+				ToRadii:       corner.Uniform(curR),
+				Direction:     frame.direction,
+				Merge:         mergeK,
+				RootSpread:    frame.rootSpread,
+				NeckBias:      frame.neckBias,
+				AnchorAlpha:   0.88 * (1 - smoothstep(pinchOff, cfg.pinchEnd, channels.adhesion)),
+				ExcludeAnchor: cfg.excludeAnchor,
+				Dispersion:    cfg.dispersion,
+			}.Paint(p)
+
+			// For the Solid skin, add the crisp Solid Glass rim and hairline
+			// once the popup has separated from the button.
+			if cfg.skin == skinSolid && mergeK <= 0.5 && !p.Preferences().ReduceTransparency {
+				faceAlpha := smoothstep(0.45, 1, bloom)
+				if faceAlpha > 0.01 {
+					face.Draw(p, curRect, curR, 0, ui.Color{}, ui.Color{}, []face.Line{
+						{Y: t.Hairline, C: t.Rim.Alpha(faceAlpha)},
+						{Y: -t.Hairline, C: t.PopoverUnder.Alpha(faceAlpha)},
+					}, 1)
+					face.Ring(p, curRect, curR, t.Hairline, t.PopoverEdge.Alpha(faceAlpha))
+				}
+			}
+		})
+
+		// Build popup children (header, body, optional footer).
+		pad := cfg.padding
+		panel.Gap(10)
+		if cfg.footer != nil {
+			panel.Padding(pad, 0, 0, 0)
+		} else {
+			panel.Padding(pad, 0, pad, 0)
+		}
+		panel.Children(func() {
+			if cfg.title != "" || cfg.description != "" || cfg.closable {
+				ui.Row(c).Padding(0, pad, 0, pad).Gap(10).AlignItems(ui.Start).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+						if cfg.title != "" {
+							ui.Text(c, cfg.title).FontSize(14).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground).SingleLine()
+						}
+						if cfg.description != "" {
+							ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.4).TextColor(t.MutedText)
+						}
+					})
+					if cfg.closable {
+						cls := ui.ButtonBase(c).Size(22, 22).Shrink(0).Radius(999).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Cursor(ui.CursorPointer).FocusRing(false).Label("Close")
+						hov := cls.AnimateTo("gg:popup-cls-hov", motion.Bool(cls.Hovered()), motion.Color)
+						sc := motion.PressScale(cls, "gg:popup-cls-press", cls.Pressed(), 0.88)
+						cls.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
+						if hov > 0.01 {
+							cls.Background(t.Hover.Alpha(hov))
+						}
+						if sc != 1 {
+							cls.Scale(sc, sc)
+						}
+						cls.Children(func() {
+							ui.Icon(c, closeIcon).Size(13, 13)
+						})
+						if cls.Clicked() {
+							*open = false
+							dismissed = true
+						}
+					}
+				})
+			}
+			if content != nil {
+				ui.Column(c).Padding(0, pad, 0, pad).Gap(8).Children(content)
+			}
+			if cfg.footer != nil {
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(12, pad).
+					BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
+					Background(t.Muted.Alpha(0.35)).Children(cfg.footer)
+			}
+		})
+
+		// Dismiss on Escape or clicking outside (presses on trigger button are
+		// not considered outside thanks to AttachTo). Disabled while scrubbing
+		// manually via ManualProgress.
+		if !cfg.hasManual && *open && (panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside()) {
+			*open = false
+			dismissed = true
+		}
+	})
+
+	if dismissed && cfg.onDismiss != nil {
+		cfg.onDismiss()
+	}
+	if *open != openBeforeOverlay {
+		// The animation already sampled the old target in this frame.
+		c.Invalidate()
+	}
+	return Popup{
+		Element:     panel,
+		dismissed:   dismissed,
+		progress:    channels.travel,
+		elapsed:     elapsed,
+		mergeRadius: curMerge,
+	}
+}
+
+func attachPanel(panel, anchor ui.Element, placement Placement, gap float32) {
+	switch placement {
+	case BottomCenter:
+		panel.AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(gap, 0, 0, 0)
+	case BottomEnd:
+		panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(gap, 0, 0, 0)
+	case TopStart:
+		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, gap, 0)
+	case TopCenter:
+		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, gap, 0)
+	case TopEnd:
+		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, gap, 0)
+	case RightStart:
+		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).Margin(0, 0, 0, gap)
+	case LeftStart:
+		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorTopEnd).Margin(0, gap, 0, 0)
+	default: // BottomStart
+		panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(gap, 0, 0, 0)
+	}
+}
+
+func rectOf(el ui.Element) ui.Rect {
+	if r := el.Bounds(); r.W > 0 && r.H > 0 {
+		return r
+	}
+	return el.LayoutBounds()
+}
+
+func splitAtTrigger(anchor, target ui.Rect, direction ui.Point) (back, front ui.Rect) {
+	const padding = 48 // Room for the bridge and its refracted edge.
+	x0, y0 := min(anchor.X, target.X)-padding, min(anchor.Y, target.Y)-padding
+	x1 := max(anchor.X+anchor.W, target.X+target.W) + padding
+	y1 := max(anchor.Y+anchor.H, target.Y+target.H) + padding
+	if direction.X != 0 {
+		edge := anchor.X + anchor.W*(1+direction.X)/2
+		back = ui.Rect{X: x0, Y: y0, W: edge - x0, H: y1 - y0}
+		front = ui.Rect{X: edge, Y: y0, W: x1 - edge, H: y1 - y0}
+	} else {
+		edge := anchor.Y + anchor.H*(1+direction.Y)/2
+		back = ui.Rect{X: x0, Y: y0, W: x1 - x0, H: edge - y0}
+		front = ui.Rect{X: x0, Y: edge, W: x1 - x0, H: y1 - edge}
+	}
+	if direction.X < 0 || direction.Y < 0 {
+		return front, back
+	}
+	return back, front
+}
+
+type morphFrame struct {
+	rect       ui.Rect
+	radius     float32
+	direction  ui.Point
+	merge      float32
+	rootSpread float32
+	neckBias   float32
+	stretch    float32
+}
+
+func (f morphFrame) stretchedAnchor(r ui.Rect) ui.Rect {
+	dx, dy := f.stretch*f.direction.X, f.stretch*f.direction.Y
+	r.X += min(dx, 0)
+	r.Y += min(dy, 0)
+	r.W += max(dx, -dx)
+	r.H += max(dy, -dy)
+	return r
+}
+
+func (f morphFrame) anchorRadii(radius float32) [4]float32 {
+	radii := corner.Uniform(radius)
+	facing := radius + f.stretch*1.45
+	switch f.direction {
+	case ui.Point{X: -1}:
+		radii[0], radii[3] = facing, facing
+	case ui.Point{X: 1}:
+		radii[1], radii[2] = facing, facing
+	case ui.Point{Y: -1}:
+		radii[0], radii[1] = facing, facing
+	default:
+		radii[2], radii[3] = facing, facing
+	}
+	return radii
+}
+
+func panelBloom(sizeStart, size float32) float32 {
+	return smoothstep(lerp(sizeStart, 1, 0.62), 1, size)
+}
+
+func morphGeometry(anchor, target ui.Rect, radius float32, cfg config, channels popupMotion, stretchAnchor bool) morphFrame {
+	if anchor.W <= 0 || anchor.H <= 0 {
+		return morphFrame{rect: target, radius: radius}
+	}
+
+	// Work in coordinates where X is across the attachment and Y is along
+	// it. The laid-out target determines the sign, including viewport flips.
+	horizontal := cfg.placement == RightStart || cfg.placement == LeftStart
+	if horizontal {
+		anchor = ui.Rect{X: anchor.Y, Y: anchor.X, W: anchor.H, H: anchor.W}
+		target = ui.Rect{X: target.Y, Y: target.X, W: target.H, H: target.W}
+	}
+	sign := float32(1)
+	if target.Y+target.H/2 < anchor.Y+anchor.H/2 {
+		sign = -1
+	}
+
+	travel := motion.Clamp01(channels.travel)
+	size := motion.Clamp01(channels.size)
+	anchorShort := min(anchor.W, anchor.H)
+	seed := max(1, min(anchorShort*0.32, target.W, target.H))
+
+	// First collect a rounded drop near the anchor. Keep its body compact
+	// through the pull, then let it spread into the panel as it settles.
+	dropWidth := max(seed, min(target.W, target.H*0.82, anchorShort*1.48))
+	dropLength := min(target.H, dropWidth*1.23)
+	drop := smoothstep(cfg.sizeStart, lerp(cfg.sizeStart, 1, 0.56), size)
+	spread := panelBloom(cfg.sizeStart, size)
+	extend := smoothstep(lerp(cfg.sizeStart, 1, 0.55), 1, size)
+	width := lerp(lerp(seed, dropWidth, drop), target.W, spread)
+	length := lerp(lerp(seed, dropLength, drop), target.H, extend)
+
+	// Expand around the point on the near edge facing the button, including
+	// start/end-aligned and viewport-clamped panels.
+	anchorX := anchor.X + anchor.W/2
+	origin := motion.Clamp01((anchorX - target.X) / target.W)
+	x := lerp(anchorX, target.X+origin*target.W, smoothstep(0.15, 0.96, travel))
+
+	// A bounded overshoot stretches with the pull and relaxes back into the
+	// resting rectangle. The spring retains velocity on rapid toggles.
+	overshoot := min(max(channels.travel-1, 0), 0.2)
+	width *= 1 - 0.24*overshoot
+	length *= 1 + 0.45*overshoot
+	x -= width * lerp(0.5, origin, spread)
+
+	anchorFace := anchor.Y + anchor.H*(1+sign)/2
+	targetFace := target.Y + target.H*(1-sign)/2
+	seedFace := anchor.Y + anchor.H/2 - sign*seed/2
+	pull := float32(math.Pow(float64(travel), float64(cfg.leadPower)))
+	face := lerp(seedFace, targetFace, pull) + sign*overshoot*min(26, target.H*0.27)
+	y := face - length*(1-sign)/2
+
+	roundest := min(width, length) / 2
+	curRadius := lerp(roundest, min(radius, roundest), smoothstep(0.08, 0.95, spread))
+	frame := morphFrame{
+		rect:      ui.Rect{X: x, Y: y, W: width, H: length},
+		radius:    curRadius,
+		direction: ui.Point{Y: sign},
+	}
+	if horizontal {
+		frame.rect = ui.Rect{X: y, Y: x, W: length, H: width}
+		frame.direction = ui.Point{X: sign}
+	}
+	if cfg.merge <= 0 {
+		return frame
+	}
+
+	phase := channels.adhesion
+	pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
+	grow := smoothstep(0.06, 0.34, phase) * motion.Clamp01(cfg.merge/8)
+	if stretchAnchor {
+		restGap := max(0, sign*(targetFace-anchorFace))
+		pull := max(0, sign*(face-anchorFace)+length)
+		recoil := 1 - smoothstep(pinchOff, cfg.pinchEnd, phase)
+		frame.stretch = min(anchorShort*0.26, max(2, restGap*0.36), pull*0.30) * grow * recoil
+	}
+	gap := max(0, sign*(face-anchorFace)-frame.stretch)
+	// The drop initially pulls from the whole facing edge. Let that edge
+	// release toward the center before the neck starts to pinch.
+	frame.rootSpread = channels.root * (1 - smoothstep(pinchOff*0.50, pinchOff*0.85, phase))
+	// The thinning neck moves toward the anchor and leaves a longer tail
+	// on the drop. Introduce the bias while the meniscus is stretching.
+	frame.neckBias = 0.65 * smoothstep(0.25, pinchOff, phase)
+
+	// With facing flat edges the neck closes at k = 2*gap, but each lip
+	// still protrudes until k = gap. Below the threshold, drive the tip
+	// length directly so it recoils quickly and eases back into the rim.
+	merge := 2*gap + cfg.merge*(1-smoothstep(cfg.pinchStart, pinchOff, phase))
+	if phase > pinchOff {
+		remaining := motion.Clamp01((cfg.pinchEnd - phase) / (cfg.pinchEnd - pinchOff))
+		tip := gap / 2 * remaining * remaining
+		merge = gap + 2*float32(math.Sqrt(float64(tip*(gap-tip))))
+	}
+	fade := 1 - smoothstep(lerp(pinchOff, cfg.pinchEnd, 0.74), cfg.pinchEnd, phase)
+	frame.merge = grow * fade * merge
+	return frame
+}
+
+func materialFor(cfg config, t theme.Theme) liquid.Material {
+	var m liquid.Material
+	switch cfg.skin {
+	case skinCustom:
+		m = cfg.customMat
+	case skinLiquid:
+		m = liquid.Material{
+			Style:      liquid.Clear,
+			Refraction: 40,
+			Bezel:      18,
+			Specular:   true,
+			Tint:       cfg.tint,
+		}
+	case skinSolid:
+		tint := cfg.tint
+		if tint.A == 0 {
+			tint = t.Popover
+		}
+		m = liquid.Material{
+			Style:      liquid.Regular,
+			Refraction: 26,
+			Bezel:      14,
+			Specular:   true,
+			Tint:       tint,
+		}
+	default: // skinLens
+		m = liquid.Material{
+			Style:      liquid.Regular,
+			Refraction: 38,
+			Bezel:      18,
+			Specular:   true,
+			Tint:       cfg.tint,
+		}
+	}
+	if cfg.hasRefraction {
+		m.Refraction = cfg.refraction
+	}
+	if cfg.bezel > 0 {
+		m.Bezel = cfg.bezel
+	}
+	if cfg.softwareLens {
+		m.SoftwareLens = true
+	}
+	return m
+}
+
+func lerp(a, b, t float32) float32 {
+	return a + (b-a)*t
+}
+
+func smoothstep(edge0, edge1, x float32) float32 {
+	if edge1 <= edge0 {
+		if x >= edge1 {
+			return 1
+		}
+		return 0
+	}
+	t := motion.Clamp01((x - edge0) / (edge1 - edge0))
+	return t * t * (3 - 2*t)
+}

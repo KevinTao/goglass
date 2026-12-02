@@ -168,8 +168,14 @@ func HasRadius(r [4]float32) bool {
 // arcs, 1 = Apple squircle at Squircle = 0.8125).
 func Path(box ui.Rect, radii [4]float32, smoothing float32) *ui.Path {
 	var path ui.Path
+	Trace(&path, box, radii, smoothing)
+	return &path
+}
+
+// Trace appends a clockwise rounded rectangle to path.
+func Trace(path *ui.Path, box ui.Rect, radii [4]float32, smoothing float32) {
 	if box.W <= 0 || box.H <= 0 {
-		return &path
+		return
 	}
 	r := FitRadii(box.W, box.H, radii)
 	most := float64(Squircle) * math.Max(0, math.Min(1, float64(smoothing)))
@@ -275,7 +281,6 @@ func Path(box ui.Rect, radii [4]float32, smoothing float32) *ui.Path {
 	addCorner(cTL, false)
 
 	path.Close()
-	return &path
 }
 
 // snapRect rounds a rectangle's edges to whole device pixels, matching
