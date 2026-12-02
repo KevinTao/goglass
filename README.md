@@ -1,4 +1,4 @@
-# goglass
+# <img src="docs/logo.svg" width="48" height="48" align="absmiddle" alt=""> goglass
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/kevintao/goglass.svg)](https://pkg.go.dev/github.com/kevintao/goglass)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)

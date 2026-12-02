@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">goglass</title>
+  <desc id="desc">A beveled glass G on a smoked glass tile with an illuminated rim.</desc>
+  <defs>
+    <path id="tile" d="M94 20h68c49 0 74 25 74 74v68c0 49-25 74-74 74H94c-49 0-74-25-74-74V94c0-49 25-74 74-74Z"/>
+    <path id="mark" d="M177 84l-17 19c-8-8-17-12-29-12h-17c-15 0-24 9-24 24v26c0 15 9 24 24 24h29c15 0 23-8 23-21h-48l15-24h59v23c0 29-18 47-48 47h-31c-31 0-49-19-49-49v-26c0-30 18-49 49-49h18c19 0 34 6 46 18Z"/>
+    <clipPath id="tile-clip"><use href="#tile"/></clipPath>
+    <clipPath id="mark-clip"><use href="#mark"/></clipPath>
+    <linearGradient id="smoke" x1="37" y1="20" x2="187" y2="244" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#50627a"/>
+      <stop offset=".45" stop-color="#29364a"/>
+      <stop offset=".74" stop-color="#1b2334"/>
+      <stop offset="1" stop-color="#293348"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="81" y1="20" x2="157" y2="236" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e4f5ff" stop-opacity=".95"/>
+      <stop offset=".34" stop-color="#a5b9d4" stop-opacity=".58"/>
+      <stop offset=".62" stop-color="#66758f" stop-opacity=".60"/>
+      <stop offset="1" stop-color="#b3b9e8" stop-opacity=".82"/>
+    </linearGradient>
+    <linearGradient id="surface" x1="69" y1="12" x2="151" y2="154" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e6f5ff" stop-opacity=".29"/>
+      <stop offset="1" stop-color="#a9c7ed" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="refraction" cx="199" cy="210" r="105" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a59deb" stop-opacity=".37"/>
+      <stop offset=".48" stop-color="#7d9add" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#7d9add" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lower-rim" x1="132" y1="233" x2="232" y2="179" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bcbef2" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#bcbef2" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#bcbef2" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="thickness" x1="84" y1="88" x2="185" y2="197" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7196ba"/>
+      <stop offset=".48" stop-color="#394f72"/>
+      <stop offset="1" stop-color="#a8a6da"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="93" y1="63" x2="163" y2="195" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f7fcff"/>
+      <stop offset=".38" stop-color="#d8e8f4"/>
+      <stop offset=".73" stop-color="#a6bfda"/>
+      <stop offset="1" stop-color="#d0d2f4"/>
+    </linearGradient>
+    <linearGradient id="glass-reflection" x1="140" y1="104" x2="148" y2="193" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f3faff" stop-opacity=".74"/>
+      <stop offset=".54" stop-color="#c8e7fa" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#b1d4f0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bevel" x1="96" y1="64" x2="146" y2="187" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset=".48" stop-color="#f5fcff" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#d5e4ff" stop-opacity=".28"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+
+  <!-- Smoked glass tile, with a curved surface reflection and a lit lower edge. -->
+  <use href="#tile" transform="translate(0 5)" fill="#101727" opacity=".40" filter="url(#shadow)"/>
+  <use href="#tile" fill="url(#smoke)" stroke="#142030" stroke-width="3"/>
+  <g clip-path="url(#tile-clip)">
+    <path d="M20 20h216v54c-47-8-78 8-115 31-33 20-67 37-101 29Z" fill="url(#surface)"/>
+    <use href="#tile" fill="url(#refraction)"/>
+    <path d="M132 233h30c43 0 65-18 70-54" fill="none" stroke="url(#lower-rim)" stroke-width="4"/>
+  </g>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M27 90c1-43 24-64 67-64h48" fill="none" stroke="#e8f6ff" stroke-opacity=".34" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- The cut in the G angles into the bowl like the edge of a pane. -->
+  <use href="#mark" transform="translate(2 7)" fill="#0a1221" opacity=".66" filter="url(#shadow)"/>
+  <use href="#mark" transform="translate(2 4)" fill="url(#thickness)" stroke="#18283d" stroke-width="1.5"/>
+  <use href="#mark" fill="url(#glass)"/>
+  <path d="M56 149c25 6 48-1 74-16 26-15 47-24 69-21v75H56Z" fill="url(#glass-reflection)" clip-path="url(#mark-clip)"/>
+  <use href="#mark" fill="none" stroke="url(#bevel)" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>
