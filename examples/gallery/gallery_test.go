@@ -953,6 +953,27 @@ func TestNewComponentsPages(t *testing.T) {
 			}
 		}
 	})
+	t.Run("route", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			app := newDemo()
+			app.page = pageRoute
+			app.skin = skin
+			tt := ui.NewTester(app.view, width, height)
+			for _, want := range []string{"HK IPLC 01", "Tokyo Exit", "+3", "Build & Test"} {
+				if !tt.HasText(want) {
+					t.Errorf("skin=%s missing text %q", skinNames[skin], want)
+				}
+			}
+			if skin == skinSolid {
+				if err := tt.Click("Tokyo Exit (48 ms)"); err != nil {
+					t.Fatal(err)
+				}
+				if app.routeSelected != 2 {
+					t.Errorf("clicking Tokyo Exit did not select hop 2: got %d", app.routeSelected)
+				}
+			}
+		}
+	})
 	t.Run("table", func(t *testing.T) {
 		app := newDemo()
 		app.page = pageTable

@@ -193,6 +193,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
 | `components/stepper` | Numeric stepper with min/max bounds, decimal steps & custom formatting |
 | `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
+| `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
 
 ### Navigation & Structure
 | Package | Description |

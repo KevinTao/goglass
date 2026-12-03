@@ -35,6 +35,7 @@ import (
 	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/components/radio"
+	"github.com/kevintao/goglass/components/route"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/separator"
 	"github.com/kevintao/goglass/components/sidebar"
@@ -111,6 +112,7 @@ const (
 	pageCommand
 	pageStepper
 	pageSteps
+	pageRoute
 	pageTable
 	pageEmpty
 	pagePagination
@@ -131,7 +133,7 @@ var pageNames = []string{
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Popover", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
-	"Drawer", "Command", "Stepper", "Steps", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
+	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab",
 }
 
@@ -164,6 +166,7 @@ var pageNotes = []string{
 	"⌘K command palette with live search filtering, grouped items and shortcut hints.",
 	"Numeric steppers with bounds, decimal step sizes, custom formatting and sizes.",
 	"Multi-step glass progress indicator with glowing active ring, luminous connectors and gliding callout card.",
+	"Hop-by-hop route & chain visualizer with flowing pulse connectors, auto responsive layout and collapsible middle hops.",
 	"Glass data tables with sortable headers, row selection, striped and compact modes.",
 	"Centered empty-state placeholders with icons, descriptions and optional actions.",
 	"Glass pagination bars with smart ellipsis collapsing and configurable sizes.",
@@ -184,7 +187,7 @@ var pageIcons = []*ui.SVG{
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
-	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
+	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle,
 }
 
@@ -310,6 +313,7 @@ type demo struct {
 	stepsName       string
 	stepsRole       string
 	stepsSizeStep   int
+	routeSelected   int
 	tableRow        int
 	tableSortCol    int
 	tableSortAsc    bool
@@ -398,6 +402,7 @@ func newDemo() *demo {
 	d.stepsName = "Alex Chen"
 	d.stepsRole = "Staff Designer"
 	d.stepsSizeStep = 1
+	d.routeSelected = 1
 	d.tableRow = 0
 	d.tableSortCol = 0
 	d.tableSortAsc = true
@@ -551,6 +556,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.steppers(c, t)
 	case pageSteps:
 		app.stepsPage(c, t)
+	case pageRoute:
+		app.routePage(c, t)
 	case pageTable:
 		app.tables(c, t)
 	case pageEmpty:
@@ -604,7 +611,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 			item(pageDialog), item(pageToast),
 			item(pageTextArea), item(pageMenu), item(pagePopover), item(pagePopup), item(pageAccordion),
 			item(pageAlert), item(pageAvatar), item(pageSkeleton), item(pageBreadcrumb), item(pageSeparator),
-			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageSteps), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
+			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageSteps), item(pageRoute), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
 			item(pageGauge), item(pageTabBars), item(pageSegmented), item(pageModules), item(pageTimeBar),
 		}},
 		{Title: "Glass", Items: []sidebar.Item{item(pageSidebar), item(pageIridescent)}},
@@ -3399,6 +3406,17 @@ func (app *demo) stepsFace() steps.Option {
 	}
 }
 
+func (app *demo) routeFace() route.Option {
+	switch app.skin {
+	case skinLiquid:
+		return route.Liquid(true)
+	case skinLens:
+		return route.Lens(true)
+	default:
+		return route.Solid(true)
+	}
+}
+
 func (app *demo) tableFace() table.Option {
 	switch app.skin {
 	case skinLiquid:
@@ -3767,6 +3785,102 @@ func (app *demo) stepsPage(c *ui.Context, t theme.Theme) {
 				steps.New(c, &errStep, errItems, steps.MD, faceOpt).MaxWidth(540)
 			})
 		})
+	})
+}
+
+func (app *demo) routePage(c *ui.Context, t theme.Theme) {
+	faceOpt := app.routeFace()
+
+	section(c, t, app.note(t), "Interactive Route Chain", "Active flowing pulse connectors, selectable hops, hop indices and semantic latency badges.", func() {
+		nodes := []route.Node{
+			{
+				ID:       "local",
+				Title:    "Local",
+				Subtitle: "Shanghai · Direct",
+				Kind:     route.KindOrigin,
+				Status:   route.StatusActive,
+				Tooltip:  "Local workstation origin",
+			},
+			{
+				ID:        "entry",
+				Title:     "HK IPLC 01",
+				Subtitle:  "VLESS",
+				Badge:     "24 ms",
+				BadgeTint: ui.Oklch(0.55, 0.16, 150),
+				Kind:      route.KindHop,
+				Status:    route.StatusActive,
+				Tooltip:   "Hong Kong IPLC ingress node",
+			},
+			{
+				ID:        "exit",
+				Title:     "Tokyo Exit",
+				Subtitle:  "Shadowsocks",
+				Badge:     "48 ms",
+				BadgeTint: ui.Oklch(0.55, 0.16, 150),
+				Kind:      route.KindTerminal,
+				Status:    route.StatusActive,
+				Tooltip:   "Tokyo landing node",
+			},
+		}
+		edges := []route.Edge{
+			{Label: "TLS", Status: route.StatusActive},
+			{Label: "IPLC", Status: route.StatusActive},
+		}
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			route.New(c, nodes,
+				route.Direction(route.Auto),
+				route.Edges(edges),
+				route.ShowIndex(true),
+				route.Animated(true),
+				route.Selected(app.routeSelected),
+				route.OnSelect(func(idx int) { app.routeSelected = idx }),
+				route.Name("Proxy Chain"),
+				faceOpt,
+			)
+			if app.routeSelected >= 0 && app.routeSelected < len(nodes) {
+				ui.Text(c, fmt.Sprintf("Selected hop: %s (%s)", nodes[app.routeSelected].Title, nodes[app.routeSelected].Subtitle)).
+					FontSize(12).TextColor(app.note(t))
+			}
+		})
+	})
+
+	section(c, t, app.note(t), "Collapsed Multi-Hop Chain", "MaxVisible collapses middle hops into a clickable +K capsule.", func() {
+		longNodes := []route.Node{
+			{ID: "c0", Title: "Client", Subtitle: "iOS", Kind: route.KindOrigin, Status: route.StatusActive},
+			{ID: "c1", Title: "Edge PoP", Subtitle: "SG", Kind: route.KindHop, Status: route.StatusActive},
+			{ID: "c2", Title: "Auth Proxy", Subtitle: "mTLS", Kind: route.KindHop, Status: route.StatusWarning},
+			{ID: "c3", Title: "Mesh Relay", Subtitle: "gRPC", Kind: route.KindHop, Status: route.StatusActive},
+			{ID: "c4", Title: "Origin API", Subtitle: "us-west", Badge: "92 ms", Kind: route.KindTerminal, Status: route.StatusActive},
+		}
+		route.New(c, longNodes,
+			route.SM,
+			route.MaxVisible(2),
+			route.Animated(true),
+			route.Name("Request Trace"),
+			faceOpt,
+		)
+	})
+
+	section(c, t, app.note(t), "Vertical Pipeline & Fault States", "Vertical orientation for narrow containers with Pending, Warning and Error edges.", func() {
+		pipeNodes := []route.Node{
+			{ID: "p0", Title: "Commit", Subtitle: "main @ 9b9be78", Kind: route.KindOrigin, Status: route.StatusActive},
+			{ID: "p1", Title: "Build & Test", Subtitle: "go test ./...", Badge: "running", Kind: route.KindHop, Status: route.StatusPending},
+			{ID: "p2", Title: "Canary Rollout", Subtitle: "10% traffic", Badge: "degraded", BadgeTint: ui.Oklch(0.62, 0.16, 75), Kind: route.KindHop, Status: route.StatusWarning},
+			{ID: "p3", Title: "Production", Subtitle: "timeout", Badge: "failed", BadgeTint: t.Destructive, Kind: route.KindTerminal, Status: route.StatusError},
+		}
+		pipeEdges := []route.Edge{
+			{Label: "trigger", Status: route.StatusActive},
+			{Label: "probe", Status: route.StatusPending},
+			{Label: "blocked", Status: route.StatusError, Dashed: true},
+		}
+		route.New(c, pipeNodes,
+			route.Direction(route.Vertical),
+			route.Edges(pipeEdges),
+			route.ShowIndex(true),
+			route.MaxNodeWidth(380),
+			route.Name("Release Pipeline"),
+			faceOpt,
+		)
 	})
 }
 

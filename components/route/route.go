@@ -1,0 +1,1438 @@
+// Package route draws Solid Glass's hop-by-hop route & chain visualizer —
+// glass node capsules linked by animated luminous connectors — for mygo's
+// native UI.
+//
+// It is designed to be general-purpose: proxy/network chains, distributed
+// request traces, deployment pipelines, or logistics hops.
+//
+//	route.New(c, []route.Node{
+//		{ID: "local", Title: "Local", Subtitle: "Shanghai", Kind: route.KindOrigin, Status: route.StatusActive},
+//		{ID: "relay", Title: "HK IPLC 01", Subtitle: "VLESS", Badge: "24 ms", Kind: route.KindHop, Status: route.StatusActive},
+//		{ID: "exit", Title: "Tokyo Exit", Subtitle: "Direct", Badge: "48 ms", Kind: route.KindTerminal, Status: route.StatusActive},
+//	}, route.Direction(route.Auto), route.Animated(true))
+//
+// Every surface honours Solid Glass's material faces (Solid, Liquid, Lens,
+// LiquidWith) as well as ReduceMotion and ReduceTransparency.
+package route
+
+import (
+	"math"
+	"strconv"
+	"sync"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/follow"
+	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+// Orientation controls how route nodes are laid out.
+type Orientation int
+
+const (
+	// Horizontal lays nodes out left-to-right (supporting horizontal scroll or
+	// middle-node collapse via MaxVisible).
+	Horizontal Orientation = iota
+	// Vertical stacks nodes top-to-bottom (recommended for narrow containers or
+	// long node names).
+	Vertical
+	// Auto switches between Horizontal and Vertical based on container width
+	// and node count.
+	Auto
+)
+
+func (o Orientation) String() string {
+	switch o {
+	case Horizontal:
+		return "horizontal"
+	case Vertical:
+		return "vertical"
+	case Auto:
+		return "auto"
+	}
+	return "orientation(" + strconv.Itoa(int(o)) + ")"
+}
+
+func (o Orientation) apply(cfg *config) { cfg.direction = o }
+
+// Size selects the node capsule density, typography, and connector spacing.
+type Size int
+
+const (
+	// SM draws compact route capsules (default min width 96 DIPs).
+	SM Size = iota
+	// MD draws standard route capsules (default min width 120 DIPs): the default.
+	MD
+	// LG draws spacious route capsules (default min width 144 DIPs).
+	LG
+)
+
+// Sizes lists all route sizes.
+var Sizes = []Size{SM, MD, LG}
+
+func (s Size) String() string {
+	switch s {
+	case SM:
+		return "sm"
+	case MD:
+		return "md"
+	case LG:
+		return "lg"
+	}
+	return "size(" + strconv.Itoa(int(s)) + ")"
+}
+
+func (s Size) apply(cfg *config) { cfg.size = s }
+
+// Kind describes a node's role in the chain, determining its default visual
+// weight and decoration.
+type Kind int
+
+const (
+	// KindOrigin marks the starting point of the route (e.g. local device).
+	KindOrigin Kind = iota
+	// KindHop marks an intermediate hop (e.g. ingress, relay, stage).
+	KindHop
+	// KindTerminal marks the destination/exit node with an accented border.
+	KindTerminal
+)
+
+// Status describes the health or connection state of a node or edge.
+type Status int
+
+const (
+	// StatusIdle is an inactive or neutral state.
+	StatusIdle Status = iota
+	// StatusActive indicates a healthy, active connection (enables pulse flow).
+	StatusActive
+	// StatusPending indicates an in-progress probe or connection (breathing).
+	StatusPending
+	// StatusWarning indicates elevated latency or a degraded hop.
+	StatusWarning
+	// StatusError indicates a timeout, unreachable hop, or routing loop.
+	StatusError
+)
+
+// Node describes one hop in a route chain.
+type Node struct {
+	// ID uniquely identifies this node (used for animation keys and callbacks).
+	ID string
+	// Title is the primary label (e.g. "HK IPLC 01", "Local").
+	Title string
+	// Subtitle is an optional muted secondary line (e.g. "VLESS", "Shanghai").
+	Subtitle string
+	// Badge is an optional compact trailing pill (e.g. "Entry", "Exit", "42 ms").
+	Badge string
+	// BadgeTint optionally colors the badge; zero value uses the theme default.
+	BadgeTint ui.Color
+	// Icon is optional raw SVG bytes rendered as the node's leading glyph.
+	Icon []byte
+	// Kind selects Origin, Hop, or Terminal visual styling.
+	Kind Kind
+	// Status selects Idle, Active, Pending, Warning, or Error visual styling.
+	Status Status
+	// Tooltip is optional hover/focus detail text.
+	Tooltip string
+	// Disabled dims the node and prevents click interaction.
+	Disabled bool
+}
+
+// Edge optionally customizes the connector between adjacent nodes (i -> i+1).
+type Edge struct {
+	// Label is an optional compact annotation on the connector (e.g. protocol or RTT).
+	Label string
+	// Status overrides the connector state; zero value (StatusIdle) inherits
+	// the downstream node's status.
+	Status Status
+	// Dashed draws the connector as a dashed line (e.g. direct, fallback, or error).
+	Dashed bool
+}
+
+// Route is a built route element.
+type Route struct {
+	ui.Element
+}
+
+// Option configures a Route before New builds it.
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// Solid draws node capsules in Solid Glass (default).
+func Solid(solid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if solid {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Liquid draws node capsules on mygo's glass plugin.
+func Liquid(liquid bool) Option {
+	return optionFunc(func(cfg *config) {
+		if liquid {
+			cfg.skin = skinLiquid
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// Lens draws node capsules with goglass's Liquid Glass.
+func Lens(lens bool) Option {
+	return optionFunc(func(cfg *config) {
+		if lens {
+			cfg.skin = skinLens
+		} else {
+			cfg.skin = skinSolid
+		}
+	})
+}
+
+// LiquidWith draws node capsules with a caller-provided material.
+func LiquidWith(m ui.Material) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinCustom
+		cfg.face = m
+	})
+}
+
+// Direction sets the layout orientation (Horizontal, Vertical, or Auto).
+func Direction(o Orientation) Option {
+	return optionFunc(func(cfg *config) { cfg.direction = o })
+}
+
+// AutoVerticalBelow sets the container width threshold in DIPs below which
+// Auto orientation switches to Vertical when there are 3 or more nodes
+// (460 DIPs by default).
+func AutoVerticalBelow(width float32) Option {
+	return optionFunc(func(cfg *config) {
+		if width > 0 {
+			cfg.autoVerticalBelow = width
+		}
+	})
+}
+
+// MaxVisible limits how many nodes are directly shown in Horizontal mode.
+// When len(nodes) > n and n > 0, middle nodes collapse into a "+K" capsule.
+// Passing 0 (the default) disables collapsing and allows horizontal scrolling.
+func MaxVisible(n int) Option {
+	return optionFunc(func(cfg *config) {
+		if n >= 0 {
+			cfg.maxVisible = n
+		}
+	})
+}
+
+// MinNodeWidth sets the minimum width in DIPs of each node capsule in
+// Horizontal mode (defaults: SM 96, MD 120, LG 144).
+func MinNodeWidth(w float32) Option {
+	return optionFunc(func(cfg *config) {
+		if w >= 0 {
+			cfg.minNodeWidth = w
+			cfg.minNodeWidthSet = true
+		}
+	})
+}
+
+// MaxNodeWidth sets the maximum width in DIPs of each node capsule so a single
+// node cannot stretch excessively wide.
+func MaxNodeWidth(w float32) Option {
+	return optionFunc(func(cfg *config) {
+		if w >= 0 {
+			cfg.maxNodeWidth = w
+		}
+	})
+}
+
+// Animated enables or disables flowing pulse and breathing animations on active
+// and pending connectors/nodes (true by default; always paused under
+// ReduceMotion).
+func Animated(on bool) Option {
+	return optionFunc(func(cfg *config) { cfg.animated = on })
+}
+
+// Accent sets the primary highlight color for flowing pulses, terminal borders,
+// and selection rings (defaults to theme.Progress).
+func Accent(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.accent = color })
+}
+
+// Edges provides optional per-segment connector overrides between nodes[i] and
+// nodes[i+1].
+func Edges(edges []Edge) Option {
+	return optionFunc(func(cfg *config) { cfg.edges = edges })
+}
+
+// ShowIndex displays 1-based hop numbers on intermediate (KindHop) nodes.
+func ShowIndex(show bool) Option {
+	return optionFunc(func(cfg *config) { cfg.showIndex = show })
+}
+
+// Selected highlights the node at index (-1 for no selection).
+func Selected(index int) Option {
+	return optionFunc(func(cfg *config) { cfg.selected = index })
+}
+
+// OnSelect runs fn with the clicked node's index in nodes.
+func OnSelect(fn func(index int)) Option {
+	return optionFunc(func(cfg *config) { cfg.onSelect = fn })
+}
+
+// OnExpand runs fn when the user clicks the "+K" collapsed-hops capsule.
+// When omitted, clicking "+K" expands the collapsed hops in place.
+func OnExpand(fn func()) Option {
+	return optionFunc(func(cfg *config) { cfg.onExpand = fn })
+}
+
+// Name sets the accessible name of the route container ("Route" by default).
+func Name(name string) Option {
+	return optionFunc(func(cfg *config) { cfg.name = name })
+}
+
+type skin uint8
+
+const (
+	skinSolid skin = iota
+	skinLiquid
+	skinLens
+	skinCustom
+)
+
+type config struct {
+	size              Size
+	direction         Orientation
+	autoVerticalBelow float32
+	maxVisible        int
+	minNodeWidth      float32
+	minNodeWidthSet   bool
+	maxNodeWidth      float32
+	animated          bool
+	accent            ui.Color
+	edges             []Edge
+	showIndex         bool
+	selected          int
+	onSelect          func(int)
+	onExpand          func()
+	name              string
+	skin              skin
+	face              ui.Material
+}
+
+type metrics struct {
+	minNodeW   float32
+	padX       float32
+	padY       float32
+	gap        float32
+	radius     float32
+	titleFont  float32
+	subFont    float32
+	badgeFont  float32
+	badgePadX  float32
+	badgePadY  float32
+	iconSize   float32
+	dotSize    float32
+	indexSize  float32
+	edgeH      float32
+	edgeHLabel float32
+	edgeV      float32
+	edgeVLabel float32
+	lineW      float32
+}
+
+func metricsFor(s Size) metrics {
+	switch s {
+	case SM:
+		return metrics{
+			minNodeW:   96,
+			padX:       9,
+			padY:       6,
+			gap:        6,
+			radius:     10,
+			titleFont:  12,
+			subFont:    10.5,
+			badgeFont:  10,
+			badgePadX:  5,
+			badgePadY:  1.5,
+			iconSize:   14,
+			dotSize:    7,
+			indexSize:  16,
+			edgeH:      26,
+			edgeHLabel: 46,
+			edgeV:      20,
+			edgeVLabel: 26,
+			lineW:      3.0,
+		}
+	case LG:
+		return metrics{
+			minNodeW:   144,
+			padX:       14,
+			padY:       10,
+			gap:        9,
+			radius:     14,
+			titleFont:  14,
+			subFont:    12,
+			badgeFont:  11,
+			badgePadX:  7,
+			badgePadY:  2.5,
+			iconSize:   18,
+			dotSize:    9,
+			indexSize:  20,
+			edgeH:      34,
+			edgeHLabel: 58,
+			edgeV:      24,
+			edgeVLabel: 32,
+			lineW:      4.0,
+		}
+	default: // MD
+		return metrics{
+			minNodeW:   120,
+			padX:       12,
+			padY:       8,
+			gap:        8,
+			radius:     12,
+			titleFont:  13,
+			subFont:    11,
+			badgeFont:  10.5,
+			badgePadX:  6,
+			badgePadY:  2,
+			iconSize:   16,
+			dotSize:    8,
+			indexSize:  18,
+			edgeH:      30,
+			edgeHLabel: 52,
+			edgeV:      22,
+			edgeVLabel: 28,
+			lineW:      3.5,
+		}
+	}
+}
+
+type routeState struct {
+	lastWidth float32
+	expanded  bool
+}
+
+const (
+	defaultAutoVerticalBelow float32 = 460
+	flowPeriodMs             int64   = 1600
+	breathPeriodMs           int64   = 1800
+	hopPhaseOffset           float64 = 0.18
+)
+
+var svgCache sync.Map // string -> *ui.SVG
+
+func parseIcon(raw []byte) *ui.SVG {
+	if len(raw) == 0 {
+		return nil
+	}
+	key := string(raw)
+	if v, ok := svgCache.Load(key); ok {
+		if s, ok := v.(*ui.SVG); ok {
+			return s
+		}
+		return nil
+	}
+	parsed, err := ui.ParseSVG(raw)
+	if err != nil {
+		svgCache.Store(key, (*ui.SVG)(nil))
+		return nil
+	}
+	svgCache.Store(key, parsed)
+	return parsed
+}
+
+// New builds a route chain visualizer for nodes.
+func New(c *ui.Context, nodes []Node, opts ...Option) Route {
+	cfg := config{
+		size:              MD,
+		direction:         Horizontal,
+		autoVerticalBelow: defaultAutoVerticalBelow,
+		animated:          true,
+		selected:          -1,
+		name:              "Route",
+	}
+	for _, o := range opts {
+		if o != nil {
+			o.apply(&cfg)
+		}
+	}
+
+	t := theme.Resolve(c)
+	m := metricsFor(cfg.size)
+	if cfg.minNodeWidthSet {
+		m.minNodeW = cfg.minNodeWidth
+	}
+	accent := cfg.accent
+	if accent.A == 0 {
+		accent = t.Progress
+	}
+
+	root := ui.Column(c).FillWidth().
+		Role(ui.RoleNavigation).Label(cfg.name).
+		TextColor(t.Foreground)
+	if !root.Valid() || len(nodes) == 0 {
+		return Route{Element: root}
+	}
+
+	st := ui.Local(root, "gg:route-state", func() routeState { return routeState{} })
+
+	// Determine effective orientation.
+	vertical := resolveVertical(c, root, st, cfg, len(nodes))
+
+	// In Auto mode, re-evaluate once actual layout width is observed if it crosses
+	// the AutoVerticalBelow threshold.
+	if cfg.direction == Auto && len(nodes) >= 3 && st != nil {
+		threshold := cfg.autoVerticalBelow
+		curVert := vertical
+		root.Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W <= 0 || r.W == st.lastWidth {
+				return
+			}
+			st.lastWidth = r.W
+			wantVert := r.W < threshold
+			if wantVert != curVert {
+				c.Invalidate()
+			}
+		})
+	}
+
+	// Build visible entry plan (handling MaxVisible collapse in Horizontal mode).
+	type entry struct {
+		isCollapse bool
+		nodeIdx    int
+		collapsed  int
+		collapseSt Status
+		hopNum     int // 1-based index among KindHop nodes (0 if not a hop)
+	}
+
+	hopNums := make([]int, len(nodes))
+	hopCount := 0
+	for i, nd := range nodes {
+		if nd.Kind == KindHop {
+			hopCount++
+			hopNums[i] = hopCount
+		}
+	}
+
+	var entries []entry
+	collapsed := !vertical && cfg.maxVisible > 0 && len(nodes) > cfg.maxVisible && (st == nil || !st.expanded)
+	if collapsed {
+		head := (cfg.maxVisible + 1) / 2
+		tail := cfg.maxVisible - head
+		if head < 1 {
+			head = 1
+			tail = max(cfg.maxVisible-1, 0)
+		}
+		for i := 0; i < head; i++ {
+			entries = append(entries, entry{nodeIdx: i, hopNum: hopNums[i]})
+		}
+		midStart := head
+		midEnd := len(nodes) - tail
+		entries = append(entries, entry{
+			isCollapse: true,
+			collapsed:  midEnd - midStart,
+			collapseSt: aggregateStatus(nodes[midStart:midEnd]),
+		})
+		for i := midEnd; i < len(nodes); i++ {
+			entries = append(entries, entry{nodeIdx: i, hopNum: hopNums[i]})
+		}
+	} else {
+		entries = make([]entry, len(nodes))
+		for i := range nodes {
+			entries[i] = entry{nodeIdx: i, hopNum: hopNums[i]}
+		}
+	}
+
+	// Determine whether horizontal mode should scroll.
+	useHScroll := !vertical && !collapsed && cfg.maxVisible == 0 && len(nodes) >= 3
+
+	root.Children(func() {
+		var container ui.Element
+		if vertical {
+			container = ui.Column(c).FillWidth().AlignItems(ui.Center)
+		} else if useHScroll {
+			container = ui.ScrollHorizontal(c).FillWidth().AlignItems(ui.Center)
+		} else {
+			container = ui.Row(c).FillWidth().AlignItems(ui.Center)
+		}
+
+		container.Children(func() {
+			for ei, ent := range entries {
+				if ei > 0 {
+					edgeCfg := resolveEdge(cfg.edges, nodes, entries[ei-1].isCollapse, entries[ei-1].nodeIdx, ent.isCollapse, ent.nodeIdx, ent.collapseSt)
+					drawEdge(c, t, m, cfg, accent, edgeCfg, ei-1, vertical)
+				}
+				if ent.isCollapse {
+					drawCollapseCapsule(c, t, m, cfg, accent, ent.collapsed, ent.collapseSt, st)
+				} else {
+					stretch := !vertical && (len(entries) <= 2 || !useHScroll)
+					drawNodeCapsule(c, t, m, cfg, accent, nodes[ent.nodeIdx], ent.nodeIdx, ent.hopNum, vertical, stretch)
+				}
+			}
+		})
+	})
+
+	return Route{Element: root}
+}
+
+func resolveVertical(c *ui.Context, root ui.Element, st *routeState, cfg config, nodeCount int) bool {
+	switch cfg.direction {
+	case Vertical:
+		return true
+	case Horizontal:
+		return false
+	default: // Auto
+		if nodeCount <= 2 {
+			return false
+		}
+		w := root.LayoutBounds().W
+		if w <= 0 && st != nil && st.lastWidth > 0 {
+			w = st.lastWidth
+		}
+		if w <= 0 {
+			w, _ = c.Size()
+		}
+		return w > 0 && w < cfg.autoVerticalBelow
+	}
+}
+
+func resolveEdge(edges []Edge, nodes []Node, prevCollapse bool, prevIdx int, curCollapse bool, curIdx int, collapseSt Status) Edge {
+	if prevCollapse || curCollapse {
+		st := collapseSt
+		if !curCollapse && curIdx >= 0 && curIdx < len(nodes) {
+			st = nodes[curIdx].Status
+		}
+		return Edge{Status: st, Dashed: true}
+	}
+	var e Edge
+	if prevIdx >= 0 && prevIdx < len(edges) {
+		e = edges[prevIdx]
+	}
+	if e.Status == StatusIdle && curIdx >= 0 && curIdx < len(nodes) {
+		e.Status = nodes[curIdx].Status
+	}
+	return e
+}
+
+func aggregateStatus(nodes []Node) Status {
+	best := StatusIdle
+	rank := func(s Status) int {
+		switch s {
+		case StatusError:
+			return 4
+		case StatusWarning:
+			return 3
+		case StatusPending:
+			return 2
+		case StatusActive:
+			return 1
+		default:
+			return 0
+		}
+	}
+	for _, nd := range nodes {
+		if rank(nd.Status) > rank(best) {
+			best = nd.Status
+		}
+	}
+	return best
+}
+
+func statusColor(t theme.Theme, accent ui.Color, st Status) ui.Color {
+	switch st {
+	case StatusActive:
+		return accent
+	case StatusPending:
+		return accent
+	case StatusWarning:
+		if t.Dark {
+			return ui.Oklch(0.78, 0.15, 78)
+		}
+		return ui.Oklch(0.62, 0.16, 75)
+	case StatusError:
+		return t.Destructive
+	default:
+		return t.MutedText
+	}
+}
+
+func nodeKey(nd Node, idx int) string {
+	if nd.ID != "" {
+		return nd.ID
+	}
+	return strconv.Itoa(idx)
+}
+
+func nodeAccessLabel(nd Node) string {
+	label := nd.Title
+	if label == "" {
+		label = nd.ID
+	}
+	if nd.Badge != "" {
+		if label != "" {
+			label += " (" + nd.Badge + ")"
+		} else {
+			label = nd.Badge
+		}
+	}
+	return label
+}
+
+func drawNodeCapsule(
+	c *ui.Context,
+	t theme.Theme,
+	m metrics,
+	cfg config,
+	accent ui.Color,
+	nd Node,
+	idx int,
+	hopNum int,
+	vertical bool,
+	stretch bool,
+) {
+	clickable := cfg.onSelect != nil && !nd.Disabled
+	selected := cfg.selected == idx
+	isTerminal := nd.Kind == KindTerminal
+	stCol := statusColor(t, accent, nd.Status)
+	key := nodeKey(nd, idx)
+
+	var box ui.Element
+	if clickable {
+		box = ui.ButtonBase(c).
+			AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).
+			FocusRing(false).
+			Label(nodeAccessLabel(nd))
+	} else {
+		box = ui.Box(c).
+			AlignItems(ui.Center).
+			Role(ui.RoleGroup).
+			Label(nodeAccessLabel(nd))
+	}
+	box.Key("gg:route-node:" + key).
+		Padding(m.padY, m.padX).
+		Radius(m.radius)
+
+	if vertical {
+		box.FillWidth()
+		if cfg.maxNodeWidth > 0 {
+			box.MaxWidth(cfg.maxNodeWidth)
+		}
+	} else {
+		if m.minNodeW > 0 {
+			box.MinWidth(m.minNodeW)
+		}
+		if cfg.maxNodeWidth > 0 {
+			box.MaxWidth(cfg.maxNodeWidth)
+		}
+		if stretch {
+			box.Grow(1).Shrink(1)
+		} else {
+			box.Shrink(0)
+		}
+	}
+
+	if nd.Tooltip != "" {
+		box.Tooltip(nd.Tooltip)
+	}
+	if nd.Disabled {
+		box.Opacity(0.5)
+	}
+
+	hov := box.AnimateTo("gg:route-hov:"+key, motion.Bool(clickable && box.Hovered()), motion.Color)
+	btn, held := box.PressedButton()
+	pressed := !nd.Disabled && held && btn == 0
+	gs, gx, gy := glow.Apply(box, pressed)
+
+	reduceTrans := c.Preferences().ReduceTransparency
+	mat := capsuleMaterial(cfg, m, t, accent, isTerminal, selected, reduceTrans)
+	if mat != nil {
+		box.Material(mat)
+	} else if !reduceTrans && t.ControlBlur > 0 {
+		box.Material(glass.Blur{Radius: t.ControlBlur})
+	}
+
+	box.Border(t.Hairline, ui.Transparent)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		rad := min(m.radius, min(r.W, r.H)/2)
+		rt := p.Preferences().ReduceTransparency
+
+		fill := t.Card
+		if nd.Kind == KindOrigin {
+			fill = t.Control
+		}
+		if rt {
+			fill = opaqueCapsuleFill(t, nd.Kind)
+		}
+		if hov > 0.01 {
+			fill = fill.MixOklab(t.Hover, hov*0.55)
+		}
+		if selected {
+			mixAmt := float32(0.10)
+			if t.Dark {
+				mixAmt = 0.16
+			}
+			fill = fill.MixOklab(accent, mixAmt)
+		}
+
+		border := t.Edge
+		borderW := t.Hairline
+		switch {
+		case selected:
+			border = accent.Alpha(0.85)
+			borderW = max(t.Hairline*2, 1.25)
+		case nd.Status == StatusError:
+			border = t.Destructive.Alpha(0.68)
+			borderW = max(t.Hairline*1.5, 1)
+		case nd.Status == StatusWarning:
+			border = stCol.Alpha(0.60)
+			borderW = max(t.Hairline*1.5, 1)
+		case isTerminal:
+			border = accent.Alpha(0.62)
+			borderW = max(t.Hairline*1.5, 1)
+		}
+		if hov > 0.01 {
+			border = border.MixOklab(accent, hov*0.35)
+		}
+
+		rim := t.ControlRim
+		if isTerminal || selected {
+			rim = rim.MixOklab(accent, 0.25)
+		}
+
+		if mat == nil || rt {
+			face.Draw(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+		} else {
+			// Subtle accent/status outline over Liquid/Lens glass.
+			if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
+				face.Draw(p, r, rad, borderW, ui.Transparent, border, nil, 1)
+			}
+		}
+
+		if gs > 0.004 {
+			glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+
+		if selected {
+			face.Ring(p, r, rad, 1.5, accent.Alpha(0.32))
+		}
+	})
+
+	box.Children(func() {
+		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(m.gap)
+		row.Children(func() {
+			// Optional hop index badge for intermediate hops.
+			if cfg.showIndex && nd.Kind == KindHop && hopNum > 0 {
+				idxColor := t.MutedText
+				idxBg := t.Secondary
+				if nd.Status == StatusActive || selected {
+					idxColor = accent
+					idxBg = accent.Alpha(0.14)
+				} else if nd.Status == StatusError {
+					idxColor = t.Destructive
+					idxBg = t.Destructive.Alpha(0.14)
+				}
+				ui.Box(c).Size(m.indexSize, m.indexSize).Shrink(0).
+					Radius(m.indexSize / 2).Background(idxBg).
+					AlignItems(ui.Center).Justify(ui.Center).
+					Children(func() {
+						ui.Text(c, strconv.Itoa(hopNum)).
+							FontSize(m.badgeFont).FontWeight(600).
+							TextColor(idxColor).SingleLine()
+					})
+			}
+
+			// Leading icon or status indicator dot.
+			if svg := parseIcon(nd.Icon); svg != nil {
+				iconCol := t.Foreground
+				if nd.Status == StatusError || nd.Status == StatusWarning || isTerminal {
+					iconCol = stCol
+				} else if nd.Kind == KindOrigin {
+					iconCol = t.MutedText
+				}
+				ui.Icon(c, svg).Size(m.iconSize, m.iconSize).Shrink(0).TextColor(iconCol)
+			} else {
+				drawStatusDot(c, m, cfg, nd.Kind, nd.Status, stCol, t)
+			}
+
+			// Title + optional Subtitle column (truncates cleanly with ellipsis).
+			textCol := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1.5)
+			textCol.Children(func() {
+				titleWeight := 600
+				if nd.Kind == KindOrigin {
+					titleWeight = 500
+				}
+				ui.Text(c, nd.Title).
+					FontSize(m.titleFont).FontWeight(titleWeight).
+					TextColor(t.Foreground).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if nd.Subtitle != "" {
+					ui.Text(c, nd.Subtitle).
+						FontSize(m.subFont).FontWeight(400).
+						TextColor(t.MutedText).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
+			})
+
+			// Optional compact trailing badge.
+			if nd.Badge != "" {
+				drawNodeBadge(c, t, m, nd.Badge, nd.BadgeTint)
+			}
+		})
+	})
+
+	// Signature goglass press-grow & pointer-follow drag deformation (like button).
+	if !nd.Disabled {
+		follow.Apply(c, box, box, follow.Options{})
+	}
+
+	if clickable && box.Clicked() {
+		cfg.onSelect(idx)
+	}
+}
+
+func drawStatusDot(c *ui.Context, m metrics, cfg config, kind Kind, st Status, col ui.Color, t theme.Theme) {
+	boxSize := m.dotSize + 4
+	dot := ui.Box(c).Size(boxSize, boxSize).Shrink(0)
+	dot.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx := r.X + r.W/2
+		cy := r.Y + r.H/2
+		d := m.dotSize
+
+		alpha := float32(1)
+		haloAlpha := float32(0)
+		if st == StatusPending {
+			if cfg.animated && !p.Preferences().ReduceMotion {
+				p.AnimationFrame()
+				phase := float64(p.Now().UnixMilli()%breathPeriodMs) / float64(breathPeriodMs)
+				wave := float32(0.5 + 0.5*math.Sin(2*math.Pi*phase))
+				alpha = 0.38 + 0.62*wave
+				haloAlpha = 0.28 * wave
+			} else {
+				alpha = 0.65
+			}
+		} else if st == StatusActive {
+			haloAlpha = 0.22
+			if t.Dark {
+				haloAlpha = 0.30
+			}
+		}
+
+		if haloAlpha > 0.01 && !p.Preferences().ReduceTransparency {
+			hd := d + 4
+			p.Fill(ui.Rect{X: cx - hd/2, Y: cy - hd/2, W: hd, H: hd}, col.Alpha(haloAlpha), hd/2)
+		}
+
+		if kind == KindOrigin && st != StatusError {
+			// Origin marker: crisp hollow ring with inner core.
+			p.Stroke(ui.Rect{X: cx - d/2, Y: cy - d/2, W: d, H: d}, col.Alpha(alpha), d/2, 1.5)
+			core := max(d*0.38, 2.5)
+			p.Fill(ui.Rect{X: cx - core/2, Y: cy - core/2, W: core, H: core}, col.Alpha(alpha), core/2)
+			return
+		}
+
+		p.Fill(ui.Rect{X: cx - d/2, Y: cy - d/2, W: d, H: d}, col.Alpha(alpha), d/2)
+	})
+}
+
+func drawNodeBadge(c *ui.Context, t theme.Theme, m metrics, label string, tint ui.Color) {
+	bg := t.Secondary
+	fg := t.MutedText
+	if tint.A > 0 {
+		alpha := float32(0.13)
+		if t.Dark {
+			alpha = 0.20
+		}
+		bg = tint.Alpha(alpha)
+		fg = tint
+	}
+	pill := ui.Box(c).Shrink(0).
+		Padding(m.badgePadY, m.badgePadX).
+		Radius(999).
+		Background(bg).
+		AlignItems(ui.Center).Justify(ui.Center)
+	pill.Children(func() {
+		ui.Text(c, label).
+			FontSize(m.badgeFont).FontWeight(600).
+			TextColor(fg).SingleLine()
+	})
+}
+
+func drawCollapseCapsule(
+	c *ui.Context,
+	t theme.Theme,
+	m metrics,
+	cfg config,
+	accent ui.Color,
+	count int,
+	st Status,
+	rs *routeState,
+) {
+	label := "+" + strconv.Itoa(count)
+	stCol := statusColor(t, accent, st)
+
+	btn := ui.ButtonBase(c).Shrink(0).
+		Padding(m.padY, m.padX).
+		Radius(m.radius).
+		AlignItems(ui.Center).Justify(ui.Center).
+		Cursor(ui.CursorPointer).FocusRing(false).
+		Label("Expand " + strconv.Itoa(count) + " hidden hops").
+		Tooltip("Show " + strconv.Itoa(count) + " more hops")
+
+	hov := btn.AnimateTo("gg:route-exp-hov", motion.Bool(btn.Hovered()), motion.Color)
+	pBtn, held := btn.PressedButton()
+	gs, gx, gy := glow.Apply(btn, held && pBtn == 0)
+
+	reduceTrans := c.Preferences().ReduceTransparency
+	mat := capsuleMaterial(cfg, m, t, accent, false, false, reduceTrans)
+	if mat != nil {
+		btn.Material(mat)
+	} else if !reduceTrans && t.ControlBlur > 0 {
+		btn.Material(glass.Blur{Radius: t.ControlBlur})
+	}
+
+	btn.Border(t.Hairline, ui.Transparent)
+	btn.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		rad := min(m.radius, min(r.W, r.H)/2)
+		rt := p.Preferences().ReduceTransparency
+		fill := t.Control
+		if rt {
+			fill = opaqueCapsuleFill(t, KindOrigin)
+		}
+		if hov > 0.01 {
+			fill = fill.MixOklab(t.Hover, hov*0.65)
+		}
+		border := t.Edge
+		if st == StatusError || st == StatusWarning {
+			border = stCol.Alpha(0.6)
+		} else if hov > 0.01 {
+			border = border.MixOklab(accent, hov*0.4)
+		}
+		if mat == nil || rt {
+			face.Draw(p, r, rad, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+		}
+		if gs > 0.004 {
+			glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+	})
+
+	btn.Children(func() {
+		ui.Text(c, label).
+			FontSize(m.titleFont).FontWeight(600).
+			TextColor(t.Foreground.MixOklab(accent, hov*0.4)).
+			SingleLine()
+	})
+
+	follow.Apply(c, btn, btn, follow.Options{})
+
+	if btn.Clicked() {
+		if cfg.onExpand != nil {
+			cfg.onExpand()
+		} else if rs != nil {
+			rs.expanded = true
+		}
+	}
+}
+
+func drawEdge(
+	c *ui.Context,
+	t theme.Theme,
+	m metrics,
+	cfg config,
+	accent ui.Color,
+	edge Edge,
+	hopIdx int,
+	vertical bool,
+) {
+	st := edge.Status
+	col := statusColor(t, accent, st)
+	hasLabel := edge.Label != ""
+
+	var box ui.Element
+	if vertical {
+		h := m.edgeV
+		if hasLabel {
+			h = m.edgeVLabel
+		}
+		box = ui.Box(c).FillWidth().Height(h).Shrink(0)
+	} else {
+		w := m.edgeH
+		if hasLabel {
+			w = m.edgeHLabel
+		}
+		h := float32(20)
+		if hasLabel {
+			h = 28
+		}
+		box = ui.Box(c).Size(w, h).Shrink(0)
+	}
+
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		reduceMotion := p.Preferences().ReduceMotion
+		reduceTrans := p.Preferences().ReduceTransparency
+		trackW := m.lineW
+		trackRad := trackW / 2
+
+		// Compute status-aware fill alpha and breathing wave.
+		fillAlpha := float32(0.52)
+		switch st {
+		case StatusActive:
+			fillAlpha = 0.72
+		case StatusError:
+			fillAlpha = 0.80
+		case StatusWarning:
+			fillAlpha = 0.74
+		case StatusPending:
+			if cfg.animated && !reduceMotion {
+				p.AnimationFrame()
+				phase := float64(p.Now().UnixMilli()%breathPeriodMs) / float64(breathPeriodMs)
+				wave := float32(0.5 + 0.5*math.Sin(2*math.Pi*phase))
+				fillAlpha = 0.30 + 0.55*wave
+			} else {
+				fillAlpha = 0.55
+			}
+		}
+
+		// Recessed glass groove base color.
+		grooveColor := ui.Oklch(0.35, 0.02, 265).Alpha(0.18)
+		if t.Dark {
+			grooveColor = ui.Oklch(1, 0, 0).Alpha(0.14)
+		}
+		if reduceTrans {
+			grooveColor = t.Border
+		}
+
+		dashed := edge.Dashed || st == StatusError
+		const arrowLen float32 = 5.5
+		const arrowHalfW float32 = 3.6
+
+		if vertical {
+			cx := r.X + r.W/2
+			y0 := r.Y + 2
+			y1 := r.Y + r.H - 2
+			if y1 <= y0+2 {
+				return
+			}
+			endY := y1
+			if st != StatusError {
+				endY = max(y0+2, y1-arrowLen)
+			}
+			segLen := endY - y0
+			trackRect := ui.Rect{X: cx - trackW/2, Y: y0, W: trackW, H: segLen}
+
+			if dashed {
+				drawGlassDashedV(p, cx, y0, endY, trackW, col.Alpha(fillAlpha), t, reduceTrans)
+			} else {
+				// Glass groove base + subtle side rim highlight.
+				p.Fill(trackRect, grooveColor, trackRad)
+				if !reduceTrans {
+					rimRect := ui.Rect{X: trackRect.X + trackRect.W, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
+					p.Fill(rimRect, t.WellRim.Alpha(0.55), 0)
+				}
+				if st != StatusIdle {
+					// Soft ambient luminous glow behind the glass tube.
+					if !reduceTrans {
+						glowA := float32(0.22)
+						if t.Dark {
+							glowA = 0.32
+						}
+						glowRect := ui.Rect{X: cx - trackW*1.9, Y: y0, W: trackW * 3.8, H: segLen}
+						p.FillGradient(glowRect, ui.LinearGradient{
+							Angle: 90,
+							Stops: []ui.GradientStop{
+								{Color: ui.Transparent, At: 0},
+								{Color: col.Alpha(glowA * fillAlpha), At: 0.5},
+								{Color: ui.Transparent, At: 1},
+							},
+						}, trackW*1.9)
+					}
+					// Translucent luminous glass fill.
+					lit := col.MixOklab(ui.RGB(255, 255, 255), 0.24)
+					p.FillGradient(trackRect, ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: col.Alpha(fillAlpha), At: 0},
+							{Color: lit.Alpha(min(fillAlpha+0.12, 1)), At: 0.55},
+							{Color: col.Alpha(fillAlpha), At: 1},
+						},
+					}, trackRad)
+				}
+				// Crisp specular glass edge highlight along the tube.
+				if !reduceTrans {
+					specRect := ui.Rect{X: trackRect.X + 0.5, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
+					p.Fill(specRect, ui.RGB(255, 255, 255).Alpha(0.42), 0)
+				}
+			}
+
+			// Flowing light pulse inside the active vertical glass tube.
+			if cfg.animated && st == StatusActive && !reduceMotion && segLen > 2 {
+				p.AnimationFrame()
+				phase := flowPhase(p.Now().UnixMilli(), hopIdx)
+				pulseH := max(segLen*0.48, 8)
+				py := y0 - pulseH + (segLen+pulseH)*phase
+				p.Clip(trackRect, trackRad, func() {
+					bright := accent.MixOklab(ui.RGB(255, 255, 255), 0.65)
+					p.FillGradient(ui.Rect{X: trackRect.X, Y: py, W: trackW, H: pulseH}, ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: ui.Transparent, At: 0},
+							{Color: bright.Alpha(0.95), At: 0.62},
+							{Color: ui.Transparent, At: 1},
+						},
+					}, trackRad)
+				})
+			}
+
+			// Endpoint mark: crisp path cross for Error, glass arrowhead otherwise.
+			if st == StatusError {
+				midY := (y0 + y1) / 2
+				drawCross(p, cx, midY, 3.6, 1.7, t.Destructive)
+			} else {
+				arrowCol := col.Alpha(max(fillAlpha, 0.80))
+				if st == StatusIdle {
+					arrowCol = t.MutedText.Alpha(0.70)
+				}
+				drawArrowDown(p, cx, y1, arrowLen, arrowHalfW, arrowCol)
+			}
+
+			if hasLabel {
+				lblCol := t.MutedText
+				if st == StatusError || st == StatusWarning {
+					lblCol = col
+				}
+				p.Text(cx+9, r.Y+(r.H-10)/2, edge.Label, 9.5, lblCol)
+			}
+			return
+		}
+
+		// Horizontal edge.
+		cy := r.Y + r.H/2
+		if hasLabel {
+			cy = r.Y + r.H*0.68
+		}
+		x0 := r.X + 2
+		x1 := r.X + r.W - 2
+		if x1 <= x0+2 {
+			return
+		}
+		endX := x1
+		if st != StatusError {
+			endX = max(x0+2, x1-arrowLen)
+		}
+		segLen := endX - x0
+		trackRect := ui.Rect{X: x0, Y: cy - trackW/2, W: segLen, H: trackW}
+
+		if dashed {
+			drawGlassDashedH(p, x0, endX, cy, trackW, col.Alpha(fillAlpha), t, reduceTrans)
+		} else {
+			// Glass groove base + subtle lower rim highlight.
+			p.Fill(trackRect, grooveColor, trackRad)
+			if !reduceTrans {
+				rimRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + trackRect.H, W: max(segLen-2, 0), H: t.Hairline}
+				p.Fill(rimRect, t.WellRim.Alpha(0.55), 0)
+			}
+			if st != StatusIdle {
+				// Soft ambient luminous glow behind the glass tube.
+				if !reduceTrans {
+					glowA := float32(0.22)
+					if t.Dark {
+						glowA = 0.32
+					}
+					glowRect := ui.Rect{X: x0, Y: cy - trackW*1.9, W: segLen, H: trackW * 3.8}
+					p.FillGradient(glowRect, ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: ui.Transparent, At: 0},
+							{Color: col.Alpha(glowA * fillAlpha), At: 0.5},
+							{Color: ui.Transparent, At: 1},
+						},
+					}, trackW*1.9)
+				}
+				// Translucent luminous glass fill.
+				lit := col.MixOklab(ui.RGB(255, 255, 255), 0.24)
+				p.FillGradient(trackRect, ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{Color: col.Alpha(fillAlpha), At: 0},
+						{Color: lit.Alpha(min(fillAlpha+0.12, 1)), At: 0.55},
+						{Color: col.Alpha(fillAlpha), At: 1},
+					},
+				}, trackRad)
+			}
+			// Crisp specular top glass highlight along the tube.
+			if !reduceTrans {
+				specRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + 0.5, W: max(segLen-2, 0), H: t.Hairline}
+				p.Fill(specRect, ui.RGB(255, 255, 255).Alpha(0.42), 0)
+			}
+		}
+
+		// Flowing light pulse inside the active horizontal glass tube.
+		if cfg.animated && st == StatusActive && !reduceMotion && segLen > 2 {
+			p.AnimationFrame()
+			phase := flowPhase(p.Now().UnixMilli(), hopIdx)
+			pulseW := max(segLen*0.48, 8)
+			px := x0 - pulseW + (segLen+pulseW)*phase
+			p.Clip(trackRect, trackRad, func() {
+				bright := accent.MixOklab(ui.RGB(255, 255, 255), 0.65)
+				p.FillGradient(ui.Rect{X: px, Y: trackRect.Y, W: pulseW, H: trackW}, ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{Color: ui.Transparent, At: 0},
+						{Color: bright.Alpha(0.95), At: 0.62},
+						{Color: ui.Transparent, At: 1},
+					},
+				}, trackRad)
+			})
+		}
+
+		// Endpoint mark: crisp path cross for Error, glass arrowhead otherwise.
+		if st == StatusError {
+			midX := (x0 + x1) / 2
+			drawCross(p, midX, cy, 3.6, 1.7, t.Destructive)
+		} else {
+			arrowCol := col.Alpha(max(fillAlpha, 0.80))
+			if st == StatusIdle {
+				arrowCol = t.MutedText.Alpha(0.70)
+			}
+			drawArrowRight(p, x1, cy, arrowLen, arrowHalfW, arrowCol)
+		}
+
+		if hasLabel {
+			lblCol := t.MutedText
+			if st == StatusError || st == StatusWarning {
+				lblCol = col
+			}
+			tw, _ := p.MeasureText(r.W, ui.Span{Text: edge.Label, Size: 9.5})
+			tx := r.X + max((r.W-tw)/2, 1)
+			p.Text(tx, r.Y+2, edge.Label, 9.5, lblCol)
+		}
+	})
+}
+
+func flowPhase(nowMs int64, hopIdx int) float32 {
+	base := float64(nowMs%flowPeriodMs) / float64(flowPeriodMs)
+	p := math.Mod(base-float64(hopIdx)*hopPhaseOffset, 1.0)
+	if p < 0 {
+		p += 1.0
+	}
+	return float32(p)
+}
+
+func drawGlassDashedH(p *ui.Painter, x0, x1, cy, w float32, c ui.Color, t theme.Theme, reduceTrans bool) {
+	const dash, gap float32 = 4.5, 3.5
+	rad := w / 2
+	for x := x0; x < x1; x += dash + gap {
+		end := min(x+dash, x1)
+		if end-x < 1 {
+			continue
+		}
+		dr := ui.Rect{X: x, Y: cy - w/2, W: end - x, H: w}
+		p.Fill(dr, c, rad)
+		if !reduceTrans {
+			p.Fill(ui.Rect{X: x + 0.5, Y: dr.Y + 0.4, W: max(dr.W-1, 0), H: t.Hairline}, ui.RGB(255, 255, 255).Alpha(0.35), 0)
+		}
+	}
+}
+
+func drawGlassDashedV(p *ui.Painter, cx, y0, y1, w float32, c ui.Color, t theme.Theme, reduceTrans bool) {
+	const dash, gap float32 = 4.5, 3.5
+	rad := w / 2
+	for y := y0; y < y1; y += dash + gap {
+		end := min(y+dash, y1)
+		if end-y < 1 {
+			continue
+		}
+		dr := ui.Rect{X: cx - w/2, Y: y, W: w, H: end - y}
+		p.Fill(dr, c, rad)
+		if !reduceTrans {
+			p.Fill(ui.Rect{X: dr.X + 0.4, Y: y + 0.5, W: t.Hairline, H: max(dr.H-1, 0)}, ui.RGB(255, 255, 255).Alpha(0.35), 0)
+		}
+	}
+}
+
+func drawArrowRight(p *ui.Painter, tipX, cy, length, halfW float32, c ui.Color) {
+	var path ui.Path
+	path.MoveTo(tipX, cy)
+	path.LineTo(tipX-length, cy-halfW)
+	path.LineTo(tipX-length*0.72, cy)
+	path.LineTo(tipX-length, cy+halfW)
+	path.Close()
+	p.FillPath(&path, c)
+}
+
+func drawArrowDown(p *ui.Painter, cx, tipY, length, halfW float32, c ui.Color) {
+	var path ui.Path
+	path.MoveTo(cx, tipY)
+	path.LineTo(cx-halfW, tipY-length)
+	path.LineTo(cx, tipY-length*0.72)
+	path.LineTo(cx+halfW, tipY-length)
+	path.Close()
+	p.FillPath(&path, c)
+}
+
+func drawCross(p *ui.Painter, cx, cy, half, w float32, c ui.Color) {
+	var p1, p2 ui.Path
+	p1.MoveTo(cx-half, cy-half)
+	p1.LineTo(cx+half, cy+half)
+	p2.MoveTo(cx+half, cy-half)
+	p2.LineTo(cx-half, cy+half)
+	p.StrokePath(&p1, w, c)
+	p.StrokePath(&p2, w, c)
+}
+
+func capsuleMaterial(cfg config, m metrics, t theme.Theme, accent ui.Color, isTerminal, selected, reduceTrans bool) ui.Material {
+	if reduceTrans {
+		return nil
+	}
+	var tint ui.Color
+	if selected {
+		tint = accent.Alpha(0.14)
+	} else if isTerminal {
+		tint = accent.Alpha(0.08)
+	}
+	switch cfg.skin {
+	case skinLiquid:
+		return glass.Glass{Style: glass.Clear, Tint: tint}
+	case skinLens:
+		return liquid.Material{
+			Style:      liquid.Clear,
+			Tint:       tint,
+			Refraction: m.radius * 0.9,
+			Bezel:      m.radius * 0.55,
+			Specular:   true,
+		}
+	case skinCustom:
+		return cfg.face
+	}
+	return nil
+}
+
+func opaqueCapsuleFill(t theme.Theme, kind Kind) ui.Color {
+	if t.Dark {
+		if kind == KindOrigin {
+			return ui.Oklch(0.24, 0, 0)
+		}
+		return ui.Oklch(0.27, 0, 0)
+	}
+	if kind == KindOrigin {
+		return ui.Oklch(0.95, 0.004, 265)
+	}
+	return ui.Oklch(0.97, 0.004, 265)
+}

@@ -193,6 +193,7 @@ go run ./examples/gallery -shot ./out
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
 | `components/stepper` | 数值步进器，支持上下限、小数步长与自定义格式化 |
 | `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
+| `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
 
 ### 导航与结构
 | 包路径 | 说明 |
