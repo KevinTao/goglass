@@ -192,6 +192,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/toggle` | Spring-animated glass toggle switch with sizes & custom tint |
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
 | `components/stepper` | Numeric stepper with min/max bounds, decimal steps & custom formatting |
+| `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
 
 ### Navigation & Structure
 | Package | Description |

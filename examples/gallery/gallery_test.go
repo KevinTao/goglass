@@ -406,7 +406,7 @@ func TestSidebarNavigates(t *testing.T) {
 		t.Error("the Cards page still shows the buttons")
 	}
 	// Scroll the sidebar to bring items near the bottom into view.
-	tt.Scroll(100, height/2, 0, 560)
+	tt.Scroll(100, height/2, 0, 620)
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
@@ -414,7 +414,7 @@ func TestSidebarNavigates(t *testing.T) {
 	if app.page != pageTabBars || !tt.HasText("Showing") {
 		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page], tt.HasText("Showing"))
 	}
-	tt.Scroll(100, height/2, 0, -560)
+	tt.Scroll(100, height/2, 0, -620)
 	tt.Frame()
 	if err := tt.Click("Progress"); err != nil {
 		t.Fatal(err)
@@ -929,6 +929,28 @@ func TestNewComponentsPages(t *testing.T) {
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Zoom (step 0.25)") || !tt.HasText("100%") {
 			t.Fatalf("stepper page missing content: %v", tt.Texts())
+		}
+	})
+	t.Run("steps", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			app := newDemo()
+			app.page = pageSteps
+			app.skin = skin
+			tt := ui.NewTester(app.view, width, height)
+			for _, want := range []string{"Profile Info", "Experience", "Preferences", "Finish", "Job Types", "Preferred Location"} {
+				if !tt.HasText(want) {
+					t.Errorf("skin=%s missing text %q", skinNames[skin], want)
+				}
+			}
+			if skin == skinSolid {
+				if err := tt.Click("Continue"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(300 * time.Millisecond)
+				if app.stepsActive != 3 || !tt.HasText("Ready to submit") {
+					t.Errorf("clicking Continue did not advance to Finish: active=%d", app.stepsActive)
+				}
+			}
 		}
 	})
 	t.Run("table", func(t *testing.T) {

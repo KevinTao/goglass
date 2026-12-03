@@ -41,6 +41,7 @@ import (
 	"github.com/kevintao/goglass/components/skeleton"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/stepper"
+	"github.com/kevintao/goglass/components/steps"
 	"github.com/kevintao/goglass/components/table"
 	"github.com/kevintao/goglass/components/tabs"
 	"github.com/kevintao/goglass/components/textarea"
@@ -109,6 +110,7 @@ const (
 	pageDrawer
 	pageCommand
 	pageStepper
+	pageSteps
 	pageTable
 	pageEmpty
 	pagePagination
@@ -129,7 +131,7 @@ var pageNames = []string{
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Popover", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
-	"Drawer", "Command", "Stepper", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
+	"Drawer", "Command", "Stepper", "Steps", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab",
 }
 
@@ -161,6 +163,7 @@ var pageNotes = []string{
 	"Slide-over glass sheets anchored to the left or right edge with scrollable content.",
 	"⌘K command palette with live search filtering, grouped items and shortcut hints.",
 	"Numeric steppers with bounds, decimal step sizes, custom formatting and sizes.",
+	"Multi-step glass progress indicator with glowing active ring, luminous connectors and gliding callout card.",
 	"Glass data tables with sortable headers, row selection, striped and compact modes.",
 	"Centered empty-state placeholders with icons, descriptions and optional actions.",
 	"Glass pagination bars with smart ellipsis collapsing and configurable sizes.",
@@ -181,7 +184,7 @@ var pageIcons = []*ui.SVG{
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
-	iconDrawer, iconCommand, iconStepper, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
+	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle,
 }
 
@@ -298,6 +301,15 @@ type demo struct {
 	stepperQty      float64
 	stepperZoom     float64
 	stepperOpacity  float64
+	stepsFaces      [3]int
+	stepsActive     int
+	stepsPopupStep  int
+	stepsFullTime   bool
+	stepsRemote     bool
+	stepsCity       int
+	stepsName       string
+	stepsRole       string
+	stepsSizeStep   int
 	tableRow        int
 	tableSortCol    int
 	tableSortAsc    bool
@@ -377,6 +389,15 @@ func newDemo() *demo {
 	d.stepperQty = 3
 	d.stepperZoom = 1.0
 	d.stepperOpacity = 0.8
+	d.stepsFaces = [3]int{2, 2, 2}
+	d.stepsActive = 2
+	d.stepsPopupStep = 1
+	d.stepsFullTime = false
+	d.stepsRemote = true
+	d.stepsCity = -1
+	d.stepsName = "Alex Chen"
+	d.stepsRole = "Staff Designer"
+	d.stepsSizeStep = 1
 	d.tableRow = 0
 	d.tableSortCol = 0
 	d.tableSortAsc = true
@@ -528,6 +549,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.commands(c, t)
 	case pageStepper:
 		app.steppers(c, t)
+	case pageSteps:
+		app.stepsPage(c, t)
 	case pageTable:
 		app.tables(c, t)
 	case pageEmpty:
@@ -581,7 +604,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 			item(pageDialog), item(pageToast),
 			item(pageTextArea), item(pageMenu), item(pagePopover), item(pagePopup), item(pageAccordion),
 			item(pageAlert), item(pageAvatar), item(pageSkeleton), item(pageBreadcrumb), item(pageSeparator),
-			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
+			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageSteps), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
 			item(pageGauge), item(pageTabBars), item(pageSegmented), item(pageModules), item(pageTimeBar),
 		}},
 		{Title: "Glass", Items: []sidebar.Item{item(pageSidebar), item(pageIridescent)}},
@@ -1005,6 +1028,30 @@ func (app *demo) overview(c *ui.Context, t theme.Theme) {
 					ui.Text(c, f.name).FontSize(12).TextColor(app.note(t))
 					stepper.New(c, &app.stepperFaces[i], 0, 20, stepper.SM, f.sOpt)
 					pagination.New(c, &app.pageFaces[i], 5, pagination.SM, f.pOpt)
+				})
+			}
+		})
+	})
+
+	section(c, t, app.note(t), "Steps", "Multi-step glass progress indicators in Solid, Liquid and Lens.", func() {
+		items := []steps.Item{
+			{Title: "Profile"},
+			{Title: "Experience"},
+			{Title: "Prefs"},
+			{Title: "Finish"},
+		}
+		ui.Column(c).FillWidth().Gap(14).Children(func() {
+			for i, f := range []struct {
+				name string
+				opt  steps.Option
+			}{
+				{"Solid", steps.Solid(true)},
+				{"Liquid", steps.Liquid(true)},
+				{"Lens", steps.Lens(true)},
+			} {
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Text(c, f.name).FontSize(12).TextColor(app.note(t))
+					steps.New(c, &app.stepsFaces[i], items, steps.SM, steps.Clickable(true), f.opt)
 				})
 			}
 		})
@@ -3341,6 +3388,17 @@ func (app *demo) stepperFace() stepper.Option {
 	}
 }
 
+func (app *demo) stepsFace() steps.Option {
+	switch app.skin {
+	case skinLiquid:
+		return steps.Liquid(true)
+	case skinLens:
+		return steps.Lens(true)
+	default:
+		return steps.Solid(true)
+	}
+}
+
 func (app *demo) tableFace() table.Option {
 	switch app.skin {
 	case skinLiquid:
@@ -3524,6 +3582,189 @@ func (app *demo) steppers(c *ui.Context, t theme.Theme) {
 				ui.Text(c, "Disabled").FontSize(12).TextColor(app.note(t))
 				locked := 5.0
 				stepper.New(c, &locked, 0, 10, stepper.Disabled(true), faceOpt)
+			})
+		})
+	})
+}
+
+func (app *demo) stepsPage(c *ui.Context, t theme.Theme) {
+	faceOpt := app.stepsFace()
+	cities := []dropdown.Item{
+		{Label: "San Francisco"},
+		{Label: "New York"},
+		{Label: "London"},
+		{Label: "Tokyo"},
+		{Label: "Singapore"},
+	}
+
+	section(c, t, app.note(t), "Interactive Callout Wizard", "Click any step or press Continue — the glass callout pointer glides smoothly to the active step.", func() {
+		items := []steps.Item{
+			{
+				Title: "Profile Info",
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(12).Children(func() {
+						ui.Text(c, "Full Name").FontSize(13).FontWeight(500).TextColor(t.Foreground)
+						input.New(c, &app.stepsName, input.Placeholder("Enter your name"))
+						if button.New(c, "Continue", button.Primary, button.MD).FillWidth().Radius(999).Clicked() {
+							app.stepsActive = 1
+						}
+					})
+				},
+			},
+			{
+				Title: "Experience",
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(12).Children(func() {
+						ui.Text(c, "Current Role").FontSize(13).FontWeight(500).TextColor(t.Foreground)
+						input.New(c, &app.stepsRole, input.Placeholder("e.g. Product Engineer"))
+						ui.Row(c).FillWidth().Gap(10).Children(func() {
+							if button.New(c, "Back", button.Outline, button.MD).Grow(1).Radius(999).Clicked() {
+								app.stepsActive = 0
+							}
+							if button.New(c, "Continue", button.Primary, button.MD).Grow(2).Radius(999).Clicked() {
+								app.stepsActive = 2
+							}
+						})
+					})
+				},
+			},
+			{
+				Title: "Preferences",
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(14).Children(func() {
+						ui.Column(c).FillWidth().Gap(10).Children(func() {
+							ui.Text(c, "Job Types").FontSize(13).FontWeight(500).TextColor(t.Foreground)
+							ui.Row(c).Gap(22).AlignItems(ui.Center).Children(func() {
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									toggle.New(c, &app.stepsFullTime, toggle.Label("Full-time"), toggle.Tint(t.Progress))
+									ui.Text(c, "Full-time").FontSize(13).TextColor(t.Foreground)
+								})
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									toggle.New(c, &app.stepsRemote, toggle.Label("Remote"), toggle.Tint(t.Progress))
+									ui.Text(c, "Remote").FontSize(13).TextColor(t.Foreground)
+								})
+							})
+						})
+						ui.Column(c).FillWidth().Gap(8).Children(func() {
+							ui.Text(c, "Preferred Location").FontSize(13).FontWeight(500).TextColor(t.Foreground)
+							dropdown.New(c, &app.stepsCity, cities, dropdown.Placeholder("Select City")).FillWidth()
+						})
+						if button.New(c, "Continue", button.Primary, button.MD).FillWidth().Radius(999).Clicked() {
+							app.stepsActive = 3
+						}
+					})
+				},
+			},
+			{
+				Title: "Finish",
+				Content: func() {
+					cityLabel := "Any location"
+					if app.stepsCity >= 0 && app.stepsCity < len(cities) {
+						cityLabel = cities[app.stepsCity].Label
+					}
+					ui.Column(c).FillWidth().Gap(12).Children(func() {
+						ui.Text(c, "Ready to submit").FontSize(14).FontWeight(600).TextColor(t.Foreground)
+						ui.Text(c, fmt.Sprintf("%s · %s · %s", app.stepsName, app.stepsRole, cityLabel)).
+							FontSize(12.5).TextColor(t.MutedText)
+						if button.New(c, "Restart Wizard", button.Outline, button.MD).FillWidth().Radius(999).Clicked() {
+							app.stepsActive = 0
+						}
+					})
+				},
+			},
+		}
+
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(8, 0).Children(func() {
+			steps.New(c, &app.stepsActive, items,
+				steps.Clickable(true),
+				steps.CardWidth(360),
+				steps.CardPadding(20),
+				steps.Label("Onboarding wizard"),
+				faceOpt,
+			).MaxWidth(580)
+		})
+	})
+
+	section(c, t, app.note(t), "Liquid Popup Mode", "Card stays hidden by default; click any step circle to morph open a Liquid Glass popup card beneath it.", func() {
+		popupItems := []steps.Item{
+			{
+				Title: "Account",
+				Icon:  iconAvatar,
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(10).Children(func() {
+						ui.Text(c, "Account Setup").FontSize(14).FontWeight(600).TextColor(t.Foreground)
+						ui.Text(c, "Verify your handle and workspace credentials.").FontSize(12.5).TextColor(t.MutedText)
+						if button.New(c, "Next Step", button.Primary, button.SM).FillWidth().Radius(999).Clicked() {
+							app.stepsPopupStep = 1
+						}
+					})
+				},
+			},
+			{
+				Title: "Preferences",
+				Icon:  iconSparkle,
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(10).Children(func() {
+						ui.Text(c, "Preferences").FontSize(14).FontWeight(600).TextColor(t.Foreground)
+						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+							toggle.New(c, &app.stepsRemote, toggle.Label("Remote"), toggle.Tint(t.Progress))
+							ui.Text(c, "Enable remote sync").FontSize(13).TextColor(t.Foreground)
+						})
+						if button.New(c, "Continue", button.Primary, button.SM).FillWidth().Radius(999).Clicked() {
+							app.stepsPopupStep = 2
+						}
+					})
+				},
+			},
+			{
+				Title: "Launch",
+				Label: "GO",
+				Content: func() {
+					ui.Column(c).FillWidth().Gap(10).Children(func() {
+						ui.Text(c, "Ready to Launch").FontSize(14).FontWeight(600).TextColor(t.Foreground)
+						ui.Text(c, "All checks passed. Click outside or press Esc to re-merge.").FontSize(12.5).TextColor(t.MutedText)
+					})
+				},
+			},
+		}
+
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(8, 0).Children(func() {
+			steps.New(c, &app.stepsPopupStep, popupItems,
+				steps.CardPopup,
+				steps.CardWidth(300),
+				steps.CardPadding(18),
+				steps.Label("Popup wizard"),
+				faceOpt,
+			).MaxWidth(520)
+		})
+	})
+
+	section(c, t, app.note(t), "Sizes & States", "Small, medium and large tracks, custom tints and error status overrides.", func() {
+		simple := []steps.Item{
+			{Title: "Account", Description: "Create ID"},
+			{Title: "Verify", Description: "Email check"},
+			{Title: "Deploy", Description: "Go live"},
+		}
+		errItems := []steps.Item{
+			{Title: "Upload", Status: steps.StatusCompleted},
+			{Title: "Validate", Status: steps.StatusError, Description: "Schema mismatch"},
+			{Title: "Publish", Status: steps.StatusPending},
+		}
+		errStep := 1
+
+		ui.Column(c).FillWidth().Gap(24).Children(func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, "Small (SM)").FontSize(12).TextColor(app.note(t))
+				steps.New(c, &app.stepsSizeStep, simple, steps.SM, steps.Clickable(true), faceOpt).MaxWidth(540)
+			})
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, "Large (LG) · Custom emerald tint").FontSize(12).TextColor(app.note(t))
+				steps.New(c, &app.stepsSizeStep, simple, steps.LG, steps.Clickable(true),
+					steps.Tint(ui.Oklch(0.62, 0.16, 155)), faceOpt).MaxWidth(540)
+			})
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, "Error status override").FontSize(12).TextColor(app.note(t))
+				steps.New(c, &errStep, errItems, steps.MD, faceOpt).MaxWidth(540)
 			})
 		})
 	})

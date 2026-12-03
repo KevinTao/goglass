@@ -192,6 +192,7 @@ go run ./examples/gallery -shot ./out
 | `components/toggle` | スプリングアニメーション付きガラストグルスイッチ |
 | `components/slider` | ドラッグ時に変形・発光するノブ、目盛り、ツールチップ付きスライダー |
 | `components/stepper` | 最小/最大値・小数ステップ・カスタムフォーマット対応ステッパー |
+| `components/steps` | 発光ダブルリング・光沢コネクター・追従ガラスコールアウトカード付きマルチステップインジケーター |
 
 ### ナビゲーション・構造
 | パッケージ | 説明 |

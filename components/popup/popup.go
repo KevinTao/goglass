@@ -425,9 +425,29 @@ var (
 	closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
 )
 
+// Anchor describes any trigger element for NewAnchor so non-button controls
+// (such as circular step nodes) can drive the same liquid-morphing popup.
+type Anchor struct {
+	Element        ui.Element
+	CornerRadius   float32
+	SurfaceTint    ui.Color
+	ReplaceSurface func(func(*ui.Painter, ui.Rect))
+}
+
 // New shows a Liquid Glass popup that separates from trigger while *open is
 // true, and smoothly merges back into trigger when *open becomes false.
 func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts ...Option) Popup {
+	return NewAnchor(c, Anchor{
+		Element:        trigger.Element,
+		CornerRadius:   trigger.CornerRadius(),
+		SurfaceTint:    trigger.SurfaceTint(),
+		ReplaceSurface: trigger.ReplaceSurface,
+	}, open, content, opts...)
+}
+
+// NewAnchor shows a Liquid Glass popup that separates from anchor while *open
+// is true, and smoothly merges back into anchor when *open becomes false.
+func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ...Option) Popup {
 	cfg := config{
 		width:         260,
 		padding:       16,
@@ -452,11 +472,11 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 	}
 	cfg.pinchStart = min(cfg.pinchStart, 0.98)
 	cfg.pinchEnd = max(cfg.pinchEnd, cfg.pinchStart+0.02)
-	if open == nil || !trigger.Valid() {
+	if open == nil || !anchor.Element.Valid() {
 		return Popup{}
 	}
 
-	st := ui.Local(trigger.Element, "gg:popup-state", func() animState { return animState{} })
+	st := ui.Local(anchor.Element, "gg:popup-state", func() animState { return animState{} })
 	if !st.inited {
 		st.inited = true
 		st.lastOpen = *open
@@ -467,7 +487,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 		st.settledAt = 0
 	}
 
-	channels, animating := animatePopup(trigger.Element, *open, cfg)
+	channels, animating := animatePopup(anchor.Element, *open, cfg)
 	var elapsed time.Duration
 	if !cfg.hasManual {
 		if animating {
@@ -488,13 +508,13 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 	if cfg.hasRadius {
 		targetRadius = cfg.radius
 	}
-	fromRadius := trigger.CornerRadius()
+	fromRadius := anchor.CornerRadius
 	if fromRadius <= 0 {
 		fromRadius = t.ControlRadius
 	}
 	// Use the resting layout to identify circles. The visual bounds can
 	// already be stretched by the trigger's press animation.
-	anchorLayout := trigger.LayoutBounds()
+	anchorLayout := anchor.Element.LayoutBounds()
 	circularAnchor := anchorLayout.W > 0 && anchorLayout.H > 0 &&
 		math.Abs(float64(anchorLayout.W-anchorLayout.H)) <= 0.5 &&
 		2*fromRadius >= max(anchorLayout.W, anchorLayout.H)-0.5
@@ -511,7 +531,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 
 		// 2. Popup content container anchored to the trigger button.
 		panel = ui.Box(c).Role(ui.RolePopup).FocusRing(false).TextColor(t.Foreground)
-		attachPanel(panel, trigger.Element, cfg.placement, cfg.gap)
+		attachPanel(panel, anchor.Element, cfg.placement, cfg.gap)
 		if cfg.width > 0 {
 			panel.Width(cfg.width)
 		}
@@ -522,7 +542,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 		mat := materialFor(cfg, t)
 		pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
 		replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
-			!c.Preferences().ReduceTransparency
+			!c.Preferences().ReduceTransparency && anchor.ReplaceSurface != nil
 		var paintedAt time.Time
 		var sharedSurface liquid.Morph
 		var overlayClip ui.Rect
@@ -534,7 +554,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 		contentAlpha := smoothstep(0.80, 0.99, bloom)
 		inert := !cfg.hasManual && (!*open || contentAlpha < 0.5)
 		panel.IgnoreInput(inert).AccessHidden(inert)
-		anchorNow := rectOf(trigger.Element)
+		anchorNow := rectOf(anchor.Element)
 		targetNow := st.lastTarget
 		measured := panel.LayoutBounds()
 		if measured.W > 0 && measured.H > 0 {
@@ -558,7 +578,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 				panel.ClipInset(insetY, insetX, insetY, insetX, frame.radius)
 			}
 			if replaceFace && frame.merge > 0.25 {
-				tint := trigger.SurfaceTint()
+				tint := anchor.SurfaceTint
 				sharedSurface = liquid.Morph{
 					Material:    mat,
 					From:        frame.stretchedAnchor(anchorNow),
@@ -579,7 +599,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 				// Clip one contour at the original trigger edge. Its rear
 				// half is under the label, and its front half is in the
 				// overlay so neighbouring controls can't cover the drop.
-				trigger.ReplaceSurface(func(p *ui.Painter, box ui.Rect) {
+				anchor.ReplaceSurface(func(p *ui.Painter, box ui.Rect) {
 					sx, sy := box.W/anchorNow.W, box.H/anchorNow.H
 					toLocal := func(r ui.Rect) ui.Rect {
 						return ui.Rect{
@@ -607,7 +627,7 @@ func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts 
 
 		// Paint the liquid-separated glass surface on the canvas behind panel.
 		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-			anchorRect := rectOf(trigger.Element)
+			anchorRect := rectOf(anchor.Element)
 			targetRect := panel.LayoutBounds()
 			if targetRect.W <= 0 || targetRect.H <= 0 {
 				targetRect = st.lastTarget

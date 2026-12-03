@@ -192,6 +192,7 @@ go run ./examples/gallery -shot ./out
 | `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
 | `components/stepper` | 数值步进器，支持上下限、小数步长与自定义格式化 |
+| `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
 
 ### 导航与结构
 | 包路径 | 说明 |
