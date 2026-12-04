@@ -1,0 +1,276 @@
+# goglass 组件开发统一规范
+
+本文档基于 `goglass` 现有组件（含 `button`、`card`、`steps`、`route`、`tabs`、`capsule`、`sidebar`、`toast`、图表系等）提炼而成，作为后续新组件设计与评审的统一基准，确保整个组件库在 **API 形态、玻璃质感、交互手感、动画节奏、内存安全与无障碍体验** 上高度一致。
+
+---
+
+## 1. 包组织与文件结构规范
+
+- **包路径**：所有公开 UI 组件统一放在 `components/<name>` 下，包名与目录名一致（全小写单词，不加复数后缀除非语义需要，如 `tabs`、`steps`）。
+- **标准文件组成**：
+  - `components/<name>/<name>.go`：组件核心实现与公开 API（包顶部必须有清晰 GoDoc 及最小可运行示例）。
+  - `components/<name>/<name>_test.go`：渲染、交互、尺寸、材质、无障碍与动画测试。
+  - `components/<name>/lifecycle_test.go`：动态增删数据、隐藏/重建时的状态清理与内存不泄漏测试（有内部缓存或 map/slice 状态时必备）。
+- **禁止项**：
+  - 非 `*_test.go` 文件严禁 `import "testing"`。
+  - 公共几何、圆角、玻璃面、动效、指针跟随逻辑必须复用 `internal/*`（`internal/face`、`internal/corner`、`internal/motion`、`internal/follow`、`internal/glow`、`internal/chart`），禁止在各组件内重复造轮子。
+
+---
+
+## 2. 导出 API 与统一参数规范
+
+### 2.1 构造函数与返回值
+- 统一入口函数签名：
+  ```go
+  func New(c *ui.Context, /* 必需数据/状态指针 */, opts ...Option) <Component>
+  ```
+- **内嵌 `ui.Element`**：返回的组件结构体必须内嵌 `ui.Element`，使调用方可直接链式调用 `mygo/ui` 的布局修饰器（`.Width(...)`、`.Grow(1)`、`.MaxWidth(...)`、`.Margin(...)`）：
+  ```go
+  type Route struct {
+      ui.Element
+  }
+  ```
+- 若组件有值变化语义（如表单、步骤条、分段选择），可提供 `Changed() bool` 方法。
+
+### 2.2 Functional Option 模式
+```go
+type Option interface{ apply(*config) }
+
+type optionFunc func(*config)
+
+func (f optionFunc) apply(cfg *config) { f(cfg) }
+```
+- **防空安全**：遍历 `opts` 时必须判空 `if o != nil { o.apply(&cfg) }`。
+- **枚举型选项直接实现 `Option`**：`Size`、`Variant`、`Orientation` 等枚举类型除可配合函数式 Option（如 `Direction(o)`）外，建议直接实现 `apply(*config)` 与 `String() string`，支持 `route.SM`、`button.Primary` 这种简洁写法。
+
+### 2.3 统一尺寸规范（`Size`）
+```go
+type Size int
+
+const (
+    SM Size = iota
+    MD // 默认尺寸
+    LG
+)
+
+var Sizes = []Size{SM, MD, LG}
+```
+- 默认值统一为 `MD`（除非组件有明确理由）。
+- 内部用 `metricsFor(s Size) metrics` 集中管理该尺寸下的字号、内边距、圆角、图标尺寸、线宽与最小宽高，禁止在绘制代码中散落魔法数字。
+
+### 2.4 统一 Option 命名词表
+保持跨组件 Option 名称 100% 一致，避免同义词混用：
+
+| 类别 | 统一命名 | 说明 |
+| --- | --- | --- |
+| 材质皮肤 | `Solid(bool)`、`Liquid(bool)`、`Lens(bool)`、`LiquidWith(...)` | 所有有玻璃表面的组件必备 |
+| 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值（`A == 0`）回退主题色 `t.Progress` |
+| 动效开关 | `Animated(bool)` | 默认 `true`；受 `ReduceMotion` 约束 |
+| 交互回调 | `OnClick(func())`、`OnChange(func(T))`、`OnSelect(func(int))` | 统一 `On<Action>` 前缀 |
+| 选中与禁用 | `Selected(int)`、`Disabled(bool)` | 无选中时约定为 `-1` |
+| 方向与布局 | `Direction(Orientation)`、`Min*Width` / `Max*Width` | `Horizontal` / `Vertical` / `Auto` |
+| 无障碍名称 | `Name(string)` / `Label(string)` | 提供合理默认值（如 `"Route"`、`"Steps"`） |
+
+---
+
+## 3. 视觉风格与 Design Token 规范
+
+所有颜色、圆角、发丝线宽、模糊半径必须从 `t := theme.Resolve(c)` 获取，天然同时支持 **Light / Dark** 及 `ui.Themed(...)` 子树：
+
+### 3.1 表面厚度层级（Opacity 递增）
+- `t.Control`：最轻透的控件玻璃（按钮、胶囊、起点节点）。
+- `t.Panel`：面板层。
+- `t.Card`：卡片与标准节点胶囊。
+- `t.Popover`：最厚实的浮层（弹窗、菜单、气泡），避免透底影响可读性。
+
+### 3.2 关键语义色（注意避坑）
+> [!IMPORTANT]
+> **`t.Accent` 不是亮强调色！** 在 `theme.Theme` 中，`t.Accent` 源自 shadcn 语义，是 8–9% 透明度的中性悬停底色。亮强调色（如进度条、激活连线、高亮边框、流光）应统一使用 **`t.Progress`**（日间 `Oklch(0.63, 0.16, 245)`，夜间 `Oklch(0.73, 0.15, 245)`）。
+
+- **正常文本 / 次级文本**：`t.Foreground` / `t.MutedText`
+- **成功（Success）**：Light `ui.Oklch(0.55, 0.16, 150)` / Dark `ui.Oklch(0.72, 0.16, 150)`
+- **警告（Warning）**：Light `ui.Oklch(0.62, 0.16, 75)` / Dark `ui.Oklch(0.78, 0.15, 78)`
+- **错误（Error / Destructive）**：`t.Destructive`
+- **颜色混合**：状态过渡、悬停提亮、白光混合统一使用 `MixOklab(...)`，避免 RGB 线性混合发灰。
+
+### 3.3 玻璃边缘“四件套”
+Solid Glass 风格的辨识度来自边缘而非强透明：
+1. **顶边高光线**：`face.Line{Y: t.Hairline, C: t.ControlRim}`（或 `t.Rim`）
+2. **外围发丝边框**：`t.Hairline`（`0.5 DIP`，Retina 下为 1px）+ `t.Edge`
+3. **凹槽/导光管反光**：底色 + 下/侧边 `t.WellRim` 反光 + 顶部白色半透明高光（`steps` / `route` 连线均采用此方案）
+4. **外围焦点/选中环**：`face.Ring(p, r, rad, width, color)`
+
+---
+
+## 4. 三大玻璃材质体系规范
+
+每个玻璃表面组件必须完整支持以下 4 种皮肤 Option，默认 `skinSolid`：
+
+```go
+type skin uint8
+const (
+    skinSolid skin = iota
+    skinLiquid
+    skinLens
+    skinCustom
+)
+```
+
+| 皮肤 | 底层实现 | 适用场景与细节 |
+| --- | --- | --- |
+| `Solid(true)` | `glass.Blur{Radius: t.ControlBlur}` + `face.Draw(...)` | 默认样式；烟熏玻璃面 + 顶边高光 + 发丝边框 |
+| `Liquid(true)` | `glass.Glass{Style: glass.Clear, Tint: tint}` | 调用 mygo 原生玻璃插件 |
+| `Lens(true)` | `liquid.Material{Style: liquid.Clear, Refraction: ..., Bezel: ..., Specular: true}` | goglass 自研液态玻璃折射光学材质 |
+| `LiquidWith(m)` | 直接应用调用方传入的 `ui.Material` | 供业务自定义折射/色调 |
+
+- **透明降级铁律**：当 `c.Preferences().ReduceTransparency` 或 `p.Preferences().ReduceTransparency` 为 `true` 时，**禁止**挂载折射/模糊材质，自动回退为高对比度的不透明 Solid 填充面。
+
+---
+
+## 5. 绘制、圆角与层级规范（含 `mygo/ui` 避坑指南）
+
+### 5.1 连续圆角（Squircle）
+- 使用 `internal/face`（内部自动调用 `internal/corner`）绘制玻璃面与外环，获得 Apple 风格的连续曲率圆角（`Squircle = 0.8125`）。
+- 嵌套圆角需遵循同心圆角（`corner.ConcentricRadii`）原则，避免内外圆角曲率打架。
+
+### 5.2 `ui.Painter` 绘制避坑
+> [!WARNING]
+> **`p.Line(x0, y0, x1, y1, w, c)` 只能画水平或垂直矩形，不能画斜线！**
+> 任何斜线、箭头、叉号（`×`）、勾选（`✓`）、折线都必须使用 `ui.Path`（`MoveTo` / `LineTo` / `Close`）配合 `p.FillPath` 或 `p.StrokePath` 绘制。
+
+### 5.3 绘制层级（`ZIndex`）规范
+在复合组件（如节点 + 连线、卡片 + 气泡、按钮组）中，必须显式规划 `ZIndex`，不能依赖默认树顺序（否则后绘制的连线会遮挡前一个按压放大或拖拽中的节点）：
+- **`ZIndex(0)`**：背景轨、连线、分割线、底槽（永远处于最底层）。
+- **`ZIndex(1)`**：常规交互节点、胶囊、卡片本体。
+- **`ZIndex(2)`**：当前正在按压（`pressed`）、拖拽或浮起高亮的元素（确保拖拽变形时掠过相邻节点之上）。
+
+### 5.4 文本截断规范
+单行可能超长的文本统一使用：
+```go
+ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+```
+其父级列/行容器也必须设置 `.Shrink(1).MinWidth(0)`，否则 flex 子项不会触发截断。
+
+---
+
+## 6. 交互手感与动画规范
+
+### 6.1 统一动效曲线（`internal/motion`）
+禁止随意手写时长和缓动，优先复用 `internal/motion` 预设：
+- `motion.Color`（150ms EaseOut，`NonMotion: true`）：悬停底色、边框、文字色、焦点环淡入淡出（在 `ReduceMotion` 下仍保持平滑颜色反馈）。
+- `motion.FastFade`（180ms EaseOut，`NonMotion: true`）：遮罩层与快速显隐。
+- `motion.Toggle`（220ms Spring, Bounce 0.18）：开关、选中点、指示器切换。
+- `motion.Pop`（210ms Spring, Bounce 0.07）：弹层、菜单、卡片入场。
+- `motion.Slide`（260ms Spring, Bounce 0.04）：抽屉、Toast、滑移过渡。
+
+### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
+所有可交互玻璃控件（按钮、卡片、步骤节点、链路节点、`+K` 胶囊等）统一遵循 `goglass` 招牌触感，**点击时应是微幅放大而非缩小**：
+1. **按压指针高光（`internal/glow`）**：
+   ```go
+   btn, held := el.PressedButton()
+   pressed := !disabled && held && btn == 0
+   gs, gx, gy := glow.Apply(el, pressed)
+   // 在 el.Draw 内：
+   if gs > 0.004 {
+       glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+   }
+   ```
+2. **按压放大 + 拖拽软体变形（`internal/follow`）**：
+   ```go
+   // 在 el.Children(...) 之后调用：
+   if !disabled {
+       follow.Apply(c, el, el, follow.Options{})
+   }
+   ```
+   - `follow.Apply` 已内置 `ReduceMotion` 降级和按压平滑放大；
+   - 仅当外部使用自带按压放大的原生交互材质时，才传 `NoGrow: true` 避免双重放大。
+
+### 6.3 连续循环动效（流光 / 呼吸 / 扫光）
+- **必须在 `Draw` 回调内驱动**，使用 `p.AnimationFrame()` + `p.Now().UnixMilli()` 计算连续相位，**不要**在视图构建阶段做高频重绘。
+- 多跳波浪动画建议按序号错开相位（如 `route` 每跳错开 `0.18`）。
+- 必须在 `cfg.animated && !p.Preferences().ReduceMotion` 条件下才调用 `p.AnimationFrame()`，避免静止组件空转消耗 GPU/CPU。
+
+### 6.4 折叠 / 展开与布局过渡动画
+- **首次挂载禁止误触发动画**：用状态标记 `init` 在首帧调用 `el.Jump(key, initialVal)`，仅在后续状态切换时调用 `el.AnimateTo(...)`。
+- **消除抖动**：横向展开/收起（如 `route` 的 `+K` 展开）时：
+  - 使用居中对齐的 `ui.Row(c).Width(slotW).AlignItems(ui.Center).Justify(ui.Center).ClipX()` 向两侧对称展开；
+  - 过渡叠加层使用 `Absolute().Top(0).Bottom(0).Left(0).Right(0)` 锁定中心，**禁止改变垂直缩放（`ScaleY == 1`）**，防止整行高度抖动。
+- 状态通过点击即时翻转时，调用 `c.AnimationFrame()` 确保弹簧动画立即在下一帧启动。
+
+---
+
+## 7. 响应式与元素 Key 规范
+
+- **稳定 `Key`**：动态列表中的节点或动画承载元素必须设置稳定 `Key`（优先用业务 `ID`，缺省回退索引，如 `"gg:route-node:" + key`），确保动画状态和 `ui.Local` 绑定准确。
+- **响应式容器宽度探测**（如 `Auto` 横纵切换）：
+  1. 优先读取 `root.LayoutBounds().W`；
+  2. 其次读取 `st.lastWidth`；
+  3. 首帧兜底读取 `c.Size()`；
+  4. 在 `root.Draw` 中监听 `r.W` 变化，仅当跨越阈值且 `r.W != st.lastWidth` 时更新并 `c.Invalidate()`（严防无限重绘死循环）。
+
+---
+
+## 8. 内存管理与状态生命周期规范
+
+> [!CAUTION]
+> 桌面端 UI 组件会长期运行且数据会频繁刷新，**严禁使用无界增长的包级全局缓存**！
+
+1. **禁止全局常驻缓存**：如 SVG 解析结果、临时纹理、节点状态，必须挂在 `ui.Local(root, ...)` 的组件实例状态结构体下，随组件卸载自动 GC。
+2. **每帧清理失效缓存（Mark-and-Sweep）**：
+   - 如 `routeState.icons`：本帧用到的标记 `used = true`，帧末 `pruneIcons()` 删除未使用的 key；空集合直接置 `nil`。
+3. **动态集合裁剪与缩容**：
+   - 切片缩小时（如 `toast.Stack`、`chart.TrimVisibility`）：
+     - 使用 `clear(slice[newLen:])` 清零尾部元素，防止底层数组长期持有大对象指针导致内存泄漏；
+     - 当有效长度远小于容量（如 `count < cap(s)/2`）时 `slices.Clone` 缩容；长度归 0 时直接置 `nil`。
+   - Map 缩小时（如 `sidebar` 的 `open` 状态）：
+     - 清理已不在当前树中的路径；当节点数锐减（`total < len(m)/2`）时重建 map 释放旧桶内存。
+4. **空数据边界**：`nodes == nil` / `len(items) == 0` 时必须安全返回且主动清空内部缓存，绝不 panic。
+
+---
+
+## 9. 无障碍与系统偏好规范
+
+- **语义角色（Role）**：
+  - 导航容器：`ui.RoleNavigation` + `Label(cfg.name)`
+  - 可点击项：使用 `ui.ButtonBase(c)`（自动具备 `RoleButton`、键盘聚焦、点击事件）+ `Cursor(ui.CursorPointer)`
+  - 纯展示分组：`ui.RoleGroup` + `Label(...)`
+  - 禁用项：`Disabled(true)` 或降级为非按钮角色 + 降低不透明度（`0.5`）
+- **Tooltip**：重要省略信息或状态详情通过 `.Tooltip(...)` 暴露。
+- **双偏好强制适配**：
+  - `ReduceMotion`：停用流光、呼吸、弹簧缩放与拖拽变形，保留 `NonMotion: true` 的平滑颜色反馈。
+  - `ReduceTransparency`：关闭模糊与液态折射，切换为高对比度不透明填充与清晰边框。
+
+---
+
+## 10. 测试规范
+
+所有新组件必须使用 `ui.NewTester` 编写无头自动化测试：
+
+1. **基础功能测试（`<name>_test.go`）**：
+   - 正常渲染（`tt.Image() != nil`）与关键文案检查（`tt.HasText(...)`）；
+   - Light / Dark 主题 × `Solid` / `Liquid` / `Lens` / `LiquidWith` × 全部 `Sizes` 矩阵渲染；
+   - 交互回调、禁用拦截、边界空数据；
+   - 无障碍树校验（`tt.AccessByRole(...)`）；
+   - 动效验证：使用 `tt.Press` / `tt.Move` / `tt.Advance(...)` / `tt.Frame()` 校验动画中段状态、无垂直抖动、按压放大与拖拽偏移；
+   - `tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})` 降级验证。
+2. **生命周期与内存测试（`lifecycle_test.go`）**：
+   - 验证数据缩减/切换/清空后，内部缓存 map/slice 长度正确收缩且无脏条目残留。
+3. **Gallery 集成回归（`examples/gallery/gallery_test.go`）**：
+   - 在 `TestNewComponentsPages` 中覆盖新页面在 `Solid` / `Liquid` / `Lens` 三种皮肤下的渲染与核心交互。
+
+---
+
+## 11. 新组件交付 Checklist
+
+提交新组件前逐项核对：
+
+- [ ] 包位于 `components/<name>`，结构体嵌入 `ui.Element`，支持 `Option` 与 `Size`（`SM`/`MD`/`LG`）。
+- [ ] 支持 `Solid` / `Liquid` / `Lens` / `LiquidWith` 四种材质接口，且遵循 `ReduceTransparency` 降级。
+- [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
+- [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
+- [ ] 连续动画在 `Draw` 内用 `p.AnimationFrame()` 驱动，且严格遵循 `ReduceMotion`。
+- [ ] 复合元素显式划分 `ZIndex`（连线/底槽 `0` < 节点 `1` < 按压拖拽 `2`），斜线/箭头使用 `ui.Path`。
+- [ ] 无全局常驻缓存，动态状态切片/map 具备裁剪与释放逻辑，并附带 `lifecycle_test.go`。
+- [ ] 在 `examples/gallery/gallery.go` 新增展示页（同步更新 `page*` 枚举、`pageNames`、`pageNotes`、`pageIcons`、侧边栏与 `face` 辅助方法）及 `gallery_test.go` 用例。
+- [ ] 同步更新 `README.md`、`README.zh-CN.md`、`README.ja.md` 的组件一览表。
+- [ ] `go test ./...` 与 `go vet ./...` 全部通过。

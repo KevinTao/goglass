@@ -22,7 +22,7 @@ go run ./examples/gallery
 
 ## Component Conventions
 
-All UI components live in `components/<name>` and should follow these shared patterns so the library feels cohesive:
+All UI components live in `components/<name>` and should follow these shared patterns so the library feels cohesive (for the full specification covering tokens, materials, layering, animations, memory lifecycle, and testing, see [COMPONENT_GUIDE.md](COMPONENT_GUIDE.md)):
 
 1. **Functional Options & Sizes**
    - Expose `type Option interface{ apply(*config) }` and option constructors (`Label`, `Tint`, `Animated`, etc.).
