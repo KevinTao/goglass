@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -314,6 +315,7 @@ type demo struct {
 	stepsRole       string
 	stepsSizeStep   int
 	routeSelected   int
+	routeExpanded   bool
 	tableRow        int
 	tableSortCol    int
 	tableSortAsc    bool
@@ -2056,7 +2058,7 @@ func (app *demo) badges(c *ui.Context, t theme.Theme) {
 				for i, tag := range app.badgeTags {
 					idx := i
 					badge.New(c, tag, append(app.badgeOptions(), badge.Outline, badge.OnDismiss(func() {
-						app.badgeTags = append(app.badgeTags[:idx], app.badgeTags[idx+1:]...)
+						app.badgeTags = slices.Delete(app.badgeTags, idx, idx+1)
 					}))...)
 				}
 				if len(app.badgeTags) < 3 {
@@ -3844,7 +3846,7 @@ func (app *demo) routePage(c *ui.Context, t theme.Theme) {
 		})
 	})
 
-	section(c, t, app.note(t), "Collapsed Multi-Hop Chain", "MaxVisible collapses middle hops into a clickable +K capsule.", func() {
+	section(c, t, app.note(t), "Collapsed Multi-Hop Chain", "MaxVisible collapses middle hops into a clickable +K capsule with smooth expand/collapse animation.", func() {
 		longNodes := []route.Node{
 			{ID: "c0", Title: "Client", Subtitle: "iOS", Kind: route.KindOrigin, Status: route.StatusActive},
 			{ID: "c1", Title: "Edge PoP", Subtitle: "SG", Kind: route.KindHop, Status: route.StatusActive},
@@ -3852,13 +3854,27 @@ func (app *demo) routePage(c *ui.Context, t theme.Theme) {
 			{ID: "c3", Title: "Mesh Relay", Subtitle: "gRPC", Kind: route.KindHop, Status: route.StatusActive},
 			{ID: "c4", Title: "Origin API", Subtitle: "us-west", Badge: "92 ms", Kind: route.KindTerminal, Status: route.StatusActive},
 		}
-		route.New(c, longNodes,
-			route.SM,
-			route.MaxVisible(2),
-			route.Animated(true),
-			route.Name("Request Trace"),
-			faceOpt,
-		)
+		maxVis := 2
+		if app.routeExpanded {
+			maxVis = 0
+		}
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			route.New(c, longNodes,
+				route.SM,
+				route.MaxVisible(maxVis),
+				route.OnExpand(func() { app.routeExpanded = true }),
+				route.Animated(true),
+				route.Name("Request Trace"),
+				faceOpt,
+			)
+			toggleLabel := "Expand All Hops"
+			if app.routeExpanded {
+				toggleLabel = "Collapse Middle Hops"
+			}
+			button.New(c, toggleLabel, button.Outline, button.SM, button.OnClick(func() {
+				app.routeExpanded = !app.routeExpanded
+			}))
+		})
 	})
 
 	section(c, t, app.note(t), "Vertical Pipeline & Fault States", "Vertical orientation for narrow containers with Pending, Warning and Error edges.", func() {

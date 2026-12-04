@@ -18,7 +18,7 @@ package route
 import (
 	"math"
 	"strconv"
-	"sync"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
@@ -416,8 +416,24 @@ func metricsFor(s Size) metrics {
 }
 
 type routeState struct {
-	lastWidth float32
-	expanded  bool
+	lastWidth     float32
+	expanded      bool
+	expandInit    bool
+	lastHead      int
+	lastTail      int
+	lastNodeCount int
+	collapseW     float32
+	midExpandedW  float32
+	icons         map[string]*cachedIcon
+}
+
+type cachedIcon struct {
+	svg  *ui.SVG
+	used bool
+}
+
+var expandAnim = ui.Animation{
+	Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.06},
 }
 
 const (
@@ -427,26 +443,38 @@ const (
 	hopPhaseOffset           float64 = 0.18
 )
 
-var svgCache sync.Map // string -> *ui.SVG
-
-func parseIcon(raw []byte) *ui.SVG {
+func (st *routeState) icon(raw []byte) *ui.SVG {
 	if len(raw) == 0 {
 		return nil
 	}
-	key := string(raw)
-	if v, ok := svgCache.Load(key); ok {
-		if s, ok := v.(*ui.SVG); ok {
-			return s
+	if st != nil {
+		if icon := st.icons[string(raw)]; icon != nil {
+			icon.used = true
+			return icon.svg
 		}
-		return nil
 	}
-	parsed, err := ui.ParseSVG(raw)
-	if err != nil {
-		svgCache.Store(key, (*ui.SVG)(nil))
-		return nil
+	parsed, _ := ui.ParseSVG(raw)
+	if st != nil {
+		if st.icons == nil {
+			st.icons = make(map[string]*cachedIcon)
+		}
+		st.icons[string(raw)] = &cachedIcon{svg: parsed, used: true}
 	}
-	svgCache.Store(key, parsed)
 	return parsed
+}
+
+// Keep parsed icons shared by the nodes built this frame.
+func (st *routeState) pruneIcons() {
+	for key, icon := range st.icons {
+		if !icon.used {
+			delete(st.icons, key)
+			continue
+		}
+		icon.used = false
+	}
+	if len(st.icons) == 0 {
+		st.icons = nil
+	}
 }
 
 // New builds a route chain visualizer for nodes.
@@ -478,11 +506,17 @@ func New(c *ui.Context, nodes []Node, opts ...Option) Route {
 	root := ui.Column(c).FillWidth().
 		Role(ui.RoleNavigation).Label(cfg.name).
 		TextColor(t.Foreground)
-	if !root.Valid() || len(nodes) == 0 {
+	if !root.Valid() {
 		return Route{Element: root}
 	}
 
 	st := ui.Local(root, "gg:route-state", func() routeState { return routeState{} })
+	if len(nodes) == 0 {
+		if st != nil {
+			st.icons = nil
+		}
+		return Route{Element: root}
+	}
 
 	// Determine effective orientation.
 	vertical := resolveVertical(c, root, st, cfg, len(nodes))
@@ -504,15 +538,6 @@ func New(c *ui.Context, nodes []Node, opts ...Option) Route {
 		})
 	}
 
-	// Build visible entry plan (handling MaxVisible collapse in Horizontal mode).
-	type entry struct {
-		isCollapse bool
-		nodeIdx    int
-		collapsed  int
-		collapseSt Status
-		hopNum     int // 1-based index among KindHop nodes (0 if not a hop)
-	}
-
 	hopNums := make([]int, len(nodes))
 	hopCount := 0
 	for i, nd := range nodes {
@@ -522,37 +547,57 @@ func New(c *ui.Context, nodes []Node, opts ...Option) Route {
 		}
 	}
 
-	var entries []entry
-	collapsed := !vertical && cfg.maxVisible > 0 && len(nodes) > cfg.maxVisible && (st == nil || !st.expanded)
-	if collapsed {
-		head := (cfg.maxVisible + 1) / 2
-		tail := cfg.maxVisible - head
+	// Determine collapse split and animate collapse <-> expand transitions.
+	canCollapse := !vertical && cfg.maxVisible > 0 && len(nodes) > cfg.maxVisible
+	head, tail := 0, 0
+	if canCollapse {
+		head = (cfg.maxVisible + 1) / 2
 		if head < 1 {
 			head = 1
-			tail = max(cfg.maxVisible-1, 0)
 		}
-		for i := 0; i < head; i++ {
-			entries = append(entries, entry{nodeIdx: i, hopNum: hopNums[i]})
+		tail = max(cfg.maxVisible-head, 0)
+		if st != nil {
+			st.lastHead = head
+			st.lastTail = tail
+			st.lastNodeCount = len(nodes)
 		}
-		midStart := head
-		midEnd := len(nodes) - tail
-		entries = append(entries, entry{
-			isCollapse: true,
-			collapsed:  midEnd - midStart,
-			collapseSt: aggregateStatus(nodes[midStart:midEnd]),
-		})
-		for i := midEnd; i < len(nodes); i++ {
-			entries = append(entries, entry{nodeIdx: i, hopNum: hopNums[i]})
+	} else if !vertical && st != nil && st.lastNodeCount == len(nodes) && st.lastHead > 0 && st.lastHead+st.lastTail < len(nodes) {
+		head = st.lastHead
+		tail = st.lastTail
+	}
+	hasSplit := !vertical && head > 0 && head+tail < len(nodes)
+	midStart := head
+	midEnd := len(nodes) - tail
+	wantCollapsed := canCollapse && (st == nil || !st.expanded)
+
+	targetExpand := float32(1)
+	if wantCollapsed {
+		targetExpand = 0
+	}
+	var expandProg float32
+	if !hasSplit {
+		expandProg = 1
+		if st != nil {
+			st.expandInit = true
 		}
+		root.Jump("gg:route-expand", 1)
+	} else if st != nil && !st.expandInit {
+		st.expandInit = true
+		root.Jump("gg:route-expand", targetExpand)
+		expandProg = targetExpand
+	} else if c.Preferences().ReduceMotion || !cfg.animated {
+		root.Jump("gg:route-expand", targetExpand)
+		expandProg = targetExpand
 	} else {
-		entries = make([]entry, len(nodes))
-		for i := range nodes {
-			entries[i] = entry{nodeIdx: i, hopNum: hopNums[i]}
-		}
+		expandProg = root.AnimateTo("gg:route-expand", targetExpand, expandAnim)
 	}
 
-	// Determine whether horizontal mode should scroll.
-	useHScroll := !vertical && !collapsed && cfg.maxVisible == 0 && len(nodes) >= 3
+	fullyCollapsed := hasSplit && expandProg <= 0.005 && wantCollapsed
+	fullyExpanded := !hasSplit || (expandProg >= 0.995 && !wantCollapsed)
+	transitioning := hasSplit && !fullyCollapsed && !fullyExpanded
+
+	// Keep horizontal scroll container consistent across collapse/expand transitions.
+	useHScroll := !vertical && len(nodes) >= 3 && (cfg.maxVisible == 0 || hasSplit)
 
 	root.Children(func() {
 		var container ui.Element
@@ -565,20 +610,138 @@ func New(c *ui.Context, nodes []Node, opts ...Option) Route {
 		}
 
 		container.Children(func() {
-			for ei, ent := range entries {
-				if ei > 0 {
-					edgeCfg := resolveEdge(cfg.edges, nodes, entries[ei-1].isCollapse, entries[ei-1].nodeIdx, ent.isCollapse, ent.nodeIdx, ent.collapseSt)
-					drawEdge(c, t, m, cfg, accent, edgeCfg, ei-1, vertical)
+			if !hasSplit {
+				for i, nd := range nodes {
+					if i > 0 {
+						edgeCfg := resolveEdge(cfg.edges, nodes, false, i-1, false, i, StatusIdle)
+						drawEdge(c, t, m, cfg, accent, edgeCfg, i-1, vertical)
+					}
+					stretch := !vertical && (len(nodes) <= 2 || !useHScroll)
+					drawNodeCapsule(c, t, m, cfg, accent, nd, st.icon(nd.Icon), i, hopNums[i], vertical, stretch)
 				}
-				if ent.isCollapse {
-					drawCollapseCapsule(c, t, m, cfg, accent, ent.collapsed, ent.collapseSt, st)
+				return
+			}
+
+			midCount := midEnd - midStart
+			midStatus := aggregateStatus(nodes[midStart:midEnd])
+
+			// Head nodes [0 .. midStart).
+			for i := 0; i < midStart; i++ {
+				if i > 0 {
+					edgeCfg := resolveEdge(cfg.edges, nodes, false, i-1, false, i, StatusIdle)
+					drawEdge(c, t, m, cfg, accent, edgeCfg, i-1, false)
+				}
+				nd := nodes[i]
+				drawNodeCapsule(c, t, m, cfg, accent, nd, st.icon(nd.Icon), i, hopNums[i], false, false)
+			}
+
+			// Middle slot: collapsed "+K", expanded hops, or symmetric outward transition.
+			// The incoming edge (before the middle slot) and outgoing edge (after the
+			// middle slot) stay outside the slot at ZIndex(0) so edges never overlap
+			// nodes and "+K" stays dead-center inside the slot without jitter.
+			inEdgeCfg := resolveEdge(cfg.edges, nodes, false, midStart-1, fullyCollapsed, midStart, midStatus)
+			if fullyCollapsed {
+				inEdgeCfg = resolveEdge(cfg.edges, nodes, false, midStart-1, true, -1, midStatus)
+			}
+			drawEdge(c, t, m, cfg, accent, inEdgeCfg, midStart-1, false)
+
+			switch {
+			case fullyCollapsed:
+				colBtn := drawCollapseCapsule(c, t, m, cfg, accent, midCount, midStatus, st)
+				if st != nil {
+					if w := colBtn.LayoutBounds().W; w > 0 {
+						st.collapseW = w
+					}
+				}
+
+			case fullyExpanded:
+				midGroup := ui.Row(c).AlignItems(ui.Center).Shrink(0).ZIndex(1)
+				midGroup.Children(func() {
+					for i := midStart; i < midEnd; i++ {
+						if i > midStart {
+							edgeCfg := resolveEdge(cfg.edges, nodes, false, i-1, false, i, StatusIdle)
+							drawEdge(c, t, m, cfg, accent, edgeCfg, i-1, false)
+						}
+						nd := nodes[i]
+						drawNodeCapsule(c, t, m, cfg, accent, nd, st.icon(nd.Icon), i, hopNums[i], false, false)
+					}
+				})
+				if st != nil {
+					if w := midGroup.LayoutBounds().W; w > 0 {
+						st.midExpandedW = w
+					}
+				}
+
+			case transitioning:
+				p := motion.Clamp01(expandProg)
+				colW := float32(46)
+				expW := float32(midCount)*m.minNodeW + float32(max(midCount-1, 0))*m.edgeH
+				if st != nil {
+					if st.collapseW > 0 {
+						colW = st.collapseW
+					}
+					if st.midExpandedW > 0 {
+						expW = st.midExpandedW
+					}
+				}
+				slotW := max(colW+(expW-colW)*p, 0)
+
+				// Center-justified ClipX row reveals middle hops symmetrically outward
+				// from the "+K" capsule to both left and right, with zero vertical scale
+				// change so the capsule never jitters vertically.
+				slot := ui.Row(c).Width(slotW).AlignItems(ui.Center).Justify(ui.Center).
+					ClipX().Shrink(0).ZIndex(1)
+				slot.Children(func() {
+					midAlpha := motion.Clamp01((p - 0.06) / 0.74)
+					midScaleX := 0.94 + 0.06*p
+					midGroup := ui.Row(c).AlignItems(ui.Center).Shrink(0).
+						Opacity(midAlpha).Scale(midScaleX, 1)
+					midGroup.Children(func() {
+						for i := midStart; i < midEnd; i++ {
+							if i > midStart {
+								edgeCfg := resolveEdge(cfg.edges, nodes, false, i-1, false, i, StatusIdle)
+								drawEdge(c, t, m, cfg, accent, edgeCfg, i-1, false)
+							}
+							nd := nodes[i]
+							drawNodeCapsule(c, t, m, cfg, accent, nd, st.icon(nd.Icon), i, hopNums[i], false, false)
+						}
+					})
+					if st != nil {
+						if w := midGroup.LayoutBounds().W; w > 0 {
+							st.midExpandedW = w
+						}
+					}
+
+					if p < 0.55 {
+						colAlpha := motion.Clamp01(1 - p/0.45)
+						colScale := 1 - 0.14*motion.Clamp01(p/0.45)
+						overlay := ui.Row(c).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Opacity(colAlpha).Scale(colScale, colScale).ZIndex(2)
+						overlay.Children(func() {
+							drawCollapseCapsule(c, t, m, cfg, accent, midCount, midStatus, st)
+						})
+					}
+				})
+			}
+
+			// Tail nodes [midEnd .. len(nodes)).
+			for i := midEnd; i < len(nodes); i++ {
+				var edgeCfg Edge
+				if i == midEnd && fullyCollapsed {
+					edgeCfg = resolveEdge(cfg.edges, nodes, true, -1, false, i, midStatus)
 				} else {
-					stretch := !vertical && (len(entries) <= 2 || !useHScroll)
-					drawNodeCapsule(c, t, m, cfg, accent, nodes[ent.nodeIdx], ent.nodeIdx, ent.hopNum, vertical, stretch)
+					edgeCfg = resolveEdge(cfg.edges, nodes, false, i-1, false, i, StatusIdle)
 				}
+				drawEdge(c, t, m, cfg, accent, edgeCfg, i-1, false)
+				nd := nodes[i]
+				drawNodeCapsule(c, t, m, cfg, accent, nd, st.icon(nd.Icon), i, hopNums[i], false, false)
 			}
 		})
 	})
+	if st != nil {
+		st.pruneIcons()
+	}
 
 	return Route{Element: root}
 }
@@ -693,6 +856,7 @@ func drawNodeCapsule(
 	cfg config,
 	accent ui.Color,
 	nd Node,
+	icon *ui.SVG,
 	idx int,
 	hopNum int,
 	vertical bool,
@@ -717,7 +881,7 @@ func drawNodeCapsule(
 			Role(ui.RoleGroup).
 			Label(nodeAccessLabel(nd))
 	}
-	box.Key("gg:route-node:" + key).
+	box.Key("gg:route-node:"+key).
 		Padding(m.padY, m.padX).
 		Radius(m.radius)
 
@@ -751,6 +915,13 @@ func drawNodeCapsule(
 	btn, held := box.PressedButton()
 	pressed := !nd.Disabled && held && btn == 0
 	gs, gx, gy := glow.Apply(box, pressed)
+	// Nodes always paint above connector edges (ZIndex 0); a pressed/dragged node
+	// lifts above neighboring nodes too.
+	if pressed {
+		box.ZIndex(2)
+	} else {
+		box.ZIndex(1)
+	}
 
 	reduceTrans := c.Preferences().ReduceTransparency
 	mat := capsuleMaterial(cfg, m, t, accent, isTerminal, selected, reduceTrans)
@@ -854,14 +1025,14 @@ func drawNodeCapsule(
 			}
 
 			// Leading icon or status indicator dot.
-			if svg := parseIcon(nd.Icon); svg != nil {
+			if icon != nil {
 				iconCol := t.Foreground
 				if nd.Status == StatusError || nd.Status == StatusWarning || isTerminal {
 					iconCol = stCol
 				} else if nd.Kind == KindOrigin {
 					iconCol = t.MutedText
 				}
-				ui.Icon(c, svg).Size(m.iconSize, m.iconSize).Shrink(0).TextColor(iconCol)
+				ui.Icon(c, icon).Size(m.iconSize, m.iconSize).Shrink(0).TextColor(iconCol)
 			} else {
 				drawStatusDot(c, m, cfg, nd.Kind, nd.Status, stCol, t)
 			}
@@ -978,7 +1149,7 @@ func drawCollapseCapsule(
 	count int,
 	st Status,
 	rs *routeState,
-) {
+) ui.Element {
 	label := "+" + strconv.Itoa(count)
 	stCol := statusColor(t, accent, st)
 
@@ -992,7 +1163,13 @@ func drawCollapseCapsule(
 
 	hov := btn.AnimateTo("gg:route-exp-hov", motion.Bool(btn.Hovered()), motion.Color)
 	pBtn, held := btn.PressedButton()
-	gs, gx, gy := glow.Apply(btn, held && pBtn == 0)
+	pressed := held && pBtn == 0
+	gs, gx, gy := glow.Apply(btn, pressed)
+	if pressed {
+		btn.ZIndex(2)
+	} else {
+		btn.ZIndex(1)
+	}
 
 	reduceTrans := c.Preferences().ReduceTransparency
 	mat := capsuleMaterial(cfg, m, t, accent, false, false, reduceTrans)
@@ -1044,8 +1221,10 @@ func drawCollapseCapsule(
 			cfg.onExpand()
 		} else if rs != nil {
 			rs.expanded = true
+			c.AnimationFrame()
 		}
 	}
+	return btn
 }
 
 func drawEdge(
@@ -1068,7 +1247,7 @@ func drawEdge(
 		if hasLabel {
 			h = m.edgeVLabel
 		}
-		box = ui.Box(c).FillWidth().Height(h).Shrink(0)
+		box = ui.Box(c).FillWidth().Height(h).Shrink(0).ZIndex(0)
 	} else {
 		w := m.edgeH
 		if hasLabel {
@@ -1078,7 +1257,7 @@ func drawEdge(
 		if hasLabel {
 			h = 28
 		}
-		box = ui.Box(c).Size(w, h).Shrink(0)
+		box = ui.Box(c).Size(w, h).Shrink(0).ZIndex(0)
 	}
 
 	box.Draw(func(p *ui.Painter, r ui.Rect) {

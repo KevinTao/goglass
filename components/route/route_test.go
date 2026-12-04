@@ -312,3 +312,86 @@ func TestPressGrowAndDragFollow(t *testing.T) {
 	tt.Release(cx+28, cy)
 	tt.Advance(400 * time.Millisecond)
 }
+
+func TestCollapseExpandAnimation(t *testing.T) {
+	fiveNodes := []route.Node{
+		{ID: "n0", Title: "Origin", Kind: route.KindOrigin, Status: route.StatusActive},
+		{ID: "n1", Title: "Hop A", Kind: route.KindHop, Status: route.StatusActive},
+		{ID: "n2", Title: "Hop B", Kind: route.KindHop, Status: route.StatusWarning},
+		{ID: "n3", Title: "Hop C", Kind: route.KindHop, Status: route.StatusActive},
+		{ID: "n4", Title: "Exit", Kind: route.KindTerminal, Status: route.StatusActive},
+	}
+
+	maxVis := 2
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			route.New(c, fiveNodes,
+				route.SM,
+				route.MaxVisible(maxVis),
+				route.OnExpand(func() { maxVis = 0 }),
+				route.Animated(true),
+			)
+		})
+	}, 760, 160)
+
+	// Measure Exit's X position and "+3" vertical center while collapsed.
+	exitCollapsed, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
+	if !ok {
+		t.Fatal("missing Exit node while collapsed")
+	}
+	colRest, ok := tt.AccessByRole(ui.RoleButton, "Expand 3 hidden hops")
+	if !ok {
+		t.Fatal("missing +3 button while collapsed")
+	}
+	colRestCenterY := colRest.Bounds.Y + colRest.Bounds.H/2
+
+	// Trigger expand by clicking "+3".
+	if err := tt.Click("Expand 3 hidden hops"); err != nil {
+		t.Fatal(err)
+	}
+	// Early expand frame: "+3" overlay should remain vertically aligned (no jitter).
+	tt.Advance(30 * time.Millisecond)
+	if colMid, ok := tt.AccessByRole(ui.RoleButton, "Expand 3 hidden hops"); ok {
+		colMidCenterY := colMid.Bounds.Y + colMid.Bounds.H/2
+		if diff := colMidCenterY - colRestCenterY; diff > 1.5 || diff < -1.5 {
+			t.Errorf("+3 capsule jittered vertically during expand: restCenterY=%v midCenterY=%v", colRestCenterY, colMidCenterY)
+		}
+	}
+	// Mid-expand animation: Exit should have glided partway right (still moving).
+	tt.Advance(50 * time.Millisecond)
+	exitMid, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
+	if !ok {
+		t.Fatal("missing Exit node mid-expand")
+	}
+	// Settled expanded state: Exit should be further right than mid-expand.
+	tt.Advance(600 * time.Millisecond)
+	exitExpanded, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
+	if !ok {
+		t.Fatal("missing Exit node after expand")
+	}
+	if !(exitCollapsed.Bounds.X < exitMid.Bounds.X && exitMid.Bounds.X < exitExpanded.Bounds.X) {
+		t.Errorf("expected smooth animated expansion (X collapsed < mid < expanded), got %v < %v < %v",
+			exitCollapsed.Bounds.X, exitMid.Bounds.X, exitExpanded.Bounds.X)
+	}
+
+	// Trigger collapse back to MaxVisible(2).
+	maxVis = 2
+	tt.Frame()
+	tt.Advance(80 * time.Millisecond)
+	exitCollapseMid, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
+	if !ok {
+		t.Fatal("missing Exit node mid-collapse")
+	}
+	tt.Advance(600 * time.Millisecond)
+	exitReCollapsed, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
+	if !ok {
+		t.Fatal("missing Exit node after re-collapse")
+	}
+	if !(exitExpanded.Bounds.X > exitCollapseMid.Bounds.X && exitCollapseMid.Bounds.X > exitReCollapsed.Bounds.X) {
+		t.Errorf("expected smooth animated collapse (X expanded > mid > collapsed), got %v > %v > %v",
+			exitExpanded.Bounds.X, exitCollapseMid.Bounds.X, exitReCollapsed.Bounds.X)
+	}
+	if !tt.HasText("+3") {
+		t.Fatalf("expected +3 capsule after re-collapse, got %v", tt.Texts())
+	}
+}
