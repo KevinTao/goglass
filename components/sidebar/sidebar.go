@@ -389,37 +389,43 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	}
 
 	s := ui.Local(rail, "gg:sidebar", func() state {
-		return state{press: -1, open: map[string]bool{}}
+		return state{press: -1}
 	})
 	if s == nil {
 		return Sidebar{Element: rail, cfg: cfg, selected: selected}
 	}
-	if s.open == nil {
-		s.open = map[string]bool{}
-	}
-
 	if tr.total > 0 {
 		*selected = max(0, min(*selected, tr.total-1))
 	}
 	for _, n := range tr.nodes {
 		if n.item.Open != nil {
-			s.open[n.path] = *n.item.Open
-		} else if _, ok := s.open[n.path]; !ok {
-			s.open[n.path] = n.item.DefaultOpen
+			n.open = *n.item.Open
+		} else if open, ok := s.open[n.path]; ok {
+			n.open = open
+		} else {
+			n.open = n.item.DefaultOpen
 		}
 	}
-	if tr.total > 0 {
+	if tr.total == 0 {
+		s.open = nil
+	} else {
 		// A choice the app restored inside a closed submenu opens it, so that
 		// the pane has a row to lie on.
 		for p := tr.nodes[*selected].parent; p != nil; p = p.parent {
-			s.open[p.path] = true
+			p.open = true
 			if p.item.Open != nil {
 				*p.item.Open = true
 			}
 		}
-	}
-	for _, n := range tr.nodes {
-		n.open = s.open[n.path]
+		// Remove paths that left the tree, including paths in closed submenus.
+		if s.open == nil || tr.total < len(s.open)/2 {
+			s.open = make(map[string]bool, tr.total)
+		} else {
+			clear(s.open)
+		}
+		for _, n := range tr.nodes {
+			s.open[n.path] = n.open
+		}
 	}
 
 	// Every item reserves the same icon column when any of them has an icon,

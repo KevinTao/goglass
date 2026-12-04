@@ -324,8 +324,7 @@ func (ch Chart) HoveredIndex() int { return ch.hoveredIndex }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden       map[int]bool
-	initDone     bool
+	hidden       []bool
 	lastHover    int
 	displayHover int
 	hoverEntered bool
@@ -390,18 +389,15 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 
 	st := ui.Local(el, "gg:piechart-state", func() localState {
 		return localState{
-			hidden:       map[int]bool{},
 			lastHover:    -1,
 			displayHover: -1,
 			clickIdx:     -1,
 		}
 	})
-	if st != nil && !st.initDone {
-		st.initDone = true
-		for i, s := range slices {
-			if s.Hidden {
-				st.hidden[i] = true
-			}
+	if st != nil {
+		st.hidden = chart.TrimVisibility(st.hidden, len(slices))
+		for _, s := range slices[len(st.hidden):] {
+			st.hidden = append(st.hidden, s.Hidden)
 		}
 	}
 
@@ -668,62 +664,65 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 			}
 
 			anims := make([]sliceAnim, len(slices))
-			for i, s := range slices {
-				vis := !isHidden(i) && targetEnds[i] > targetStarts[i]
-				sRad, eRad := targetStarts[i], targetEnds[i]
-				visAlpha := motion.Bool(vis)
+			plotEl.Children(func() {
+				for i, s := range slices {
+					vis := !isHidden(i) && targetEnds[i] > targetStarts[i]
+					sRad, eRad := targetStarts[i], targetEnds[i]
+					visAlpha := motion.Bool(vis)
 
-				targetFocus := float32(0.5)
-				targetExplode := float32(0)
-				if hoveredIdx >= 0 {
-					if i == hoveredIdx {
-						targetFocus = 1.0
-						targetExplode = 1.0
-					} else {
-						targetFocus = 0.0
+					targetFocus := float32(0.5)
+					targetExplode := float32(0)
+					if hoveredIdx >= 0 {
+						if i == hoveredIdx {
+							targetFocus = 1.0
+							targetExplode = 1.0
+						} else {
+							targetFocus = 0.0
+						}
+					}
+					if i == selectedIdx {
+						targetExplode = max(targetExplode, 0.78)
+						if hoveredIdx < 0 {
+							targetFocus = 0.92
+						}
+					}
+
+					focus := targetFocus
+					explode := targetExplode
+					if cfg.animated {
+						sliceEl := ui.Box(c.Key(i)).Hidden(true)
+						visAlpha = sliceEl.AnimateTo("gg:pc-va", visAlpha, motion.Color)
+						focus = sliceEl.AnimateTo("gg:pc-f", targetFocus, motion.Color)
+						if !reduceMotion {
+							sRad = sliceEl.AnimateTo("gg:pc-sa", targetStarts[i], morphAnim)
+							eRad = sliceEl.AnimateTo("gg:pc-ea", targetEnds[i], morphAnim)
+							explode = sliceEl.AnimateTo("gg:pc-ex", targetExplode, explodeAnim)
+						}
+					}
+					if st != nil && st.clickIdx == i && clickPulse > 0.01 {
+						explode += clickPulse * 0.45
+					}
+
+					// Apply radial iris sweep relative to startRadBase
+					sSwept := startRadBase + (sRad-startRadBase)*sweep
+					eSwept := startRadBase + (eRad-startRadBase)*sweep
+
+					roseScale := float32(1)
+					if cfg.rose && maxVal > 0 && s.Value > 0 {
+						roseScale = 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
+					}
+
+					anims[i] = sliceAnim{
+						startRad:  sSwept,
+						endRad:    eSwept,
+						explode:   explode,
+						focus:     focus,
+						visAlpha:  visAlpha,
+						roseScale: roseScale,
+						pct:       pcts[i],
 					}
 				}
-				if i == selectedIdx {
-					targetExplode = max(targetExplode, 0.78)
-					if hoveredIdx < 0 {
-						targetFocus = 0.92
-					}
-				}
-
-				focus := targetFocus
-				explode := targetExplode
-				if cfg.animated {
-					visAlpha = plotEl.AnimateTo(fmt.Sprintf("gg:pc-va-%d", i), visAlpha, motion.Color)
-					focus = plotEl.AnimateTo(fmt.Sprintf("gg:pc-f-%d", i), targetFocus, motion.Color)
-					if !reduceMotion {
-						sRad = plotEl.AnimateTo(fmt.Sprintf("gg:pc-sa-%d", i), targetStarts[i], morphAnim)
-						eRad = plotEl.AnimateTo(fmt.Sprintf("gg:pc-ea-%d", i), targetEnds[i], morphAnim)
-						explode = plotEl.AnimateTo(fmt.Sprintf("gg:pc-ex-%d", i), targetExplode, explodeAnim)
-					}
-				}
-				if st != nil && st.clickIdx == i && clickPulse > 0.01 {
-					explode += clickPulse * 0.45
-				}
-
-				// Apply radial iris sweep relative to startRadBase
-				sSwept := startRadBase + (sRad-startRadBase)*sweep
-				eSwept := startRadBase + (eRad-startRadBase)*sweep
-
-				roseScale := float32(1)
-				if cfg.rose && maxVal > 0 && s.Value > 0 {
-					roseScale = 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
-				}
-
-				anims[i] = sliceAnim{
-					startRad:  sSwept,
-					endRad:    eSwept,
-					explode:   explode,
-					focus:     focus,
-					visAlpha:  visAlpha,
-					roseScale: roseScale,
-					pct:       pcts[i],
-				}
-			}
+			})
 
 			// Gliding tooltip & donut center cross-fade state
 			displayHover := hoveredIdx

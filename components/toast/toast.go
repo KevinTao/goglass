@@ -14,6 +14,7 @@
 package toast
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -125,14 +126,17 @@ func (s *Stack) Error(title, description string) int {
 func (s *Stack) Dismiss(id int) {
 	for i := range s.items {
 		if s.items[i].ID == id {
-			s.items = append(s.items[:i], s.items[i+1:]...)
+			s.items = slices.Delete(s.items, i, i+1)
+			if len(s.items) == 0 {
+				s.Clear()
+			}
 			return
 		}
 	}
 }
 
 // Clear removes all toasts from the stack.
-func (s *Stack) Clear() { s.items = s.items[:0] }
+func (s *Stack) Clear() { s.items = nil }
 
 // Len returns the number of active toasts.
 func (s *Stack) Len() int { return len(s.items) }
@@ -287,10 +291,12 @@ func Show(c *ui.Context, stack *Stack, opts ...Option) {
 		}
 		kept = append(kept, item)
 	}
-	stack.items = kept
-	if len(stack.items) == 0 {
+	if len(kept) == 0 {
+		stack.Clear()
 		return
 	}
+	clear(stack.items[len(kept):])
+	stack.items = kept
 	if soonest > 0 {
 		c.After(soonest)
 	}

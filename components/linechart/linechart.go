@@ -448,8 +448,7 @@ func (ch Chart) HoveredIndex() int { return ch.hoveredIndex }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden       map[int]bool
-	initDone     bool
+	hidden       []bool
 	lastHover    int
 	displayHover int
 	hoverEntered bool
@@ -511,19 +510,16 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 	st := ui.Local(el, "gg:linechart-state", func() localState {
 		return localState{
-			hidden:       map[int]bool{},
 			lastHover:    -1,
 			displayHover: -1,
 			clickSeries:  -1,
 			clickPoint:   -1,
 		}
 	})
-	if st != nil && !st.initDone {
-		st.initDone = true
-		for i, s := range series {
-			if s.Hidden {
-				st.hidden[i] = true
-			}
+	if st != nil {
+		st.hidden = chart.TrimVisibility(st.hidden, len(series))
+		for _, s := range series[len(st.hidden):] {
+			st.hidden = append(st.hidden, s.Hidden)
 		}
 	}
 
@@ -730,14 +726,16 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 			// Per-series smooth visibility fade when toggling legend items.
 			seriesAlpha := make([]float32, len(series))
-			for si := range series {
-				target := motion.Bool(!isHidden(si))
-				if cfg.animated {
-					seriesAlpha[si] = plotEl.AnimateTo(fmt.Sprintf("gg:lc-vis-%d", si), target, motion.Color)
-				} else {
+			plotEl.Children(func() {
+				for si := range series {
+					target := motion.Bool(!isHidden(si))
+					if cfg.animated {
+						seriesEl := ui.Box(c.Key(si)).Hidden(true)
+						target = seriesEl.AnimateTo("gg:lc-vis", target, motion.Color)
+					}
 					seriesAlpha[si] = target
 				}
-			}
+			})
 
 			// Pointer hover & click hit-testing using previous frame's layout bounds.
 			var hoverPY float32
@@ -1361,4 +1359,3 @@ func drawMarker(p *ui.Painter, x, y, r float32, c ui.Color, hollow bool, t theme
 	}
 	p.FillPath(&circle, c)
 }
-

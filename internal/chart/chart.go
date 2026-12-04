@@ -7,6 +7,7 @@ package chart
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,6 +53,18 @@ type TooltipItem struct {
 	Name  string
 	Value string
 	Color ui.Color
+}
+
+// TrimVisibility keeps the legend state for indices still present in the data.
+func TrimVisibility(hidden []bool, count int) []bool {
+	if count == 0 {
+		return nil
+	}
+	hidden = hidden[:min(count, len(hidden))]
+	if count < cap(hidden)/2 {
+		return slices.Clone(hidden)
+	}
+	return hidden
 }
 
 var (

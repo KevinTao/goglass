@@ -461,8 +461,7 @@ func (ch Chart) HoveredSeries() int { return ch.hoveredSeries }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden         map[int]bool
-	initDone       bool
+	hidden         []bool
 	lastHoverCat   int
 	lastHoverSerie int
 	displayCat     int
@@ -545,7 +544,6 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 	st := ui.Local(el, "gg:barchart-state", func() localState {
 		return localState{
-			hidden:         map[int]bool{},
 			lastHoverCat:   -1,
 			lastHoverSerie: -1,
 			displayCat:     -1,
@@ -553,12 +551,10 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 			clickSeries:    -1,
 		}
 	})
-	if st != nil && !st.initDone {
-		st.initDone = true
-		for i, s := range series {
-			if s.Hidden {
-				st.hidden[i] = true
-			}
+	if st != nil {
+		st.hidden = chart.TrimVisibility(st.hidden, len(series))
+		for _, s := range series[len(st.hidden):] {
+			st.hidden = append(st.hidden, s.Hidden)
 		}
 	}
 
@@ -852,8 +848,21 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 			// Compute animated per-bar value norms (smooth mode/legend transitions)
 			// and per-bar hover focus & lift.
-			barAnims := computeBarAnims(plotEl, series, visibleSeries, catCount, valScale, cfg,
-				grow, hoveredCat, hoveredSeries, st, c.Preferences().ReduceMotion)
+			var barAnims map[int64]barAnim
+			plotEl.Children(func() {
+				// Preserve the animation state of bars hidden through the legend.
+				if cfg.animated {
+					for si, s := range series {
+						if isHidden(si) {
+							for block := range (len(s.Values) + barsPerAnimationBlock - 1) / barsPerAnimationBlock {
+								ui.Box(c.Key(barKey(si, block))).Hidden(true)
+							}
+						}
+					}
+				}
+				barAnims = computeBarAnims(c, plotEl, series, visibleSeries, catCount, valScale, cfg,
+					grow, hoveredCat, hoveredSeries, st, c.Preferences().ReduceMotion)
+			})
 
 			// Smoothly gliding hover highlight band & floating tooltip.
 			displayCat := hoveredCat
@@ -993,7 +1002,20 @@ func barKey(si, ci int) int64 {
 	return int64(si)<<32 | int64(uint32(ci))
 }
 
+// Scope motion channels to small blocks of bars. A block's state is pruned
+// when it leaves the plot, without creating a UI element for every bar.
+const barsPerAnimationBlock = 32
+
+const (
+	barFocusChannel = iota
+	barFromChannel
+	barToChannel
+	barLiftChannel
+	barChannels
+)
+
 func computeBarAnims(
+	c *ui.Context,
 	plotEl ui.Element,
 	series []Series,
 	visible []int,
@@ -1027,6 +1049,10 @@ func computeBarAnims(
 		})
 	}
 
+	var blocks map[int64]ui.Element
+	if cfg.animated {
+		blocks = make(map[int64]ui.Element)
+	}
 	animateBar := func(si, ci int, targetFrom, targetTo float32) {
 		k := barKey(si, ci)
 		targetFocus := float32(0.5)
@@ -1047,11 +1073,18 @@ func computeBarAnims(
 		fromN, toN := targetFrom, targetTo
 		focus, lift := targetFocus, targetLift
 		if cfg.animated {
-			focus = plotEl.AnimateTo(fmt.Sprintf("gg:bc-f-%d-%d", si, ci), targetFocus, motion.Color)
+			blockKey := barKey(si, ci/barsPerAnimationBlock)
+			block := blocks[blockKey]
+			if !block.Valid() {
+				block = ui.Box(c.Key(blockKey)).Hidden(true)
+				blocks[blockKey] = block
+			}
+			channel := (ci % barsPerAnimationBlock) * barChannels
+			focus = block.AnimateTo(channel+barFocusChannel, targetFocus, motion.Color)
 			if !reduceMotion {
-				fromN = plotEl.AnimateTo(fmt.Sprintf("gg:bc-fn-%d-%d", si, ci), targetFrom, morphAnim)
-				toN = plotEl.AnimateTo(fmt.Sprintf("gg:bc-tn-%d-%d", si, ci), targetTo, morphAnim)
-				lift = plotEl.AnimateTo(fmt.Sprintf("gg:bc-l-%d-%d", si, ci), targetLift, liftAnim)
+				fromN = block.AnimateTo(channel+barFromChannel, targetFrom, morphAnim)
+				toN = block.AnimateTo(channel+barToChannel, targetTo, morphAnim)
+				lift = block.AnimateTo(channel+barLiftChannel, targetLift, liftAnim)
 			}
 		}
 		if st != nil && st.clickCat == ci && st.clickSeries == si && clickPulse > 0.01 {
