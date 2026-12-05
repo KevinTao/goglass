@@ -214,6 +214,7 @@ go run ./examples/gallery -shot ./out
 | `components/dialog` | モーダルおよび確認アラート用ガラスダイアログ |
 | `components/drawer` | 左右エッジからスライド表示するガラスドロワー |
 | `components/popover` | 任意の要素にアンカー配置できるフローティングポップオーバー |
+| `components/popup` | トリガーから液体のように形を変えて開き、閉じるとトリガーに溶け込む Liquid Glass ポップアップ |
 | `components/menu` | アイコン・ショートカット・チェック可能項目・グループ対応メニュー |
 | `components/toast` | 自動消去オーバーレイ通知スタックおよびインラインバナー |
 | `components/alert` | アクション・閉じるボタン付きインラインコールアウト |

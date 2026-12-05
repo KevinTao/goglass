@@ -214,6 +214,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/dialog` | Modal & alert confirmation glass dialogs |
 | `components/drawer` | Left/right slide-over glass sheets with scrollable content |
 | `components/popover` | Floating glass popover anchored to any trigger with configurable placement |
+| `components/popup` | Liquid Glass popup that morphs out of its trigger and merges back into it on dismissal |
 | `components/menu` | Context/action menu with icons, shortcuts, checkable items, groups & destructive actions |
 | `components/toast` | Auto-dismissing overlay toast stack & inline notification banners |
 | `components/alert` | Persistent inline semantic callouts with actions & dismissal |

@@ -1020,4 +1020,71 @@ func TestNewComponentsPages(t *testing.T) {
 			}
 		}
 	})
+	for _, tc := range []struct {
+		name   string
+		page   int
+		title  string
+		legend string
+		action string
+		check  func(*demo) bool
+	}{
+		{"linechart", pageLineChart, "Monthly Revenue vs Cost", "Toggle Revenue", "Smooth", func(app *demo) bool { return !app.lineChartSmooth }},
+		{"barchart", pageBarChart, "Active Users by Platform", "Toggle Desktop", "Stacked", func(app *demo) bool { return app.barChartMode == 1 }},
+		{"piechart", pagePieChart, "Cloud Infrastructure Spend", "Toggle Compute", "Rose", func(app *demo) bool { return app.pieChartMode == 2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+				t.Run(skinNames[skin], func(t *testing.T) {
+					app := newDemo()
+					app.page, app.skin = tc.page, skin
+					tt := ui.NewTester(app.view, width, height)
+					tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+					if tt.Image() == nil || !tt.HasText(tc.title) {
+						t.Fatalf("missing chart %q", tc.title)
+					}
+					if legend, ok := tt.Access(tc.legend); !ok || !legend.Checked {
+						t.Fatalf("expected %q to start visible", tc.legend)
+					}
+					if err := tt.Click(tc.legend); err != nil {
+						t.Fatal(err)
+					}
+					if legend, ok := tt.Access(tc.legend); !ok || legend.Checked {
+						t.Fatalf("expected %q to hide its data", tc.legend)
+					}
+					if err := tt.Click(tc.action); err != nil {
+						t.Fatal(err)
+					}
+					if !tc.check(app) {
+						t.Fatalf("%q did not change the chart mode", tc.action)
+					}
+				})
+			}
+		})
+	}
+	t.Run("popup", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.page, app.skin = pagePopup, skin
+				tt := ui.NewTester(app.view, width, height)
+				if err := tt.Click("Share"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(900 * time.Millisecond)
+				if _, ok := tt.AccessByRole(ui.RolePopup, "Share document"); !ok || tt.Image() == nil {
+					t.Fatal("Share should open the Liquid Popup panel")
+				}
+				if err := tt.Click("Copy link"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(600 * time.Millisecond)
+				if app.popupShare || !tt.HasText("Link copied") {
+					t.Fatal("Copy link should dismiss the popup and show a toast")
+				}
+				if _, visible := tt.AccessByRole(ui.RolePopup, "Share document"); visible {
+					t.Fatal("dismissed popup should leave the accessibility tree")
+				}
+			})
+		}
+	})
 }

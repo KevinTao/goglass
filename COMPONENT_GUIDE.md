@@ -55,7 +55,7 @@ const (
 
 var Sizes = []Size{SM, MD, LG}
 ```
-- 默认值统一为 `MD`（除非组件有明确理由）。
+- 有预设尺寸的组件默认使用 `MD`。`button` 保留紧凑操作使用的 `XS`，并通过 `IconSizes` 单独列出四档方形图标按钮。`avatar.XL` 提供 56 DIP 头像。`separator` 是随容器布局的发丝线，通过 `Length` 控制分割线长度。
 - 内部用 `metricsFor(s Size) metrics` 集中管理该尺寸下的字号、内边距、圆角、图标尺寸、线宽与最小宽高，禁止在绘制代码中散落魔法数字。
 
 ### 2.4 统一 Option 命名词表
@@ -64,7 +64,7 @@ var Sizes = []Size{SM, MD, LG}
 | 类别 | 统一命名 | 说明 |
 | --- | --- | --- |
 | 材质皮肤 | `Solid(bool)`、`Liquid(bool)`、`Lens(bool)`、`LiquidWith(...)` | 所有有玻璃表面的组件必备 |
-| 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值（`A == 0`）回退主题色 `t.Progress` |
+| 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值回退相应的主题语义色。进度高亮用 `t.Progress`，`timebar.Tint` 控制日期刻度的墨色，默认用 `t.Foreground` |
 | 动效开关 | `Animated(bool)` | 默认 `true`；受 `ReduceMotion` 约束 |
 | 交互回调 | `OnClick(func())`、`OnChange(func(T))`、`OnSelect(func(int))` | 统一 `On<Action>` 前缀 |
 | 选中与禁用 | `Selected(int)`、`Disabled(bool)` | 无选中时约定为 `-1` |
@@ -77,8 +77,11 @@ var Sizes = []Size{SM, MD, LG}
 
 所有颜色、圆角、发丝线宽、模糊半径必须从 `t := theme.Resolve(c)` 获取，天然同时支持 **Light / Dark** 及 `ui.Themed(...)` 子树：
 
-### 3.1 表面厚度层级（Opacity 递增）
-- `t.Control`：最轻透的控件玻璃（按钮、胶囊、起点节点）。
+### 3.1 表面厚度与用途
+
+面板表面按 `Panel`、`Card`、`Popover` 逐渐提高不透明度。`Control` 是单独调校的控件表面，搭配 `ControlBlur` 使用。
+
+- `t.Control`：按钮、胶囊和起点节点的控件表面。
 - `t.Panel`：面板层。
 - `t.Card`：卡片与标准节点胶囊。
 - `t.Popover`：最厚实的浮层（弹窗、菜单、气泡），避免透底影响可读性。
@@ -104,7 +107,7 @@ Solid Glass 风格的辨识度来自边缘而非强透明：
 
 ## 4. 三大玻璃材质体系规范
 
-每个玻璃表面组件必须完整支持以下 4 种皮肤 Option，默认 `skinSolid`：
+有玻璃表面的组件提供三种内置皮肤及 `LiquidWith` 自定义入口，通常默认 `skinSolid`。`separator` 用主题色绘制发丝线，交付检查以线条和布局为准。
 
 ```go
 type skin uint8
@@ -121,9 +124,11 @@ const (
 | `Solid(true)` | `glass.Blur{Radius: t.ControlBlur}` + `face.Draw(...)` | 默认样式；烟熏玻璃面 + 顶边高光 + 发丝边框 |
 | `Liquid(true)` | `glass.Glass{Style: glass.Clear, Tint: tint}` | 调用 mygo 原生玻璃插件 |
 | `Lens(true)` | `liquid.Material{Style: liquid.Clear, Refraction: ..., Bezel: ..., Specular: true}` | goglass 自研液态玻璃折射光学材质 |
-| `LiquidWith(m)` | 直接应用调用方传入的 `ui.Material` | 供业务自定义折射/色调 |
+| `LiquidWith(...)` | 接收 `ui.Material` 或按绘制部位与状态提供材质 | 供调用方自定义折射和色调 |
 
-- **透明降级铁律**：当 `c.Preferences().ReduceTransparency` 或 `p.Preferences().ReduceTransparency` 为 `true` 时，**禁止**挂载折射/模糊材质，自动回退为高对比度的不透明 Solid 填充面。
+- `button.LiquidWith` 使用 `LiquidFace` 工厂，按主题、变体和悬停状态选择材质。`slider.LiquidWith` 分别定制轨道、填充和旋钮。`timebar.LiquidWith` 定制日期标签及刻度，刻度工厂接收当前墨色，便于保留选中日和今日的语义强调。`timebar` 的轨道区域保持通透。
+- `popup` 在触发器和浮层之间绘制液桥，默认使用 Lens。`popup.LiquidWith` 接收 `liquid.Material`，供 `liquid.Morph` 读取折射和倒角参数。`popup.Liquid` 是同一套液桥绘制中的明亮背景配方。
+- 开启 `ReduceTransparency` 时，玻璃表面应呈现不透明填充和清晰边框，同时停止折射和背景模糊。`glass.Blur`、`glass.Glass` 和 `liquid.Material` 在绘制时处理降级。Solid 面板使用 `face.ApplyPane` 统一处理 `Blur` 或 `ControlBlur` 为 `0` 的路径，自绘的零模糊填充使用 `face.FlatFill`。两者都将主题填充合成到不透明的主题背景上。使用自定义材质时，应验证材质自身的降级，或切换到组件的 Solid 绘制。
 
 ---
 
@@ -164,7 +169,8 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 - `motion.Slide`（260ms Spring, Bounce 0.04）：抽屉、Toast、滑移过渡。
 
 ### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
-所有可交互玻璃控件（按钮、卡片、步骤节点、链路节点、`+K` 胶囊等）统一遵循 `goglass` 招牌触感，**点击时应是微幅放大而非缩小**：
+可交互玻璃面默认使用微幅按压放大、拖拽跟随和指针高光。`button.PressScale` 为 Solid 按钮提供显式的缩小反馈，开启 `ReduceMotion` 时保留颜色反馈。
+
 1. **按压指针高光（`internal/glow`）**：
    ```go
    btn, held := el.PressedButton()
@@ -189,9 +195,11 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 - **必须在 `Draw` 回调内驱动**，使用 `p.AnimationFrame()` + `p.Now().UnixMilli()` 计算连续相位，**不要**在视图构建阶段做高频重绘。
 - 多跳波浪动画建议按序号错开相位（如 `route` 每跳错开 `0.18`）。
 - 必须在 `cfg.animated && !p.Preferences().ReduceMotion` 条件下才调用 `p.AnimationFrame()`，避免静止组件空转消耗 GPU/CPU。
+- `progress.Animated` 控制确定进度的数值插值。不确定进度的滑动条表示正在工作，开启 `ReduceMotion` 时静止在轨道中央。
+- 按钮加载和分段控件 Pending 状态统一使用 `motion.BusyIndicator`。开启 `ReduceMotion` 时绘制静态圆环，控件继续通过 `Busy(true)` 暴露忙碌状态。
 
 ### 6.4 折叠 / 展开与布局过渡动画
-- **首次挂载禁止误触发动画**：用状态标记 `init` 在首帧调用 `el.Jump(key, initialVal)`，仅在后续状态切换时调用 `el.AnimateTo(...)`。
+- 折叠状态、选中位置等布局状态在首帧通过 `el.Jump(key, initialVal)` 就位，后续状态切换调用 `el.AnimateTo(...)`。对话框、抽屉等有独立入场效果的组件可以通过 `motion.Enter` 播放入场，并由动画系统处理 `ReduceMotion`。
 - **消除抖动**：横向展开/收起（如 `route` 的 `+K` 展开）时：
   - 使用居中对齐的 `ui.Row(c).Width(slotW).AlignItems(ui.Center).Justify(ui.Center).ClipX()` 向两侧对称展开；
   - 过渡叠加层使用 `Absolute().Top(0).Bottom(0).Left(0).Right(0)` 锁定中心，**禁止改变垂直缩放（`ScaleY == 1`）**，防止整行高度抖动。
@@ -201,12 +209,13 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 
 ## 7. 响应式与元素 Key 规范
 
-- **稳定 `Key`**：动态列表中的节点或动画承载元素必须设置稳定 `Key`（优先用业务 `ID`，缺省回退索引，如 `"gg:route-node:" + key`），确保动画状态和 `ui.Local` 绑定准确。
+- **稳定 `Key`**：动态列表中的节点或动画承载元素优先使用业务 ID，在元素读取焦点或 `ui.Local` 状态前传入 `c.Key(id)`。`sidebar.ItemIDs` 使用深度优先顺序，`accordion.ItemIDs`、`piechart.SliceIDs` 和折线图、柱状图的 `SeriesIDs` 使用对应切片顺序。组件状态随 ID 移动，选择和回调继续使用当前索引。缺省的位置键适合顺序稳定的数据。
 - **响应式容器宽度探测**（如 `Auto` 横纵切换）：
   1. 优先读取 `root.LayoutBounds().W`；
   2. 其次读取 `st.lastWidth`；
   3. 首帧兜底读取 `c.Size()`；
   4. 在 `root.Draw` 中监听 `r.W` 变化，仅当跨越阈值且 `r.W != st.lastWidth` 时更新并 `c.Invalidate()`（严防无限重绘死循环）。
+- 依赖元素实际尺寸构建内容的组件，在首次布局得到可用尺寸时主动请求下一帧，例如 `timebar` 的刻度布局。
 
 ---
 
@@ -219,7 +228,7 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 2. **每帧清理失效缓存（Mark-and-Sweep）**：
    - 如 `routeState.icons`：本帧用到的标记 `used = true`，帧末 `pruneIcons()` 删除未使用的 key；空集合直接置 `nil`。
 3. **动态集合裁剪与缩容**：
-   - 切片缩小时（如 `toast.Stack`、`chart.TrimVisibility`）：
+   - 切片缩小时（如 `toast.Stack`）：
      - 使用 `clear(slice[newLen:])` 清零尾部元素，防止底层数组长期持有大对象指针导致内存泄漏；
      - 当有效长度远小于容量（如 `count < cap(s)/2`）时 `slices.Clone` 缩容；长度归 0 时直接置 `nil`。
    - Map 缩小时（如 `sidebar` 的 `open` 状态）：
@@ -235,6 +244,7 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
   - 可点击项：使用 `ui.ButtonBase(c)`（自动具备 `RoleButton`、键盘聚焦、点击事件）+ `Cursor(ui.CursorPointer)`
   - 纯展示分组：`ui.RoleGroup` + `Label(...)`
   - 禁用项：`Disabled(true)` 或降级为非按钮角色 + 降低不透明度（`0.5`）
+- 键盘焦点需要有可见反馈。父容器裁剪外沿时，可用 `face.FocusInset` 在控件内侧绘制焦点环。表格应暴露表格、行、列标题和单元格角色，并通过 `Sort(...)` 和 `AccessSelected(...)` 传达排序和选择状态。
 - **Tooltip**：重要省略信息或状态详情通过 `.Tooltip(...)` 暴露。
 - **双偏好强制适配**：
   - `ReduceMotion`：停用流光、呼吸、弹簧缩放与拖拽变形，保留 `NonMotion: true` 的平滑颜色反馈。
@@ -248,13 +258,13 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 
 1. **基础功能测试（`<name>_test.go`）**：
    - 正常渲染（`tt.Image() != nil`）与关键文案检查（`tt.HasText(...)`）；
-   - Light / Dark 主题 × `Solid` / `Liquid` / `Lens` / `LiquidWith` × 全部 `Sizes` 矩阵渲染；
+   - Light / Dark 主题下覆盖组件支持的内置皮肤、自定义材质和预设尺寸；
    - 交互回调、禁用拦截、边界空数据；
    - 无障碍树校验（`tt.AccessByRole(...)`）；
    - 动效验证：使用 `tt.Press` / `tt.Move` / `tt.Advance(...)` / `tt.Frame()` 校验动画中段状态、无垂直抖动、按压放大与拖拽偏移；
-   - `tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})` 降级验证。
+   - 用 `tt.SetPreferences(...)` 独立验证 `ReduceMotion` 和 `ReduceTransparency`。对实心表面可分别使用深浅背景测量面板像素，确认零模糊分支也能遮盖背景。
 2. **生命周期与内存测试（`lifecycle_test.go`）**：
-   - 验证数据缩减/切换/清空后，内部缓存 map/slice 长度正确收缩且无脏条目残留。
+   - 验证数据缩减、切换或清空后缓存释放。支持业务 ID 时，覆盖等长重排、删除后重新加入，并检查回调索引和状态归属。
 3. **Gallery 集成回归（`examples/gallery/gallery_test.go`）**：
    - 在 `TestNewComponentsPages` 中覆盖新页面在 `Solid` / `Liquid` / `Lens` 三种皮肤下的渲染与核心交互。
 
@@ -264,8 +274,8 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 
 提交新组件前逐项核对：
 
-- [ ] 包位于 `components/<name>`，结构体嵌入 `ui.Element`，支持 `Option` 与 `Size`（`SM`/`MD`/`LG`）。
-- [ ] 支持 `Solid` / `Liquid` / `Lens` / `LiquidWith` 四种材质接口，且遵循 `ReduceTransparency` 降级。
+- [ ] 包位于 `components/<name>`，结构体嵌入 `ui.Element`，用 `Option` 配置，有预设尺寸时提供 `Size`。
+- [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `LiquidWith`，遵循 `ReduceTransparency`，并记录组件特有的默认材质和自定义接口。
 - [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
 - [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
 - [ ] 连续动画在 `Draw` 内用 `p.AnimationFrame()` 驱动，且严格遵循 `ReduceMotion`。

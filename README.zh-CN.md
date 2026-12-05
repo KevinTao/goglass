@@ -214,6 +214,7 @@ go run ./examples/gallery -shot ./out
 | `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
 | `components/drawer` | 左/右侧滑出式玻璃抽屉，支持滚动内容 |
 | `components/popover` | 锚定任意触发元素的悬浮玻璃气泡层，支持多方向定位 |
+| `components/popup` | 液态玻璃弹层，从触发元素变形展开，关闭时重新融入触发元素 |
 | `components/menu` | 操作/右键菜单，支持图标、快捷键、可勾选菜单项、分组与危险操作 |
 | `components/toast` | 自动消失的浮层消息队列与内联通知横幅 |
 | `components/alert` | 内联语义提示条，支持操作按钮与关闭 |
