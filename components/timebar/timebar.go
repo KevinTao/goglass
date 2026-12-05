@@ -49,7 +49,8 @@
 //
 // The marks are drawn in the three faces of the glass: timebar.Solid, the
 // stylesheet's ink; timebar.Liquid, mygo's glass plugin; and timebar.Lens,
-// goglass's own Liquid Glass.
+// goglass's own Liquid Glass. timebar.LiquidWith supplies custom materials for
+// the marks and the date label.
 package timebar
 
 import (
@@ -62,6 +63,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -182,6 +184,7 @@ const (
 	skinSolid skin = iota
 	skinLiquid
 	skinLens
+	skinCustom
 )
 
 type config struct {
@@ -190,6 +193,7 @@ type config struct {
 	thickness float32
 	floating  bool
 	skin      skin
+	face      Face
 	scroll    *ui.ScrollState
 	axis      Axis
 	onSeek    func(time.Time)
@@ -235,6 +239,22 @@ func Lens(lens bool) Option {
 		} else {
 			cfg.skin = skinSolid
 		}
+	})
+}
+
+// Face specifies the materials for the marks and the date label. Tick receives
+// the current mark's ink, including the active and today colors. A nil field
+// or a nil material returned by Tick uses the Solid drawing for that part.
+type Face struct {
+	Tick  func(ink ui.Color) ui.Material
+	Label ui.Material
+}
+
+// LiquidWith selects custom materials for the marks and date label.
+func LiquidWith(custom Face) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinCustom
+		cfg.face = custom
 	})
 }
 
@@ -613,6 +633,13 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	bounds := el.LayoutBounds()
 	m := metricsFor(b.cfg, bounds, b.days)
 	if m.span <= 0 || bounds.W <= 0 || bounds.H <= 0 {
+		// The first build has no bounds. Request a new build when layout has
+		// given the rail room to draw, including when a collapsed rail opens.
+		el.Draw(func(_ *ui.Painter, rect ui.Rect) {
+			if rect.W > 0 && rect.H > 0 && metricsFor(b.cfg, rect, b.days).span > 0 {
+				c.Invalidate()
+			}
+		})
 		return
 	}
 
@@ -943,7 +970,7 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 		wave: s.wave, swell: s.swell, focus: s.focus,
 		tint: b.ink(t), today: today,
 		radius: min(float32(14), m.thickness/2),
-		skin:   b.cfg.skin, dock: b.cfg.dock,
+		skin:   b.cfg.skin, tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
 	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) { frame.draw(p, r) })
 
@@ -1003,16 +1030,18 @@ func (b *TimeBar) label(c *ui.Context, t theme.Theme, m metrics, s *state, on fl
 			Padding(4, 8).Radius(8).
 			Shadow(0, 4, 12, -4, t.Shade).
 			Opacity(on).IgnoreInput(true).AccessHidden(true)
-		switch b.cfg.skin {
-		case skinLiquid:
+		switch {
+		case b.cfg.skin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
+			pill.Material(b.cfg.face.Label)
+		case b.cfg.skin == skinLiquid:
 			pill.Material(glass.Glass{Style: glass.Regular, Tint: t.Popover})
-		case skinLens:
+		case b.cfg.skin == skinLens:
 			pill.Material(liquid.Material{
 				Style: liquid.Regular, Tint: t.Popover, Specular: true,
 				Refraction: 12, Bezel: 6,
 			})
 		default:
-			pill.Background(t.Popover).Border(t.Hairline, t.PopoverEdge)
+			pill.Background(face.FlatFill(c, t.Popover)).Border(t.Hairline, t.PopoverEdge)
 		}
 		switch b.cfg.dock {
 		case Right:
@@ -1126,18 +1155,19 @@ func (b *TimeBar) fillTicks(s *state, m metrics) {
 // frame is one frame's paint: the rail as the frame laid it out, and where the
 // wave and the marks are on it.
 type frame struct {
-	t      theme.Theme
-	m      metrics
-	ticks  []tick
-	core   []coreTick
-	wave   float32
-	swell  float32
-	focus  float32
-	tint   ui.Color
-	today  int
-	radius float32
-	skin   skin
-	dock   Dock
+	t        theme.Theme
+	m        metrics
+	ticks    []tick
+	core     []coreTick
+	wave     float32
+	swell    float32
+	focus    float32
+	tint     ui.Color
+	today    int
+	radius   float32
+	skin     skin
+	tickFace func(ui.Color) ui.Material
+	dock     Dock
 }
 
 // coreWeight returns the animated resting highlight weight (0..1) for tickDay.
@@ -1282,19 +1312,28 @@ func (f frame) mark(p *ui.Painter, box ui.Rect, color ui.Color) {
 		return
 	}
 	radius := min(box.W, box.H) / 2
+	radii := [4]float32{radius, radius, radius, radius}
 	switch f.skin {
 	case skinLiquid:
 		glass.Glass{Style: glass.Clear, Tint: color}.
-			PaintMaterial(p, box, [4]float32{radius, radius, radius, radius})
+			PaintMaterial(p, box, radii)
+		return
 	case skinLens:
 		liquid.Material{
 			Style: liquid.Clear, Tint: color, Specular: true,
 			Refraction: min(box.W, box.H) * 0.8,
 			Bezel:      min(box.W, box.H) * 0.45,
-		}.PaintMaterial(p, box, [4]float32{radius, radius, radius, radius})
-	default:
-		p.Fill(box, color, radius)
+		}.PaintMaterial(p, box, radii)
+		return
+	case skinCustom:
+		if f.tickFace != nil && !p.Preferences().ReduceTransparency {
+			if material := f.tickFace(color); material != nil {
+				material.PaintMaterial(p, box, radii)
+				return
+			}
+		}
 	}
+	p.Fill(box, color, radius)
 }
 
 // input takes the keys and the wheel that choose a day.

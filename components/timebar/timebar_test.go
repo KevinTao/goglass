@@ -771,9 +771,10 @@ func TestFlush(t *testing.T) {
 // TestFaces checks that the marks are drawn in all three faces of the glass.
 func TestFaces(t *testing.T) {
 	for name, opt := range map[string]timebar.Option{
-		"solid":  timebar.Solid(true),
-		"liquid": timebar.Liquid(true),
-		"lens":   timebar.Lens(true),
+		"solid":             timebar.Solid(true),
+		"liquid":            timebar.Liquid(true),
+		"lens":              timebar.Lens(true),
+		"empty custom face": timebar.LiquidWith(timebar.Face{}),
 	} {
 		day := day2026(6, 15)
 		var scroll ui.ScrollState
@@ -788,6 +789,63 @@ func TestFaces(t *testing.T) {
 		tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
 		tt.Advance(300 * time.Millisecond)
 	}
+}
+
+type testMaterial struct{ paints int }
+
+func (m *testMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	m.paints++
+	p.FillRadii(r, radii, ui.RGB(190, 30, 60))
+}
+
+func TestCustomFace(t *testing.T) {
+	day := day2026(6, 15)
+	var scroll ui.ScrollState
+	tick, label := &testMaterial{}, &testMaterial{}
+	active := ui.RGB(13, 57, 120)
+	colors := make(map[ui.Color]bool)
+	custom := timebar.Face{
+		Tick: func(ink ui.Color) ui.Material {
+			colors[ink] = true
+			return tick
+		},
+		Label: label,
+	}
+	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll,
+		timebar.Lens(true), timebar.LiquidWith(custom), timebar.Tint(active), timebar.ShowToday(false)), 420, 600)
+	tt.Advance(400 * time.Millisecond)
+	if tick.paints == 0 || !colors[active] || len(colors) < 2 {
+		t.Fatalf("expected custom tick material with active and inactive inks, got %d paints and inks %v", tick.paints, colors)
+	}
+	bar := barOf(t, tt)
+	tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	tt.Advance(300 * time.Millisecond)
+	if label.paints == 0 {
+		t.Fatal("expected custom date label material to paint")
+	}
+	tickPaints, labelPaints := tick.paints, label.paints
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	if tick.paints != tickPaints || label.paints != labelPaints {
+		t.Fatal("ReduceTransparency should use the Solid drawing in place of custom materials")
+	}
+}
+
+func TestInitialLayoutPaintsTicks(t *testing.T) {
+	day := day2026(6, 15)
+	var scroll ui.ScrollState
+	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	tt.Advance(100 * time.Millisecond)
+	bar := barOf(t, tt)
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / 420
+	y := int((bar.Y + tickAt(bar, true, 365, 5)) * scale)
+	x0, x1 := int(bar.X*scale), int((bar.X+bar.W)*scale)-1
+	for sample := y - 2; sample <= y+2; sample++ {
+		if longestRun(img, true, sample, x0, x1) > 0 {
+			return
+		}
+	}
+	t.Fatal("expected the mounted rail to paint without an external invalidation")
 }
 
 // TestWaveOnDecimated checks that a rail too short for every day still shows
