@@ -15,6 +15,18 @@
 //		),
 //	)
 //
+// Pass gauge.Arc for a minimalist circular glass dial with a recessed rounded
+// groove, a glowing progress arc with no needle, a centered numeric value, and
+// a status label in the lower opening:
+//
+//	risk := 70.0
+//	gauge.New(c, &risk, 0, 100,
+//		gauge.Arc,
+//		gauge.Label("Critical"),
+//		gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+//		gauge.Lens(true),
+//	)
+//
 // The gauge has the three faces the charts have: the stylesheet's pane and
 // its groove, mygo's glass plugin, or goglass's own Liquid Glass. On every
 // face the groove is cut into the dial, with a shadow under its outer lip and
@@ -40,6 +52,31 @@ import (
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
+
+// Style selects the visual presentation of a gauge.
+type Style int
+
+const (
+	// Classic is the default speedometer style: a ticked band, a springing
+	// needle, and a frosted center readout inside a card.
+	Classic Style = iota
+	// Arc is a minimalist circular glass dial: a recessed rounded groove, a
+	// glowing progress arc with no needle, a centered value, and a label in
+	// the opening below.
+	Arc
+)
+
+func (s Style) apply(cfg *config) { cfg.style = s }
+
+// String names the gauge style.
+func (s Style) String() string {
+	switch s {
+	case Arc:
+		return "Arc"
+	default:
+		return "Classic"
+	}
+}
 
 // Zone colours a span of the band, as a car's green, amber and red zones do.
 // The parts of From and To outside the gauge's range are cut away; a zone
@@ -73,9 +110,13 @@ func HeaderAction(build func()) Option {
 }
 
 // Frameless removes the outer glass card, so the gauge can sit directly in
-// another container.
+// another container. Arc style defaults to frameless when no title or
+// description is set.
 func Frameless(frameless bool) Option {
-	return optionFunc(func(cfg *config) { cfg.frameless = frameless })
+	return optionFunc(func(cfg *config) {
+		cfg.frameless = frameless
+		cfg.framelessSet = true
+	})
 }
 
 // Height sets the dial's canvas height in DIPs (default 220, or 176 when
@@ -105,6 +146,49 @@ func Unit(text string) Option {
 	return optionFunc(func(cfg *config) { cfg.unit = text })
 }
 
+// Label sets the status label shown in the lower opening of an Arc gauge
+// (for example, "Low", "Mid", or "Critical"). When unset, Arc falls back to
+// Unit.
+func Label(text string) Option {
+	return optionFunc(func(cfg *config) { cfg.label = text })
+}
+
+// Needle shows or hides the pointer needle. Classic defaults to true; Arc
+// defaults to false.
+func Needle(show bool) Option {
+	return optionFunc(func(cfg *config) {
+		if show {
+			cfg.needle = 1
+		} else {
+			cfg.needle = -1
+		}
+	})
+}
+
+// Glow toggles the luminous halo and tip flare along the progress arc. Arc
+// defaults to true; Classic defaults to false.
+func Glow(show bool) Option {
+	return optionFunc(func(cfg *config) {
+		if show {
+			cfg.glow = 1
+		} else {
+			cfg.glow = -1
+		}
+	})
+}
+
+// BezelTicks toggles the fine decorative tick ring around the outer edge of an
+// Arc dial (default true for Arc, false for Classic).
+func BezelTicks(show bool) Option {
+	return optionFunc(func(cfg *config) {
+		if show {
+			cfg.bezelTicks = 1
+		} else {
+			cfg.bezelTicks = -1
+		}
+	})
+}
+
 // Format customizes the value, the tick labels and what assistive technology
 // reads. The default is the charts' compact number.
 func Format(fn func(value float64) string) Option {
@@ -119,13 +203,18 @@ func Format(fn func(value float64) string) Option {
 func Angles(start, sweep float32) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.start, cfg.sweep = start, sweep
+		cfg.anglesSet = true
 	})
 }
 
 // Ticks sets how many numbered ticks the scale has, the two ends included
-// (default 6), at most 12. Fewer than two hides the scale.
+// (default 6 for Classic, 0 for Arc), at most 12. Fewer than two hides the
+// scale.
 func Ticks(count int) Option {
-	return optionFunc(func(cfg *config) { cfg.major = count })
+	return optionFunc(func(cfg *config) {
+		cfg.major = count
+		cfg.ticksSet = true
+	})
 }
 
 // MinorTicks sets how many unnumbered ticks lie between two numbered ones
@@ -258,21 +347,29 @@ func LiquidWith(m ui.Material) Option {
 
 // config is everything the options can change.
 type config struct {
+	style              Style
 	title, description string
 	caption, unit      string
+	label              string
 	headerAction       func()
 	frameless          bool
+	framelessSet       bool
 	height             float32
 	small              bool
 	radius             float32
 
 	lo, hi       float64
 	start, sweep float32
+	anglesSet    bool
 	major, minor int
+	ticksSet     bool
 	tickLabels   bool
 	zones        []Zone
 	redline      *float64
 	progress     int
+	needle       int
+	glow         int
+	bezelTicks   int
 	readout      bool
 	format       func(float64) string
 
@@ -467,12 +564,24 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 	if hi == lo {
 		hi = lo + 1
 	}
+	if cfg.style == Arc {
+		if !cfg.framelessSet && cfg.title == "" && cfg.description == "" && cfg.headerAction == nil {
+			cfg.frameless = true
+		}
+		if !cfg.anglesSet {
+			cfg.start, cfg.sweep = 145, 250
+		}
+		if !cfg.ticksSet {
+			cfg.major = 0
+		}
+	}
 	cfg.lo, cfg.hi = lo, hi
 	cfg.sweep = clamp(cfg.sweep, 30, 340)
 	cfg.major = max(0, min(12, cfg.major))
 	cfg.minor = max(0, min(10, cfg.minor))
 
 	t := theme.Resolve(c)
+	flatCard := face.FlatFill(c, t.Card)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -492,7 +601,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 
 	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
 	if !cfg.frameless {
-		chart.ApplyFrame(el, t, radius, cfg.skin, cfg.custom)
+		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.custom)
 		el.Padding(spacing).Gap(spacing * 0.85).Clip()
 	} else {
 		el.Gap(spacing * 0.75)
@@ -503,6 +612,9 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 	name := cfg.name
 	if name == "" {
 		name = cfg.title
+	}
+	if name == "" {
+		name = cfg.label
 	}
 	if name == "" {
 		name = "Gauge"
@@ -689,7 +801,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 		reading := clampValue(*value, lo, hi)
 
 		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
-			drawGauge(p, r, t, cfg, dialFor(r.W, r.H, cfg.small),
+			drawGauge(p, r, t, flatCard, cfg, dialFor(r.W, r.H, cfg.small),
 				frac, entry, hover, focus, reading, tint, fmtVal, fromZone, showProgress)
 		})
 	})
@@ -704,12 +816,28 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 	return Gauge{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
 }
 
+func showNeedleFor(cfg config) bool {
+	return cfg.needle > 0 || (cfg.needle == 0 && cfg.style == Classic)
+}
+
+func showGlowFor(cfg config) bool {
+	return cfg.glow > 0 || (cfg.glow == 0 && cfg.style == Arc)
+}
+
+func showBezelTicksFor(cfg config) bool {
+	return cfg.bezelTicks > 0 || (cfg.bezelTicks == 0 && cfg.style == Arc)
+}
+
 // drawGauge paints the scale and the needle of one gauge.
-func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, cfg config, g dial,
+func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
 	frac, entry, hover, focus float32, reading float64, tint ui.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	if r.W <= 0 || r.H <= 0 || g.radius < 8 {
+		return
+	}
+	if cfg.style == Arc {
+		drawArcGauge(p, r, t, flatCard, cfg, g, frac, entry, hover, focus, reading, tint, fmtVal, fromZone, showProgress)
 		return
 	}
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -808,11 +936,18 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, cfg config, g dial,
 		g.rootHalf = g.baseHalf * 0.75
 	}
 	angle := start + sweep*frac
-	drawNeedle(p, t, cfg, g, cx, cy, angle, tint)
+	if showNeedleFor(cfg) {
+		drawNeedle(p, t, cfg, g, cx, cy, angle, tint)
+	}
 	if hasReadout {
 		drawReadout(p, t, cfg, g.readoutR, cx, cy, reading, tint, fmtVal)
-	} else if g.radius >= g.hubR*1.5 {
+	} else if showNeedleFor(cfg) && g.radius >= g.hubR*1.5 {
 		drawHub(p, t, cfg, g, cx, cy, tint)
+	}
+	if showGlowFor(cfg) && showProgress && frac > 0.0005 {
+		end := start + sweep*frac*entry
+		midR := (g.bandInner + g.bandOuter) * 0.5
+		drawArcTipGlow(p, cx, cy, g.radius, midR, max(3, g.bandWidth*0.42), end, tint, t.Dark)
 	}
 
 	// A quiet light where the pointer rests, and the ring the keys leave.
@@ -831,6 +966,458 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, cfg config, g dial,
 		}
 		p.Stroke(ring, color.Alpha(focus), g.radius+1, 2)
 	}
+}
+
+// drawArcGauge paints the minimalist circular glass dial: a round translucent
+// glass disc with a machined rim and bezel ticks, a recessed rounded groove,
+// a glowing progress arc with no needle by default, a centered numeric value,
+// and the status label in the lower opening.
+func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
+	frac, entry, hover, focus float32, reading float64, tint ui.Color,
+	fmtVal func(float64) string, fromZone, showProgress bool,
+) {
+	cx, cy := r.X+g.cx, r.Y+g.cy
+	rad := g.radius
+	start := cfg.start * float32(math.Pi) / 180
+	sweep := cfg.sweep * float32(math.Pi) / 180
+	entry = clamp(entry, 0, 1)
+	frac = clamp(frac, 0, 1)
+
+	dialBox := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
+	dialRadii := [4]float32{rad, rad, rad, rad}
+
+	// 1. Circular glass disc body, outer bevel rim, and optional bezel ticks.
+	drawArcDisc(p, t, flatCard, cfg, cx, cy, rad, dialBox, dialRadii)
+	if showBezelTicksFor(cfg) {
+		drawBezelTicks(p, t, cx, cy, rad)
+	}
+
+	// 2. Recessed circular groove with rounded ends.
+	trackR := rad * 0.76
+	trackW := clamp(rad*0.145, 7, 18)
+	if cfg.small {
+		trackW = clamp(rad*0.135, 6, 15)
+	}
+	trackEnd := start + sweep*entry
+	if trackEnd > start+1e-4 {
+		trackArc := arcPath(cx, cy, trackR, start, trackEnd).Cap(ui.RoundCap)
+		// Subtle outer catch-light around the recessed channel.
+		rimAlpha := float32(0.14)
+		if t.Dark {
+			rimAlpha = 0.12
+		}
+		p.StrokePath(trackArc, trackW+max(1.5, rad*0.018), t.Rim.Alpha(rimAlpha))
+
+		// Main dark recessed channel.
+		channelColor := t.Muted.Alpha(0.76)
+		if t.Dark {
+			channelColor = ui.RGBA(8, 12, 18, 0.54)
+		}
+		if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+			channelColor = theme.Mix(t.Muted, t.Background, 70)
+		}
+		p.StrokePath(trackArc, trackW, channelColor)
+
+		// Inner shadow depth along the top of the channel and soft catch-light at bottom.
+		p.StrokePathGradient(trackArc, trackW*0.86, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: t.WellShade.Alpha(0.32), At: 0},
+				{Color: ui.Transparent, At: 0.48},
+				{Color: t.WellRim.Alpha(0.16), At: 1},
+			},
+		})
+	}
+
+	// 3. Optional zones inside the groove.
+	if fromZone {
+		drawArcZones(p, t, cfg, cx, cy, trackR, trackW*0.42, start, sweep, entry)
+	}
+
+	// 4. Luminous progress arc and tip flare.
+	arcW := clamp(trackW*0.38, 3, 7)
+	showGlow := showGlowFor(cfg)
+	if showProgress && frac > 0.0005 {
+		end := start + sweep*frac*entry
+		if end > start+1e-4 {
+			drawArcProgress(p, cx, cy, rad, trackR, arcW, start, end, tint, showGlow, t.Dark)
+		}
+	}
+
+	// 5. Optional scale ticks if the caller explicitly requested them.
+	if cfg.major >= 2 {
+		arcDial := g
+		arcDial.bandOuter = trackR + trackW*0.5
+		arcDial.bandInner = trackR - trackW*0.5
+		arcDial.bandWidth = trackW
+		drawScale(p, t, cfg, arcDial, cx, cy, start, sweep, entry, fmtVal)
+	}
+
+	// 6. Optional needle if the caller explicitly enabled it.
+	if showNeedleFor(cfg) {
+		arcDial := g
+		arcDial.tipR = trackR
+		arcDial.readoutR = rad * 0.34
+		if cfg.readout && arcDial.readoutR >= 12 {
+			arcDial.rootR = arcDial.readoutR + max(2, rad*0.02)
+			arcDial.baseR = arcDial.rootR + max(2, rad*0.04)
+			arcDial.rootHalf = arcDial.baseHalf * 0.75
+		}
+		drawNeedle(p, t, cfg, arcDial, cx, cy, start+sweep*frac, tint)
+	}
+
+	// 7. Centered value readout and bottom status label.
+	if cfg.readout {
+		drawArcReadout(p, t, cfg, cx, cy, rad, reading, fmtVal)
+	}
+
+	// 8. Interactive hover rim and keyboard focus ring.
+	if hover > 0.01 {
+		p.StrokePath(arcPath(cx, cy, rad-1.5, 0, 2*float32(math.Pi)),
+			max(1.2, rad*0.016), tint.Alpha(0.28*hover))
+	}
+	if focus > 0.01 {
+		ring := ui.Rect{
+			X: cx - rad - 1, Y: cy - rad - 1,
+			W: 2 * (rad + 1), H: 2 * (rad + 1),
+		}
+		color := t.FocusLine
+		if cfg.skin != chart.SkinSolid && cfg.skin != chart.SkinCustom {
+			color = t.Ring.Alpha(0.55)
+		}
+		p.Stroke(ring, color.Alpha(focus), rad+1, 2)
+	}
+}
+
+// drawArcDisc paints the circular glass body of an Arc gauge across Solid,
+// Liquid, Lens, and custom skins, with an opaque fallback for Reduce
+// Transparency.
+func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
+	cx, cy, rad float32, dialBox ui.Rect, dialRadii [4]float32,
+) {
+	prefs := p.Preferences()
+	p.Shadow(dialBox, rad, 0, max(4, rad*0.05), max(12, rad*0.18), -2, t.Shade.Alpha(0.30))
+
+	var circle ui.Path
+	circle.Circle(cx, cy, max(0, rad-max(t.Hairline, 0.5)))
+
+	if prefs.ReduceTransparency || prefs.HighContrast {
+		p.Fill(dialBox, flatCard, rad)
+	} else {
+		switch cfg.skin {
+		case chart.SkinLens:
+			liquid.Material{
+				Style:      liquid.Regular,
+				Refraction: clamp(rad*0.24, 14, 34),
+				Bezel:      clamp(rad*0.18, 10, 24),
+				Specular:   true,
+			}.PaintMaterial(p, dialBox, dialRadii)
+		case chart.SkinLiquid:
+			glass.Glass{Style: glass.Clear, Tint: t.Card.Alpha(0.28)}.PaintMaterial(p, dialBox, dialRadii)
+		case chart.SkinCustom:
+			if cfg.custom != nil {
+				cfg.custom.PaintMaterial(p, dialBox, dialRadii)
+			} else {
+				p.Fill(dialBox, t.Card, rad)
+			}
+		default:
+			if t.ControlBlur > 0 {
+				glass.Blur{Radius: t.ControlBlur}.PaintMaterial(p, dialBox, dialRadii)
+			}
+			p.Fill(dialBox, t.Card.Alpha(0.68), rad)
+		}
+
+		// Subtle smoked depth and upper-left glass reflection so the dial
+		// stays legible over vivid or high-contrast backgrounds.
+		p.ClipPath(&circle, func() {
+			centerTint := ui.RGBA(255, 255, 255, 0.08)
+			edgeTint := ui.RGBA(18, 24, 34, 0.14)
+			if t.Dark {
+				centerTint = ui.RGBA(14, 22, 32, 0.24)
+				edgeTint = ui.RGBA(8, 14, 22, 0.44)
+			}
+			p.FillRadialGradient(dialBox, ui.RadialGradient{
+				Center: ui.Point{X: 0.5, Y: 0.44},
+				Radius: rad * 1.05,
+				Stops: []ui.GradientStop{
+					{Color: centerTint, At: 0},
+					{Color: edgeTint, At: 1},
+				},
+			}, 0)
+
+			p.FillGradient(dialBox, ui.LinearGradient{
+				Angle: 140,
+				Stops: []ui.GradientStop{
+					{Color: t.Rim.Alpha(0.18), At: 0},
+					{Color: t.Rim.Alpha(0.06), At: 0.24},
+					{Color: ui.Transparent, At: 0.48},
+					{Color: ui.Transparent, At: 0.78},
+					{Color: t.Rim.Alpha(0.08), At: 1},
+				},
+			}, 0)
+		})
+	}
+
+	// Outer machined glass rim and subtle inner bevel ring.
+	rimW := clamp(rad*0.014, 1, 2)
+	outerRim := arcPath(cx, cy, rad-rimW*0.5, 0, 2*float32(math.Pi))
+	p.StrokePathGradient(outerRim, rimW, ui.LinearGradient{
+		Angle: 145,
+		Stops: []ui.GradientStop{
+			{Color: ui.RGBA(230, 244, 255, 0.58), At: 0},
+			{Color: ui.RGBA(220, 238, 255, 0.24), At: 0.35},
+			{Color: t.Edge.Alpha(0.32), At: 0.62},
+			{Color: ui.RGBA(226, 242, 255, 0.30), At: 1},
+		},
+	})
+	innerBezelR := rad - clamp(rad*0.055, 3.5, 6.5)
+	if innerBezelR > 8 {
+		p.StrokePath(arcPath(cx, cy, innerBezelR, 0, 2*float32(math.Pi)),
+			max(0.6, t.Hairline), t.Edge.Alpha(0.28))
+	}
+}
+
+// drawBezelTicks paints a fine decorative tick ring around the glass bezel.
+func drawBezelTicks(p *ui.Painter, t theme.Theme, cx, cy, rad float32) {
+	if rad < 28 {
+		return
+	}
+	const count = 72
+	outer := rad - max(1.5, rad*0.015)
+	inner := rad - clamp(rad*0.048, 3.0, 5.5)
+	var ticks ui.Path
+	for i := 0; i < count; i++ {
+		a := float32(i) * (2 * float32(math.Pi) / count)
+		appendRadialLine(&ticks, cx, cy, inner, outer, a)
+	}
+	alpha := float32(0.18)
+	if t.Dark {
+		alpha = 0.22
+	}
+	p.StrokePath(ticks.Cap(ui.ButtCap), max(0.7, t.Hairline*1.4), t.Foreground.Alpha(alpha))
+}
+
+// drawArcZones paints rounded zone arcs inside the Arc groove when zones or a
+// redline are configured.
+func drawArcZones(p *ui.Painter, t theme.Theme, cfg config,
+	cx, cy, trackR, arcW, start, sweep, entry float32,
+) {
+	span := cfg.hi - cfg.lo
+	if span <= 0 {
+		return
+	}
+	palette := chart.DefaultPalette(t.Dark)
+	total := len(cfg.zones)
+	if cfg.redline != nil {
+		total++
+	}
+	for i := 0; i < total; i++ {
+		z := Zone{}
+		if i < len(cfg.zones) {
+			z = cfg.zones[i]
+		} else if cfg.redline != nil {
+			z = Zone{From: *cfg.redline, To: cfg.hi, Color: t.Destructive}
+		}
+		a, b := z.From, z.To
+		if math.IsNaN(a) || math.IsNaN(b) || math.IsInf(a, 0) || math.IsInf(b, 0) {
+			continue
+		}
+		if b < a {
+			a, b = b, a
+		}
+		a = max(a, cfg.lo)
+		b = min(b, cfg.hi)
+		if b <= a {
+			continue
+		}
+		a0 := start + sweep*float32((a-cfg.lo)/span)
+		a1 := min(start+sweep*float32((b-cfg.lo)/span), start+sweep*entry)
+		if a1 <= a0 {
+			continue
+		}
+		color := z.Color
+		if color.A == 0 {
+			color = palette[i%len(palette)]
+		}
+		p.StrokePath(arcPath(cx, cy, trackR, a0, a1).Cap(ui.RoundCap), arcW, color.Alpha(0.75))
+	}
+}
+
+// drawArcProgress paints the luminous rounded progress arc inside the groove
+// and its optional soft bloom and tip flare.
+func drawArcProgress(p *ui.Painter, cx, cy, rad, trackR, arcW, start, end float32,
+	tint ui.Color, showGlow, dark bool,
+) {
+	fullArc := arcPath(cx, cy, trackR, start, end).Cap(ui.RoundCap)
+
+	// Soft luminous bloom along the arc.
+	if showGlow {
+		scale := float32(1)
+		if !dark {
+			scale = 0.65
+		}
+		p.StrokePath(fullArc, arcW*3.0, tint.Alpha(0.08*scale))
+		p.StrokePath(fullArc, arcW*1.9, tint.Alpha(0.16*scale))
+		p.StrokePath(fullArc, arcW*1.25, tint.Alpha(0.24*scale))
+	}
+
+	// Segmented intensity ramp from a softer tail to a bright, saturated tip.
+	const segs = 12
+	span := end - start
+	for i := 0; i < segs; i++ {
+		t0 := float32(i) / segs
+		t1 := float32(i+1) / segs
+		a0 := start + span*t0
+		a1 := start + span*t1
+		if i < segs-1 {
+			a1 += min(0.015, span*0.02)
+		}
+		intensity := 0.58 + 0.42*t1
+		segColor := tint.Alpha(intensity)
+		if i > segs/2 {
+			bright := theme.Mix(tint, ui.RGB(255, 255, 255), 88)
+			segColor = theme.Mix(segColor, bright, 100-(t1-0.5)*45)
+		}
+		seg := arcPath(cx, cy, trackR, a0, a1)
+		if i == 0 || i == segs-1 {
+			seg.Cap(ui.RoundCap)
+		} else {
+			seg.Cap(ui.ButtCap)
+		}
+		p.StrokePath(seg, arcW, segColor)
+	}
+
+	// Fine bright core highlight filament along the leading portion of the arc.
+	leadStart := start + span*0.25
+	if end > leadStart+1e-4 {
+		core := theme.Mix(tint, ui.RGB(255, 255, 255), 48)
+		p.StrokePath(arcPath(cx, cy, trackR, leadStart, end).Cap(ui.RoundCap),
+			max(1.2, arcW*0.36), core.Alpha(0.82))
+	}
+
+	if showGlow {
+		drawArcTipGlow(p, cx, cy, rad, trackR, arcW, end, tint, dark)
+	}
+}
+
+// drawArcTipGlow paints the luminous radial flare at the leading tip of the
+// progress arc.
+func drawArcTipGlow(p *ui.Painter, cx, cy, rad, trackR, arcW, angle float32,
+	tint ui.Color, dark bool,
+) {
+	tipX, tipY := pointOn(cx, cy, trackR, angle)
+	scale := float32(1)
+	if !dark {
+		scale = 0.72
+	}
+
+	var clipCircle ui.Path
+	clipCircle.Circle(cx, cy, rad)
+	p.ClipPath(&clipCircle, func() {
+		// Wide ambient glow spilling softly onto the glass surface.
+		outerR := clamp(rad*0.34, 16, 48)
+		outerBox := ui.Rect{X: tipX - outerR, Y: tipY - outerR, W: 2 * outerR, H: 2 * outerR}
+		p.FillRadialGradient(outerBox, ui.RadialGradient{
+			Center: ui.Point{X: 0.5, Y: 0.5},
+			Radius: outerR,
+			Stops: []ui.GradientStop{
+				{Color: tint.Alpha(0.42 * scale), At: 0},
+				{Color: tint.Alpha(0.16 * scale), At: 0.42},
+				{Color: ui.Transparent, At: 1},
+			},
+		}, 0)
+
+		// Tight intense halo right around the tip.
+		innerR := clamp(rad*0.14, 7, 20)
+		innerBox := ui.Rect{X: tipX - innerR, Y: tipY - innerR, W: 2 * innerR, H: 2 * innerR}
+		hot := theme.Mix(tint, ui.RGB(255, 255, 255), 55)
+		p.FillRadialGradient(innerBox, ui.RadialGradient{
+			Center: ui.Point{X: 0.5, Y: 0.5},
+			Radius: innerR,
+			Stops: []ui.GradientStop{
+				{Color: hot.Alpha(0.90 * scale), At: 0},
+				{Color: tint.Alpha(0.45 * scale), At: 0.45},
+				{Color: ui.Transparent, At: 1},
+			},
+		}, 0)
+	})
+
+	// Crisp luminous core dot at the arc tip.
+	dotR := max(1.8, arcW*0.56)
+	core := theme.Mix(tint, ui.RGB(255, 255, 255), 30)
+	p.Fill(ui.Rect{X: tipX - dotR, Y: tipY - dotR, W: 2 * dotR, H: 2 * dotR}, core.Alpha(0.95), dotR)
+}
+
+// drawArcReadout sets the centered numeric value and the lower status label
+// (e.g. "Low", "Mid", "Critical") in the opening of an Arc gauge.
+func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
+	cx, cy, rad float32, reading float64, fmtVal func(float64) string,
+) {
+	box := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
+	secondary := theme.Mix(t.Foreground, t.MutedText, 40)
+
+	p.Clip(box, rad-2, func() {
+		// Centered value (with optional small caption above it).
+		valSpan := ui.Span{
+			Text:     fmtVal(reading),
+			Size:     clamp(rad*0.29, 14, 42),
+			Weight:   600,
+			Color:    t.Foreground,
+			Features: "tnum",
+		}
+		vw, vh := p.MeasureText(0, valSpan)
+		maxValW := rad * 1.15
+		if vw > maxValW && vw > 0 {
+			valSpan.Size *= maxValW / vw
+			vw, vh = p.MeasureText(0, valSpan)
+		}
+
+		valY := cy - vh/2 - rad*0.02
+		if cfg.caption != "" && rad >= 38 {
+			capSpan := ui.Span{
+				Text:          strings.ToUpper(cfg.caption),
+				Size:          clamp(rad*0.10, 8.5, 12),
+				Weight:        600,
+				Color:         secondary,
+				LetterSpacing: 1,
+			}
+			cw, ch := p.MeasureText(0, capSpan)
+			if cw > rad*1.05 && cw > 0 {
+				s := (rad * 1.05) / cw
+				capSpan.Size *= s
+				capSpan.LetterSpacing *= s
+				cw, ch = p.MeasureText(0, capSpan)
+			}
+			gap := max(2, rad*0.035)
+			totalH := ch + gap + vh
+			topY := cy - totalH/2 - rad*0.02
+			p.RichText(cx-cw/2, topY, 0, capSpan)
+			valY = topY + ch + gap
+		}
+		p.RichText(cx-vw/2, valY, 0, valSpan)
+
+		// Bottom status label in the lower opening of the arc.
+		bottomText := cfg.label
+		if bottomText == "" {
+			bottomText = cfg.unit
+		}
+		if bottomText != "" && rad >= 30 {
+			lblSpan := ui.Span{
+				Text:   bottomText,
+				Size:   clamp(rad*0.165, 10.5, 22),
+				Weight: 500,
+				Color:  secondary,
+			}
+			lw, lh := p.MeasureText(0, lblSpan)
+			maxLblW := rad * 1.10
+			if lw > maxLblW && lw > 0 {
+				lblSpan.Size *= maxLblW / lw
+				lw, lh = p.MeasureText(0, lblSpan)
+			}
+			lblY := cy + rad*0.50 - lh/2
+			p.RichText(cx-lw/2, lblY, 0, lblSpan)
+		}
+	})
 }
 
 // drawZones paints the zone bands, cut to the arc the entry has reached.

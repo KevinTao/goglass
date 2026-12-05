@@ -8,6 +8,7 @@ import (
 
 	"github.com/kevintao/goglass/components/gauge"
 	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestGaugeSkinsAndReadouts(t *testing.T) {
@@ -452,5 +453,154 @@ func TestGaugeReduceMotion(t *testing.T) {
 	tt.Frame()
 	if value != 100 {
 		t.Errorf("End with Reduce Motion left %v; want 100", value)
+	}
+}
+
+func TestGaugeArcSkinsAndOptions(t *testing.T) {
+	if got := gauge.Classic.String(); got != "Classic" {
+		t.Errorf("Classic.String() = %q; want Classic", got)
+	}
+	if got := gauge.Arc.String(); got != "Arc" {
+		t.Errorf("Arc.String() = %q; want Arc", got)
+	}
+
+	low, mid, critical, custom := 29.0, 51.0, 70.0, 82.0
+	for _, tc := range []struct {
+		name string
+		th   theme.Theme
+	}{
+		{"light", theme.Light()},
+		{"dark", theme.Dark()},
+	} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Themed(c, tc.th.UI()).Fill().Children(func() {
+				ui.Row(c).Fill().Padding(16).Gap(16).Children(func() {
+					ui.Column(c).Width(180).Children(func() {
+						gauge.New(c, &low, 0, 100,
+							gauge.Arc,
+							gauge.Label("Low"),
+							gauge.Tint(ui.Oklch(0.75, 0.15, 220)),
+							gauge.Solid(true),
+							gauge.Height(180),
+							gauge.Animated(false),
+						)
+					})
+					ui.Column(c).Width(180).Children(func() {
+						gauge.New(c, &mid, 0, 100,
+							gauge.Arc,
+							gauge.Label("Mid"),
+							gauge.Tint(ui.Oklch(0.76, 0.16, 75)),
+							gauge.Liquid(true),
+							gauge.Height(180),
+							gauge.Animated(false),
+						)
+					})
+					ui.Column(c).Width(180).Children(func() {
+						gauge.New(c, &critical, 0, 100,
+							gauge.Arc,
+							gauge.Label("Critical"),
+							gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+							gauge.Lens(true),
+							gauge.Height(180),
+							gauge.Animated(false),
+						)
+					})
+					ui.Column(c).Width(180).Children(func() {
+						gauge.New(c, &custom, 0, 100,
+							gauge.Arc,
+							gauge.Caption("RISK"),
+							gauge.Label("Peak"),
+							gauge.Needle(true),
+							gauge.Glow(false),
+							gauge.BezelTicks(false),
+							gauge.LiquidWith(liquid.Material{Style: liquid.Regular, SoftwareLens: true}),
+							gauge.Height(180),
+							gauge.Animated(false),
+						)
+					})
+				})
+			})
+		}, 820, 240)
+
+		if tt.Image() == nil {
+			t.Fatalf("%s: arc gauges drew nothing", tc.name)
+		}
+		for _, want := range []string{"Low", "Mid", "Critical", "Peak"} {
+			if _, ok := tt.AccessByRole(ui.RoleProgress, want); !ok {
+				t.Errorf("%s: missing accessible arc gauge %q", tc.name, want)
+			}
+		}
+	}
+}
+
+func TestGaugeArcInteractiveAndReducePreferences(t *testing.T) {
+	value := 30.0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			gauge.New(c, &value, 0, 100,
+				gauge.Arc,
+				gauge.Label("Risk"),
+				gauge.Interactive(true),
+				gauge.Step(5),
+				gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+				gauge.Lens(true),
+				gauge.Height(260),
+				gauge.Animated(true),
+			)
+		})
+	}, 320, 320)
+
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	tt.Frame()
+	if tt.Image() == nil {
+		t.Fatal("arc gauge drew nothing under ReduceMotion + ReduceTransparency")
+	}
+
+	info, ok := tt.AccessByRole(ui.RoleSlider, "Risk")
+	if !ok {
+		t.Fatal("missing interactive arc gauge named Risk")
+	}
+	r := info.Bounds
+	// Click center to focus without changing value, then use keyboard.
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if value != 35 {
+		t.Errorf("Right on Arc gauge left %v; want 35", value)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if value != 100 {
+		t.Errorf("End on Arc gauge left %v; want 100", value)
+	}
+}
+
+func TestGaugeArcReduceTransparencyOpaqueDisc(t *testing.T) {
+	measure := func(bg ui.Color) (uint8, uint8, uint8) {
+		v := 70.0
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(bg).Children(func() {
+				gauge.New(c, &v, 0, 100,
+					gauge.Arc,
+					gauge.Label("Critical"),
+					gauge.Readout(false),
+					gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+					gauge.Lens(true),
+					gauge.Height(220),
+					gauge.Animated(false),
+				)
+			})
+		}, 240, 240)
+		tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+		tt.Frame()
+		c := tt.Image().RGBAAt(120, 120)
+		return c.R, c.G, c.B
+	}
+	r1, g1, b1 := measure(ui.RGB(255, 0, 0))
+	r2, g2, b2 := measure(ui.RGB(0, 0, 255))
+	if r1 != r2 || g1 != g2 || b1 != b2 {
+		t.Errorf("ReduceTransparency Arc disc leaked background: red-bg=(%d,%d,%d) blue-bg=(%d,%d,%d)",
+			r1, g1, b1, r2, g2, b2)
 	}
 }

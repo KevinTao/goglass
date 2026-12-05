@@ -4252,6 +4252,40 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 	amber := ui.Oklch(0.68, 0.17, 70)
 	red := ui.Oklch(0.54, 0.22, 25)
 
+	section(c, t, app.note(t), "Glass arc dials", "Circular needleless glass dials with recessed grooves, luminous arc tips, and bottom status labels.", func() {
+		low, mid, critical := 29.0, 51.0, 70.0
+		cyan := ui.Oklch(0.75, 0.15, 220)
+		ui.Row(c).Wrap().Gap(20).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Width(190).Children(func() {
+				gauge.New(c, &low, 0, 100,
+					gauge.Arc,
+					gauge.Label("Low"),
+					gauge.Tint(cyan),
+					gauge.Height(190),
+					faceOpt,
+				)
+			})
+			ui.Column(c).Width(190).Children(func() {
+				gauge.New(c, &mid, 0, 100,
+					gauge.Arc,
+					gauge.Label("Mid"),
+					gauge.Tint(amber),
+					gauge.Height(190),
+					faceOpt,
+				)
+			})
+			ui.Column(c).Width(190).Children(func() {
+				gauge.New(c, &critical, 0, 100,
+					gauge.Arc,
+					gauge.Label("Critical"),
+					gauge.Tint(red),
+					gauge.Height(190),
+					faceOpt,
+				)
+			})
+		})
+	})
+
 	section(c, t, app.note(t), "Speedometer", "A frosted center readout, a springing needle and three speed zones.", func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
 			ui.Column(c).Width(460).Children(func() {
