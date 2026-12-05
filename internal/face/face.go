@@ -11,10 +11,59 @@
 package face
 
 import (
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
 )
+
+// FlatFill resolves the fill of a pane drawn without backdrop blur.
+func FlatFill(c *ui.Context, fill ui.Color) ui.Color {
+	if !c.Preferences().ReduceTransparency {
+		return fill
+	}
+	background := c.Theme().Background
+	background.A = 255
+	return fill.Over(background)
+}
+
+// ApplyPane draws a Solid Glass pane with the requested backdrop blur and fill.
+func ApplyPane(c *ui.Context, el ui.Element, blur float32, fill ui.Color) {
+	if blur > 0 {
+		el.Material(Pane(blur, fill))
+	} else {
+		el.Background(FlatFill(c, fill))
+	}
+}
+
+// Pane returns a pane material for a positive backdrop blur radius.
+func Pane(blur float32, fill ui.Color) ui.Material {
+	return pane{blur: glass.Blur{Radius: blur}, fill: fill}
+}
+
+type pane struct {
+	blur glass.Blur
+	fill ui.Color
+}
+
+func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	m.blur.PaintMaterial(p, r, radii)
+	p.FillRadii(r, radii, m.fill)
+}
+
+// FocusInset paints the keyboard focus ring inside a clipped control.
+func FocusInset(el ui.Element, color ui.Color, radius float32) {
+	if !el.FocusVisible() {
+		return
+	}
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		const inset, width = 2, 2
+		if r.W > 2*inset && r.H > 2*inset {
+			box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
+			corner.Stroke(p, box, corner.Uniform(max(0, radius-inset)), width, color)
+		}
+	})
+}
 
 // Line is one of the stylesheet's inner shadows: "inset 0 1px 0" a line of light
 // along the top, "inset 0 -1px 0" a line of shade along the bottom, and

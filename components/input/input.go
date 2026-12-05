@@ -404,6 +404,9 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 		if cfg.disabled {
 			fill = t.Input.Alpha(0.5)
 		}
+		if t.ControlBlur <= 0 {
+			fill = face.FlatFill(c, fill)
+		}
 		rim := t.FieldRim
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)

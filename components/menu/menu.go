@@ -185,16 +185,6 @@ func metricsFor(s Size, t theme.Theme) metrics {
 	}
 }
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 var (
 	chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
 	checkIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`))
@@ -284,6 +274,9 @@ func New(c *ui.Context, label string, items []Item, opts ...Option) Menu {
 				fill = theme.Solid(t.Foreground, 12)
 			}
 			fill = el.AnimateColor("gg:menu-fill", fill, motion.Color)
+			if t.ControlBlur <= 0 {
+				fill = face.FlatFill(c, fill)
+			}
 			el.Border(t.Hairline, ui.Transparent).Shadow(0, 1, 2, 0, t.Contact)
 			el.Draw(func(p *ui.Painter, r ui.Rect) {
 				face.Draw(p, r, mt.radius, t.Hairline, fill, t.Border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
@@ -337,11 +330,7 @@ func buildPopup(c *ui.Context, t theme.Theme, mt metrics, cfg config, panel ui.E
 	if popMat != nil {
 		panel.Material(popMat)
 	} else {
-		if t.Blur > 0 {
-			panel.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-		} else {
-			panel.Background(t.Popover)
-		}
+		face.ApplyPane(c, panel, t.Blur, t.Popover)
 		panel.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
 				{Y: t.Hairline, C: t.Rim},

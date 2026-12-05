@@ -202,11 +202,7 @@ func New(c *ui.Context, opts ...Option) Card {
 		}
 		el.Material(mat)
 	default:
-		if m := Pane(t); m != nil {
-			el.Material(m)
-		} else {
-			el.Background(t.Card)
-		}
+		face.ApplyPane(c, el, t.Blur, t.Card)
 		finish = Edge(t, radius)
 	}
 	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
@@ -290,13 +286,13 @@ func New(c *ui.Context, opts ...Option) Card {
 //	t := theme.Resolve(c)
 //	ui.Column(c).Radius(14).Material(card.Pane(t)).Draw(card.Edge(t, 14))
 //
-// It is nil when the desktop asks for no backdrop blur, for the caller to fall
-// back to the fill alone, t.Card.
+// It is nil when the theme disables backdrop blur, for the caller to draw a
+// flat surface that respects the desktop's transparency preference.
 func Pane(t theme.Theme) ui.Material {
 	if t.Blur <= 0 {
 		return nil
 	}
-	return pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Card}
+	return face.Pane(t.Blur, t.Card)
 }
 
 // Edge returns the card's finish for a pane of the given radius: the line of
@@ -312,18 +308,6 @@ func Edge(t theme.Theme, radius float32) func(p *ui.Painter, r ui.Rect) {
 		}, 1)
 		face.Ring(p, r, radius, t.Hairline, t.Edge)
 	}
-}
-
-// pane is the card's material: the backdrop blur and the fill over it, painted
-// as one, before the finish is drawn over both.
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
 }
 
 type glowBoxer interface {

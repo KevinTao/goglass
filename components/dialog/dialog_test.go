@@ -8,6 +8,7 @@ import (
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/dialog"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestOpenAndDismiss(t *testing.T) {
@@ -54,5 +55,28 @@ func TestAlertDialogAndEscape(t *testing.T) {
 	tt.Advance(100 * time.Millisecond)
 	if open {
 		t.Error("Escape did not dismiss dialog")
+	}
+}
+
+func TestFlatPaneReducesTransparency(t *testing.T) {
+	tokens := theme.Light()
+	tokens.Blur = 0
+	themeUI := tokens.UI()
+	backdrop := ui.RGB(0, 0, 0)
+	open := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Themed(c, themeUI).Fill().Background(backdrop).Children(func() {
+			dialog.New(c, &open, dialog.Closable(false), dialog.Content(func() { ui.Box(c).Height(100) }))
+		})
+	}, 600, 400)
+	tt.SetScale(1)
+	tt.Advance(300 * time.Millisecond)
+	translucent := tt.Image().RGBAAt(300, 200)
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	onBlack := tt.Image().RGBAAt(300, 200)
+	backdrop = ui.RGB(255, 255, 255)
+	tt.Frame()
+	if onWhite := tt.Image().RGBAAt(300, 200); onBlack != onWhite || onBlack == translucent {
+		t.Fatalf("flat dialog should become opaque, got normal %v, reduced on black %v and on white %v", translucent, onBlack, onWhite)
 	}
 }

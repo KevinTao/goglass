@@ -205,6 +205,9 @@ func New(c *ui.Context, title string, opts ...Option) Alert {
 			edge = theme.Mix(accent, t.Border, 45)
 			rim = theme.Solid(accent, 30)
 		}
+		if t.ControlBlur <= 0 {
+			fill = face.FlatFill(c, fill)
+		}
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
 		})

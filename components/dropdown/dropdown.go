@@ -447,6 +447,9 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Dropdown {
 		if cfg.disabled {
 			fill = t.Input.Alpha(opacity)
 		}
+		if t.ControlBlur <= 0 {
+			fill = face.FlatFill(c, fill)
+		}
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, m.radius, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
 			if gs > 0.004 {
@@ -567,11 +570,7 @@ func popup(c *ui.Context, t theme.Theme, m metrics, cfg config, panel ui.Element
 		// A glass popup paints its own rim and tone; the panel is the material.
 		panel.Material(popupMat)
 	} else {
-		if t.Blur > 0 {
-			panel.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-		} else {
-			panel.Background(t.Popover)
-		}
+		face.ApplyPane(c, panel, t.Blur, t.Popover)
 		panel.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, m.panelRadius, 0, ui.Color{}, ui.Color{}, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
@@ -842,18 +841,6 @@ func abs(v float32) float32 {
 		return -v
 	}
 	return v
-}
-
-// pane is the stylesheet's popover: the backdrop blur and the fill painted as
-// one, before the finish is drawn over both.
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
 }
 
 // materials returns the trigger's material, the popup's and the highlighted

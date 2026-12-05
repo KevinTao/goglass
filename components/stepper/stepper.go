@@ -153,16 +153,6 @@ var (
 	plusIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
 )
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 // New builds a glass numeric stepper bound to *value within [lo, hi].
 func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Stepper {
 	cfg := config{size: MD, step: 1}
@@ -204,11 +194,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Stepper 
 	if mat != nil {
 		el.Material(mat)
 	} else {
-		if t.ControlBlur > 0 {
-			el.Material(pane{blur: glass.Blur{Radius: t.ControlBlur}, fill: t.Control})
-		} else {
-			el.Background(t.Control)
-		}
+		face.ApplyPane(c, el, t.ControlBlur, t.Control)
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, t.Hairline, ui.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},

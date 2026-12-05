@@ -118,16 +118,6 @@ type Empty struct{ ui.Element }
 
 var defaultIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`))
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 // New builds an empty-state placeholder with title.
 func New(c *ui.Context, title string, opts ...Option) Empty {
 	cfg := config{framed: true}
@@ -161,11 +151,7 @@ func New(c *ui.Context, title string, opts ...Option) Empty {
 		if mat != nil {
 			el.Material(mat)
 		} else {
-			if t.Blur > 0 {
-				el.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Card})
-			} else {
-				el.Background(t.Card)
-			}
+			face.ApplyPane(c, el, t.Blur, t.Card)
 			el.Draw(func(p *ui.Painter, r ui.Rect) {
 				face.Draw(p, r, radius, t.Hairline, ui.Color{}, t.Border, []face.Line{
 					{Y: t.Hairline, C: t.Rim},

@@ -129,16 +129,6 @@ type config struct {
 // Popover is a built popover panel element (invalid while closed).
 type Popover struct{ ui.Element }
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 // New shows a glass popover anchored to anchor while *open is true.
 func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...Option) Popover {
 	cfg := config{padding: 14, placement: BottomStart}
@@ -183,11 +173,7 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			if t.Blur > 0 {
-				panel.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-			} else {
-				panel.Background(t.Popover)
-			}
+			face.ApplyPane(c, panel, t.Blur, t.Popover)
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
 				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},

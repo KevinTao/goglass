@@ -35,6 +35,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/liquid"
@@ -502,11 +503,7 @@ func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item
 		AlignItems(ui.Stretch)
 	switch cfg.skin {
 	case skinSolid:
-		if material := card.Pane(t); material != nil {
-			pane.Material(material)
-		} else {
-			pane.Background(t.Card)
-		}
+		face.ApplyPane(c, pane, t.Blur, t.Card)
 	default:
 		pane.Material(materialFor(cfg))
 	}

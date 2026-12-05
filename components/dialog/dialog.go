@@ -148,16 +148,6 @@ func (d Dialog) Dismissed() bool {
 
 var closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 // New shows a glass modal dialog while *open is true.
 func New(c *ui.Context, open *bool, opts ...Option) Dialog {
 	cfg := config{width: 420, closable: true}
@@ -202,11 +192,7 @@ func New(c *ui.Context, open *bool, opts ...Option) Dialog {
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			if t.Blur > 0 {
-				panel.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-			} else {
-				panel.Background(t.Popover)
-			}
+			face.ApplyPane(c, panel, t.Blur, t.Popover)
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
 				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},

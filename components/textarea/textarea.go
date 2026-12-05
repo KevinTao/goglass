@@ -269,6 +269,9 @@ func New(c *ui.Context, value *string, opts ...Option) TextArea {
 		if cfg.disabled {
 			fill = t.Input.Alpha(opacity)
 		}
+		if t.ControlBlur <= 0 {
+			fill = face.FlatFill(c, fill)
+		}
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
 			if gs > 0.004 {

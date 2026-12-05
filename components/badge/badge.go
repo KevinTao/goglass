@@ -240,8 +240,12 @@ func New(c *ui.Context, label string, opts ...Option) Badge {
 	if mat != nil {
 		el.Material(mat)
 	} else {
-		if t.ControlBlur > 0 && (cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline) {
-			el.Material(glass.Blur{Radius: t.ControlBlur})
+		if cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline {
+			if t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				fill = face.FlatFill(c, fill)
+			}
 		}
 		el.Border(t.Hairline, ui.Transparent)
 		el.Draw(func(p *ui.Painter, r ui.Rect) {

@@ -148,16 +148,6 @@ func (cmd Command) Dismissed() bool {
 
 var searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 type paletteState struct {
 	entered   bool
 	focused   bool
@@ -210,11 +200,7 @@ func New(c *ui.Context, open *bool, items []Item, opts ...Option) Command {
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			if t.Blur > 0 {
-				panel.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-			} else {
-				panel.Background(t.Popover)
-			}
+			face.ApplyPane(c, panel, t.Blur, t.Popover)
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
 				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},

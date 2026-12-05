@@ -55,6 +55,27 @@ func TestLiquid(t *testing.T) {
 	}
 }
 
+func TestFlatPaneReducesTransparency(t *testing.T) {
+	tokens := theme.Light()
+	tokens.Blur = 0
+	themeUI := tokens.UI()
+	backdrop := ui.RGB(0, 0, 0)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Themed(c, themeUI).Fill().Background(backdrop).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			card.New(c, card.Content(func() { ui.Box(c).Height(100) })).Width(240)
+		})
+	}, 360, 240)
+	tt.SetScale(1)
+	translucent := tt.Image().RGBAAt(180, 120)
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	onBlack := tt.Image().RGBAAt(180, 120)
+	backdrop = ui.RGB(255, 255, 255)
+	tt.Frame()
+	if onWhite := tt.Image().RGBAAt(180, 120); onBlack != onWhite || onBlack == translucent {
+		t.Fatalf("flat card should become opaque, got normal %v, reduced on black %v and on white %v", translucent, onBlack, onWhite)
+	}
+}
+
 // TestPane checks the card's face: the design system's card fill over the page,
 // with its hairline outside the edge.
 func TestPane(t *testing.T) {

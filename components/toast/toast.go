@@ -231,16 +231,6 @@ type config struct {
 // Toast is a built inline toast element.
 type Toast struct{ ui.Element }
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 var (
 	infoIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`))
 	successIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>`))
@@ -361,11 +351,7 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 	if mat != nil {
 		el.Material(mat)
 	} else {
-		if t.Blur > 0 {
-			el.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Popover})
-		} else {
-			el.Background(t.Popover)
-		}
+		face.ApplyPane(c, el, t.Blur, t.Popover)
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			edge := t.PopoverEdge
 			if accent.A > 0 {

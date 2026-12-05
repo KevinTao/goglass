@@ -191,12 +191,15 @@ func New(c *ui.Context, items []Item, opts ...Option) Breadcrumb {
 		if mat != nil {
 			el.Material(mat)
 		} else {
+			fill := t.Control
 			if t.ControlBlur > 0 {
 				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				fill = face.FlatFill(c, fill)
 			}
 			el.Border(t.Hairline, ui.Transparent)
 			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				face.Draw(p, r, radius, t.Hairline, t.Control, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+				face.Draw(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
 			})
 		}
 	}

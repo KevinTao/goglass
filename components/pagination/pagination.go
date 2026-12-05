@@ -149,16 +149,6 @@ const (
 	leadFactor    float32 = 0.012
 )
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 type sliderState struct {
 	ready   bool
 	started bool
@@ -224,10 +214,8 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 	barMat, restPaneMat := materials(cfg)
 	if barMat != nil {
 		el.Material(barMat)
-	} else if t.ControlBlur > 0 {
-		el.Material(pane{blur: glass.Blur{Radius: t.ControlBlur}, fill: t.Control})
 	} else {
-		el.Background(t.Control)
+		face.ApplyPane(c, el, t.ControlBlur, t.Control)
 	}
 
 	changed := false
