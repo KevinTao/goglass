@@ -32,6 +32,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/motion"
 	liquidglass "github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -498,7 +499,7 @@ const transition = 150 * time.Millisecond
 func (b *Button) build(t theme.Theme, m metrics) {
 	el := b.Element
 	inactive := b.cfg.disabled || b.cfg.loading
-	el.Disabled(inactive)
+	el.Disabled(inactive).Busy(b.cfg.loading)
 	focused := el.FocusVisible() && !inactive
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
 	focus := el.AnimateTo("gg:focus", boolFloat(focused), a)
@@ -524,6 +525,15 @@ func (b *Button) build(t theme.Theme, m metrics) {
 	b.focusRing(el, t, m, focus)
 	if b.cfg.name != "" {
 		el.Label(b.cfg.name)
+	} else if b.cfg.loading && m.square {
+		name := b.cfg.loadingLabel
+		if name == "" {
+			name = b.cfg.label
+		}
+		if name == "" {
+			name = "Loading"
+		}
+		el.Label(name)
 	}
 	if b.cfg.tooltip != "" {
 		el.Tooltip(b.cfg.tooltip)
@@ -572,6 +582,9 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 	}
 
 	s.fill = el.AnimateColor("gg:fill", s.fill, a)
+	if blurs(b.cfg.variant) && t.ControlBlur <= 0 {
+		s.fill = face.FlatFill(b.c, s.fill)
+	}
 	b.tint = s.fill
 	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
 	el.TextColor(el.AnimateColor("gg:text", s.text, a))
@@ -581,7 +594,7 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 	}
 	// Pressed, the button sits down on the page: it moves a DIP, and the
 	// shadow under it gathers closer.
-	if press > 0 {
+	if press > 0 && !b.c.Preferences().ReduceMotion {
 		el.Translate(0, press)
 		if b.cfg.pressScale < 1 {
 			scale := 1 - (1-b.cfg.pressScale)*press
@@ -823,7 +836,7 @@ func (b *Button) content(m metrics, underline bool) {
 	}
 	row.Children(func() {
 		if b.cfg.loading {
-			ui.Spinner(b.c).Size(m.icon, m.icon)
+			motion.BusyIndicator(b.c).Size(m.icon, m.icon).AccessHidden(true)
 			if m.square {
 				return
 			}

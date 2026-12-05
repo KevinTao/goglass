@@ -350,15 +350,20 @@ func TestCollapseExpandAnimation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Early expand frame: "+3" overlay should remain vertically aligned (no jitter).
-	tt.Advance(30 * time.Millisecond)
-	if colMid, ok := tt.AccessByRole(ui.RoleButton, "Expand 3 hidden hops"); ok {
-		colMidCenterY := colMid.Bounds.Y + colMid.Bounds.H/2
-		if diff := colMidCenterY - colRestCenterY; diff > 1.5 || diff < -1.5 {
-			t.Errorf("+3 capsule jittered vertically during expand: restCenterY=%v midCenterY=%v", colRestCenterY, colMidCenterY)
-		}
+	tt.Advance(64 * time.Millisecond)
+	colMid, ok := tt.AccessByRole(ui.RoleButton, "Expand 3 hidden hops")
+	if !ok {
+		t.Fatal("missing +3 button in the early expand frame")
+	}
+	colMidCenterY := colMid.Bounds.Y + colMid.Bounds.H/2
+	if diff := colMidCenterY - colRestCenterY; diff > 1.5 || diff < -1.5 {
+		t.Errorf("+3 capsule jittered vertically during expand: restCenterY=%v midCenterY=%v", colRestCenterY, colMidCenterY)
+	}
+	if diff := colMid.Bounds.H - colRest.Bounds.H; diff > 1 || diff < -1 {
+		t.Errorf("+3 capsule changed height during expand: rest=%v mid=%v", colRest.Bounds.H, colMid.Bounds.H)
 	}
 	// Mid-expand animation: Exit should have glided partway right (still moving).
-	tt.Advance(50 * time.Millisecond)
+	tt.Advance(16 * time.Millisecond)
 	exitMid, ok := tt.AccessByRole(ui.RoleGroup, "Exit")
 	if !ok {
 		t.Fatal("missing Exit node mid-expand")

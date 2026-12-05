@@ -46,6 +46,7 @@ import (
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -390,10 +391,11 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 			}
 
 			isPending := i == pending
+			seg.Busy(isPending)
 			seg.Children(func() {
 				if isPending {
 					spinSize := max(m.icon-1, 11)
-					ui.Spinner(c).Size(spinSize, spinSize).Shrink(0)
+					motion.BusyIndicator(c).Size(spinSize, spinSize).AccessHidden(true)
 				} else if item.Leading != nil {
 					ui.Icon(c, item.Leading).Size(m.icon, m.icon)
 				}

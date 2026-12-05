@@ -80,3 +80,18 @@ func PressScale(el ui.Element, key string, pressed bool, pressedScale float32) f
 	}
 	return el.AnimateTo(key, target, Press)
 }
+
+// BusyIndicator shows indeterminate work with a static ring under ReduceMotion.
+func BusyIndicator(c *ui.Context) ui.Element {
+	if !c.Preferences().ReduceMotion {
+		return ui.Spinner(c).Label("Loading").Busy(true)
+	}
+	return ui.Box(c).Shrink(0).Role(ui.RoleProgress).Range(0, 1, -1).Label("Loading").Busy(true).
+		Draw(func(p *ui.Painter, rect ui.Rect) {
+			size := min(rect.W, rect.H)
+			width := max(1, size*0.12)
+			diameter := max(0, size-2*width)
+			ring := ui.Rect{X: rect.X + (rect.W-diameter)/2, Y: rect.Y + (rect.H-diameter)/2, W: diameter, H: diameter}
+			p.Stroke(ring, p.Theme().TextMuted, diameter/2, width)
+		})
+}

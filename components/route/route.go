@@ -717,7 +717,7 @@ func New(c *ui.Context, nodes []Node, opts ...Option) Route {
 						colScale := 1 - 0.14*motion.Clamp01(p/0.45)
 						overlay := ui.Row(c).Absolute().Top(0).Bottom(0).Left(0).Right(0).
 							AlignItems(ui.Center).Justify(ui.Center).
-							Opacity(colAlpha).Scale(colScale, colScale).ZIndex(2)
+							Opacity(colAlpha).Scale(colScale, 1).ZIndex(2)
 						overlay.Children(func() {
 							drawCollapseCapsule(c, t, m, cfg, accent, midCount, midStatus, st)
 						})
