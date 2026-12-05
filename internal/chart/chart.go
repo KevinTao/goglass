@@ -7,7 +7,6 @@ package chart
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -53,18 +52,6 @@ type TooltipItem struct {
 	Name  string
 	Value string
 	Color ui.Color
-}
-
-// TrimVisibility keeps the legend state for indices still present in the data.
-func TrimVisibility(hidden []bool, count int) []bool {
-	if count == 0 {
-		return nil
-	}
-	hidden = hidden[:min(count, len(hidden))]
-	if count < cap(hidden)/2 {
-		return slices.Clone(hidden)
-	}
-	return hidden
 }
 
 var (
@@ -296,7 +283,7 @@ func trimZero(s string) string {
 
 // ApplyFrame configures a chart container element with the Solid, Liquid, Lens,
 // or custom glass card surface.
-func ApplyFrame(el ui.Element, t theme.Theme, radius float32, skin Skin, custom ui.Material) {
+func ApplyFrame(c *ui.Context, el ui.Element, t theme.Theme, radius float32, skin Skin, custom ui.Material) {
 	el.Radius(radius)
 	switch skin {
 	case SkinLiquid:
@@ -310,11 +297,7 @@ func ApplyFrame(el ui.Element, t theme.Theme, radius float32, skin Skin, custom 
 			el.Material(glass.Glass{})
 		}
 	default:
-		if m := card.Pane(t); m != nil {
-			el.Material(m)
-		} else {
-			el.Background(t.Card)
-		}
+		face.ApplyPane(c, el, t.Blur, t.Card)
 		el.Draw(card.Edge(t, radius))
 	}
 	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)

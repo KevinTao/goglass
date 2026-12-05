@@ -1,6 +1,7 @@
 package accordion_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -8,6 +9,31 @@ import (
 
 	"github.com/kevintao/goglass/components/accordion"
 )
+
+func TestKeyboardFocusAndReducedMotion(t *testing.T) {
+	open := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		accordion.New(c, []accordion.Item{{Title: "Header", Open: &open,
+			Body: func() { ui.Text(c, "Body text") },
+		}}).Width(220)
+	}, 320, 240)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	before := bytes.Clone(tt.Image().Pix)
+	tt.Key(0, ui.KeyTab)
+	if !tt.Focused("Header") || bytes.Equal(before, tt.Image().Pix) {
+		t.Fatal("keyboard focus should draw a visible ring on the accordion header")
+	}
+	tt.Key(0, ui.KeyEnter)
+	start, ok := tt.Find("Body text")
+	if !open || !ok {
+		t.Fatal("Enter should open the focused header")
+	}
+	tt.Advance(300 * time.Millisecond)
+	end, ok := tt.Find("Body text")
+	if !ok || start.Y != end.Y {
+		t.Fatalf("reduced motion should keep the expanded content in place, y changed from %v to %v", start.Y, end.Y)
+	}
+}
 
 func TestSingleAndMultipleToggle(t *testing.T) {
 	toggled := -1

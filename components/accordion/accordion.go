@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -52,6 +54,13 @@ func Small(small bool) Option {
 // OnToggle runs fn when the user toggles an item.
 func OnToggle(fn func(index int, open bool)) Option {
 	return optionFunc(func(cfg *config) { cfg.onToggle = fn })
+}
+
+// ItemIDs keeps expanded state and header identity with each item across
+// reorders. IDs follow item order. Missing, empty, or repeated IDs after the
+// first occurrence use the item's index.
+func ItemIDs(ids []string) Option {
+	return optionFunc(func(cfg *config) { cfg.itemIDs = ids })
 }
 
 // Solid draws the accordion on the card's glass pane (default).
@@ -108,15 +117,11 @@ type config struct {
 	onToggle func(int, bool)
 	skin     skin
 	face     ui.Material
+	itemIDs  []string
 }
 
 // Accordion is a built accordion element.
 type Accordion struct{ ui.Element }
-
-type state struct {
-	init bool
-	open []bool
-}
 
 var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
 
@@ -153,44 +158,23 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 			el.Material(glass.Glass{})
 		}
 	default:
-		if m := card.Pane(t); m != nil {
-			el.Material(m)
-		} else {
-			el.Background(t.Card)
-		}
+		face.ApplyPane(c, el, t.Blur, t.Card)
 		el.Draw(card.Edge(t, radius))
 	}
 	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 10, 28, -14, t.Shade)
 
-	st := ui.Local(el, "gg:accordion", func() state { return state{} })
-	if st != nil && (!st.init || len(st.open) != len(items)) {
-		st.open = make([]bool, len(items))
-		for i, it := range items {
-			if it.Open != nil {
-				st.open[i] = *it.Open
-			} else {
-				st.open[i] = it.DefaultOpen
-			}
+	states := itemstate.Flags(c, el, items, cfg.itemIDs, func(item Item) bool { return item.DefaultOpen })
+	for i, item := range items {
+		if item.Open != nil {
+			*states[i].Value = *item.Open
 		}
-		st.init = true
 	}
-
-	isOpen := func(i int) bool {
-		if items[i].Open != nil {
-			return *items[i].Open
-		}
-		if st != nil && i < len(st.open) {
-			return st.open[i]
-		}
-		return items[i].DefaultOpen
-	}
+	isOpen := func(i int) bool { return *states[i].Value }
 	setOpen := func(i int, v bool) {
 		if items[i].Open != nil {
 			*items[i].Open = v
 		}
-		if st != nil && i < len(st.open) {
-			st.open[i] = v
-		}
+		*states[i].Value = v
 	}
 
 	toggledIdx, toggledVal := -1, false
@@ -200,7 +184,7 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 			if i > 0 {
 				ui.Box(c).Height(t.Hairline).FillWidth().Background(t.Border)
 			}
-			hdr := ui.ButtonBase(c.Key(i)).
+			hdr := ui.ButtonBase(c.Key(states[i].Key)).
 				FillWidth().
 				Padding(padY, padX).
 				Gap(10).
@@ -213,6 +197,7 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 			if item.Title != "" {
 				hdr.Label(item.Title)
 			}
+			face.FocusInset(hdr, t.FocusLine, t.ControlRadius)
 			hov := hdr.AnimateTo("gg:acc-hov", motion.Bool(hdr.Hovered() && !item.Disabled), motion.Color)
 			if hov > 0.01 {
 				hdr.Background(t.HoverFaint.Alpha(hov))
@@ -262,7 +247,7 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 			show := hdr.AnimateTo("gg:acc-body", motion.Bool(isOpen(i)), motion.Color)
 			if isOpen(i) && item.Body != nil {
 				body := ui.Column(c).Padding(0, padX, padY+2, padX).Gap(8).Opacity(show)
-				if show < 0.999 {
+				if show < 0.999 && !c.Preferences().ReduceMotion {
 					body.Translate(0, -4*(1-show))
 				}
 				body.Children(item.Body)

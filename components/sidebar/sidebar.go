@@ -219,6 +219,14 @@ func Name(name string) Option {
 	return optionFunc(func(cfg *config) { cfg.name = name })
 }
 
+// ItemIDs keeps submenu state and row identity with each item across reorders.
+// IDs use the same depth-first order as Selected and OnChange, including
+// children of closed submenus. Missing, empty, or repeated IDs after the first
+// occurrence use the item's position in the tree.
+func ItemIDs(ids []string) Option {
+	return optionFunc(func(cfg *config) { cfg.itemIDs = ids })
+}
+
 // OnChange runs fn with the index of the item chosen, as the pointer or the
 // keys choose another. The app can read the same change with Changed on the
 // returned rail.
@@ -247,6 +255,7 @@ type config struct {
 	collapsed bool
 	skin      skin
 	face      Face
+	itemIDs   []string
 	onChange  func(int)
 	onToggle  func(int, bool)
 }
@@ -359,7 +368,7 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 		return Sidebar{}
 	}
 
-	tr := buildTree(sections)
+	tr := buildTree(sections, cfg.itemIDs)
 	t := theme.Resolve(c)
 	m := metricsFor(cfg.size, t)
 	rail := ui.Column(c).
@@ -400,7 +409,7 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	for _, n := range tr.nodes {
 		if n.item.Open != nil {
 			n.open = *n.item.Open
-		} else if open, ok := s.open[n.path]; ok {
+		} else if open, ok := s.open[n.key]; ok {
 			n.open = open
 		} else {
 			n.open = n.item.DefaultOpen
@@ -417,14 +426,14 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 				*p.item.Open = true
 			}
 		}
-		// Remove paths that left the tree, including paths in closed submenus.
+		// Remove items that left the tree, including children of closed submenus.
 		if s.open == nil || tr.total < len(s.open)/2 {
 			s.open = make(map[string]bool, tr.total)
 		} else {
 			clear(s.open)
 		}
 		for _, n := range tr.nodes {
-			s.open[n.path] = n.open
+			s.open[n.key] = n.open
 		}
 	}
 
@@ -510,8 +519,8 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 		if len(n.children) == 0 {
 			return
 		}
-		open := !s.open[n.path]
-		s.open[n.path] = open
+		open := !s.open[n.key]
+		s.open[n.key] = open
 		if n.item.Open != nil {
 			*n.item.Open = open
 		}
@@ -546,8 +555,8 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 			chooseRow(edgeRow(rows, s.disabled, true), true)
 		case el.Shortcut(0, ui.KeyRight):
 			if len(n.children) > 0 {
-				if !s.open[n.path] {
-					s.open[n.path] = true
+				if !s.open[n.key] {
+					s.open[n.key] = true
 					if n.item.Open != nil {
 						*n.item.Open = true
 					}
@@ -565,7 +574,7 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 				}
 			}
 		case el.Shortcut(0, ui.KeyLeft):
-			if len(n.children) > 0 && s.open[n.path] {
+			if len(n.children) > 0 && s.open[n.key] {
 				toggle(i)
 			} else if n.parent != nil {
 				chooseRow(rowOf[n.parent.all], true)
@@ -602,6 +611,9 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 	if collapsed {
 		padL = m.padX
 		justify = ui.Center
+	}
+	if n.identified {
+		c.Key(n.key)
 	}
 	el := ui.ButtonBase(c).
 		Height(m.item).
@@ -734,13 +746,14 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 // node is one item of the rail, with its place among all items and its place in
 // the tree.
 type node struct {
-	item     Item
-	depth    int
-	path     string
-	all      int
-	parent   *node
-	children []*node
-	open     bool
+	item       Item
+	depth      int
+	key        string
+	identified bool
+	all        int
+	parent     *node
+	children   []*node
+	open       bool
 }
 
 type treeSection struct {
@@ -755,22 +768,32 @@ type tree struct {
 }
 
 // buildTree numbers every item depth first, including the children of closed
-// submenus, and keeps each one's parent and path.
-func buildTree(sections []Section) tree {
+// submenus, and keeps each one's parent and identity.
+func buildTree(sections []Section, ids []string) tree {
 	var tr tree
+	seen := make(map[string]bool)
 	var add func(items []Item, depth int, prefix string, parent *node) []*node
 	add = func(items []Item, depth int, prefix string, parent *node) []*node {
 		out := make([]*node, len(items))
 		for i := range items {
+			path := prefix + strconv.Itoa(i) + "/"
 			n := &node{
 				item:   items[i],
 				depth:  depth,
-				path:   prefix + strconv.Itoa(i) + "/",
+				key:    path,
 				all:    len(tr.nodes),
 				parent: parent,
 			}
+			if n.all < len(ids) {
+				id := ids[n.all]
+				if id != "" && !seen[id] {
+					seen[id] = true
+					n.key = "gg:sidebar-item:" + id
+					n.identified = true
+				}
+			}
 			tr.nodes = append(tr.nodes, n)
-			n.children = add(items[i].Children, depth+1, n.path, n)
+			n.children = add(items[i].Children, depth+1, path, n)
 			out[i] = n
 		}
 		return out
@@ -862,7 +885,7 @@ type state struct {
 	all       []int           // each visible row's index among all items
 	disabled  []bool          // which rows take neither the pointer nor the keys
 	chosenRow int             // the visible row of the item chosen, -1 for none
-	open      map[string]bool // which submenus are open, by path
+	open      map[string]bool // which submenus are open, by ID or tree position
 	follow    bool            // the keys chose an item, which takes the focus
 
 	focus    float32 // the focus mark's eased strength

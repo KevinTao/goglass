@@ -21,6 +21,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/theme"
 )
@@ -210,6 +212,13 @@ func Selected(index *int) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
 
+// SliceIDs keeps each slice's legend visibility and animation state with it
+// across reorders. IDs are supplied in slice order. Missing, empty, or repeated
+// IDs after the first occurrence use the slice's index.
+func SliceIDs(ids []string) Option {
+	return optionFunc(func(cfg *config) { cfg.sliceIDs = ids })
+}
+
 // OnSliceClick runs fn when a slice is clicked.
 func OnSliceClick(fn func(index int, s Slice)) Option {
 	return optionFunc(func(cfg *config) { cfg.onSliceClick = fn })
@@ -301,6 +310,7 @@ type config struct {
 	showTooltip  bool
 	tooltipFmt   func(int, Slice, float64) string
 	selected     *int
+	sliceIDs     []string
 	onSliceClick func(int, Slice)
 	onHover      func(int)
 
@@ -324,11 +334,10 @@ func (ch Chart) HoveredIndex() int { return ch.hoveredIndex }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden       []bool
 	lastHover    int
-	displayHover int
+	displayHover any
 	hoverEntered bool
-	clickIdx     int
+	clickKey     any
 }
 
 type sliceAnim struct {
@@ -381,32 +390,17 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 
 	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
 	if !cfg.frameless {
-		chart.ApplyFrame(el, t, radius, cfg.skin, cfg.customFace)
+		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.customFace)
 		el.Padding(spacing).Gap(spacing * 0.85).Clip()
 	} else {
 		el.Gap(spacing * 0.75)
 	}
 
 	st := ui.Local(el, "gg:piechart-state", func() localState {
-		return localState{
-			lastHover:    -1,
-			displayHover: -1,
-			clickIdx:     -1,
-		}
+		return localState{lastHover: -1}
 	})
-	if st != nil {
-		st.hidden = chart.TrimVisibility(st.hidden, len(slices))
-		for _, s := range slices[len(st.hidden):] {
-			st.hidden = append(st.hidden, s.Hidden)
-		}
-	}
-
-	isHidden := func(i int) bool {
-		if st != nil {
-			return st.hidden[i]
-		}
-		return i < len(slices) && slices[i].Hidden
-	}
+	states := itemstate.Flags(c, el, slices, cfg.sliceIDs, func(slice Slice) bool { return slice.Hidden })
+	isHidden := func(i int) bool { return *states[i].Value }
 
 	colors := make([]ui.Color, len(slices))
 	for i, s := range slices {
@@ -448,6 +442,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 		selectedIdx = *cfg.selected
 	}
 
+	toggleLegend := -1
 	renderLegend := func(vertical bool) {
 		if !showLegend || len(slices) == 0 {
 			return
@@ -465,9 +460,10 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 					label = fmt.Sprintf("Slice %d", i+1)
 				}
 				hidden := isHidden(i)
-				btn := ui.ButtonBase(c).Row().Gap(7).AlignItems(ui.Center).
+				btn := ui.ButtonBase(c.Key(states[i].Key)).Row().Gap(7).AlignItems(ui.Center).
 					Padding(3, 7).Radius(7).FocusRing(false).
-					Cursor(ui.CursorPointer).Label("Toggle " + label)
+					Cursor(ui.CursorPointer).Label("Toggle " + label).Checked(!hidden)
+				face.FocusInset(btn, t.FocusLine, 7)
 				hov := btn.AnimateTo("gg:pc-leg-hov", motion.Bool(btn.Hovered()), motion.Color)
 				if hov > 0.01 {
 					btn.Background(t.Hover.Alpha(hov))
@@ -493,8 +489,8 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 						ui.Text(c, fmt.Sprintf("%.0f%%", pct)).FontSize(sz - 0.5).TextColor(t.MutedText)
 					}
 				})
-				if btn.Clicked() && st != nil {
-					st.hidden[i] = !st.hidden[i]
+				if btn.Clicked() {
+					toggleLegend = i
 				}
 			}
 		})
@@ -639,7 +635,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 							selectedIdx = *cfg.selected
 						}
 						if st != nil {
-							st.clickIdx = clickIdx
+							st.clickKey = states[clickIdx].Key
 							if cfg.animated && !c.Preferences().ReduceMotion {
 								plotEl.Jump("gg:pc-pulse", 1)
 							}
@@ -657,7 +653,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 			morphAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.08}}
 			explodeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.16}}
 			clickPulse := float32(0)
-			if cfg.animated && !reduceMotion && st != nil && st.clickIdx >= 0 {
+			if cfg.animated && !reduceMotion && st != nil && st.clickKey != nil {
 				clickPulse = plotEl.AnimateTo("gg:pc-pulse", 0, ui.Animation{
 					Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.24},
 				})
@@ -690,7 +686,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 					focus := targetFocus
 					explode := targetExplode
 					if cfg.animated {
-						sliceEl := ui.Box(c.Key(i)).Hidden(true)
+						sliceEl := states[i].Element
 						visAlpha = sliceEl.AnimateTo("gg:pc-va", visAlpha, motion.Color)
 						focus = sliceEl.AnimateTo("gg:pc-f", targetFocus, motion.Color)
 						if !reduceMotion {
@@ -699,7 +695,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 							explode = sliceEl.AnimateTo("gg:pc-ex", targetExplode, explodeAnim)
 						}
 					}
-					if st != nil && st.clickIdx == i && clickPulse > 0.01 {
+					if st != nil && st.clickKey == states[i].Key && clickPulse > 0.01 {
 						explode += clickPulse * 0.45
 					}
 
@@ -730,9 +726,15 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 			glideBisector := startRadBase
 			if st != nil {
 				if hoveredIdx >= 0 {
-					st.displayHover = hoveredIdx
+					st.displayHover = states[hoveredIdx].Key
+				} else if st.displayHover != nil {
+					for i, state := range states {
+						if state.Key == st.displayHover {
+							displayHover = i
+							break
+						}
+					}
 				}
-				displayHover = st.displayHover
 				if cfg.interactive && cfg.animated {
 					hoverAlpha = plotEl.AnimateTo("gg:pc-hov-a", motion.Bool(hoveredIdx >= 0), motion.Color)
 					if displayHover >= 0 && displayHover < len(anims) {
@@ -781,6 +783,13 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 			}
 		}
 	})
+
+	if toggleLegend >= 0 {
+		// Geometry and legend share the visibility state from this build.
+		flag := states[toggleLegend].Value
+		*flag = !*flag
+		c.AnimationFrame()
+	}
 
 	return Chart{
 		Element:      el,

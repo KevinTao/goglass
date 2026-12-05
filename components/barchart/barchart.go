@@ -21,6 +21,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -291,6 +292,13 @@ func ShowLegend(show bool) Option {
 	})
 }
 
+// SeriesIDs keeps legend visibility with each series across reorders. IDs
+// follow the input series order. Missing, empty, or repeated IDs after the
+// first occurrence use the series index.
+func SeriesIDs(ids []string) Option {
+	return optionFunc(func(cfg *config) { cfg.seriesIDs = ids })
+}
+
 // LegendPosition places the legend at LegendTop (default), LegendBottom, or
 // LegendRight.
 func LegendPosition(pos LegendPos) Option {
@@ -428,6 +436,7 @@ type config struct {
 	hasShowLegend bool
 	showLegend    bool
 	legendPos     LegendPos
+	seriesIDs     []string
 
 	interactive  bool
 	highlightCat bool
@@ -461,13 +470,12 @@ func (ch Chart) HoveredSeries() int { return ch.hoveredSeries }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden         []bool
 	lastHoverCat   int
 	lastHoverSerie int
 	displayCat     int
 	hoverEntered   bool
 	clickCat       int
-	clickSeries    int
+	clickSeries    any
 }
 
 type barAnim struct {
@@ -536,7 +544,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
 	if !cfg.frameless {
-		chart.ApplyFrame(el, t, radius, cfg.skin, cfg.customFace)
+		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.customFace)
 		el.Padding(spacing).Gap(spacing * 0.85).Clip()
 	} else {
 		el.Gap(spacing * 0.75)
@@ -548,22 +556,10 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 			lastHoverSerie: -1,
 			displayCat:     -1,
 			clickCat:       -1,
-			clickSeries:    -1,
 		}
 	})
-	if st != nil {
-		st.hidden = chart.TrimVisibility(st.hidden, len(series))
-		for _, s := range series[len(st.hidden):] {
-			st.hidden = append(st.hidden, s.Hidden)
-		}
-	}
-
-	isHidden := func(i int) bool {
-		if st != nil {
-			return st.hidden[i]
-		}
-		return i < len(series) && series[i].Hidden
-	}
+	seriesStates := itemstate.Flags(c, el, series, cfg.seriesIDs, func(s Series) bool { return s.Hidden })
+	isHidden := func(i int) bool { return *seriesStates[i].Value }
 
 	colors := make([]ui.Color, len(series))
 	for i, s := range series {
@@ -667,6 +663,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 		padTop, padRight, padBottom, padLeft = cfg.padTop, cfg.padRight, cfg.padBottom, cfg.padLeft
 	}
 
+	toggleLegend := -1
 	renderLegend := func(vertical bool) {
 		if !showLegend || len(series) == 0 {
 			return
@@ -684,9 +681,10 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					label = fmt.Sprintf("Series %d", i+1)
 				}
 				hidden := isHidden(i)
-				btn := ui.ButtonBase(c).Row().Gap(6).AlignItems(ui.Center).
+				btn := ui.ButtonBase(c.Key(seriesStates[i].Key)).Row().Gap(6).AlignItems(ui.Center).
 					Padding(2, 6).Radius(6).FocusRing(false).
-					Cursor(ui.CursorPointer).Label("Toggle " + label)
+					Cursor(ui.CursorPointer).Label("Toggle " + label).Checked(!hidden)
+				face.FocusInset(btn, t.FocusLine, 6)
 				hov := btn.AnimateTo("gg:bc-leg-hov", motion.Bool(btn.Hovered()), motion.Color)
 				if hov > 0.01 {
 					btn.Background(t.Hover.Alpha(hov))
@@ -702,8 +700,8 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					}
 					ui.Text(c, label).FontSize(sz).FontWeight(500).TextColor(t.Foreground)
 				})
-				if btn.Clicked() && st != nil {
-					st.hidden[i] = !st.hidden[i]
+				if btn.Clicked() {
+					toggleLegend = i
 				}
 			}
 		})
@@ -830,7 +828,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 						}
 						if st != nil {
 							st.clickCat = clickCat
-							st.clickSeries = clickSeries
+							st.clickSeries = seriesStates[clickSeries].Key
 							if cfg.animated && !c.Preferences().ReduceMotion {
 								plotEl.Jump("gg:bc-pulse", 1)
 							}
@@ -855,12 +853,12 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					for si, s := range series {
 						if isHidden(si) {
 							for block := range (len(s.Values) + barsPerAnimationBlock - 1) / barsPerAnimationBlock {
-								ui.Box(c.Key(barKey(si, block))).Hidden(true)
+								ui.Box(c.Key(barBlockKey{seriesStates[si].Key, block})).Hidden(true)
 							}
 						}
 					}
 				}
-				barAnims = computeBarAnims(c, plotEl, series, visibleSeries, catCount, valScale, cfg,
+				barAnims = computeBarAnims(c, plotEl, series, seriesStates, visibleSeries, catCount, valScale, cfg,
 					grow, hoveredCat, hoveredSeries, st, c.Preferences().ReduceMotion)
 			})
 
@@ -938,6 +936,13 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 		}
 	})
 
+	if toggleLegend >= 0 {
+		// Geometry and legend share the visibility state from this build.
+		flag := seriesStates[toggleLegend].Value
+		*flag = !*flag
+		c.AnimationFrame()
+	}
+
 	return Chart{
 		Element:         el,
 		hoveredCategory: hoveredCat,
@@ -1006,6 +1011,11 @@ func barKey(si, ci int) int64 {
 // when it leaves the plot, without creating a UI element for every bar.
 const barsPerAnimationBlock = 32
 
+type barBlockKey struct {
+	series any
+	block  int
+}
+
 const (
 	barFocusChannel = iota
 	barFromChannel
@@ -1018,6 +1028,7 @@ func computeBarAnims(
 	c *ui.Context,
 	plotEl ui.Element,
 	series []Series,
+	seriesStates []itemstate.Flag,
 	visible []int,
 	catCount int,
 	valScale chart.Scale,
@@ -1073,10 +1084,11 @@ func computeBarAnims(
 		fromN, toN := targetFrom, targetTo
 		focus, lift := targetFocus, targetLift
 		if cfg.animated {
-			blockKey := barKey(si, ci/barsPerAnimationBlock)
+			blockIndex := ci / barsPerAnimationBlock
+			blockKey := barKey(si, blockIndex)
 			block := blocks[blockKey]
 			if !block.Valid() {
-				block = ui.Box(c.Key(blockKey)).Hidden(true)
+				block = ui.Box(c.Key(barBlockKey{seriesStates[si].Key, blockIndex})).Hidden(true)
 				blocks[blockKey] = block
 			}
 			channel := (ci % barsPerAnimationBlock) * barChannels
@@ -1087,7 +1099,7 @@ func computeBarAnims(
 				lift = block.AnimateTo(channel+barLiftChannel, targetLift, liftAnim)
 			}
 		}
-		if st != nil && st.clickCat == ci && st.clickSeries == si && clickPulse > 0.01 {
+		if st != nil && st.clickCat == ci && st.clickSeries == seriesStates[si].Key && clickPulse > 0.01 {
 			lift += clickPulse * 1.4
 		}
 		out[k] = barAnim{fromNorm: fromN, toNorm: toN, focus: focus, lift: lift}

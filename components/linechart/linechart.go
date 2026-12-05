@@ -16,11 +16,14 @@ package linechart
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/theme"
 )
@@ -282,6 +285,13 @@ func ShowLegend(show bool) Option {
 	})
 }
 
+// SeriesIDs keeps legend visibility with each series across reorders. IDs
+// follow the input series order. Missing, empty, or repeated IDs after the
+// first occurrence use the series index.
+func SeriesIDs(ids []string) Option {
+	return optionFunc(func(cfg *config) { cfg.seriesIDs = ids })
+}
+
 // LegendPosition places the legend at LegendTop (default), LegendBottom, or
 // LegendRight.
 func LegendPosition(pos LegendPos) Option {
@@ -419,6 +429,7 @@ type config struct {
 	hasShowLegend bool
 	showLegend    bool
 	legendPos     LegendPos
+	seriesIDs     []string
 
 	interactive   bool
 	showCrosshair bool
@@ -448,11 +459,10 @@ func (ch Chart) HoveredIndex() int { return ch.hoveredIndex }
 func (ch Chart) Clicked() bool { return ch.clicked }
 
 type localState struct {
-	hidden       []bool
 	lastHover    int
 	displayHover int
 	hoverEntered bool
-	clickSeries  int
+	clickSeries  any
 	clickPoint   int
 }
 
@@ -502,7 +512,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
 	if !cfg.frameless {
-		chart.ApplyFrame(el, t, radius, cfg.skin, cfg.customFace)
+		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.customFace)
 		el.Padding(spacing).Gap(spacing * 0.85).Clip()
 	} else {
 		el.Gap(spacing * 0.75)
@@ -512,25 +522,12 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 		return localState{
 			lastHover:    -1,
 			displayHover: -1,
-			clickSeries:  -1,
 			clickPoint:   -1,
 		}
 	})
-	if st != nil {
-		st.hidden = chart.TrimVisibility(st.hidden, len(series))
-		for _, s := range series[len(st.hidden):] {
-			st.hidden = append(st.hidden, s.Hidden)
-		}
-	}
+	seriesStates := itemstate.Flags(c, el, series, cfg.seriesIDs, func(s Series) bool { return s.Hidden })
+	isHidden := func(i int) bool { return *seriesStates[i].Value }
 
-	isHidden := func(i int) bool {
-		if st != nil {
-			return st.hidden[i]
-		}
-		return i < len(series) && series[i].Hidden
-	}
-
-	// Resolve per-series colors once.
 	colors := make([]ui.Color, len(series))
 	for i, s := range series {
 		colors[i] = chart.SeriesColor(s.Color, cfg.palette, i, t.Dark)
@@ -620,6 +617,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 		padTop, padRight, padBottom, padLeft = cfg.padTop, cfg.padRight, cfg.padBottom, cfg.padLeft
 	}
 
+	toggleLegend := -1
 	renderLegend := func(vertical bool) {
 		if !showLegend || len(series) == 0 {
 			return
@@ -637,9 +635,10 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					label = fmt.Sprintf("Series %d", i+1)
 				}
 				hidden := isHidden(i)
-				btn := ui.ButtonBase(c).Row().Gap(6).AlignItems(ui.Center).
+				btn := ui.ButtonBase(c.Key(seriesStates[i].Key)).Row().Gap(6).AlignItems(ui.Center).
 					Padding(2, 6).Radius(6).FocusRing(false).
-					Cursor(ui.CursorPointer).Label("Toggle " + label)
+					Cursor(ui.CursorPointer).Label("Toggle " + label).Checked(!hidden)
+				face.FocusInset(btn, t.FocusLine, 6)
 				hov := btn.AnimateTo("gg:lc-leg-hov", motion.Bool(btn.Hovered()), motion.Color)
 				if hov > 0.01 {
 					btn.Background(t.Hover.Alpha(hov))
@@ -656,8 +655,8 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					}
 					ui.Text(c, label).FontSize(sz).FontWeight(500).TextColor(t.Foreground)
 				})
-				if btn.Clicked() && st != nil {
-					st.hidden[i] = !st.hidden[i]
+				if btn.Clicked() {
+					toggleLegend = i
 				}
 			}
 		})
@@ -726,16 +725,13 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 
 			// Per-series smooth visibility fade when toggling legend items.
 			seriesAlpha := make([]float32, len(series))
-			plotEl.Children(func() {
-				for si := range series {
-					target := motion.Bool(!isHidden(si))
-					if cfg.animated {
-						seriesEl := ui.Box(c.Key(si)).Hidden(true)
-						target = seriesEl.AnimateTo("gg:lc-vis", target, motion.Color)
-					}
-					seriesAlpha[si] = target
+			for si := range series {
+				target := motion.Bool(!isHidden(si))
+				if cfg.animated {
+					target = seriesStates[si].Element.AnimateTo("gg:lc-vis", target, motion.Color)
 				}
-			})
+				seriesAlpha[si] = target
+			}
 
 			// Pointer hover & click hit-testing using previous frame's layout bounds.
 			var hoverPY float32
@@ -805,7 +801,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 						if bestSeries >= 0 {
 							clicked = true
 							if st != nil {
-								st.clickSeries = bestSeries
+								st.clickSeries = seriesStates[bestSeries].Key
 								st.clickPoint = clickIdx
 								if cfg.animated && !c.Preferences().ReduceMotion {
 									plotEl.Jump("gg:lc-rip", 0)
@@ -832,7 +828,13 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 					st.displayHover = hoveredIdx
 				}
 				displayHover = st.displayHover
-				clickSeries, clickPoint = st.clickSeries, st.clickPoint
+				if st.clickSeries != nil {
+					clickSeries = slices.IndexFunc(seriesStates, func(s itemstate.Flag) bool { return s.Key == st.clickSeries })
+					clickPoint = st.clickPoint
+					if clickSeries < 0 {
+						st.clickSeries = nil
+					}
+				}
 
 				if cfg.interactive && cfg.animated {
 					hoverAlpha = plotEl.AnimateTo("gg:lc-hov-a", motion.Bool(hoveredIdx >= 0), motion.Color)
@@ -899,6 +901,13 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 			}
 		}
 	})
+
+	if toggleLegend >= 0 {
+		// Geometry and legend share the visibility state from this build.
+		flag := seriesStates[toggleLegend].Value
+		*flag = !*flag
+		c.AnimationFrame()
+	}
 
 	return Chart{
 		Element:      el,
