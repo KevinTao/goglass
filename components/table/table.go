@@ -155,16 +155,6 @@ func (t Table) SortChanged() bool { return t.sortChanged }
 
 var sortAscIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`))
 
-type pane struct {
-	blur glass.Blur
-	fill ui.Color
-}
-
-func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
-	p.FillRadii(r, radii, m.fill)
-}
-
 // New builds a glass data table with columns and rows.
 func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 	cfg := config{emptyText: "No data"}
@@ -181,16 +171,12 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 		headH, rowH, padX, fontSize, headSize = 30, 32, 10, 12.5, 11.5
 	}
 
-	el := ui.Column(c).FillWidth().Radius(radius).Clip().TextColor(t.Foreground)
+	el := ui.Column(c).FillWidth().Radius(radius).Clip().TextColor(t.Foreground).Role(ui.RoleTable)
 	mat := materialFor(cfg)
 	if mat != nil {
 		el.Material(mat)
 	} else {
-		if t.Blur > 0 {
-			el.Material(pane{blur: glass.Blur{Radius: t.Blur}, fill: t.Card})
-		} else {
-			el.Background(t.Card)
-		}
+		face.ApplyPane(c, el, t.Blur, t.Card)
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			face.Draw(p, r, radius, t.Hairline, ui.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
@@ -215,36 +201,47 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 
 	el.Children(func() {
 		// Header row
-		ui.Row(c).FillWidth().Height(headH).AlignItems(ui.Center).
+		ui.Row(c).FillWidth().Height(headH).AlignItems(ui.Center).Role(ui.RoleRow).
 			Background(t.Muted.Alpha(0.55)).
 			BorderWidth(0, 0, t.Hairline, 0).BorderColor(t.Border).Children(func() {
 			for ci, col := range columns {
 				activeSort := col.Sortable && ci == curSortCol
-				cell := ui.ButtonBase(c).FillHeight().Padding(0, padX).Gap(4).
-					AlignItems(ui.Center).FocusRing(false)
+				var cell ui.Element
+				if col.Sortable {
+					cell = ui.ButtonBase(c).FocusRing(false).Cursor(ui.CursorPointer).Label("Sort by " + col.Title)
+				} else {
+					cell = ui.Row(c).Label(col.Title)
+				}
+				cell.Role(ui.RoleColumnHeader).FillHeight().Padding(0, padX).Gap(4).AlignItems(ui.Center)
 				applyColumnLayout(cell, col)
 				if col.Sortable {
-					cell.Cursor(ui.CursorPointer).Label("Sort by " + col.Title)
+					face.FocusInset(cell, t.FocusLine, t.ControlRadius)
 					hov := cell.AnimateTo("gg:tbl-hdr-hov", motion.Bool(cell.Hovered()), motion.Color)
 					if hov > 0.01 {
 						cell.Background(t.Hover.Alpha(hov))
 					}
-				} else {
-					cell.Disabled(true).DimDisabled(false)
+					if activeSort {
+						if curSortAsc {
+							cell.Sort(ui.SortAscending)
+						} else {
+							cell.Sort(ui.SortDescending)
+						}
+					}
 				}
 				cell.Children(func() {
 					tc := t.MutedText
 					if activeSort {
 						tc = t.Foreground
 					}
-					ui.Text(c, col.Title).FontSize(headSize).FontWeight(600).TextColor(tc)
+					ui.Text(c, col.Title).FontSize(headSize).FontWeight(600).TextColor(tc).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					if activeSort {
 						turn := float32(0)
 						if !curSortAsc {
 							turn = 180
 						}
 						angle := cell.AnimateTo("gg:tbl-sort-rot", turn, motion.Toggle)
-						ui.Icon(c, sortAscIcon).Size(12, 12).Rotate(angle).TextColor(t.Accent)
+						ui.Icon(c, sortAscIcon).Size(12, 12).Shrink(0).Rotate(angle).TextColor(t.Progress)
 					}
 				})
 				if col.Sortable && cell.Clicked() {
@@ -280,8 +277,13 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 		selectable := cfg.selected != nil || cfg.onSelect != nil
 		for ri, row := range rows {
 			isSelected := ri == curSel
-			rowEl := ui.ButtonBase(c).FillWidth().MinHeight(rowH).AlignItems(ui.Center).
-				FocusRing(false).DimDisabled(false)
+			var rowEl ui.Element
+			if selectable {
+				rowEl = ui.ButtonBase(c).FocusRing(false).DimDisabled(false).AccessSelected(isSelected)
+			} else {
+				rowEl = ui.Row(c)
+			}
+			rowEl.Role(ui.RoleRow).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
 			if ri > 0 {
 				rowEl.BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border.Alpha(0.65))
 			}
@@ -289,8 +291,7 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 				rowEl.Disabled(true).Opacity(0.5)
 			} else if selectable {
 				rowEl.Cursor(ui.CursorPointer)
-			} else {
-				rowEl.Disabled(true)
+				face.FocusInset(rowEl, t.FocusLine, t.ControlRadius)
 			}
 
 			selMix := rowEl.AnimateTo("gg:tbl-row-sel", motion.Bool(isSelected), motion.Color)
@@ -309,7 +310,7 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 					if ci < len(row.Cells) {
 						val = row.Cells[ci]
 					}
-					cell := ui.Row(c).Padding(6, padX).AlignItems(ui.Center)
+					cell := ui.Row(c).Padding(6, padX).AlignItems(ui.Center).Role(ui.RoleCell).Label(val)
 					applyColumnLayout(cell, col)
 					cell.Children(func() {
 						tc := t.Foreground
@@ -353,7 +354,7 @@ func applyColumnLayout(el ui.Element, col Column) {
 	if col.Width > 0 {
 		el.Width(col.Width).Shrink(0)
 	} else {
-		el.Grow(1).Shrink(1)
+		el.Grow(1).Shrink(1).MinWidth(0)
 	}
 	switch col.Align {
 	case ui.Center:

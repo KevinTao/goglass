@@ -1,12 +1,53 @@
 package table_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/table"
 )
+
+func TestTableKeyboardAndAccessibility(t *testing.T) {
+	selected, sorted, ascending := -1, -1, true
+	tt := ui.NewTester(func(c *ui.Context) {
+		table.New(c, []table.Column{{Title: "Name", Sortable: true}}, []table.Row{{Cells: []string{"Alice"}}},
+			table.Selected(&selected), table.SortBy(&sorted, &ascending))
+	}, 320, 220)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if _, ok := tt.AccessByRole(ui.RoleTable, ""); !ok {
+		t.Fatal("missing table in the accessibility tree")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleCell, "Alice"); !ok {
+		t.Fatal("missing data cell in the accessibility tree")
+	}
+	before := bytes.Clone(tt.Image().Pix)
+	tt.Key(0, ui.KeyTab)
+	header, ok := tt.AccessByRole(ui.RoleColumnHeader, "Sort by Name")
+	if !ok || !header.Focused || bytes.Equal(before, tt.Image().Pix) {
+		t.Fatal("keyboard focus should draw a visible ring on the sort header")
+	}
+	for _, want := range []ui.SortDirection{ui.SortAscending, ui.SortDescending} {
+		tt.Key(0, ui.KeyEnter)
+		header, ok = tt.AccessByRole(ui.RoleColumnHeader, "Sort by Name")
+		if !ok || header.Sort != want {
+			t.Fatalf("header sort = %v, want %v", header.Sort, want)
+		}
+	}
+	before = bytes.Clone(tt.Image().Pix)
+	tt.Key(0, ui.KeyTab)
+	if bytes.Equal(before, tt.Image().Pix) {
+		t.Fatal("moving focus to the data row should move the visible ring")
+	}
+	tt.Key(0, ui.KeySpace)
+	for _, item := range tt.AccessAll() {
+		if selected == 0 && item.Role == ui.RoleRow && item.Selected && item.Focused {
+			return
+		}
+	}
+	t.Fatal("the selected row should expose focus and selection")
+}
 
 func TestTableSelectAndSort(t *testing.T) {
 	cols := []table.Column{
