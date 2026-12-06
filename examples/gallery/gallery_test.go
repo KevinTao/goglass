@@ -406,7 +406,7 @@ func TestSidebarNavigates(t *testing.T) {
 		t.Error("the Cards page still shows the buttons")
 	}
 	// Scroll the sidebar to bring items near the bottom into view.
-	tt.Scroll(100, height/2, 0, 620)
+	tt.Scroll(100, height/2, 0, 660)
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
@@ -414,7 +414,7 @@ func TestSidebarNavigates(t *testing.T) {
 	if app.page != pageTabBars || !tt.HasText("Showing") {
 		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page], tt.HasText("Showing"))
 	}
-	tt.Scroll(100, height/2, 0, -620)
+	tt.Scroll(100, height/2, 0, -660)
 	tt.Frame()
 	if err := tt.Click("Progress"); err != nil {
 		t.Fatal(err)

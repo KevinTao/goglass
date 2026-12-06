@@ -384,3 +384,42 @@ func TestInteractiveCard(t *testing.T) {
 		t.Errorf("interactive card OnClick ran %d times; want 1", clicks)
 	}
 }
+
+func TestCardLightEffects(t *testing.T) {
+	effects := []card.LightEffect{
+		card.LightNone,
+		card.LightGlow,
+		card.LightSweep,
+		card.LightPointer,
+		card.LightIridescent,
+		card.LightSpecular,
+	}
+	for _, eff := range effects {
+		t.Run(eff.String(), func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(24).Children(func() {
+					card.New(c,
+						card.Title("Lit Card"),
+						card.Content(func() { ui.Text(c, eff.String()) }),
+						card.Light(eff),
+						card.LightColor(ui.Oklch(0.70, 0.17, 240)),
+						card.LightIntensity(1.1),
+						card.Animated(true),
+					)
+				})
+			}, 340, 180)
+			if eff == card.LightPointer {
+				tt.Move(60, 28)
+			}
+			tt.Advance(200 * time.Millisecond)
+			if !tt.HasText("Lit Card") || tt.Image() == nil {
+				t.Fatalf("card with light %s drew nothing", eff)
+			}
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+			tt.Frame()
+			if tt.Image() == nil {
+				t.Fatalf("card with light %s failed under reduced preferences", eff)
+			}
+		})
+	}
+}

@@ -13,7 +13,7 @@
   - `components/<name>/lifecycle_test.go`：动态增删数据、隐藏/重建时的状态清理与内存不泄漏测试（有内部缓存或 map/slice 状态时必备）。
 - **禁止项**：
   - 非 `*_test.go` 文件严禁 `import "testing"`。
-  - 公共几何、圆角、玻璃面、动效、指针跟随逻辑必须复用 `internal/*`（`internal/face`、`internal/corner`、`internal/motion`、`internal/follow`、`internal/glow`、`internal/chart`），禁止在各组件内重复造轮子。
+  - 公共几何、圆角、玻璃面、动效、指针跟随与边缘光线逻辑必须复用 `internal/*`（`internal/face`、`internal/corner`、`internal/motion`、`internal/follow`、`internal/glow`、`internal/light`、`internal/chart`），禁止在各组件内重复造轮子。
 
 ---
 

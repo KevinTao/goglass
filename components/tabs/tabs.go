@@ -600,7 +600,7 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
-			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true,
+			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
 		if cfg.face != nil {

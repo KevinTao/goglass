@@ -29,6 +29,7 @@
 package liquid
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -75,6 +76,27 @@ func LiftedLens(base ui.Material, lift float32) Material {
 	return m
 }
 
+// Enhanced returns m with goglass's calibrated optical defaults enabled:
+// subtle chromatic bezel dispersion (0.25, capped to a tight physical prism
+// offset) and smooth backdrop-luminance-adaptive rim contrast, while keeping
+// the outer 1-device-pixel specular rim razor-sharp. Any field already set to
+// a positive value on m is preserved.
+func (m Material) Enhanced() Material {
+	if m.Dispersion == 0 {
+		m.Dispersion = 0.25
+	}
+	m.AdaptiveRim = true
+	return m
+}
+
+// AsNested returns a copy of m marked as nested glass sitting inside a parent
+// glass container, tightening bezel/refraction, reducing double-blur, adding a
+// subtle surface lift, and boosting rim separation.
+func (m Material) AsNested() Material {
+	m.Nested = true
+	return m
+}
+
 // Style is the glass's material.
 type Style uint8
 
@@ -86,6 +108,34 @@ const (
 	// over anything: for bars, buttons and panels.
 	Regular
 )
+
+// BezelProfile selects the refractive cross-section curve across the glass
+// bezel.
+type BezelProfile uint8
+
+const (
+	// BezelCircle is the classic convex circular-arc lens profile (default),
+	// pulling strongest right at the outer rim.
+	BezelCircle BezelProfile = iota
+	// BezelSoft is a gently eased S-curve bevel suited to large glass cards
+	// and panels, reducing edge pinching near content.
+	BezelSoft
+	// BezelConcave bends light outward like a recessed glass groove or track
+	// (such as slider rails and gauge channels).
+	BezelConcave
+)
+
+// String names the bezel refraction profile.
+func (p BezelProfile) String() string {
+	switch p {
+	case BezelSoft:
+		return "Soft"
+	case BezelConcave:
+		return "Concave"
+	default:
+		return "Circle"
+	}
+}
 
 // Material is a pane of Liquid Glass, a ui.Material.
 type Material struct {
@@ -101,6 +151,10 @@ type Material struct {
 	// Bezel is how deep the lens curves, in DIPs. Zero is the reference's 20;
 	// it is clamped to half the pane's shorter side.
 	Bezel float32
+	// BezelProfile selects the refractive cross-section curve across Bezel
+	// (BezelCircle by default, BezelSoft for gentle panel bevels, BezelConcave
+	// for recessed grooves).
+	BezelProfile BezelProfile
 	// Magnify scales what shows through the lens around its center, as a raised
 	// tab or thumb lens does (e.g. 1.08 for an 8% magnification). Zero defaults
 	// to 1 (no magnification).
@@ -109,6 +163,34 @@ type Material struct {
 	// the design system's own panes are lit: one device pixel of light, the
 	// sides left to the pane's edge. It does not follow the pointer.
 	Specular bool
+	// Dispersion controls chromatic edge aberration in the curved bezel in
+	// [0, 1] (0 disables extra channel sampling). When positive, red bends
+	// slightly further than blue along the bezel normal, producing subtle
+	// optical prism fringes without touching the flat interior.
+	Dispersion float32
+	// Fresnel adds smooth angle-dependent glass bevel reflectivity across the
+	// bezel in [0, 1] (0 keeps the classic 1px hairline specular). When
+	// positive, Specular wraps smoothly around corners with an inward frosted
+	// catch-light.
+	Fresnel float32
+	// LightAngle rotates the specular light direction in degrees (e.g. -135
+	// for upper-left, -45 for upper-right). Zero keeps the classic vertical
+	// top/bottom rim light when Fresnel is 0, or defaults to -135° upper-left
+	// when Fresnel > 0.
+	LightAngle float32
+	// SpecularTint optionally tints the specular/Fresnel edge highlight. Zero
+	// alpha uses neutral white specular.
+	SpecularTint ui.Color
+	// AdaptiveRim modulates the edge highlight and contact shade against the
+	// local sampled backdrop luminance so glass contours remain legible over
+	// both bright white and dark backgrounds.
+	AdaptiveRim bool
+	// Nested marks glass sitting on top of another glass surface (such as an
+	// active pill inside a glass tab bar or a control inside a glass card).
+	// Nested panes tighten bezel and refraction, reduce double-blur, add a
+	// subtle surface lift, and sharpen rim contrast so inner controls separate
+	// cleanly from their parent glass.
+	Nested bool
 	// Interactive grows the pane a little while it is pressed and lights its
 	// rim while the pointer rests on it, as AppKit's interactive glass does.
 	Interactive bool
@@ -274,11 +356,40 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	if m.Specular {
 		rim, shade = 0.55, 0.30
 		if dark {
-			rim, shade = 0.62, 0.36
+			// In dark mode, white-on-dark contrast is much stronger in sRGB;
+			// a gentler rim prevents harsh staircasing and ripples on curves.
+			rim, shade = 0.36, 0.24
 		}
 	}
 	if rim > 0 && m.hover > 0 {
-		rim = min(rim+0.18*m.hover, 1)
+		hoverBoost := float32(0.18)
+		if dark {
+			hoverBoost = 0.12
+		}
+		rim = min(rim+hoverBoost*m.hover, 1)
+	}
+	adaptiveRim := m.AdaptiveRim
+	nestedLift := float32(0)
+	blur := float32(0)
+	if m.Style == Regular {
+		blur = frostBlur
+	}
+	if m.Nested {
+		bezel = max(4, bezel*0.72)
+		refraction = max(4, refraction*0.65)
+		blur *= 0.68
+		if rim > 0 {
+			boost := float32(0.12)
+			if dark {
+				boost = 0.08
+			}
+			rim = min(rim+boost, 1)
+		}
+		adaptiveRim = true
+		nestedLift = 0.045
+		if dark {
+			nestedLift = 0.055
+		}
 	}
 	tint := [4]float32{
 		float32(m.Tint.R) / 255, float32(m.Tint.G) / 255,
@@ -287,12 +398,22 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	if tint[3] > 0 {
 		tint[3] = min(tint[3]*(1+0.1*m.hover), 1)
 	}
-	// The light runs along the top and the bottom edges, and never moves
-	// with the pointer.
+	// The light runs along the top and the bottom edges by default, and
+	// rotates to LightAngle (or -135° diagonal when Fresnel > 0) when optical
+	// bevel specular is enabled.
+	fresnel := min(max(m.Fresnel, 0), 1)
+	dispersion := min(max(m.Dispersion, 0), 1)
 	lx, ly := float32(0), float32(-1)
-	blur := float32(0)
-	if m.Style == Regular {
-		blur = frostBlur
+	if m.LightAngle != 0 {
+		rad := float64(m.LightAngle) * math.Pi / 180
+		lx, ly = float32(math.Cos(rad)), float32(math.Sin(rad))
+	} else if fresnel > 0 {
+		rad := -135.0 * math.Pi / 180
+		lx, ly = float32(math.Cos(rad)), float32(math.Sin(rad))
+	}
+	specTint := [4]float32{
+		float32(m.SpecularTint.R) / 255, float32(m.SpecularTint.G) / 255,
+		float32(m.SpecularTint.B) / 255, float32(m.SpecularTint.A) / 255,
 	}
 	magnify := m.Magnify
 	if magnify <= 0 {
@@ -302,8 +423,14 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		BackdropBlur: blur,
 		Uniforms: map[string]any{
 			"Bezel":         bezel,
+			"BezelMode":     float32(m.BezelProfile),
 			"DepthInv":      1 / bezel,
 			"Refraction":    refraction,
+			"Dispersion":    dispersion,
+			"Fresnel":       fresnel,
+			"AdaptiveRim":   boolFloat(adaptiveRim),
+			"NestedLift":    nestedLift,
+			"SpecTint":      specTint,
 			"Magnify":       magnify,
 			"Radii":         fitRadii(box, radii),
 			"Smoothing":     m.smoothing(),
@@ -334,12 +461,24 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	sm := m.smoothing()
 	if m.Style == Regular {
+		blur := float32(frostBlur)
+		if m.Nested {
+			blur *= 0.68
+		}
 		if corner.HasRadius(radii) && sm > 0 {
 			p.ClipPath(corner.Path(box, radii, sm), func() {
-				glass.Blur{Radius: frostBlur}.PaintMaterial(p, box, [4]float32{})
+				glass.Blur{Radius: blur}.PaintMaterial(p, box, [4]float32{})
 			})
 		} else {
-			glass.Blur{Radius: frostBlur}.PaintMaterial(p, box, radii)
+			glass.Blur{Radius: blur}.PaintMaterial(p, box, radii)
+		}
+	}
+	if m.Nested {
+		lift := ui.RGB(255, 255, 255).Alpha(0.06)
+		if corner.HasRadius(radii) && sm > 0 {
+			p.FillPath(corner.Path(box, radii, sm), lift)
+		} else {
+			p.FillRadii(box, radii, lift)
 		}
 	}
 	if m.Tint.A != 0 {
@@ -352,7 +491,11 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	}
 	// The pane's edge, and the light along its top and bottom, as the lens
 	// draws them: a device pixel each, the sides left to the edge.
-	edge := p.Theme().Text.Alpha(0.16)
+	edgeAlpha := float32(0.16)
+	if m.Nested {
+		edgeAlpha = 0.22
+	}
+	edge := p.Theme().Text.Alpha(edgeAlpha)
 	light := ui.Color{}
 	if m.Specular {
 		light = ui.RGB(255, 255, 255).Alpha(0.45 + 0.18*m.hover)
@@ -493,8 +636,14 @@ func boolFloat(b bool) float32 {
 var lensShader = shader.MustCompile(`package main
 
 var Bezel float
+var BezelMode float
 var DepthInv float
 var Refraction float
+var Dispersion float
+var Fresnel float
+var AdaptiveRim float
+var NestedLift float
+var SpecTint vec4
 var Magnify float
 var Radii vec4
 var Smoothing float
@@ -516,133 +665,21 @@ var Shade float
 var Light vec2
 var Tint vec4
 var TintBody float
+` + corner.KageShapeField + `
 
-// Continuous corners matching Glass-HQ/liquid-glass (glass.frag.glsl):
-// a squircle at SQUIRCLE = 0.8125 with default Smoothing = 1.0.
-const squircle = 0.8125
-const halfPi = 1.5707963
-
-func transition(s, psi float) vec2 {
-	pa := halfPi - 0.7853982*s
-	span := halfPi + atan(s) - pa
-	if s < 0.001 || psi <= pa {
-		return vec2(1, 0)
+func bezelEdge(depth, mode float) float {
+	if mode > 1.5 {
+		// BezelConcave: bends light outward like a recessed glass channel.
+		return -(1 - sqrt((2-depth)*depth)) * 0.72
 	}
-	u := clamp((psi-pa)/span, 0, 1)
-	root := sqrt(1 + s*s)
-	m1 := s * root * span
-	s2 := s * s
-	k1 := s2 * (-0.76417 + s*(0.00658+s*(1.63745-0.77474*s)))
-	k2 := s2 * (0.29963 + s*(-0.15395+s*(0.60184+0.57503*s)))
-	u2 := u * u
-	v := 1 - u
-	hermite := (2*u2*u - 3*u2 + 1) + (3*u2-2*u2*u)*root + (u2*u-u2)*m1
-	dHermite := (6*u2 - 6*u) + (6*u-6*u2)*root + (3*u2-2*u)*m1
-	bump := u2 * v * v
-	dBump := 2*u*v*v - 2*u2*v
-	value := hermite + k1*bump + k2*bump*u
-	slope := dHermite + k1*dBump + k2*(dBump*u+bump)
-	return vec2(value, slope/span)
-}
-
-// shapeField returns vec3(normal.x, normal.y, signedDistance) for a box of
-// half-size h with four continuous corners (Radii = TL, TR, BR, BL).
-func shapeField(rel, h vec2, radii vec4, smoothing, bezel float) vec3 {
-	splitLeft := h.y * (2*radii.x/max(radii.x+radii.w, 0.001) - 1)
-	splitRight := h.y * (2*radii.y/max(radii.y+radii.z, 0.001) - 1)
-	splitY := splitRight
-	if rel.x < 0 {
-		splitY = splitLeft
+	if mode > 0.5 {
+		// BezelSoft: smoothly eased bevel concentrated near the outer rim so
+		// large cards bend gently without stretching textures into ripples.
+		u := 1 - depth
+		return u * u * u
 	}
-	top := rel.y < splitY
-
-	splitTop := h.x * (2*radii.x/max(radii.x+radii.y, 0.001) - 1)
-	splitBottom := h.x * (2*radii.w/max(radii.w+radii.z, 0.001) - 1)
-	splitX := splitBottom
-	if top {
-		splitX = splitTop
-	}
-	left := rel.x < splitX
-
-	r := radii.z
-	if left {
-		if top {
-			r = radii.x
-		} else {
-			r = radii.w
-		}
-	} else if top {
-		r = radii.y
-	}
-
-	shareY := h.y - splitRight
-	if left {
-		if top {
-			shareY = splitLeft + h.y
-		} else {
-			shareY = h.y - splitLeft
-		}
-	} else if top {
-		shareY = splitRight + h.y
-	}
-
-	shareX := h.x - splitBottom
-	if top {
-		if left {
-			shareX = splitTop + h.x
-		} else {
-			shareX = h.x - splitTop
-		}
-	} else if left {
-		shareX = splitBottom + h.x
-	}
-
-	r = min(r, min(shareX, shareY))
-	most := squircle * clamp(smoothing, 0, 1)
-	sTop := float(0)
-	sSide := float(0)
-	if r > 0.001 {
-		sTop = clamp(shareX/r-1, 0, most)
-		sSide = clamp(shareY/r-1, 0, most)
-	}
-
-	side := vec2(1, 1)
-	if left {
-		side.x = -1
-	}
-	if top {
-		side.y = -1
-	}
-	q := rel*side - (h - vec2(r))
-	edge := max(q.x, q.y) - r
-	span := length(q)
-	phi := atan2(q.y, q.x)
-	if r > 0.001 && span > 0.0001 && phi >= -atan(sSide) && phi <= halfPi+atan(sTop) {
-		u := q / span
-		var shape vec2
-		if phi > 0.7853982 {
-			shape = transition(sTop, phi)
-		} else {
-			shape = transition(sSide, halfPi-phi) * vec2(1, -1)
-		}
-		rho := r * shape.x
-		slope := shape.y / shape.x
-		stretch := sqrt(1 + slope*slope)
-		n := (u - slope*vec2(-u.y, u.x)) / stretch * side
-		return vec3(n.x, n.y, max((span-rho)/stretch, edge))
-	}
-	var n vec2
-	if max(q.x, q.y) > 0 {
-		if q.x > q.y {
-			n = vec2(1, 0) * side
-		} else {
-			n = vec2(0, 1) * side
-		}
-	} else {
-		w := exp((q - vec2(max(q.x, q.y))) / max(bezel*0.35, 1))
-		n = normalize(w * side)
-	}
-	return vec3(n.x, n.y, edge)
+	// BezelCircle: classic convex circular-arc lens profile.
+	return 1 - sqrt((2-depth)*depth)
 }
 
 func regularTone(v float) float {
@@ -659,13 +696,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
 	half := size * 0.5
 	p := pos - half
-	toSide := half - abs(p)
 	field := shapeField(p, half, Radii, Smoothing, Bezel)
 	d := field.z
 	n := field.xy
-	// The rectangular draw already covers the straight edges.
+	// Antialias continuously across both straight edges and squircle corners so
+	// subpixel layout bounds never cause a brightness step where a straight edge
+	// meets a rounded corner. Unrounded rectangles keep crisp full coverage.
 	alpha := float(1)
-	if d > -min(toSide.x, toSide.y) {
+	if max(max(Radii.x, Radii.y), max(Radii.z, Radii.w)) > 0.001 {
 		alpha = clamp(0.5-d*pixelScale(), 0, 1)
 	}
 	if alpha <= 0 {
@@ -673,13 +711,33 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	t := max(-d, 0)
 	depth := clamp(t*DepthInv, 0, 1)
-	edge := 1 - sqrt((2-depth)*depth)
-	q := p / max(Magnify, 0.001)
-	if t < Bezel {
-		q = q - n*(Refraction*edge)
+	edge := bezelEdge(depth, BezelMode)
+	qBase := p / max(Magnify, 0.001)
+	var sample vec4
+	var c vec3
+	if t < Bezel && Dispersion > 0.001 {
+		// Chromatic dispersion in the curved bezel: cap the R/B channel offset
+		// to a tight physical prism fringe (<= 2.2 DIPs) so strong Refraction
+		// never stretches dispersion into wavy color ripples along the edge.
+		disp := Refraction * edge
+		chroma := min(abs(disp)*0.08, 2.2) * Dispersion
+		sR := backdropSample(qBase - n*(disp+chroma) + half)
+		sG := backdropSample(qBase - n*disp + half)
+		sB := backdropSample(qBase - n*(disp-chroma) + half)
+		sample = sG
+		c = vec3(
+			sR.r/max(sR.a, 0.000001),
+			sG.g/max(sG.a, 0.000001),
+			sB.b/max(sB.a, 0.000001),
+		)
+	} else {
+		q := qBase
+		if t < Bezel {
+			q = q - n*(Refraction*edge)
+		}
+		sample = backdropSample(q + half)
+		c = sample.rgb / max(sample.a, 0.000001)
 	}
-	sample := backdropSample(q+half)
-	c := sample.rgb / max(sample.a, 0.000001)
 	if Clear > 0.5 {
 		c = vec3(clearTone(c.r), clearTone(c.g), clearTone(c.b))
 	} else {
@@ -687,20 +745,61 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
 		c = clamp(vec3(l)+(c-vec3(l))*Chroma, 0, 1)
 	}
+	if NestedLift > 0.001 {
+		c = mix(c, vec3(1), NestedLift)
+	}
 	if Tint.a > 0 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
 		tinted := Tint.rgb * (TintBody + (1-TintBody)*l)
 		c = mix(c, tinted, Tint.a)
 	}
-	// The rim is hairline work: the first device pixel of the pane, along
-	// the edges the light faces.
+	// Specular rim lighting: razor-sharp 1-device-pixel outer rim with optional
+	// tight Fresnel bevel sheen and smooth backdrop-adaptive contact contrast.
 	px := t * pixelScale()
-	if Rim > 0 && px < 1.5 {
-		band := clamp(1.5-px, 0, 1)
+	specCol := mix(vec3(1), SpecTint.rgb, SpecTint.a)
+	var contactEdge float
+	if AdaptiveRim > 0.5 && px < 1.5 {
+		// Average a small 3-point footprint along the tangent so Clear glass
+		// over sharp textures never develops per-pixel rim ripples.
+		tangent := vec2(-n.y, n.x) * 4.0
+		bg0 := backdropSample(pos)
+		bg1 := backdropSample(pos + tangent)
+		bg2 := backdropSample(pos - tangent)
+		rgb0 := bg0.rgb / max(bg0.a, 0.000001)
+		rgb1 := bg1.rgb / max(bg1.a, 0.000001)
+		rgb2 := bg2.rgb / max(bg2.a, 0.000001)
+		smoothLum := dot((rgb0+rgb1+rgb2)/3.0, vec3(0.2126, 0.7152, 0.0722))
+		contactEdge = smoothstep(0.76, 0.98, smoothLum) * 0.20
+	}
+	if Rim > 0 && Fresnel > 0.001 {
+		f1 := max(dot(n, Light), 0)
+		f2 := max(dot(n, -Light), 0)
+		facing := max(f1, f2*0.62)
+
+		// Tight, C2-smooth Fresnel bevel sheen hugging the inner rim without
+		// washing out the crisp 1px outer specular hairline.
+		if t < Bezel && px >= 1.5 {
+			fresnelCurve := pow(clamp(1-depth, 0, 1), 4.5)
+			bevelWeight := fresnelCurve * (0.12 + 0.88*facing) * Fresnel * Rim * 0.20
+			c = mix(c, specCol, clamp(bevelWeight, 0, 0.36))
+		}
+		// Razor-sharp 1-device-pixel specular rim.
+		if px < 1.5 {
+			band := smoothstep(1.5, 0.25, px)
+			shadeWeight := ((1-facing)*Shade*0.65 + contactEdge) * band
+			c = c * (1 - clamp(shadeWeight, 0, 0.48))
+			spec := pow(clamp((facing-0.08)/0.82, 0, 1), 1.2)
+			rimMix := clamp((0.20+0.80*spec)*Rim*band*(1-contactEdge*0.9), 0, 0.96)
+			c = mix(c, specCol, rimMix)
+		}
+	} else if Rim > 0 && px < 1.5 {
+		band := smoothstep(1.5, 0.25, px)
 		facing := abs(dot(n, Light))
+		shadeWeight := ((1-facing)*Shade + contactEdge) * band
+		c = c * (1 - clamp(shadeWeight, 0, 0.48))
 		spec := pow(clamp((facing-0.12)/0.68, 0, 1), 1.3)
-		c = mix(c, vec3(1), spec*Rim*band)
-		c = c * (1 - (1-facing)*Shade*band)
+		rimMix := clamp(spec*Rim*band*(1-contactEdge*0.9), 0, 1)
+		c = mix(c, specCol, rimMix)
 	}
 	result := vec4(c*sample.a, sample.a)
 	if HighContrast > 0 {

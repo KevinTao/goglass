@@ -48,6 +48,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -175,6 +176,83 @@ func Glow(show bool) Option {
 			cfg.glow = -1
 		}
 	})
+}
+
+// LightEffect selects the lighting effect painted along the gauge's progress
+// arc (and its outer rim when applicable).
+type LightEffect uint8
+
+const (
+	// LightNone follows the Style/Glow defaults (Glow on Arc, none on Classic).
+	LightNone LightEffect = iota
+	// LightGlow paints a luminous arc with multi-layer bloom and tip flare.
+	LightGlow
+	// LightSweep animates a flowing light beam sweeping along the progress arc.
+	LightSweep
+	// LightPointer illuminates the arc segment nearest to the pointer.
+	LightPointer
+	// LightIridescent paints a chromatic iridescent luminous arc.
+	LightIridescent
+	// LightSpecular paints a restrained, tinted translucent glass catch-light
+	// along the progress arc without wide outer bloom.
+	LightSpecular
+)
+
+func (e LightEffect) apply(cfg *config) {
+	cfg.lightEffect = e
+	cfg.lightEffectSet = true
+}
+
+// String names the gauge's arc light effect.
+func (e LightEffect) String() string {
+	return lightModeFor(e).String()
+}
+
+func lightModeFor(e LightEffect) light.Mode {
+	switch e {
+	case LightGlow:
+		return light.Glow
+	case LightSweep:
+		return light.Sweep
+	case LightPointer:
+		return light.Pointer
+	case LightIridescent:
+		return light.Iridescent
+	case LightSpecular:
+		return light.Specular
+	default:
+		return light.None
+	}
+}
+
+// Light selects the lighting effect painted along the gauge's progress arc.
+func Light(effect LightEffect) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.lightEffect = effect
+		cfg.lightEffectSet = true
+	})
+}
+
+// LightIntensity scales the arc light brightness and bloom (<= 0 defaults to 1).
+func LightIntensity(intensity float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightIntensity = intensity })
+}
+
+// LightSecondary sets an optional secondary tint for dual-tone arc highlights.
+func LightSecondary(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
+}
+
+// LightAngle sets the directional angle in degrees for Specular and Iridescent
+// arc highlights.
+func LightAngle(degrees float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightAngle = degrees })
+}
+
+// LightSpread sets the frosted diffusion width in DIPs for LightSpecular (or
+// tip flare / reveal radius for other light modes).
+func LightSpread(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightSpread = dips })
 }
 
 // BezelTicks toggles the fine decorative tick ring around the outer edge of an
@@ -367,9 +445,15 @@ type config struct {
 	zones        []Zone
 	redline      *float64
 	progress     int
-	needle       int
-	glow         int
-	bezelTicks   int
+	needle         int
+	glow           int
+	lightEffect    LightEffect
+	lightEffectSet bool
+	lightIntensity float32
+	lightSecondary ui.Color
+	lightAngle     float32
+	lightSpread    float32
+	bezelTicks     int
 	readout      bool
 	format       func(float64) string
 
@@ -484,10 +568,11 @@ func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
 	case chart.SkinLens:
 		return liquid.Material{
-			Style:      liquid.Regular,
-			Refraction: max(8, g.bandWidth*0.8),
-			Bezel:      max(5, g.bandWidth*0.45),
-			Specular:   true,
+			Style:        liquid.Regular,
+			Refraction:   max(8, g.bandWidth*0.8),
+			Bezel:        max(5, g.bandWidth*0.45),
+			BezelProfile: liquid.BezelConcave,
+			Specular:     true,
 		}
 	}
 	return nil
@@ -798,11 +883,12 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 		}
 		focus := dialEl.AnimateTo("gg:gauge-focus",
 			motion.Bool(cfg.interactive && !cfg.disabled && dialEl.FocusVisible()), fade)
+		lightPtr := light.Track(dialEl, effectiveLightMode(cfg) == light.Pointer)
 		reading := clampValue(*value, lo, hi)
 
 		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
 			drawGauge(p, r, t, flatCard, cfg, dialFor(r.W, r.H, cfg.small),
-				frac, entry, hover, focus, reading, tint, fmtVal, fromZone, showProgress)
+				frac, entry, hover, focus, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
 		})
 	})
 
@@ -824,20 +910,30 @@ func showGlowFor(cfg config) bool {
 	return cfg.glow > 0 || (cfg.glow == 0 && cfg.style == Arc)
 }
 
+func effectiveLightMode(cfg config) light.Mode {
+	if cfg.lightEffectSet {
+		return lightModeFor(cfg.lightEffect)
+	}
+	if cfg.style == Arc && showGlowFor(cfg) {
+		return light.Glow
+	}
+	return light.None
+}
+
 func showBezelTicksFor(cfg config) bool {
 	return cfg.bezelTicks > 0 || (cfg.bezelTicks == 0 && cfg.style == Arc)
 }
 
 // drawGauge paints the scale and the needle of one gauge.
 func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, hover, focus float32, reading float64, tint ui.Color,
+	frac, entry, hover, focus float32, lightPtr light.PointerState, reading float64, tint ui.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	if r.W <= 0 || r.H <= 0 || g.radius < 8 {
 		return
 	}
 	if cfg.style == Arc {
-		drawArcGauge(p, r, t, flatCard, cfg, g, frac, entry, hover, focus, reading, tint, fmtVal, fromZone, showProgress)
+		drawArcGauge(p, r, t, flatCard, cfg, g, frac, entry, hover, focus, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
 		return
 	}
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -944,10 +1040,35 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 	} else if showNeedleFor(cfg) && g.radius >= g.hubR*1.5 {
 		drawHub(p, t, cfg, g, cx, cy, tint)
 	}
-	if showGlowFor(cfg) && showProgress && frac > 0.0005 {
+	if showProgress && frac > 0.0005 {
 		end := start + sweep*frac*entry
 		midR := (g.bandInner + g.bandOuter) * 0.5
-		drawArcTipGlow(p, cx, cy, g.radius, midR, max(3, g.bandWidth*0.42), end, tint, t.Dark)
+		if mode := effectiveLightMode(cfg); mode != light.None {
+			spread := cfg.lightSpread
+			if spread <= 0 {
+				spread = clamp(g.radius*0.30, 14, 42)
+			}
+			light.DrawArcPointer(p, cx, cy, midR, start, end, r.X+lightPtr.X, r.Y+lightPtr.Y, light.Spec{
+				Mode:      mode,
+				Color:     tint,
+				Secondary: cfg.lightSecondary,
+				Width:     max(2.5, g.bandWidth*0.36),
+				Intensity: cfg.lightIntensity,
+				Angle:     cfg.lightAngle,
+				Dark:      t.Dark,
+				Animated:  cfg.animated,
+				Pointer:   lightPtr,
+				TipFlare:  showGlowFor(cfg) || mode == light.Glow || mode == light.Sweep,
+				Spread:    spread,
+			})
+		} else if showGlowFor(cfg) {
+			tipX, tipY := pointOn(cx, cy, midR, end)
+			var clipCircle ui.Path
+			clipCircle.Circle(cx, cy, g.radius)
+			p.ClipPath(&clipCircle, func() {
+				light.DrawTipFlare(p, tipX, tipY, max(3, g.bandWidth*0.42), clamp(g.radius*0.34, 16, 48), tint, 1, t.Dark)
+			})
+		}
 	}
 
 	// A quiet light where the pointer rests, and the ring the keys leave.
@@ -973,7 +1094,7 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 // a glowing progress arc with no needle by default, a centered numeric value,
 // and the status label in the lower opening.
 func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, hover, focus float32, reading float64, tint ui.Color,
+	frac, entry, hover, focus float32, lightPtr light.PointerState, reading float64, tint ui.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -992,26 +1113,38 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 		drawBezelTicks(p, t, cx, cy, rad)
 	}
 
-	// 2. Recessed circular groove with rounded ends.
-	trackR := rad * 0.76
-	trackW := clamp(rad*0.145, 7, 18)
+	// 2. Sleek recessed circular track with soft inward bowl shadow, inset
+	// cleanly inside the precision bezel tick ring.
+	trackR := rad * 0.74
+	trackW := clamp(rad*0.078, 5.5, 9.5)
 	if cfg.small {
-		trackW = clamp(rad*0.135, 6, 15)
+		trackW = clamp(rad*0.072, 4.8, 8.2)
 	}
 	trackEnd := start + sweep*entry
 	if trackEnd > start+1e-4 {
 		trackArc := arcPath(cx, cy, trackR, start, trackEnd).Cap(ui.RoundCap)
+		// Soft recessed bowl shadow falling gently inward from the track.
+		if !p.Preferences().ReduceTransparency && !p.Preferences().HighContrast {
+			shadowR := max(4, trackR-trackW*0.72)
+			shadowArc := arcPath(cx, cy, shadowR, start, trackEnd).Cap(ui.RoundCap)
+			shadowCol := t.WellShade.Alpha(0.10)
+			if t.Dark {
+				shadowCol = ui.RGBA(4, 10, 18, 0.24)
+			}
+			p.StrokePath(shadowArc, trackW*1.15, shadowCol)
+		}
+
 		// Subtle outer catch-light around the recessed channel.
 		rimAlpha := float32(0.14)
 		if t.Dark {
 			rimAlpha = 0.12
 		}
-		p.StrokePath(trackArc, trackW+max(1.5, rad*0.018), t.Rim.Alpha(rimAlpha))
+		p.StrokePath(trackArc, trackW+max(1.2, rad*0.014), t.Rim.Alpha(rimAlpha))
 
 		// Main dark recessed channel.
 		channelColor := t.Muted.Alpha(0.76)
 		if t.Dark {
-			channelColor = ui.RGBA(8, 12, 18, 0.54)
+			channelColor = ui.RGBA(6, 11, 18, 0.58)
 		}
 		if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
 			channelColor = theme.Mix(t.Muted, t.Background, 70)
@@ -1024,7 +1157,7 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 			Stops: []ui.GradientStop{
 				{Color: t.WellShade.Alpha(0.32), At: 0},
 				{Color: ui.Transparent, At: 0.48},
-				{Color: t.WellRim.Alpha(0.16), At: 1},
+				{Color: t.WellRim.Alpha(0.15), At: 1},
 			},
 		})
 	}
@@ -1034,13 +1167,16 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 		drawArcZones(p, t, cfg, cx, cy, trackR, trackW*0.42, start, sweep, entry)
 	}
 
-	// 4. Luminous progress arc and tip flare.
-	arcW := clamp(trackW*0.38, 3, 7)
+	// 4. Luminous progress arc centered flush inside the track channel.
+	// Pinpoint tip flare triggers when Glow(true) is explicitly requested or
+	// at high/critical readings (frac >= 0.65), matching the HD reference.
+	arcW := clamp(trackW*0.60, 3.0, 5.2)
 	showGlow := showGlowFor(cfg)
+	tipFlare := showGlow && (cfg.glow > 0 || frac >= 0.65)
 	if showProgress && frac > 0.0005 {
 		end := start + sweep*frac*entry
 		if end > start+1e-4 {
-			drawArcProgress(p, cx, cy, rad, trackR, arcW, start, end, tint, showGlow, t.Dark)
+			drawArcProgress(p, r, cx, cy, rad, trackR, arcW, start, end, tint, cfg, lightPtr, tipFlare, t.Dark)
 		}
 	}
 
@@ -1111,7 +1247,7 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 				Refraction: clamp(rad*0.24, 14, 34),
 				Bezel:      clamp(rad*0.18, 10, 24),
 				Specular:   true,
-			}.PaintMaterial(p, dialBox, dialRadii)
+			}.Enhanced().PaintMaterial(p, dialBox, dialRadii)
 		case chart.SkinLiquid:
 			glass.Glass{Style: glass.Clear, Tint: t.Card.Alpha(0.28)}.PaintMaterial(p, dialBox, dialRadii)
 		case chart.SkinCustom:
@@ -1158,43 +1294,58 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 		})
 	}
 
-	// Outer machined glass rim and subtle inner bevel ring.
-	rimW := clamp(rad*0.014, 1, 2)
+	// Outer machined glass rim and inner bezel framing ring around the tick band.
+	rimW := clamp(rad*0.013, 1, 1.8)
 	outerRim := arcPath(cx, cy, rad-rimW*0.5, 0, 2*float32(math.Pi))
 	p.StrokePathGradient(outerRim, rimW, ui.LinearGradient{
 		Angle: 145,
 		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(230, 244, 255, 0.58), At: 0},
-			{Color: ui.RGBA(220, 238, 255, 0.24), At: 0.35},
-			{Color: t.Edge.Alpha(0.32), At: 0.62},
-			{Color: ui.RGBA(226, 242, 255, 0.30), At: 1},
+			{Color: ui.RGBA(230, 244, 255, 0.62), At: 0},
+			{Color: ui.RGBA(220, 238, 255, 0.28), At: 0.35},
+			{Color: t.Edge.Alpha(0.34), At: 0.62},
+			{Color: ui.RGBA(226, 242, 255, 0.36), At: 1},
 		},
 	})
-	innerBezelR := rad - clamp(rad*0.055, 3.5, 6.5)
+	innerBezelR := rad - clamp(rad*0.072, 4.5, 8.5)
 	if innerBezelR > 8 {
+		bezelLine := t.Edge.Alpha(0.32)
+		if t.Dark {
+			bezelLine = ui.RGBA(210, 232, 250, 0.24)
+		}
 		p.StrokePath(arcPath(cx, cy, innerBezelR, 0, 2*float32(math.Pi)),
-			max(0.6, t.Hairline), t.Edge.Alpha(0.28))
+			max(0.65, t.Hairline), bezelLine)
 	}
 }
 
-// drawBezelTicks paints a fine decorative tick ring around the glass bezel.
+// drawBezelTicks paints a precision 120-tick watch-bezel ring framed between
+// the outer rim and the inner bezel ring, with subtly accentuated major ticks.
 func drawBezelTicks(p *ui.Painter, t theme.Theme, cx, cy, rad float32) {
 	if rad < 28 {
 		return
 	}
-	const count = 72
-	outer := rad - max(1.5, rad*0.015)
-	inner := rad - clamp(rad*0.048, 3.0, 5.5)
-	var ticks ui.Path
+	const count = 120
+	outer := rad - max(1.6, rad*0.016)
+	innerMinor := rad - clamp(rad*0.062, 3.8, 7.2)
+	innerMajor := rad - clamp(rad*0.068, 4.2, 7.8)
+	var minorTicks, majorTicks ui.Path
 	for i := 0; i < count; i++ {
 		a := float32(i) * (2 * float32(math.Pi) / count)
-		appendRadialLine(&ticks, cx, cy, inner, outer, a)
+		if i%10 == 0 {
+			appendRadialLine(&majorTicks, cx, cy, innerMajor, outer, a)
+		} else {
+			appendRadialLine(&minorTicks, cx, cy, innerMinor, outer, a)
+		}
 	}
-	alpha := float32(0.18)
+	minorAlpha := float32(0.24)
+	majorAlpha := float32(0.42)
+	tickCol := t.Foreground
 	if t.Dark {
-		alpha = 0.22
+		tickCol = ui.RGB(224, 238, 252)
+		minorAlpha = 0.32
+		majorAlpha = 0.56
 	}
-	p.StrokePath(ticks.Cap(ui.ButtCap), max(0.7, t.Hairline*1.4), t.Foreground.Alpha(alpha))
+	p.StrokePath(minorTicks.Cap(ui.ButtCap), max(0.65, t.Hairline*1.25), tickCol.Alpha(minorAlpha))
+	p.StrokePath(majorTicks.Cap(ui.ButtCap), max(0.85, t.Hairline*1.6), tickCol.Alpha(majorAlpha))
 }
 
 // drawArcZones paints rounded zone arcs inside the Arc groove when zones or a
@@ -1243,154 +1394,115 @@ func drawArcZones(p *ui.Painter, t theme.Theme, cfg config,
 	}
 }
 
-// drawArcProgress paints the luminous rounded progress arc inside the groove
-// and its optional soft bloom and tip flare.
-func drawArcProgress(p *ui.Painter, cx, cy, rad, trackR, arcW, start, end float32,
-	tint ui.Color, showGlow, dark bool,
+// drawArcProgress paints the rounded progress arc inside the groove using
+// internal/light when a light effect or glow is active, or a clean flat arc
+// when glow is explicitly disabled.
+func drawArcProgress(p *ui.Painter, r ui.Rect, cx, cy, rad, trackR, arcW, start, end float32,
+	tint ui.Color, cfg config, lightPtr light.PointerState, tipFlare, dark bool,
 ) {
+	mode := effectiveLightMode(cfg)
+	if mode != light.None {
+		spread := cfg.lightSpread
+		if spread <= 0 {
+			spread = clamp(rad*0.34, 16, 48)
+		}
+		var clipCircle ui.Path
+		clipR := max(8, rad-clamp(rad*0.072, 4.5, 8.5))
+		clipCircle.Circle(cx, cy, clipR)
+		p.ClipPath(&clipCircle, func() {
+			light.DrawArcPointer(p, cx, cy, trackR, start, end, r.X+lightPtr.X, r.Y+lightPtr.Y, light.Spec{
+				Mode:      mode,
+				Color:     tint,
+				Secondary: cfg.lightSecondary,
+				Width:     arcW,
+				Intensity: cfg.lightIntensity,
+				Angle:     cfg.lightAngle,
+				Dark:      dark,
+				Animated:  cfg.animated,
+				Pointer:   lightPtr,
+				TipFlare:  tipFlare || mode == light.Sweep || mode == light.Iridescent,
+				Spread:    spread,
+			})
+		})
+		return
+	}
+
+	// Plain non-glowing progress arc when Glow(false) and LightNone.
 	fullArc := arcPath(cx, cy, trackR, start, end).Cap(ui.RoundCap)
-
-	// Soft luminous bloom along the arc.
-	if showGlow {
-		scale := float32(1)
-		if !dark {
-			scale = 0.65
-		}
-		p.StrokePath(fullArc, arcW*3.0, tint.Alpha(0.08*scale))
-		p.StrokePath(fullArc, arcW*1.9, tint.Alpha(0.16*scale))
-		p.StrokePath(fullArc, arcW*1.25, tint.Alpha(0.24*scale))
-	}
-
-	// Segmented intensity ramp from a softer tail to a bright, saturated tip.
-	const segs = 12
+	p.StrokePath(fullArc, arcW, tint)
 	span := end - start
-	for i := 0; i < segs; i++ {
-		t0 := float32(i) / segs
-		t1 := float32(i+1) / segs
-		a0 := start + span*t0
-		a1 := start + span*t1
-		if i < segs-1 {
-			a1 += min(0.015, span*0.02)
-		}
-		intensity := 0.58 + 0.42*t1
-		segColor := tint.Alpha(intensity)
-		if i > segs/2 {
-			bright := theme.Mix(tint, ui.RGB(255, 255, 255), 88)
-			segColor = theme.Mix(segColor, bright, 100-(t1-0.5)*45)
-		}
-		seg := arcPath(cx, cy, trackR, a0, a1)
-		if i == 0 || i == segs-1 {
-			seg.Cap(ui.RoundCap)
-		} else {
-			seg.Cap(ui.ButtCap)
-		}
-		p.StrokePath(seg, arcW, segColor)
-	}
-
-	// Fine bright core highlight filament along the leading portion of the arc.
 	leadStart := start + span*0.25
 	if end > leadStart+1e-4 {
 		core := theme.Mix(tint, ui.RGB(255, 255, 255), 48)
 		p.StrokePath(arcPath(cx, cy, trackR, leadStart, end).Cap(ui.RoundCap),
-			max(1.2, arcW*0.36), core.Alpha(0.82))
-	}
-
-	if showGlow {
-		drawArcTipGlow(p, cx, cy, rad, trackR, arcW, end, tint, dark)
+			max(1.2, arcW*0.36), core.Alpha(0.72))
 	}
 }
 
-// drawArcTipGlow paints the luminous radial flare at the leading tip of the
-// progress arc.
-func drawArcTipGlow(p *ui.Painter, cx, cy, rad, trackR, arcW, angle float32,
-	tint ui.Color, dark bool,
-) {
-	tipX, tipY := pointOn(cx, cy, trackR, angle)
-	scale := float32(1)
-	if !dark {
-		scale = 0.72
-	}
-
-	var clipCircle ui.Path
-	clipCircle.Circle(cx, cy, rad)
-	p.ClipPath(&clipCircle, func() {
-		// Wide ambient glow spilling softly onto the glass surface.
-		outerR := clamp(rad*0.34, 16, 48)
-		outerBox := ui.Rect{X: tipX - outerR, Y: tipY - outerR, W: 2 * outerR, H: 2 * outerR}
-		p.FillRadialGradient(outerBox, ui.RadialGradient{
-			Center: ui.Point{X: 0.5, Y: 0.5},
-			Radius: outerR,
-			Stops: []ui.GradientStop{
-				{Color: tint.Alpha(0.42 * scale), At: 0},
-				{Color: tint.Alpha(0.16 * scale), At: 0.42},
-				{Color: ui.Transparent, At: 1},
-			},
-		}, 0)
-
-		// Tight intense halo right around the tip.
-		innerR := clamp(rad*0.14, 7, 20)
-		innerBox := ui.Rect{X: tipX - innerR, Y: tipY - innerR, W: 2 * innerR, H: 2 * innerR}
-		hot := theme.Mix(tint, ui.RGB(255, 255, 255), 55)
-		p.FillRadialGradient(innerBox, ui.RadialGradient{
-			Center: ui.Point{X: 0.5, Y: 0.5},
-			Radius: innerR,
-			Stops: []ui.GradientStop{
-				{Color: hot.Alpha(0.90 * scale), At: 0},
-				{Color: tint.Alpha(0.45 * scale), At: 0.45},
-				{Color: ui.Transparent, At: 1},
-			},
-		}, 0)
-	})
-
-	// Crisp luminous core dot at the arc tip.
-	dotR := max(1.8, arcW*0.56)
-	core := theme.Mix(tint, ui.RGB(255, 255, 255), 30)
-	p.Fill(ui.Rect{X: tipX - dotR, Y: tipY - dotR, W: 2 * dotR, H: 2 * dotR}, core.Alpha(0.95), dotR)
-}
-
-// drawArcReadout sets the centered numeric value and the lower status label
-// (e.g. "Low", "Mid", "Critical") in the opening of an Arc gauge.
+// drawArcReadout sets the centered numeric value inside a subtle frosted glass
+// circular medallion and the lower status label (e.g. "Low", "Mid", "Critical")
+// in the opening of an Arc gauge.
 func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 	cx, cy, rad float32, reading float64, fmtVal func(float64) string,
 ) {
 	box := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
-	secondary := theme.Mix(t.Foreground, t.MutedText, 40)
+	secondary := theme.Mix(t.Foreground, t.MutedText, 35)
+	medCY := cy - rad*0.02
 
 	p.Clip(box, rad-2, func() {
+		// Subtle circular frosted glass medallion framing the central readout.
+		if rad >= 34 {
+			medR := clamp(rad*0.225, 15, 34)
+			medBox := ui.Rect{X: cx - medR, Y: medCY - medR, W: 2 * medR, H: 2 * medR}
+			var medFill, medRim ui.Color
+			if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+				medFill = theme.Mix(t.Muted, t.Background, 55)
+				medRim = t.Edge.Alpha(0.45)
+			} else if t.Dark {
+				medFill = ui.RGBA(215, 232, 250, 0.11)
+				medRim = ui.RGBA(225, 240, 255, 0.22)
+			} else {
+				medFill = ui.RGBA(20, 32, 48, 0.065)
+				medRim = t.Edge.Alpha(0.28)
+			}
+			p.Fill(medBox, medFill, medR)
+			p.Stroke(medBox, medRim, medR, max(0.7, t.Hairline))
+		}
+
 		// Centered value (with optional small caption above it).
 		valSpan := ui.Span{
 			Text:     fmtVal(reading),
-			Size:     clamp(rad*0.29, 14, 42),
-			Weight:   600,
+			Size:     clamp(rad*0.215, 12.5, 32),
+			Weight:   500,
 			Color:    t.Foreground,
 			Features: "tnum",
 		}
 		vw, vh := p.MeasureText(0, valSpan)
-		maxValW := rad * 1.15
+		maxValW := rad * 0.85
 		if vw > maxValW && vw > 0 {
 			valSpan.Size *= maxValW / vw
 			vw, vh = p.MeasureText(0, valSpan)
 		}
 
-		valY := cy - vh/2 - rad*0.02
+		valY := medCY - vh/2
 		if cfg.caption != "" && rad >= 38 {
 			capSpan := ui.Span{
 				Text:          strings.ToUpper(cfg.caption),
-				Size:          clamp(rad*0.10, 8.5, 12),
+				Size:          clamp(rad*0.095, 8.5, 11.5),
 				Weight:        600,
 				Color:         secondary,
 				LetterSpacing: 1,
 			}
 			cw, ch := p.MeasureText(0, capSpan)
-			if cw > rad*1.05 && cw > 0 {
-				s := (rad * 1.05) / cw
+			if cw > rad*0.95 && cw > 0 {
+				s := (rad * 0.95) / cw
 				capSpan.Size *= s
 				capSpan.LetterSpacing *= s
 				cw, ch = p.MeasureText(0, capSpan)
 			}
-			gap := max(2, rad*0.035)
+			gap := max(2, rad*0.03)
 			totalH := ch + gap + vh
-			topY := cy - totalH/2 - rad*0.02
+			topY := medCY - totalH/2
 			p.RichText(cx-cw/2, topY, 0, capSpan)
 			valY = topY + ch + gap
 		}
@@ -1404,8 +1516,8 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 		if bottomText != "" && rad >= 30 {
 			lblSpan := ui.Span{
 				Text:   bottomText,
-				Size:   clamp(rad*0.165, 10.5, 22),
-				Weight: 500,
+				Size:   clamp(rad*0.16, 10.5, 21),
+				Weight: 400,
 				Color:  secondary,
 			}
 			lw, lh := p.MeasureText(0, lblSpan)
@@ -1414,7 +1526,7 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 				lblSpan.Size *= maxLblW / lw
 				lw, lh = p.MeasureText(0, lblSpan)
 			}
-			lblY := cy + rad*0.50 - lh/2
+			lblY := cy + rad*0.48 - lh/2
 			p.RichText(cx-lw/2, lblY, 0, lblSpan)
 		}
 	})

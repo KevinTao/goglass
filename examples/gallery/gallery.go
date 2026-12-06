@@ -86,6 +86,7 @@ var skinNames = []string{"Solid", "Liquid", "Lens"}
 // The pages the sidebar switches between: what the gallery shows.
 const (
 	pageOverview = iota
+	pageShowcase
 	pageButtons
 	pageCards
 	pageFields
@@ -127,19 +128,21 @@ const (
 	pageTimeBar
 	pageSidebar
 	pageIridescent
+	pageLighting
 )
 
 var pageNames = []string{
-	"Overview", "Buttons", "Cards", "Fields", "Selects", "Progress", "Capsule", "Slider",
+	"Overview", "Daily Ritual", "Buttons", "Cards", "Fields", "Selects", "Progress", "Capsule", "Slider",
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Popover", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
 	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
-	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab",
+	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
 }
 
 var pageNotes = []string{
 	"Side-by-side comparison of Solid, Liquid and Lens across every component.",
+	"Reference-inspired wellness app built with goglass cards, arc gauges, badges and tabs.",
 	"Variants, edge finish, sizes, icons, round buttons, loading and press feedback.",
 	"Standard, compact with header action, and interactive clickable cards.",
 	"Sizes, leading/trailing icons, clearable, password toggle and validation states.",
@@ -181,23 +184,26 @@ var pageNotes = []string{
 	"A year of days on each edge: preview a day with the pointer, choose it with a press, the day in a label.",
 	"Sections with badges, externally controlled submenus, collapsed icon rail and sizes.",
 	"Experimental 3D iridescent glassmorphism with chromatic dispersion, inner glow & outer bloom.",
+	"Unified internal/light edge, line, and arc effects: tinted glass specular, glow, sweep, pointer reveal, and iridescent rim.",
 }
 
 var pageIcons = []*ui.SVG{
-	iconGrid, iconPointer, iconCard, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
+	iconGrid, iconSun, iconPointer, iconCard, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
 	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
-	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle,
+	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
 }
 
-// backdropJPEG is the sample photograph of the Photo backdrop: a lake at dusk,
-// drawn by assets/backdrop.py so the repository carries no one else's picture.
-// `-photo` shows one of your own instead.
+// backdropLightJPEG and backdropDarkJPEG are the light and dark desert
+// photographs for the Photo backdrop. `-photo` overrides both with your own.
 //
-//go:embed assets/backdrop.jpg
-var backdropJPEG []byte
+//go:embed assets/backdrop_light.jpg
+var backdropLightJPEG []byte
+
+//go:embed assets/backdrop_dark.jpg
+var backdropDarkJPEG []byte
 
 // demo is the app's state: what the gallery shows and what it counts.
 type demo struct {
@@ -217,6 +223,7 @@ type demo struct {
 	progressVal   float64
 	capsuleValues [5]float64
 	photo         *ui.Bitmap
+	photoDark     *ui.Bitmap
 	glitter       *glitterSheet
 	tab           int
 	tabEqual      int
@@ -345,6 +352,12 @@ type demo struct {
 	// iridescent holds the interactive parameters for the 3D Glass Lab page.
 	iridescent iridescentState
 
+	// lighting holds the interactive specular tuning parameters for the Lighting page.
+	lighting lightingState
+
+	// showcase holds the interactive state for the Daily Ritual app demo page.
+	showcase showcaseState
+
 	softwareLens bool // full optics for offline snapshots
 
 	light, dark *ui.Theme
@@ -422,10 +435,23 @@ func newDemo() *demo {
 	d.sideSubOpen = true
 	d.popupTune = defaultPopupTune()
 	d.iridescent = newIridescentState()
-	if photo, err := ui.DecodeBitmap(backdropJPEG); err == nil {
+	d.lighting = newLightingState()
+	d.showcase = newShowcaseState()
+	if photo, err := ui.DecodeBitmap(backdropLightJPEG); err == nil {
 		d.photo = photo
 	}
+	if photo, err := ui.DecodeBitmap(backdropDarkJPEG); err == nil {
+		d.photoDark = photo
+	}
 	return d
+}
+
+// activePhoto returns the backdrop bitmap for the resolved theme appearance.
+func (app *demo) activePhoto(dark bool) *ui.Bitmap {
+	if dark && app.photoDark != nil {
+		return app.photoDark
+	}
+	return app.photo
 }
 
 // view builds the window: the page, and the gallery on it.
@@ -456,7 +482,7 @@ func (app *demo) view(c *ui.Context) {
 
 func (app *demo) gallery(c *ui.Context) {
 	t := theme.Resolve(c)
-	mode, photo := app.backdrop, app.photo
+	mode, photo := app.backdrop, app.activePhoto(t.Dark)
 	// The sheet is composed before the frame is built: thinning its dust is
 	// work for the frame, not for the paint.
 	var sparkle *ui.Bitmap
@@ -584,6 +610,10 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.sidebarShowcase(c, t)
 	case pageIridescent:
 		app.iridescentLab(c, t)
+	case pageLighting:
+		app.lightingPage(c, t)
+	case pageShowcase:
+		app.showcasePage(c, t)
 	case pageModules:
 		app.modules(c, t)
 	default: // pageOverview
@@ -605,7 +635,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 		return sidebar.Item{Label: pageNames[page], Leading: pageIcons[page]}
 	}
 	sections := []sidebar.Section{
-		{Title: "Start", Items: []sidebar.Item{item(pageOverview)}},
+		{Title: "Start", Items: []sidebar.Item{item(pageOverview), item(pageShowcase)}},
 		{Title: "Components", Items: []sidebar.Item{
 			item(pageButtons), item(pageCards), item(pageFields), item(pageSelects),
 			item(pageProgress), item(pageCapsule), item(pageSlider), item(pageSwitch),
@@ -616,7 +646,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageSteps), item(pageRoute), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
 			item(pageGauge), item(pageTabBars), item(pageSegmented), item(pageModules), item(pageTimeBar),
 		}},
-		{Title: "Glass", Items: []sidebar.Item{item(pageSidebar), item(pageIridescent)}},
+		{Title: "Glass", Items: []sidebar.Item{item(pageSidebar), item(pageIridescent), item(pageLighting)}},
 	}
 	ui.Scroll(c).FillHeight().Shrink(0).ScrollbarAxes(false, true).Children(func() {
 		sidebar.NewSections(c, &app.page, sections, opts...).Width(196)
@@ -4428,11 +4458,11 @@ func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme, mode int, photo, sparkle 
 	case backdropPhoto:
 		if photo != nil {
 			p.Image(photo, r, ui.Cover)
-			// A veil of the page's own color, so text over the picture reads
-			// and the panes keep the theme's tone.
-			veil := float32(0.55)
+			// A light veil of the page's own color, so text over the picture
+			// stays legible while letting the desert light and shadows breathe.
+			veil := float32(0.24)
 			if t.Dark {
-				veil = 0.62
+				veil = 0.28
 			}
 			p.Fill(r, t.Background.Alpha(veil), 0)
 			return

@@ -68,6 +68,7 @@ func main() {
 			log.Fatal(err)
 		}
 		app.photo = bitmap
+		app.photoDark = bitmap
 	}
 
 	if *shot != "" {

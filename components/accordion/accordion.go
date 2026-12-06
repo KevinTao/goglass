@@ -150,7 +150,7 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 	case skinLiquid:
 		el.Material(glass.Glass{})
 	case skinLens:
-		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, Specular: true})
+		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
 	case skinCustom:
 		if cfg.face != nil {
 			el.Material(cfg.face)

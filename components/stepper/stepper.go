@@ -348,7 +348,7 @@ func materialFor(cfg config) ui.Material {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:
-		return liquid.Material{Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true}
+		return liquid.Material{Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true}.Enhanced()
 	case skinCustom:
 		return cfg.face
 	}

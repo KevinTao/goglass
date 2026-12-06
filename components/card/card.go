@@ -25,6 +25,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -136,6 +137,91 @@ func OnClick(fn func()) Option {
 	})
 }
 
+// LightEffect selects the edge lighting effect painted along the card's border.
+type LightEffect uint8
+
+const (
+	// LightNone keeps only the standard glass rim and hairline (default).
+	LightNone LightEffect = iota
+	// LightGlow paints a soft luminous edge with multi-layer bloom.
+	LightGlow
+	// LightSweep animates a flowing light beam traveling around the border.
+	LightSweep
+	// LightPointer illuminates the border segment nearest to the pointer.
+	LightPointer
+	// LightIridescent paints a Kage-shader chromatic iridescent rim with
+	// specular hotspots and soft outer bloom.
+	LightIridescent
+	// LightSpecular paints a restrained, tinted translucent glass-edge
+	// specular highlight with directional catch-lights and no outer bloom.
+	LightSpecular
+)
+
+func (e LightEffect) apply(c *config) { c.lightEffect = e }
+
+// String names the card's edge light effect.
+func (e LightEffect) String() string {
+	return lightModeFor(e).String()
+}
+
+func lightModeFor(e LightEffect) light.Mode {
+	switch e {
+	case LightGlow:
+		return light.Glow
+	case LightSweep:
+		return light.Sweep
+	case LightPointer:
+		return light.Pointer
+	case LightIridescent:
+		return light.Iridescent
+	case LightSpecular:
+		return light.Specular
+	default:
+		return light.None
+	}
+}
+
+// Light selects an edge lighting effect for the card's perimeter.
+func Light(effect LightEffect) Option {
+	return optionFunc(func(c *config) { c.lightEffect = effect })
+}
+
+// LightColor overrides the edge light tint (zero value uses theme Progress).
+func LightColor(color ui.Color) Option {
+	return optionFunc(func(c *config) { c.lightColor = color })
+}
+
+// LightSecondary sets an optional secondary tint for dual-tone edge highlights
+// (such as opposite-corner specular catch-lights or sweep trails).
+func LightSecondary(color ui.Color) Option {
+	return optionFunc(func(c *config) { c.lightSecondary = color })
+}
+
+// LightIntensity scales the edge light brightness and bloom (<= 0 defaults to 1).
+func LightIntensity(intensity float32) Option {
+	return optionFunc(func(c *config) { c.lightIntensity = intensity })
+}
+
+// LightAngle sets the directional angle of edge lighting in degrees (e.g. -135
+// for upper-left, -45 for upper-right, 180 for left). Zero uses the mode's
+// default angle.
+func LightAngle(degrees float32) Option {
+	return optionFunc(func(c *config) { c.lightAngle = degrees })
+}
+
+// LightSpread sets the inward frosted diffusion distance in DIPs for Specular
+// (e.g. 6 tight bevel, 18 medium frosted rim, 40 wide diagonal flood), or the
+// bloom/reveal radius for Iridescent and Pointer modes.
+func LightSpread(dips float32) Option {
+	return optionFunc(func(c *config) { c.lightSpread = dips })
+}
+
+// Animated enables or disables continuous edge-light animation such as Sweep
+// (default true; always respects Reduce Motion).
+func Animated(animated bool) Option {
+	return optionFunc(func(c *config) { c.animated = animated })
+}
+
 type skin uint8
 
 const (
@@ -154,11 +240,18 @@ type config struct {
 	onClick            func()
 	skin               skin
 	liquidWith         ui.Material
+	lightEffect        LightEffect
+	lightColor         ui.Color
+	lightSecondary     ui.Color
+	lightIntensity     float32
+	lightAngle         float32
+	lightSpread        float32
+	animated           bool
 }
 
 // New builds a card showing the sections its options give, in that order.
 func New(c *ui.Context, opts ...Option) Card {
-	cfg := config{}
+	cfg := config{animated: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -192,7 +285,7 @@ func New(c *ui.Context, opts ...Option) Card {
 		mat = glass.Glass{}
 		el.Material(mat)
 	case skinLens:
-		mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true}
+		mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 		el.Material(mat)
 	case skinCustom:
 		if cfg.liquidWith != nil {
@@ -251,7 +344,16 @@ func New(c *ui.Context, opts ...Option) Card {
 	case finish != nil:
 		el.Draw(finish)
 	}
-	if focus > 0.01 {
+	lightMode := lightModeFor(cfg.lightEffect)
+	var lightPtr light.PointerState
+	if lightMode == light.Pointer {
+		lightPtr = light.Track(el, true)
+	}
+	if lightMode != light.None || focus > 0.01 {
+		lightColor := cfg.lightColor
+		if lightColor.A == 0 && lightMode != light.Specular {
+			lightColor = t.Progress
+		}
 		th := c.Theme()
 		w := th.FocusRingWidth
 		if w <= 0 {
@@ -261,13 +363,30 @@ func New(c *ui.Context, opts ...Option) Card {
 		outer := t.FocusLine.Alpha(focus)
 		gap := t.Background.Alpha(focus)
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			stroke := func(distance, width float32, color ui.Color) {
-				box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
-				p.Stroke(box, color, radius+distance, width)
+			if lightMode != light.None {
+				light.DrawRect(p, r, radius, light.Spec{
+					Mode:        lightMode,
+					Color:       lightColor,
+					Secondary:   cfg.lightSecondary,
+					Intensity:   cfg.lightIntensity,
+					Angle:       cfg.lightAngle,
+					Spread:      cfg.lightSpread,
+					AdaptiveRim: lightMode == light.Specular,
+					Dark:        t.Dark,
+					Animated:    cfg.animated,
+					Pointer:     lightPtr,
+					TipFlare:    lightMode == light.Sweep,
+				})
 			}
-			stroke(offset+w, w, outer)
-			if offset > 0 {
-				stroke(offset, offset, gap)
+			if focus > 0.01 {
+				stroke := func(distance, width float32, color ui.Color) {
+					box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
+					p.Stroke(box, color, radius+distance, width)
+				}
+				stroke(offset+w, w, outer)
+				if offset > 0 {
+					stroke(offset, offset, gap)
+				}
 			}
 		})
 	}

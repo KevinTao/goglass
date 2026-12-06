@@ -399,3 +399,281 @@ func BenchmarkSoftwareRegularFrame(b *testing.B) {
 	b.ReportMetric(float64(durations[b.N/2])/float64(time.Millisecond), "ms/p50")
 	b.ReportMetric(float64(durations[b.N-1-b.N/20])/float64(time.Millisecond), "ms/p95")
 }
+
+// TestDispersionSplitsChannelsInBezelOnly verifies that positive Dispersion
+// separates R and B channels inside the curved bezel while leaving the flat
+// interior achromatic and identical to Dispersion=0.
+func TestDispersionSplitsChannelsInBezelOnly(t *testing.T) {
+	render := func(disp float32) *image.RGBA {
+		m := liquid.Material{
+			Style:        liquid.Clear,
+			SoftwareLens: true,
+			Refraction:   40,
+			Bezel:        20,
+			Dispersion:   disp,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				stripes(p, r)
+				m.PaintMaterial(p, ui.Rect{X: 40, Y: 40, W: 160, H: 100}, [4]float32{20, 20, 20, 20})
+			})
+		}, 240, 180)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+
+	plain := render(0)
+	dispersed := render(0.6)
+
+	// Center [90..150, 75..105] is well inside the 20 DIP bezel: must remain untouched.
+	for y := 75; y < 105; y++ {
+		for x := 90; x < 150; x++ {
+			if a, b := plain.RGBAAt(x, y), dispersed.RGBAAt(x, y); a != b {
+				t.Fatalf("center changed with Dispersion at (%d,%d): %v vs %v", x, y, a, b)
+			}
+		}
+	}
+
+	// Bezel along left edge [41..58, 50..130] over black/white stripes must
+	// exhibit chromatic R/B separation.
+	chromatic := 0
+	for y := 50; y < 130; y++ {
+		for x := 41; x < 58; x++ {
+			c := dispersed.RGBAAt(x, y)
+			diff := int(c.R) - int(c.B)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 20 {
+				chromatic++
+			}
+		}
+	}
+	if chromatic == 0 {
+		t.Fatal("Dispersion=0.6 produced no chromatic R/B separation in the bezel")
+	}
+}
+
+// TestFresnelDiagonalSpecularAndTint verifies that Fresnel produces smooth
+// angle-dependent bevel reflectivity and respects SpecularTint.
+func TestFresnelDiagonalSpecularAndTint(t *testing.T) {
+	render := func(angle float32, tint ui.Color) *image.RGBA {
+		m := liquid.Material{
+			Style:        liquid.Clear,
+			SoftwareLens: true,
+			Specular:     true,
+			Refraction:   16,
+			Bezel:        16,
+			Fresnel:      0.85,
+			LightAngle:   angle,
+			SpecularTint: tint,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
+				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, ui.RGB(24, 28, 36), 0)
+					m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 120, H: 80}, [4]float32{18, 18, 18, 18})
+				})
+			})
+		}, 160, 120)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+	lum := func(img *image.RGBA, x, y int) int {
+		c := img.RGBAAt(x, y)
+		return int(c.R) + int(c.G) + int(c.B)
+	}
+
+	tl := render(-135, ui.Transparent)
+	tr := render(-45, ui.Transparent)
+	// Top-left corner area (28,28) vs top-right corner area (131,28).
+	if lum(tl, 28, 28) <= lum(tr, 28, 28) {
+		t.Errorf("LightAngle=-135 should light top-left brighter than -45: got %d vs %d",
+			lum(tl, 28, 28), lum(tr, 28, 28))
+	}
+	if lum(tr, 131, 28) <= lum(tl, 131, 28) {
+		t.Errorf("LightAngle=-45 should light top-right brighter than -135: got %d vs %d",
+			lum(tr, 131, 28), lum(tl, 131, 28))
+	}
+
+	cyan := render(-135, ui.RGB(80, 220, 255))
+	c := cyan.RGBAAt(25, 25)
+	if c.B <= c.R {
+		t.Errorf("SpecularTint cyan should have B > R on lit corner, got %v", c)
+	}
+}
+
+// TestAdaptiveRimContrastOnBrightBackdrop checks that AdaptiveRim adds a
+// subtle contact edge on pure white backgrounds so the rim stays legible.
+func TestAdaptiveRimContrastOnBrightBackdrop(t *testing.T) {
+	render := func(adaptive bool) *image.RGBA {
+		m := liquid.Material{
+			Style:        liquid.Clear,
+			SoftwareLens: true,
+			Specular:     true,
+			Refraction:   12,
+			Bezel:        12,
+			Fresnel:      0.6,
+			AdaptiveRim:  adaptive,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, ui.RGB(255, 255, 255), 0)
+				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 100, H: 60}, [4]float32{14, 14, 14, 14})
+			})
+		}, 140, 100)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+
+	plain := render(false)
+	adaptive := render(true)
+	// Top rim pixel at (70, 20): over pure white, AdaptiveRim adds contact
+	// darkening so it reads darker than pure white-on-white.
+	pRim := plain.RGBAAt(70, 20)
+	aRim := adaptive.RGBAAt(70, 20)
+	if aRim.R >= pRim.R {
+		t.Errorf("AdaptiveRim on white backdrop should darken rim for contrast: adaptive=%v plain=%v", aRim, pRim)
+	}
+}
+
+func TestEnhancedDefaultsAndOverrides(t *testing.T) {
+	base := liquid.Material{Style: liquid.Regular, Specular: true}.Enhanced()
+	if base.Dispersion <= 0 || !base.AdaptiveRim {
+		t.Errorf("Enhanced() did not populate P0 optics: %+v", base)
+	}
+	custom := liquid.Material{Style: liquid.Regular, Specular: true, Dispersion: 0.7, Fresnel: 0.9}.Enhanced()
+	if custom.Dispersion != 0.7 || custom.Fresnel != 0.9 || !custom.AdaptiveRim {
+		t.Errorf("Enhanced() overwrote explicit values: %+v", custom)
+	}
+}
+
+func TestBezelProfilesDifferInBezelOnly(t *testing.T) {
+	if liquid.BezelCircle.String() != "Circle" || liquid.BezelSoft.String() != "Soft" || liquid.BezelConcave.String() != "Concave" {
+		t.Errorf("unexpected BezelProfile names: %q, %q, %q",
+			liquid.BezelCircle, liquid.BezelSoft, liquid.BezelConcave)
+	}
+
+	render := func(profile liquid.BezelProfile) *image.RGBA {
+		m := liquid.Material{
+			Style:        liquid.Clear,
+			SoftwareLens: true,
+			Refraction:   42,
+			Bezel:        20,
+			BezelProfile: profile,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				stripes(p, r)
+				m.PaintMaterial(p, ui.Rect{X: 40, Y: 40, W: 160, H: 100}, [4]float32{20, 20, 20, 20})
+			})
+		}, 240, 180)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+
+	circle := render(liquid.BezelCircle)
+	soft := render(liquid.BezelSoft)
+	concave := render(liquid.BezelConcave)
+
+	// Center [90..150, 75..105] must remain identical across all bezel profiles.
+	for y := 75; y < 105; y++ {
+		for x := 90; x < 150; x++ {
+			a, b, c := circle.RGBAAt(x, y), soft.RGBAAt(x, y), concave.RGBAAt(x, y)
+			if a != b || a != c {
+				t.Fatalf("center differed across bezel profiles at (%d,%d): circle=%v soft=%v concave=%v", x, y, a, b, c)
+			}
+		}
+	}
+
+	diffCount := func(a, b *image.RGBA) int {
+		n := 0
+		for y := 50; y < 130; y++ {
+			for x := 41; x < 59; x++ {
+				if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if diffCount(circle, soft) == 0 {
+		t.Error("BezelSoft produced identical bezel pixels to BezelCircle")
+	}
+	if diffCount(circle, concave) == 0 {
+		t.Error("BezelConcave produced identical bezel pixels to BezelCircle")
+	}
+}
+
+func TestNestedGlassElevation(t *testing.T) {
+	if !((liquid.Material{Style: liquid.Clear}).AsNested().Nested) {
+		t.Fatal("AsNested() did not set Nested=true")
+	}
+	render := func(full, nested bool) color.RGBA {
+		m := liquid.Material{
+			Style:        liquid.Regular,
+			SoftwareLens: full,
+			Specular:     true,
+			Refraction:   24,
+			Bezel:        14,
+			Nested:       nested,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
+				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, ui.RGB(28, 34, 46), 0)
+					m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 100, H: 60}, [4]float32{14, 14, 14, 14})
+				})
+			})
+		}, 140, 100)
+		tt.SetScale(1)
+		return tt.Image().RGBAAt(70, 50)
+	}
+	for _, full := range []bool{false, true} {
+		plain := render(full, false)
+		nested := render(full, true)
+		if int(nested.R)+int(nested.G)+int(nested.B) <= int(plain.R)+int(plain.G)+int(plain.B) {
+			t.Errorf("full=%v: Nested glass should lift center brightness over plain glass: nested=%v plain=%v",
+				full, nested, plain)
+		}
+	}
+}
+
+// TestSubpixelEdgeContinuity verifies that at fractional layout bounds, the
+// specular rim does not jump discontinuously in brightness where a straight
+// edge transitions into a continuous squircle corner.
+func TestSubpixelEdgeContinuity(t *testing.T) {
+	m := liquid.Material{
+		Style:        liquid.Regular,
+		SoftwareLens: true,
+		Specular:     true,
+		Refraction:   30,
+		Bezel:        16,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, ui.RGB(20, 24, 32), 0)
+				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20.3, W: 140, H: 60.4}, [4]float32{16, 16, 16, 16})
+			})
+		})
+	}, 180, 100)
+	tt.SetScale(2)
+	img := tt.Image()
+	// Scan along the bottom rim row (y = int(80.7*2) = 161) from the corner
+	// transition (x = 80) into the straight middle (x = 180): adjacent pixels
+	// must transition smoothly without a sudden >20 jump.
+	const y = 161
+	prev := int(img.RGBAAt(80, y).R)
+	for x := 81; x <= 180; x++ {
+		cur := int(img.RGBAAt(x, y).R)
+		diff := cur - prev
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 20 {
+			t.Fatalf("abrupt brightness jump along subpixel bottom rim at x=%d: %d -> %d", x, prev, cur)
+		}
+		prev = cur
+	}
+}

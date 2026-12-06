@@ -304,7 +304,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint ui.Color) (track, fill
 			glass.Glass{Tint: tint}
 	case skinLens:
 		return liquid.Material{
-			Style: liquid.Regular, Refraction: refraction, Bezel: bezel, Specular: true,
+			Style: liquid.Regular, Refraction: refraction, Bezel: bezel, BezelProfile: liquid.BezelConcave, Specular: true,
 		}, liquid.Material{
 			Style: liquid.Clear, Tint: tint, Refraction: refraction, Bezel: bezel, Specular: true,
 		}

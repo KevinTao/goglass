@@ -453,8 +453,8 @@ func materials(t theme.Theme, cfg config) (trigger, popup ui.Material) {
 		return liquid.Material{
 				Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, Interactive: true,
 			}, liquid.Material{
-				Style: liquid.Regular, Refraction: 32, Bezel: 16, Specular: true,
-			}
+				Style: liquid.Regular, Refraction: 32, Bezel: 16, BezelProfile: liquid.BezelSoft, Specular: true,
+			}.Enhanced()
 	case skinCustom:
 		if cfg.face != nil {
 			return cfg.face(t)

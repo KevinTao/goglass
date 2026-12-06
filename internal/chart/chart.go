@@ -289,7 +289,7 @@ func ApplyFrame(c *ui.Context, el ui.Element, t theme.Theme, radius float32, ski
 	case SkinLiquid:
 		el.Material(glass.Glass{})
 	case SkinLens:
-		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true})
+		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
 	case SkinCustom:
 		if custom != nil {
 			el.Material(custom)
@@ -399,7 +399,7 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 		}, 1)
 	case SkinLens:
 		if alpha > 0.25 {
-			liquid.Material{Style: liquid.Regular, Refraction: 20, Bezel: 10, Specular: true}.PaintMaterial(p, box, radii)
+			liquid.Material{Style: liquid.Regular, Refraction: 20, Bezel: 10, Specular: true}.Enhanced().PaintMaterial(p, box, radii)
 		}
 		p.Fill(box, t.Popover.Alpha(0.68*alpha), tipRad)
 		face.Draw(p, box, tipRad, t.Hairline, ui.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{

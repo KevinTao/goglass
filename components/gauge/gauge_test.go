@@ -604,3 +604,47 @@ func TestGaugeArcReduceTransparencyOpaqueDisc(t *testing.T) {
 			r1, g1, b1, r2, g2, b2)
 	}
 }
+
+func TestGaugeLightEffects(t *testing.T) {
+	effects := []gauge.LightEffect{
+		gauge.LightNone,
+		gauge.LightGlow,
+		gauge.LightSweep,
+		gauge.LightPointer,
+		gauge.LightIridescent,
+		gauge.LightSpecular,
+	}
+	for _, eff := range effects {
+		t.Run(eff.String(), func(t *testing.T) {
+			v := 68.0
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Row(c).Fill().Padding(16).Gap(12).Children(func() {
+					gauge.New(c, &v, 0, 100,
+						gauge.Arc,
+						gauge.Label(eff.String()),
+						gauge.Light(eff),
+						gauge.LightIntensity(1.1),
+						gauge.Height(160),
+						gauge.Animated(true),
+					).Width(170)
+					gauge.New(c, &v, 0, 100,
+						gauge.Title("Classic"),
+						gauge.Progress(true),
+						eff,
+						gauge.Height(160),
+						gauge.Animated(true),
+					).Width(200)
+				})
+			}, 420, 240)
+			if eff == gauge.LightPointer {
+				tt.Move(95, 80)
+			}
+			tt.Frame()
+			if !tt.HasText(eff.String()) || tt.Image() == nil {
+				t.Fatalf("gauge with light %s drew nothing", eff)
+			}
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+			tt.Frame()
+		})
+	}
+}

@@ -9,6 +9,7 @@ package separator
 import (
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -18,6 +19,88 @@ type Option interface{ apply(*config) }
 type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
+
+// LightEffect selects the line lighting effect painted along the separator.
+type LightEffect uint8
+
+const (
+	// LightNone draws only the standard glass hairline (default).
+	LightNone LightEffect = iota
+	// LightGlow paints a luminous glowing divider with soft bloom.
+	LightGlow
+	// LightSweep animates a flowing light beam gliding along the divider.
+	LightSweep
+	// LightPointer illuminates the segment nearest to the pointer.
+	LightPointer
+	// LightIridescent paints a chromatic iridescent glowing line.
+	LightIridescent
+	// LightSpecular paints a restrained, tinted translucent glass-edge
+	// highlight tapering softly at both ends with no wide outer bloom.
+	LightSpecular
+)
+
+func (e LightEffect) apply(cfg *config) { cfg.lightEffect = e }
+
+// String names the separator's line light effect.
+func (e LightEffect) String() string {
+	return lightModeFor(e).String()
+}
+
+func lightModeFor(e LightEffect) light.Mode {
+	switch e {
+	case LightGlow:
+		return light.Glow
+	case LightSweep:
+		return light.Sweep
+	case LightPointer:
+		return light.Pointer
+	case LightIridescent:
+		return light.Iridescent
+	case LightSpecular:
+		return light.Specular
+	default:
+		return light.None
+	}
+}
+
+// Light selects a line lighting effect for the separator.
+func Light(effect LightEffect) Option {
+	return optionFunc(func(cfg *config) { cfg.lightEffect = effect })
+}
+
+// LightColor overrides the line light tint (zero value uses theme Progress, or
+// frosted white for LightSpecular).
+func LightColor(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.lightColor = color })
+}
+
+// LightSecondary sets an optional secondary tint for dual-tone line highlights.
+func LightSecondary(color ui.Color) Option {
+	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
+}
+
+// LightIntensity scales the line light brightness and bloom (<= 0 defaults to 1).
+func LightIntensity(intensity float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightIntensity = intensity })
+}
+
+// LightAngle shifts the specular highlight angle/position along the separator
+// in degrees.
+func LightAngle(degrees float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightAngle = degrees })
+}
+
+// LightSpread sets the frosted diffusion width in DIPs for LightSpecular (or
+// reveal radius for LightPointer).
+func LightSpread(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightSpread = dips })
+}
+
+// Animated enables or disables continuous line-light animation such as Sweep
+// (default true; always respects Reduce Motion).
+func Animated(animated bool) Option {
+	return optionFunc(func(cfg *config) { cfg.animated = animated })
+}
 
 // Vertical draws a vertical hairline instead of a horizontal one.
 func Vertical(vertical bool) Option {
@@ -41,10 +124,17 @@ func Inset(dips float32) Option {
 }
 
 type config struct {
-	vertical bool
-	label    string
-	length   float32
-	inset    float32
+	vertical       bool
+	label          string
+	length         float32
+	inset          float32
+	lightEffect    LightEffect
+	lightColor     ui.Color
+	lightSecondary ui.Color
+	lightIntensity float32
+	lightAngle     float32
+	lightSpread    float32
+	animated       bool
 }
 
 // Separator is a built separator element.
@@ -52,7 +142,7 @@ type Separator struct{ ui.Element }
 
 // New builds a glass hairline separator.
 func New(c *ui.Context, opts ...Option) Separator {
-	cfg := config{}
+	cfg := config{animated: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -60,6 +150,12 @@ func New(c *ui.Context, opts ...Option) Separator {
 	}
 
 	t := theme.Resolve(c)
+	mode := lightModeFor(cfg.lightEffect)
+	lightColor := cfg.lightColor
+	if lightColor.A == 0 && mode != light.Specular {
+		lightColor = t.Progress
+	}
+
 	if cfg.vertical {
 		el := ui.Box(c).Width(2 * t.Hairline).Shrink(0)
 		if cfg.length > 0 {
@@ -70,10 +166,27 @@ func New(c *ui.Context, opts ...Option) Separator {
 		if cfg.inset > 0 {
 			el.Margin(cfg.inset, 0)
 		}
+		ptr := light.Track(el, mode == light.Pointer)
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			w := max(t.Hairline, 1/p.Scale())
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, t.Border, 0)
 			p.Fill(ui.Rect{X: r.X + w, Y: r.Y, W: w, H: r.H}, t.Rim.Alpha(0.5), 0)
+			if mode != light.None {
+				x := r.X + w*0.5
+				light.DrawLine(p, x, r.Y, x, r.Y+r.H, light.Spec{
+					Mode:      mode,
+					Color:     lightColor,
+					Secondary: cfg.lightSecondary,
+					Width:     max(1.1, w*1.5),
+					Intensity: cfg.lightIntensity,
+					Angle:     cfg.lightAngle,
+					Spread:    cfg.lightSpread,
+					Dark:      t.Dark,
+					Animated:  cfg.animated,
+					Pointer:   ptr,
+					TipFlare:  mode == light.Sweep,
+				})
+			}
 		})
 		return Separator{Element: el}
 	}
@@ -89,14 +202,14 @@ func New(c *ui.Context, opts ...Option) Separator {
 			row.Padding(0, cfg.inset)
 		}
 		row.Children(func() {
-			drawLine(c, t).Grow(1)
+			drawLine(c, t, cfg, mode, lightColor, 0).Grow(1)
 			ui.Text(c, cfg.label).FontSize(11.5).FontWeight(500).TextColor(t.MutedText).SingleLine()
-			drawLine(c, t).Grow(1)
+			drawLine(c, t, cfg, mode, lightColor, 0.35).Grow(1)
 		})
 		return Separator{Element: row}
 	}
 
-	el := drawLine(c, t)
+	el := drawLine(c, t, cfg, mode, lightColor, 0)
 	if cfg.length > 0 {
 		el.Width(cfg.length)
 	} else {
@@ -108,12 +221,30 @@ func New(c *ui.Context, opts ...Option) Separator {
 	return Separator{Element: el}
 }
 
-func drawLine(c *ui.Context, t theme.Theme) ui.Element {
+func drawLine(c *ui.Context, t theme.Theme, cfg config, mode light.Mode, lightColor ui.Color, phaseOffset float32) ui.Element {
 	el := ui.Box(c).Height(2 * t.Hairline).Shrink(0)
+	ptr := light.Track(el, mode == light.Pointer)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		h := max(t.Hairline, 1/p.Scale())
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}, t.Border, 0)
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + h, W: r.W, H: h}, t.Rim.Alpha(0.5), 0)
+		if mode != light.None {
+			y := r.Y + h*0.5
+			light.DrawLine(p, r.X, y, r.X+r.W, y, light.Spec{
+				Mode:        mode,
+				Color:       lightColor,
+				Secondary:   cfg.lightSecondary,
+				Width:       max(1.1, h*1.5),
+				Intensity:   cfg.lightIntensity,
+				Angle:       cfg.lightAngle,
+				Spread:      cfg.lightSpread,
+				Dark:        t.Dark,
+				Animated:    cfg.animated,
+				PhaseOffset: phaseOffset,
+				Pointer:     ptr,
+				TipFlare:    mode == light.Sweep,
+			})
+		}
 	})
 	return el
 }
