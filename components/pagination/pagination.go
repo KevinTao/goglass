@@ -118,8 +118,15 @@ type config struct {
 	size     Size
 	siblings int
 	onChange func(int)
+	pill     bool
 	skin     skin
 	face     ui.Material
+}
+
+// Pill controls whether the pagination bar and its page buttons are rounded
+// into capsules (true by default) or concentric rounded rectangles (false).
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
 }
 
 // Pagination is a built pagination element.
@@ -177,7 +184,7 @@ type sliderState struct {
 
 // New builds a glass pagination bar bound to 1-based *page in 1..totalPages.
 func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
-	cfg := config{size: MD, siblings: 1}
+	cfg := config{size: MD, siblings: 1, pill: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -198,7 +205,12 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 
 	t := theme.Resolve(c)
 	btnH, btnW, fontSize, iconSize, pad := sizeMetrics(cfg.size)
+	itemRadius := btnH / 2
 	radius := (btnH + 2*pad) / 2
+	if !cfg.pill {
+		itemRadius = t.ControlRadius * 0.75
+		radius = itemRadius + pad
+	}
 
 	// No Clip() on the bar so the pressed/dragged glass slider can bloom and
 	// overflow past the bar's edges cleanly.
@@ -239,7 +251,7 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 	el.Children(func() {
 		// Previous button
 		prevDisabled := cur <= 1
-		prev := ui.ButtonBase(c).Size(btnW, btnH).Radius(btnH / 2).
+		prev := ui.ButtonBase(c).Size(btnW, btnH).Radius(itemRadius).
 			AlignItems(ui.Center).Justify(ui.Center).
 			FocusRing(false).Label("Previous page")
 		prevHov := prev.AnimateTo("gg:pg-prev-hov", motion.Bool(!prevDisabled && prev.Hovered()), motion.Color)
@@ -274,7 +286,7 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 				activeIdx = len(pageElems)
 			}
 			label := strconv.Itoa(pNum)
-			btn := ui.ButtonBase(c).MinWidth(btnW).Height(btnH).Padding(0, 6).Radius(btnH / 2).
+			btn := ui.ButtonBase(c).MinWidth(btnW).Height(btnH).Padding(0, 6).Radius(itemRadius).
 				AlignItems(ui.Center).Justify(ui.Center).
 				FocusRing(false).Cursor(ui.CursorPointer).Label("Page " + label)
 
@@ -304,7 +316,7 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 
 		// Next button
 		nextDisabled := cur >= totalPages
-		next := ui.ButtonBase(c).Size(btnW, btnH).Radius(btnH / 2).
+		next := ui.ButtonBase(c).Size(btnW, btnH).Radius(itemRadius).
 			AlignItems(ui.Center).Justify(ui.Center).
 			FocusRing(false).Label("Next page")
 		nextHov := next.AnimateTo("gg:pg-next-hov", motion.Bool(!nextDisabled && next.Hovered()), motion.Color)
@@ -338,7 +350,7 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 
 	if s != nil {
 		updateSlider(c, el, s, pageElems, pageNums, activeIdx, setPage)
-		drawSlider(el, t, cfg, radius, btnH/2, s, barMat == nil, restPaneMat)
+		drawSlider(el, t, cfg, radius, itemRadius, s, barMat == nil, restPaneMat)
 	}
 
 	if changed && cfg.onChange != nil {

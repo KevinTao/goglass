@@ -218,9 +218,21 @@ type config struct {
 	face     Face
 	equal    bool
 	disabled bool
+	pill     bool
+	pillSet  bool
 	pending  int
 	rejected int
 	onSelect func(int)
+}
+
+// Pill controls whether the control and its sliding thumb are rounded into
+// capsules (true) or rounded rectangles (false). When omitted, glass skins use
+// capsules and Solid uses rounded rectangles.
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.pill = pill
+		cfg.pillSet = true
+	})
 }
 
 // Segmented is a built segmented control. It embeds ui.Element so layout and
@@ -301,7 +313,11 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	}
 
 	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t, cfg.skin != skinSolid)
+	capsule := cfg.skin != skinSolid
+	if cfg.pillSet {
+		capsule = cfg.pill
+	}
+	m := metricsFor(cfg.size, t, capsule)
 
 	list := ui.Row(c).
 		Shrink(0).

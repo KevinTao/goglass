@@ -826,3 +826,19 @@ func TestBadgeAndEqual(t *testing.T) {
 		t.Errorf("Equal tabs are %v and %v wide; want them to fill the 300 DIP bar", t1.Bounds.W, t2.Bounds.W)
 	}
 }
+
+func TestPill(t *testing.T) {
+	for _, pill := range []bool{true, false} {
+		selected := 0
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
+				tabs.New(c, &selected, tabs.Labels("Overview", "Reports"), tabs.Solid(true), tabs.Pill(pill))
+				tabs.New(c, &selected, tabs.Labels("Overview", "Reports"), tabs.Lens(true), tabs.Pill(pill))
+			})
+		}, 340, 140)
+		tt.Advance(200 * time.Millisecond)
+		if tt.Image() == nil || !tt.HasText("Overview") {
+			t.Fatalf("pill=%v: tabs did not render cleanly", pill)
+		}
+	}
+}

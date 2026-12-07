@@ -214,6 +214,16 @@ func Collapsed(collapsed bool) Option {
 	return optionFunc(func(cfg *config) { cfg.collapsed = collapsed })
 }
 
+// Pill rounds the sliding selection highlight, hover fill, and focus mark into
+// full capsules (radius = item height / 2), widens the rail's own corner radius
+// concentrically (itemRadius + pad), and adds slightly more horizontal item
+// padding. It is true by default; pass Pill(false) for rounded rectangles.
+//
+//	sidebar.New(c, &s, items, sidebar.Pill(false))
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 // Name is the name screen readers give the tree. "Navigation" by default.
 func Name(name string) Option {
 	return optionFunc(func(cfg *config) { cfg.name = name })
@@ -253,6 +263,7 @@ type config struct {
 	size      Size
 	name      string
 	collapsed bool
+	pill      bool
 	skin      skin
 	face      Face
 	itemIDs   []string
@@ -358,7 +369,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Sidebar {
 //		}},
 //	}).Width(196)
 func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Option) Sidebar {
-	cfg := config{size: MD, name: "Navigation"}
+	cfg := config{size: MD, name: "Navigation", pill: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -371,6 +382,13 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	tr := buildTree(sections, cfg.itemIDs)
 	t := theme.Resolve(c)
 	m := metricsFor(cfg.size, t)
+	if cfg.pill {
+		m.itemRadius = m.item / 2
+		m.radius = m.itemRadius + m.pad
+		if !cfg.collapsed {
+			m.padX += 3
+		}
+	}
 	rail := ui.Column(c).
 		Shrink(0).
 		Padding(m.pad).
@@ -455,16 +473,25 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	rail.Children(func() {
 		for _, sec := range tr.sections {
 			if !cfg.collapsed && sec.title != "" {
+				if len(s.all) > 0 {
+					ui.Box(c).
+						Height(t.Hairline).
+						Background(theme.Solid(t.Foreground, 10)).
+						Margin(6, m.padX, 6, m.padX).
+						AccessHidden(true)
+				}
 				head := ui.Text(c, sec.title).
-					FontSize(m.font-2).
+					FontSize(max(m.font-3, 10)).
 					FontWeight(600).
-					TextColor(theme.Solid(t.Foreground, 55)).
+					LetterSpacing(0.4).
+					TextColor(theme.Solid(t.Foreground, 42)).
 					Padding(0, m.padX).
+					Margin(0, 0, 2, 0).
 					SingleLine().
 					Role(ui.RoleHeading).
 					Level(2)
-				if len(s.all) > 0 {
-					head.Margin(8, 0, 0, 0)
+				if len(s.all) == 0 {
+					head.Margin(2, 0, 2, 0)
 				}
 			}
 			var walk func([]*node)
@@ -647,7 +674,7 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 	if hovered && !chosen && !n.item.Disabled {
 		el.Background(t.HoverFaint)
 	}
-	color := theme.Solid(t.Foreground, 60)
+	color := theme.Solid(t.Foreground, 80)
 	if chosen || (hovered && !n.item.Disabled) {
 		color = t.Foreground
 	}
@@ -695,9 +722,13 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 			}
 		}
 		if n.item.Label != "" {
+			weight := 500
+			if chosen {
+				weight = 600
+			}
 			label := ui.Text(c, n.item.Label).
 				FontSize(m.font).
-				FontWeight(500).
+				FontWeight(weight).
 				Grow(1).
 				SingleLine()
 			shift := float32(0)
@@ -732,7 +763,7 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 				}
 				angle := box.AnimateTo("gg:side-chevron", turn, chevronSpring)
 				chev := ui.Icon(c, chevron).Size(m.chevron-2, m.chevron-2).Rotate(angle)
-				cc := theme.Solid(t.Foreground, 45)
+				cc := theme.Solid(t.Foreground, 55)
 				if chosen || (hovered && !n.item.Disabled) {
 					cc = t.Foreground
 				}
@@ -1155,7 +1186,12 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, m metrics, s *
 	}
 	inner := ui.Rect{X: box.X - wx0, Y: box.Y - wy0, W: box.W, H: box.H}
 	k := min(sx, sy)
-	radii := corner.ConcentricRadii(inner, winW, winH, corner.Uniform(m.radius*k), corner.Uniform(m.itemRadius*scale*k))
+	var radii [4]float32
+	if b.cfg.pill {
+		radii = corner.Capsule(box.W, box.H)
+	} else {
+		radii = corner.ConcentricRadii(inner, winW, winH, corner.Uniform(m.radius*k), corner.Uniform(m.itemRadius*scale*k))
+	}
 
 	_, isLiquid := pane.(liquid.Material)
 	lm := liquid.LiftedLens(pane, s.grow)
@@ -1176,7 +1212,12 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	}
 	box, scale := paneBox(r, s)
 	inner := ui.Rect{X: box.X - r.X, Y: box.Y - r.Y, W: box.W, H: box.H}
-	radii := corner.ConcentricRadii(inner, r.W, r.H, corner.Uniform(m.radius), corner.Uniform(m.itemRadius*scale))
+	var radii [4]float32
+	if b.cfg.pill {
+		radii = corner.Capsule(box.W, box.H)
+	} else {
+		radii = corner.ConcentricRadii(inner, r.W, r.H, corner.Uniform(m.radius), corner.Uniform(m.itemRadius*scale))
+	}
 	radius := max(radii[0], radii[1], radii[2], radii[3])
 
 	if s.grow > 0.01 {
@@ -1243,16 +1284,16 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	if b.cfg.skin == skinSolid {
 		// A crisp line a DIP off the item, as the design system draws focus.
 		off, width := float32(1), float32(2)
-		p.Stroke(ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
+		corner.Stroke(p, ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
 			W: box.W + 2*(off+width), H: box.H + 2*(off+width)},
-			t.FocusLine.Alpha(s.focus), m.itemRadius+off+width, width)
-		p.Stroke(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
-			t.Background.Alpha(s.focus), m.itemRadius+off, off)
+			corner.Uniform(m.itemRadius+off+width), width, t.FocusLine.Alpha(s.focus))
+		corner.Stroke(p, ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
+			corner.Uniform(m.itemRadius+off), off, t.Background.Alpha(s.focus))
 		return
 	}
 	// On glass, the keyboard's mark is the quiet tint of the item under it, as
 	// the reference's rails light.
-	p.Fill(box, t.Foreground.Alpha(0.08*s.focus), m.itemRadius)
+	corner.Fill(p, box, corner.Uniform(m.itemRadius), t.Foreground.Alpha(0.08*s.focus))
 }
 
 // localBounds returns an element's box relative to another's, from the layout

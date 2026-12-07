@@ -55,3 +55,17 @@ func TestInlineNewAndAction(t *testing.T) {
 		t.Errorf("acted=%v dismissed=%v; want true, true", acted, dismissed)
 	}
 }
+
+func TestPill(t *testing.T) {
+	for _, pill := range []bool{true, false} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
+				toast.New(c, "Saved changes", toast.Success, toast.Pill(pill), toast.Action("Undo", func() {}))
+				toast.New(c, "Copied link", toast.Info, toast.Pill(pill), toast.Lens(true))
+			})
+		}, 420, 180)
+		if tt.Image() == nil || !tt.HasText("Saved changes") {
+			t.Fatalf("pill=%v: toast did not render cleanly", pill)
+		}
+	}
+}

@@ -207,6 +207,12 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Pill rounds the toast banner into a floating capsule (radius = height / 2)
+// with centered alignment and wider horizontal padding.
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 type skin uint8
 
 const (
@@ -224,6 +230,7 @@ type config struct {
 	onAction    func()
 	onDismiss   func()
 	width       float32
+	pill        bool
 	skin        skin
 	face        ui.Material
 }
@@ -331,13 +338,20 @@ func Show(c *ui.Context, stack *Stack, opts ...Option) {
 func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 	t := theme.Resolve(c)
 	radius := t.Radius
+	padV, padH := float32(12), float32(14)
+	align := ui.Start
+	if cfg.pill {
+		radius = 999
+		padV, padH = 10, 18
+		align = ui.Center
+	}
 	role := ui.RoleStatus
 	if cfg.variant == Destructive || cfg.variant == Warning {
 		role = ui.RoleAlert
 	}
 
-	el := ui.Row(c).Width(cfg.width).Padding(12, 14).Gap(10).Radius(radius).
-		AlignItems(ui.Start).Role(role).TextColor(t.Foreground).
+	el := ui.Row(c).Width(cfg.width).Padding(padV, padH).Gap(10).Radius(radius).
+		AlignItems(align).Role(role).TextColor(t.Foreground).
 		Shadow(0, 14, 36, -12, t.Shade).Shadow(0, 4, 12, -4, t.Lift)
 	if !el.Valid() {
 		return el
@@ -357,11 +371,15 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 			if accent.A > 0 {
 				edge = theme.Mix(accent, t.PopoverEdge, 35)
 			}
-			face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
+			drawRadius := radius
+			if cfg.pill {
+				drawRadius = min(r.W, r.H) / 2
+			}
+			face.Draw(p, r, drawRadius, 0, ui.Color{}, ui.Color{}, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
 				{Y: -t.Hairline, C: t.PopoverUnder},
 			}, 1)
-			face.Ring(p, r, radius, t.Hairline, edge)
+			face.Ring(p, r, drawRadius, t.Hairline, edge)
 		})
 	}
 
@@ -380,7 +398,11 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 			}
 		})
 		if cfg.actionLabel != "" {
-			btn := ui.ButtonBase(c).Height(24).Padding(0, 8).Radius(6).Shrink(0).
+			btnRadius := float32(6)
+			if cfg.pill {
+				btnRadius = 12
+			}
+			btn := ui.ButtonBase(c).Height(24).Padding(0, 8).Radius(btnRadius).Shrink(0).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
 				TextColor(t.Foreground).FocusRing(false).Label(cfg.actionLabel)
 			hov := btn.AnimateTo("gg:toast-act-hov", motion.Bool(btn.Hovered()), motion.Color)

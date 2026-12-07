@@ -206,6 +206,12 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Pill rounds the field into a capsule (radius = height / 2) with extra
+// horizontal padding.
+func Pill(pill bool) Option {
+	return optionFunc(func(c *config) { c.pill = pill })
+}
+
 type skin uint8
 
 const (
@@ -223,6 +229,7 @@ type config struct {
 	password, passwordToggle    bool
 	clearable                   bool
 	disabled, invalid, readOnly bool
+	pill                        bool
 	skin                        skin
 	liquidWith                  ui.Material
 	onChange                    func(string)
@@ -269,6 +276,10 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 
 	t := theme.Resolve(c)
 	m := metricsFor(cfg.size, t.ControlRadius)
+	if cfg.pill {
+		m.radius = m.height / 2
+		m.padX += 4
+	}
 	adorned := cfg.leading != nil || cfg.trailing != nil || cfg.clearable || (cfg.password && cfg.passwordToggle)
 
 	var el, field ui.Element

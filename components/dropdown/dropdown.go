@@ -234,6 +234,12 @@ func OnChange(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
+// Pill rounds the select trigger and popup option rows into capsules (radius =
+// height / 2) with concentric popup panel corners and extra horizontal padding.
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 type skin int
 
 const (
@@ -253,6 +259,7 @@ type config struct {
 	maxHeight         float32
 	searchable        bool
 	searchPlaceholder string
+	pill              bool
 	skin              skin
 	face              Face
 	onChange          func(int)
@@ -371,6 +378,14 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Dropdown {
 
 	t := theme.Resolve(c)
 	m := metricsFor(cfg.size, t)
+	if cfg.pill {
+		m.radius = m.height / 2
+		m.padX += 4
+		m.padXIcon += 3
+		m.itemRadius = m.itemHeight / 2
+		m.itemPadX += 3
+		m.panelRadius = m.itemRadius + m.panelPadding
+	}
 	// Every option reserves the same icon column when any of them has an icon,
 	// so that the labels share one left edge however long they are.
 	icons := false

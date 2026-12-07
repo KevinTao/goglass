@@ -822,7 +822,7 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
-	x := int(item.Bounds.X + item.Bounds.W - 30)
+	x := int(item.Bounds.X + item.Bounds.W - 40)
 	runAt := func() int {
 		run, _ := brightRun(tt, x, 0, 220, 100)
 		return run
@@ -851,7 +851,7 @@ func TestPaneHoldsItsPressOnAClick(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
-	x := int(item.Bounds.X + item.Bounds.W - 30)
+	x := int(item.Bounds.X + item.Bounds.W - 40)
 	run := func() int {
 		r, _ := brightRun(tt, x, 0, 220, 100)
 		return r
@@ -908,7 +908,7 @@ func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
-	x := int(item.Bounds.X + item.Bounds.W - 30)
+	x := int(item.Bounds.X + item.Bounds.W - 40)
 	top := func() int {
 		_, y := brightRun(tt, x, 0, 220, 210)
 		return y
@@ -966,7 +966,7 @@ func TestReducedMotionKeepsThePaneStill(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
-	x := int(item.Bounds.X + item.Bounds.W - 30)
+	x := int(item.Bounds.X + item.Bounds.W - 40)
 	run := func() (int, uint8) {
 		r, _ := brightRun(tt, x, int(item.Bounds.Y)-6, int(item.Bounds.Y+item.Bounds.H)+6, 210)
 		return r, tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R
@@ -1171,4 +1171,76 @@ func TestLiftedLensRefractsItemLabel(t *testing.T) {
 		t.Errorf("only %d label pixels changed under lifted lens; want refraction/magnification over the label", changed)
 	}
 	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+}
+
+func TestPill(t *testing.T) {
+	// Compare the outer corner pixel of the active highlight pane between Pill(true)
+	// and default rounded-rect: a capsule cap leaves the outer corner on the tray,
+	// whereas a rounded-rect highlight still covers (x+3, y+3).
+	cornerDiff := func(pill bool) (cornerR, centerR uint8) {
+		selected := 0
+		tt := ui.NewTester(rail(&selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
+		tt.SetScale(1)
+		tt.Advance(300 * time.Millisecond)
+		item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
+		if !ok {
+			t.Fatalf("pill=%v: no Overview item", pill)
+		}
+		img := tt.Image()
+		return img.RGBAAt(int(item.Bounds.X+3), int(item.Bounds.Y+3)).R,
+			img.RGBAAt(int(item.Bounds.X+item.Bounds.W-12), int(item.Bounds.Y+item.Bounds.H/2)).R
+	}
+
+	pillCorner, pillMid := cornerDiff(true)
+	rectCorner, _ := cornerDiff(false)
+	if pillCorner >= rectCorner {
+		t.Errorf("pill corner (%d) should be darker/tray-colored compared to rounded-rect highlight corner (%d)", pillCorner, rectCorner)
+	}
+	if pillMid <= pillCorner {
+		t.Errorf("pill highlight interior (%d) should be brighter than its outer corner (%d)", pillMid, pillCorner)
+	}
+
+	// The outer rail's corner radius grows concentrically (itemRadius + pad = 26
+	// for LG), so a point at (rail.X+6, rail.Y+6) falls outside the pill rail's
+	// corner (page backdrop) while remaining inside the default rail (radius 14).
+	railCorner := func(pill bool) uint8 {
+		selected := 0
+		tt := ui.NewTester(rail(&selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
+		tt.SetScale(1)
+		tt.Advance(300 * time.Millisecond)
+		tree, ok := tt.AccessByRole(ui.RoleTree, "Navigation")
+		if !ok {
+			t.Fatalf("pill=%v: no Navigation tree", pill)
+		}
+		return tt.Image().RGBAAt(int(tree.Bounds.X+6), int(tree.Bounds.Y+6)).R
+	}
+	if pillOuter, rectOuter := railCorner(true), railCorner(false); pillOuter == rectOuter {
+		t.Errorf("pill rail outer corner (%d) matches default rail (%d); want concentric outer radius", pillOuter, rectOuter)
+	}
+
+	// Pill works across all skins and sizes, including press-lift and selection.
+	for _, tc := range []struct {
+		name string
+		opts []sidebar.Option
+	}{
+		{"solid", []sidebar.Option{sidebar.Solid(true), sidebar.Pill(true)}},
+		{"liquid", []sidebar.Option{sidebar.Liquid(true), sidebar.Pill(true)}},
+		{"lens", []sidebar.Option{sidebar.Lens(true), sidebar.Pill(true)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selected := 0
+			tt := ui.NewTester(rail(&selected, tc.opts...), 300, 220)
+			tt.SetScale(1)
+			tt.Advance(300 * time.Millisecond)
+			if tt.Image() == nil {
+				t.Fatal("nil image")
+			}
+			if err := tt.Click("Buttons"); err != nil {
+				t.Fatal(err)
+			}
+			if selected != 1 {
+				t.Errorf("clicked Buttons, selected = %d; want 1", selected)
+			}
+		})
+	}
 }

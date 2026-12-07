@@ -410,6 +410,96 @@ func TestCircle(t *testing.T) {
 	}
 }
 
+// TestPill checks Pill: corners take half the height for a capsule shape,
+// labeled buttons gain capsule horizontal padding, icon buttons stay square,
+// and Pill(false) restores the default rounded rectangle.
+func TestPill(t *testing.T) {
+	var pillR, rectR, resetR, iconPillR float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().AlignItems(ui.Start).Background(page).Padding(10).Gap(8).Children(func() {
+			pillR = button.New(c, "Save", button.Primary, button.LG, button.Pill(true), button.Name("Capsule")).CornerRadius()
+			rectR = button.New(c, "Save", button.Primary, button.LG, button.Name("Rect")).CornerRadius()
+			resetR = button.New(c, "Save", button.Primary, button.LG, button.Pill(true), button.Pill(false), button.Name("Reset")).CornerRadius()
+			iconPillR = button.New(c, "", button.IconLG, button.Primary, button.Pill(true),
+				button.Name("IconPill"), button.Leading(gear)).CornerRadius()
+		})
+	}, 220, 220)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+
+	if pillR != 18 {
+		t.Errorf("LG pill radius = %v; want 18 (height/2)", pillR)
+	}
+	if iconPillR != 18 {
+		t.Errorf("IconLG pill radius = %v; want 18 (height/2)", iconPillR)
+	}
+	if resetR != rectR {
+		t.Errorf("Pill(false) radius = %v; want default %v", resetR, rectR)
+	}
+
+	img := tt.Image()
+	cornerPixel := func(name string) (uint8, ui.Rect) {
+		info, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no %s button", name)
+		}
+		b := info.Bounds
+		r, _, _ := pixel(img, int(b.X+4), int(b.Y+4))
+		return r, b
+	}
+
+	pillCorner, pb := cornerPixel("Capsule")
+	rectCorner, rb := cornerPixel("Rect")
+	if !near(pillCorner, 200) {
+		t.Errorf("pill corner = %d; want the page's 200 outside the capsule cap", pillCorner)
+	}
+	if rectCorner >= 150 {
+		t.Errorf("rect corner = %d; want the button face, not the page", rectCorner)
+	}
+	if math.Abs(float64(pb.H-rb.H)) > 0.01 {
+		t.Errorf("pill height = %v; want %v", pb.H, rb.H)
+	}
+	if pb.W <= rb.W {
+		t.Errorf("pill width = %v; want wider than rounded-rect width %v due to capsule padding", pb.W, rb.W)
+	}
+	// Middle of the pill button still paints the face.
+	midR, _, _ := pixel(img, int(pb.X+pb.W/2), int(pb.Y+pb.H/2))
+	if near(midR, 200) {
+		t.Errorf("pill middle = %d; the face did not paint", midR)
+	}
+
+	// Icon button with Pill(true) stays square.
+	iconInfo, ok := tt.AccessByRole(ui.RoleButton, "IconPill")
+	if !ok {
+		t.Fatal("no IconPill button")
+	}
+	if math.Abs(float64(iconInfo.Bounds.W-iconInfo.Bounds.H)) > 0.01 {
+		t.Errorf("IconPill is %v by %v; want square", iconInfo.Bounds.W, iconInfo.Bounds.H)
+	}
+
+	// Pill works across all sizes and skins.
+	for _, s := range button.Sizes {
+		var got float32
+		st := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Background(page).Padding(8).Gap(6).Children(func() {
+				got = button.New(c, "Go", button.Outline, s, button.Pill(true)).CornerRadius()
+				button.New(c, "Liquid", button.Primary, s, button.Pill(true), button.Liquid(true))
+				button.New(c, "Lens", button.Glass, s, button.Pill(true), button.Lens(true))
+			})
+		}, 320, 80)
+		info, ok := st.AccessByRole(ui.RoleButton, "Go")
+		if !ok {
+			t.Fatalf("size %s: missing Go button", s)
+		}
+		if math.Abs(float64(got-info.Bounds.H/2)) > 0.01 {
+			t.Errorf("size %s: pill radius = %v; want %v", s, got, info.Bounds.H/2)
+		}
+		if st.Image() == nil {
+			t.Errorf("size %s: nil image", s)
+		}
+	}
+}
+
 // TestLensGlowReachesTheGrownEdge checks that the press light follows an
 // interactive Liquid Glass pane as it grows: the ring the pane gains under the
 // press is lit, rather than left as a dark band between the face and the rim.

@@ -241,6 +241,16 @@ func OnChange(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
+// Pill controls whether the tab bar and its sliding pane are rounded into
+// capsules (true) or rounded rectangles (false). When omitted, glass skins use
+// capsules and Solid uses rounded rectangles.
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.pill = pill
+		cfg.pillSet = true
+	})
+}
+
 type skin int
 
 const (
@@ -262,6 +272,8 @@ type config struct {
 	face     Face
 	stacked  bool
 	equal    bool
+	pill     bool
+	pillSet  bool
 	onChange func(int)
 }
 
@@ -411,7 +423,11 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 		return Tabs{Element: parts.List, selected: selected}
 	}
 	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t, cfg.skin != skinSolid, cfg.stacked)
+	capsule := cfg.skin != skinSolid
+	if cfg.pillSet {
+		capsule = cfg.pill
+	}
+	m := metricsFor(cfg.size, t, capsule, cfg.stacked)
 	radii := barRadii(cfg.side, m.radius)
 	// Clip keeps the tabs inside the tray. The pane is not a child: it is
 	// painted in the list's draw callback, before that clip, and may stand

@@ -347,3 +347,23 @@ func TestAdornmentsAndCallbacks(t *testing.T) {
 		t.Errorf("OnSubmit reported %q; want abc", lastSubmit)
 	}
 }
+
+func TestPill(t *testing.T) {
+	val := "hello"
+	for _, pill := range []bool{true, false} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
+				input.New(c, &val, input.Name("Plain"), input.Pill(pill), input.LG)
+				input.New(c, &val, input.Name("Search"), input.Pill(pill), input.Clearable(true), input.Liquid(true))
+				input.New(c, &val, input.Name("Lens"), input.Pill(pill), input.Lens(true))
+			})
+		}, 320, 180)
+		tt.Advance(150 * time.Millisecond)
+		if tt.Image() == nil {
+			t.Fatalf("pill=%v: nil image", pill)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleTextField, "Plain"); !ok {
+			t.Errorf("pill=%v: missing Plain field", pill)
+		}
+	}
+}

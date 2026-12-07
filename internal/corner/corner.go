@@ -225,44 +225,85 @@ func Trace(path *ui.Path, box ui.Rect, radii [4]float32, smoothing float32) {
 	cBR := makeCorner(x1, y1, 1, 1, float64(r[2]), shareBotR, shareRightB)
 	cBL := makeCorner(x0, y1, -1, 1, float64(r[3]), shareBotL, shareLeftB)
 
-	pointAt := func(c cornerSpec, phi float64) (float32, float32) {
-		var val float64
+	pointAndTangent := func(c cornerSpec, phi float64) (px, py, tx, ty float64) {
+		var val, dval float64
 		if phi > math.Pi/4 {
-			val, _ = Transition(c.sH, phi)
+			val, dval = Transition(c.sH, phi)
 		} else {
-			val, _ = Transition(c.sV, math.Pi/2-phi)
+			val, dval = Transition(c.sV, math.Pi/2-phi)
+			dval = -dval
 		}
 		rho := c.rad * val
+		drho := c.rad * dval
+		cosP, sinP := math.Cos(phi), math.Sin(phi)
 		cx := c.vx - c.sx*c.rad
 		cy := c.vy - c.sy*c.rad
-		px := cx + c.sx*rho*math.Cos(phi)
-		py := cy + c.sy*rho*math.Sin(phi)
-		return float32(px), float32(py)
+		px = cx + c.sx*rho*cosP
+		py = cy + c.sy*rho*sinP
+		tx = c.sx * (drho*cosP - rho*sinP)
+		ty = c.sy * (drho*sinP + rho*cosP)
+		return px, py, tx, ty
 	}
 
-	// Trace one corner from phiStart to phiEnd.
+	// Trace one corner from phiStart to phiEnd using C1-continuous cubic
+	// Bézier segments fitted to the exact analytical position and tangent.
 	addCorner := func(c cornerSpec, fromHToV bool) {
 		if c.rad <= 1e-3 {
 			path.LineTo(float32(c.vx), float32(c.vy))
 			return
 		}
-		phiH := math.Pi/2 + math.Atan(c.sH)
 		phiV := -math.Atan(c.sV)
-		start, end := phiV, phiH
+		paV := (math.Pi / 4) * c.sV
+		paH := math.Pi/2 - (math.Pi/4)*c.sH
+		phiH := math.Pi/2 + math.Atan(c.sH)
+
+		// Build ascending angle knots hitting the exact circular/transition
+		// boundaries so each cubic span stays within one smooth piece.
+		var knots [16]float64
+		n := 0
+		push := func(a float64) {
+			if n == 0 || a-knots[n-1] > 1e-5 {
+				knots[n] = a
+				n++
+			}
+		}
+		pushSpan := func(a, b float64, segs int) {
+			if b-a <= 1e-5 {
+				push(b)
+				return
+			}
+			for i := 1; i <= segs; i++ {
+				push(a + (b-a)*float64(i)/float64(segs))
+			}
+		}
+		push(phiV)
+		if c.sV > 1e-3 {
+			pushSpan(phiV, paV, 4)
+		}
+		pushSpan(paV, math.Pi/4, 1)
+		pushSpan(math.Pi/4, paH, 1)
+		if c.sH > 1e-3 {
+			pushSpan(paH, phiH, 4)
+		}
+
+		angles := knots[:n]
 		if fromHToV {
-			start, end = phiH, phiV
+			for i, j := 0, len(angles)-1; i < j; i, j = i+1, j-1 {
+				angles[i], angles[j] = angles[j], angles[i]
+			}
 		}
-		steps := int(math.Ceil(c.rad/2.5)) + 8
-		if steps < 10 {
-			steps = 10
-		} else if steps > 28 {
-			steps = 28
-		}
-		for i := 0; i <= steps; i++ {
-			t := float64(i) / float64(steps)
-			phi := start + (end-start)*t
-			px, py := pointAt(c, phi)
-			path.LineTo(px, py)
+
+		p0x, p0y, t0x, t0y := pointAndTangent(c, angles[0])
+		path.LineTo(float32(p0x), float32(p0y))
+		for i := 1; i < len(angles); i++ {
+			p1x, p1y, t1x, t1y := pointAndTangent(c, angles[i])
+			dphi := angles[i] - angles[i-1]
+			c1x := p0x + (dphi/3)*t0x
+			c1y := p0y + (dphi/3)*t0y
+			c2x := p1x - (dphi/3)*t1x
+			c2y := p1y - (dphi/3)*t1y
+			path.CubeTo(float32(c1x), float32(c1y), float32(c2x), float32(c2y), float32(p1x), float32(p1y))
+			p0x, p0y, t0x, t0y = p1x, p1y, t1x, t1y
 		}
 	}
 

@@ -141,6 +141,12 @@ func LiquidWith(face Face) Option {
 	})
 }
 
+// Pill rounds the menu trigger and popup rows into capsules (radius = height / 2)
+// with concentric popup panel corners and extra horizontal padding.
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 type skin uint8
 
 const (
@@ -157,6 +163,7 @@ type config struct {
 	disabled   bool
 	open       *bool
 	popupWidth float32
+	pill       bool
 	skin       skin
 	face       Face
 }
@@ -227,6 +234,10 @@ func New(c *ui.Context, label string, items []Item, opts ...Option) Menu {
 		}
 		t := theme.Resolve(c)
 		mt := metricsFor(cfg.size, t)
+		if cfg.pill {
+			mt.radius = mt.height / 2
+			mt.padX += 4
+		}
 		trigMat, popMat := materials(t, cfg)
 
 		el.Shrink(0).
@@ -324,7 +335,12 @@ func New(c *ui.Context, label string, items []Item, opts ...Option) Menu {
 }
 
 func buildPopup(c *ui.Context, t theme.Theme, mt metrics, cfg config, panel ui.Element, parts ui.MenuParts, items []Item, openPtr *bool, st *localState, trigger ui.Element, popMat ui.Material) {
+	itemRadius := t.Radius * 0.6
 	radius := t.ControlRadius
+	if cfg.pill {
+		itemRadius = mt.itemH / 2
+		radius = itemRadius + 4
+	}
 	panel.MinWidth(cfg.popupWidth).Padding(4).Gap(2).Radius(radius).FocusRing(false).
 		Shadow(0, 24, 60, -18, t.Shade).Shadow(0, 6, 16, -6, t.Lift)
 	if popMat != nil {
@@ -361,7 +377,6 @@ func buildPopup(c *ui.Context, t theme.Theme, mt metrics, cfg config, panel ui.E
 		}
 	}
 
-	itemRadius := t.Radius * 0.6
 	pb := panel.LayoutBounds()
 	panelRadii := corner.Uniform(radius)
 	ownRadii := corner.Uniform(itemRadius)

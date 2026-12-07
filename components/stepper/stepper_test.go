@@ -83,3 +83,17 @@ func TestDisabledAndSkins(t *testing.T) {
 		t.Fatal("expected stepper rendered")
 	}
 }
+
+func TestPill(t *testing.T) {
+	val := 3.0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
+			stepper.New(c, &val, 0, 10, stepper.MD, stepper.Pill(true), stepper.Solid(true))
+			stepper.New(c, &val, 0, 10, stepper.LG, stepper.Pill(true), stepper.Lens(true))
+			stepper.New(c, &val, 0, 10, stepper.MD, stepper.Pill(false))
+		})
+	}, 360, 180)
+	if tt.Image() == nil || !tt.HasText("3") {
+		t.Fatal("expected pill stepper rendered")
+	}
+}

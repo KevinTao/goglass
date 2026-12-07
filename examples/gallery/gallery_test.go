@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -269,6 +270,25 @@ func TestOverviewComparison(t *testing.T) {
 	}
 }
 
+// TestPillButtons checks the Buttons page's capsule buttons in the selected skin.
+func TestPillButtons(t *testing.T) {
+	app := newDemo()
+	tt := ui.NewTester(func(c *ui.Context) {
+		tokens := theme.Resolve(c)
+		ui.Column(c).Fill().Padding(20).Children(func() { app.pillButtons(c, tokens) })
+	}, 640, 140)
+	for _, name := range []string{"Pill primary", "Pill outline", "Pill secondary", "Pill glass", "Pill destructive", "Pill continue"} {
+		info, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Errorf("no %s button", name)
+			continue
+		}
+		if info.Bounds.W <= info.Bounds.H {
+			t.Errorf("%s is %v by %v; want a horizontal capsule", name, info.Bounds.W, info.Bounds.H)
+		}
+	}
+}
+
 // TestRoundButtons checks the Buttons page's round icon buttons in the selected skin.
 func TestRoundButtons(t *testing.T) {
 	app := newDemo()
@@ -405,8 +425,9 @@ func TestSidebarNavigates(t *testing.T) {
 	if tt.HasText("Variants") {
 		t.Error("the Cards page still shows the buttons")
 	}
-	// Scroll the sidebar to bring items near the bottom into view.
-	tt.Scroll(100, height/2, 0, 660)
+	// Scroll from Basics to Navigation to bring Tab bars into view.
+	const sidebarScroll = 760
+	tt.Scroll(100, height/2, 0, sidebarScroll)
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
@@ -414,7 +435,7 @@ func TestSidebarNavigates(t *testing.T) {
 	if app.page != pageTabBars || !tt.HasText("Showing") {
 		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page], tt.HasText("Showing"))
 	}
-	tt.Scroll(100, height/2, 0, -660)
+	tt.Scroll(100, height/2, 0, -sidebarScroll)
 	tt.Frame()
 	if err := tt.Click("Progress"); err != nil {
 		t.Fatal(err)
@@ -450,11 +471,52 @@ func TestSidebarShowcase(t *testing.T) {
 // groups.
 func TestSidebarGroups(t *testing.T) {
 	app := newDemo()
-	tt := ui.NewTester(app.view, width, height)
-	for _, title := range []string{"Start", "Components", "Glass"} {
-		if _, ok := tt.AccessByRole(ui.RoleHeading, title); !ok {
-			t.Errorf("no %q group heading", title)
+	app.page = pageIridescent
+	tt := ui.NewTester(app.sidebarRail, 240, 1600)
+
+	var groups []string
+	groupOf := make(map[string]string)
+	for _, node := range tt.AccessAll() {
+		switch node.Role {
+		case ui.RoleHeading:
+			groups = append(groups, node.Name)
+		case ui.RoleTreeItem:
+			if len(groups) == 0 {
+				t.Fatalf("sidebar page %q has no group", node.Name)
+			}
+			if _, exists := groupOf[node.Name]; exists {
+				t.Errorf("duplicate sidebar page %q", node.Name)
+			}
+			groupOf[node.Name] = groups[len(groups)-1]
 		}
+	}
+	wantGroups := []string{"Start", "Basics", "Advanced", "Navigation", "Data & Charts", "Experiments"}
+	if !slices.Equal(groups, wantGroups) {
+		t.Errorf("sidebar groups = %v, want %v", groups, wantGroups)
+	}
+	for _, page := range pageNames {
+		if _, ok := groupOf[page]; !ok {
+			t.Errorf("page %q is missing from the sidebar", page)
+		}
+	}
+	for page, want := range map[string]string{
+		"Daily Ritual": "Start", "Buttons": "Basics", "Site Checks": "Advanced",
+		"Sidebar": "Navigation", "Time bar": "Navigation", "Line Chart": "Data & Charts",
+		"Liquid Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments",
+	} {
+		if got := groupOf[page]; got != want {
+			t.Errorf("%q is in %q, want %q", page, got, want)
+		}
+	}
+	if row, ok := tt.AccessByRole(ui.RoleTreeItem, "3D Glass Lab"); !ok || !row.Selected {
+		t.Fatal("the initial page is not selected in the sidebar")
+	}
+	if err := tt.Click("Daily Ritual"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDown)
+	if app.page != pageButtons {
+		t.Errorf("Down from Daily Ritual chose %q, want Buttons", pageNames[app.page])
 	}
 }
 
@@ -726,9 +788,124 @@ func TestSwitches(t *testing.T) {
 	}
 }
 
-// TestNewComponentsPages checks the Checkbox, Radio, Badge, Dialog and Toast
-// dedicated pages in the gallery.
+func TestSiteCheckRecheckAndDetails(t *testing.T) {
+	app := newDemo()
+	app.page = pageSiteChecks
+	tt := ui.NewTester(app.view, minWidth, minHeight)
+	if recheck, ok := tt.AccessByRole(ui.RoleButton, "Recheck"); !ok || recheck.Bounds.W != recheck.Bounds.H {
+		t.Fatalf("want a named recheck icon button with equal width and height, got %+v", recheck)
+	}
+	if err := tt.Click("Recheck"); err != nil {
+		t.Fatal(err)
+	}
+	if busy, ok := tt.AccessByRole(ui.RoleButton, "Recheck"); !ok || !busy.Busy || !busy.Disabled {
+		t.Fatalf("want a busy, disabled recheck button, got %+v", busy)
+	}
+	if err := tt.Click("View diagnostic details"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "Diagnostic details"); !ok {
+		t.Fatal("diagnostic details dialog did not open")
+	}
+	if !tt.HasText("Checked at 14:02") {
+		t.Fatal("the previous check time should remain visible while rechecking")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleCell, "1736 ms"); !ok {
+		t.Fatal("the dialog should show the previous results while rechecking")
+	}
+
+	tt.Advance(diagnosticCheckDuration)
+	if !tt.HasText("Checked at 14:03") {
+		t.Fatal("the open dialog did not show the completed check time")
+	}
+	for _, name := range []string{"GitHub", "Google", "YouTube", "Netflix", "692 ms", "1490 ms", "512 ms", "—", "Normal", "Slow", "Timeout"} {
+		if _, ok := tt.AccessByRole(ui.RoleCell, name); !ok {
+			t.Errorf("missing %q from the updated details table", name)
+		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleCell, "1736 ms"); ok {
+		t.Error("the dialog still shows the previous result")
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "Diagnostic details"); ok {
+		t.Fatal("Escape did not close the dialog")
+	}
+	for _, want := range []struct{ name, result string }{
+		{"GitHub", "692 ms · Normal"},
+		{"Google", "1490 ms · Slow"},
+		{"YouTube", "Timeout"},
+		{"Netflix", "512 ms · Normal"},
+	} {
+		if tile, ok := tt.AccessByRole(ui.RoleGroup, want.name); !ok || tile.Description != want.result {
+			t.Errorf("want %s tile with %q, got %+v", want.name, want.result, tile)
+		}
+	}
+
+	if err := tt.Click("Recheck"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(diagnosticCheckDuration)
+	if !tt.HasText("Checked at 14:04") || !tt.HasText("1736 ms · Slow") {
+		t.Fatal("a second recheck did not advance the clock and cycle to the next sample")
+	}
+}
+
+// TestNewComponentsPages checks dedicated component pages in the gallery.
 func TestNewComponentsPages(t *testing.T) {
+	t.Run("site checks", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.skin = skin
+				tt := ui.NewTester(app.view, minWidth, minHeight)
+				tt.Scroll(100, minHeight/2, 0, 640)
+				if err := tt.Click("Site Checks"); err != nil {
+					t.Fatal(err)
+				}
+				if app.page != pageSiteChecks || !tt.HasText("Network diagnostics") {
+					t.Fatalf("missing site checks card on %q", pageNames[app.page])
+				}
+				for _, field := range []string{"Public egress IP", "203.0.113.93", "Location", "California, US", "Checked at 14:02"} {
+					if !tt.HasText(field) {
+						t.Errorf("missing diagnostic field %q", field)
+					}
+				}
+				sites := [...]struct{ name, result string }{
+					{"GitHub", "1736 ms · Slow"},
+					{"Google", "846 ms · Normal"},
+					{"YouTube", "677 ms · Normal"},
+					{"Netflix", "Timeout"},
+				}
+				var tiles [len(sites)]ui.Rect
+				for i, want := range sites {
+					tile, ok := tt.AccessByRole(ui.RoleGroup, want.name)
+					if !ok || tile.Description != want.result || !tt.HasText(want.result) {
+						t.Fatalf("missing %s site check with result %q", want.name, want.result)
+					}
+					tiles[i] = tile.Bounds
+				}
+				sameRow := func(a, b float32) bool { return math.Abs(float64(a-b)) < 1 }
+				if !sameRow(tiles[0].Y, tiles[1].Y) || !sameRow(tiles[2].Y, tiles[3].Y) || tiles[0].Y+1 >= tiles[2].Y {
+					t.Errorf("want two rows of tiles at minimum window width, got %v", tiles)
+				}
+				tt.SetSize(width, height)
+				var rowY float32
+				for i, want := range sites {
+					tile, ok := tt.AccessByRole(ui.RoleGroup, want.name)
+					if !ok {
+						t.Fatalf("missing %s after resizing", want.name)
+					}
+					if i == 0 {
+						rowY = tile.Bounds.Y
+					}
+					if !sameRow(tile.Bounds.Y, rowY) {
+						t.Errorf("want %s on the first row at default window width", want.name)
+					}
+				}
+			})
+		}
+	})
 	t.Run("checkbox", func(t *testing.T) {
 		app := newDemo()
 		app.page = pageCheckbox

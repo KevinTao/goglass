@@ -345,3 +345,18 @@ func TestSizesAndStrings(t *testing.T) {
 		}
 	}
 }
+
+func TestPill(t *testing.T) {
+	for _, pill := range []bool{true, false} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
+				segmented.New(c, 0, segmented.Labels("Day", "Week", "Month"), segmented.Solid(true), segmented.Pill(pill))
+				segmented.New(c, 1, segmented.Labels("Day", "Week", "Month"), segmented.Lens(true), segmented.Pill(pill))
+			})
+		}, 340, 140)
+		tt.Advance(200 * time.Millisecond)
+		if tt.Image() == nil || !tt.HasText("Week") {
+			t.Fatalf("pill=%v: segmented did not render cleanly", pill)
+		}
+	}
+}

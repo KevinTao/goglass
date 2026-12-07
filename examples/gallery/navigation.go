@@ -1,0 +1,67 @@
+package main
+
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/kevintao/goglass/components/sidebar"
+)
+
+var gallerySidebarSections, gallerySidebarPages = buildGallerySidebar()
+
+func buildGallerySidebar() ([]sidebar.Section, []int) {
+	groups := []struct {
+		title string
+		pages []int
+	}{
+		{"Start", []int{pageOverview, pageShowcase}},
+		{"Basics", []int{
+			pageButtons, pageFields, pageSelects, pageTextArea, pageSwitch,
+			pageCheckbox, pageRadio, pageSlider, pageStepper,
+			pageCards, pageBadge, pageProgress, pageAlert, pageAvatar,
+			pageSkeleton, pageEmpty, pageSeparator,
+		}},
+		{"Advanced", []int{
+			pageAccordion, pageMenu, pageContextMenu, pagePopover, pageBubble, pageDialog, pageDrawer,
+			pageToast, pageCommand, pageSiteChecks,
+		}},
+		{"Navigation", []int{
+			pageBreadcrumb, pageTabBars, pageSegmented, pageSidebar,
+			pagePagination, pageSteps, pageModules, pageTimeBar,
+		}},
+		{"Data & Charts", []int{
+			pageTable, pageLineChart, pageBarChart, pagePieChart,
+			pageGauge, pageCapsule, pageRoute,
+		}},
+		{"Experiments", []int{pagePopup, pageIridescent, pageLighting}},
+	}
+
+	sections := make([]sidebar.Section, 0, len(groups))
+	pages := make([]int, 0, len(pageNames))
+	for _, group := range groups {
+		items := make([]sidebar.Item, 0, len(group.pages))
+		for _, page := range group.pages {
+			items = append(items, sidebar.Item{Label: pageNames[page], Leading: pageIcons[page]})
+		}
+		sections = append(sections, sidebar.Section{Title: group.title, Items: items})
+		pages = append(pages, group.pages...)
+	}
+	return sections, pages
+}
+
+func (app *demo) sidebarRail(c *ui.Context) {
+	opts := []sidebar.Option{sidebar.SM, sidebar.Name("Components")}
+	switch app.skin {
+	case skinLiquid:
+		opts = append(opts, sidebar.Liquid(true))
+	case skinLens:
+		opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace))
+	}
+	// The sidebar selects a row in display order. The page ID is shared by
+	// the content switch, the -page flag, and gallery snapshots.
+	selected := max(0, slices.Index(gallerySidebarPages, app.page))
+	ui.Scroll(c).FillHeight().Shrink(0).ScrollbarAxes(false, true).Children(func() {
+		sidebar.NewSections(c, &selected, gallerySidebarSections, opts...).Width(196)
+		app.page = gallerySidebarPages[selected]
+	})
+}

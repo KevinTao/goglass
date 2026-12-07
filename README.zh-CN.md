@@ -211,6 +211,8 @@ go run ./examples/gallery -shot ./out
 | 包路径 | 说明 |
 | --- | --- |
 | `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
+| `components/diagnostics` | 可单独摆放的公网 IP、归属地、站点检测区、刷新及详情入口 |
+| `components/sitecheck` | 双行站点检测小卡片，玻璃底、状态圆点和结果文字可独立组合 |
 | `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
 | `components/drawer` | 左/右侧滑出式玻璃抽屉，支持滚动内容 |
 | `components/popover` | 锚定任意触发元素的悬浮玻璃气泡层，支持多方向定位 |

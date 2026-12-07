@@ -211,6 +211,8 @@ go run ./examples/gallery -shot ./out
 | パッケージ | 説明 |
 | --- | --- |
 | `components/card` | ヘッダー・説明・アクション・本文・フッター構成のガラスカード |
+| `components/diagnostics` | 公開 IP、所在地、サイト検査、再検査、詳細を個別に配置できるビュー |
+| `components/sitecheck` | サイトの検査結果を表示する二段タイル。ガラス面、状態ドット、結果テキストを個別に組み合わせ可能 |
 | `components/dialog` | モーダルおよび確認アラート用ガラスダイアログ |
 | `components/drawer` | 左右エッジからスライド表示するガラスドロワー |
 | `components/popover` | 任意の要素にアンカー配置できるフローティングポップオーバー |

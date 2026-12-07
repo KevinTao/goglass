@@ -751,3 +751,22 @@ func TestClearableSearchAndGroups(t *testing.T) {
 		t.Error("Carrot should match query 'car'")
 	}
 }
+
+func TestPill(t *testing.T) {
+	selected := 0
+	for _, pill := range []bool{true, false} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(16).Children(func() {
+				dropdown.New(c, &selected, dropdown.Labels("Alpha", "Beta"), dropdown.Name("Pick"), dropdown.Pill(pill))
+			})
+		}, 320, 220)
+		tt.Advance(150 * time.Millisecond)
+		if err := tt.Click("Pick"); err != nil {
+			t.Fatalf("pill=%v: %v", pill, err)
+		}
+		tt.Advance(200 * time.Millisecond)
+		if tt.Image() == nil || !tt.HasText("Beta") {
+			t.Fatalf("pill=%v: popup did not open cleanly", pill)
+		}
+	}
+}

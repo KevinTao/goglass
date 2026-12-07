@@ -29,6 +29,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -327,6 +328,16 @@ func Circle(circle bool) Option {
 	return optionFunc(func(cfg *config) { cfg.circle = circle })
 }
 
+// Pill rounds a button into a capsule: its corners take half its height, and a
+// labeled button gets extra horizontal padding so text and icons sit comfortably
+// inside the semicircular ends. On an icon button it produces a circle, matching
+// Circle(true).
+//
+//	button.New(c, "Continue", button.Primary, button.MD, button.Pill(true))
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 type skin uint8
 
 const (
@@ -355,6 +366,7 @@ type config struct {
 	edgeEnds     float32
 	pressScale   float32
 	circle       bool
+	pill         bool
 	skin         skin
 	liquidFace   LiquidFace
 }
@@ -413,7 +425,12 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 		if cfg.iconSize > 0 {
 			m.icon = cfg.iconSize
 		}
-		if cfg.circle {
+		if cfg.pill {
+			m.radius = m.height / 2
+			if !m.square {
+				m.padX, m.padXIcon = pillPaddingFor(cfg.size)
+			}
+		} else if cfg.circle {
 			m.radius = m.height / 2
 		}
 		b.radius = m.radius
@@ -458,6 +475,19 @@ func metricsFor(s Size, radius float32) metrics {
 		return metrics{height: 36, gap: 6, font: 14, icon: 16, radius: radius, square: true}
 	}
 	return metrics{height: 32, padX: 10, padXIcon: 8, gap: 6, font: 14, icon: 16, radius: radius}
+}
+
+func pillPaddingFor(s Size) (padX, padXIcon float32) {
+	switch s {
+	case XS:
+		return 11, 8
+	case SM:
+		return 13, 9
+	case LG:
+		return 17, 13
+	default: // MD
+		return 15, 11
+	}
 }
 
 // boolFloat is 1 where b is true, 0 where it is false, for an animation.
@@ -806,7 +836,7 @@ func (b *Button) focusRing(el ui.Element, t theme.Theme, m metrics, focus float3
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		stroke := func(distance, width float32, color ui.Color) {
 			box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
-			p.Stroke(box, color, m.radius+distance, width)
+			corner.Stroke(p, box, corner.Uniform(m.radius+distance), width, color)
 		}
 		stroke(offset+w, w, outer)
 		if offset > 0 {

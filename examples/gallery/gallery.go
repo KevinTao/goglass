@@ -89,6 +89,7 @@ const (
 	pageShowcase
 	pageButtons
 	pageCards
+	pageSiteChecks
 	pageFields
 	pageSelects
 	pageProgress
@@ -102,7 +103,9 @@ const (
 	pageToast
 	pageTextArea
 	pageMenu
+	pageContextMenu
 	pagePopover
+	pageBubble
 	pagePopup
 	pageAccordion
 	pageAlert
@@ -132,9 +135,9 @@ const (
 )
 
 var pageNames = []string{
-	"Overview", "Daily Ritual", "Buttons", "Cards", "Fields", "Selects", "Progress", "Capsule", "Slider",
+	"Overview", "Daily Ritual", "Buttons", "Cards", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
-	"Textarea", "Menu", "Popover", "Liquid Popup", "Accordion",
+	"Textarea", "Menu", "Context Menu", "Popover", "Bubble", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
 	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
@@ -145,6 +148,7 @@ var pageNotes = []string{
 	"Reference-inspired wellness app built with goglass cards, arc gauges, badges and tabs.",
 	"Variants, edge finish, sizes, icons, round buttons, loading and press feedback.",
 	"Standard, compact with header action, and interactive clickable cards.",
+	"Sample data for a public egress connection and four site checks.",
 	"Sizes, leading/trailing icons, clearable, password toggle and validation states.",
 	"Sizes, clearable, searchable with groups & dividers, max height and states.",
 	"Animated determinate bars, reversed/tinted variants, sizes and indeterminate state.",
@@ -158,7 +162,9 @@ var pageNotes = []string{
 	"Live auto-dismissing overlay stack with configurable position, plus inline banners.",
 	"Multiline glass inputs with configurable rows, character counter and validation states.",
 	"Action menus with icons, shortcuts, checkable items, groups, dividers and destructive actions.",
+	"Right-click and coordinate-anchored glass context menus with an integrated pointer triangle and submenus.",
 	"Floating glass popovers anchored to any trigger with custom placements and interactive content.",
+	"Speech-bubble glass dialogs with an integrated pointer triangle and Liquid Popover spring emergence.",
 	"Liquid Glass popup layers that separate from buttons via metaball smooth-minimum morphing and re-merge on dismiss.",
 	"Single-open and multi-open collapsible glass panels with subtitles, badges and icons.",
 	"Persistent inline callouts with semantic variants, inline actions and dismissal.",
@@ -188,9 +194,9 @@ var pageNotes = []string{
 }
 
 var pageIcons = []*ui.SVG{
-	iconGrid, iconSun, iconPointer, iconCard, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
+	iconGrid, iconSun, iconPointer, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
-	iconTextArea, iconMenu, iconPopover, iconSparkle, iconAccordion,
+	iconTextArea, iconMenu, iconMenu, iconPopover, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
 	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
@@ -237,6 +243,8 @@ type demo struct {
 	module        int
 	moduleSmall   int
 	moduleFaces   [3]int
+	diagnostics   diagnosticsDemo
+	callouts      calloutsDemo
 
 	// sideChoices are the choices of the sidebar overview & page samples.
 	sideChoices   [3]int
@@ -404,6 +412,7 @@ func newDemo() *demo {
 	d.notesText = "Write release notes or a multi-line prompt…"
 	d.promptText = "Summarize the changes in this pull request."
 	d.menuGrid = true
+	d.callouts = newCalloutsDemo()
 	d.stepperFaces = [3]float64{2, 4, 8}
 	d.stepperQty = 3
 	d.stepperZoom = 1.0
@@ -481,6 +490,7 @@ func (app *demo) view(c *ui.Context) {
 }
 
 func (app *demo) gallery(c *ui.Context) {
+	app.diagnostics.update(c)
 	t := theme.Resolve(c)
 	mode, photo := app.backdrop, app.activePhoto(t.Dark)
 	// The sheet is composed before the frame is built: thinning its dust is
@@ -527,6 +537,7 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.finish(c, t)
 		app.sizes(c, t)
 		app.icons(c, t)
+		app.pillButtons(c, t)
 		app.roundButtons(c, t)
 		app.states(c, t)
 		if app.skin == skinSolid {
@@ -534,6 +545,9 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		}
 	case pageCards:
 		app.panels(c, t)
+	case pageSiteChecks:
+		app.siteCheckCard(c)
+		app.siteCheckRows(c, t)
 	case pageFields:
 		app.fields(c, t)
 	case pageSelects:
@@ -560,8 +574,12 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.textareas(c, t)
 	case pageMenu:
 		app.menus(c, t)
+	case pageContextMenu:
+		app.contextMenusPage(c, t)
 	case pagePopover:
 		app.popovers(c, t)
+	case pageBubble:
+		app.bubblesPage(c, t)
 	case pagePopup:
 		app.popups(c, t)
 	case pageAccordion:
@@ -621,38 +639,6 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 	}
 }
 
-// sidebarRail builds the gallery's navigation: the components the pages show.
-// It wears the face the mode bar chose, as every other component does.
-func (app *demo) sidebarRail(c *ui.Context) {
-	opts := []sidebar.Option{sidebar.SM, sidebar.Name("Components")}
-	switch app.skin {
-	case skinLiquid:
-		opts = append(opts, sidebar.Liquid(true))
-	case skinLens:
-		opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace))
-	}
-	item := func(page int) sidebar.Item {
-		return sidebar.Item{Label: pageNames[page], Leading: pageIcons[page]}
-	}
-	sections := []sidebar.Section{
-		{Title: "Start", Items: []sidebar.Item{item(pageOverview), item(pageShowcase)}},
-		{Title: "Components", Items: []sidebar.Item{
-			item(pageButtons), item(pageCards), item(pageFields), item(pageSelects),
-			item(pageProgress), item(pageCapsule), item(pageSlider), item(pageSwitch),
-			item(pageCheckbox), item(pageRadio), item(pageBadge),
-			item(pageDialog), item(pageToast),
-			item(pageTextArea), item(pageMenu), item(pagePopover), item(pagePopup), item(pageAccordion),
-			item(pageAlert), item(pageAvatar), item(pageSkeleton), item(pageBreadcrumb), item(pageSeparator),
-			item(pageDrawer), item(pageCommand), item(pageStepper), item(pageSteps), item(pageRoute), item(pageTable), item(pageEmpty), item(pagePagination), item(pageLineChart), item(pageBarChart), item(pagePieChart),
-			item(pageGauge), item(pageTabBars), item(pageSegmented), item(pageModules), item(pageTimeBar),
-		}},
-		{Title: "Glass", Items: []sidebar.Item{item(pageSidebar), item(pageIridescent), item(pageLighting)}},
-	}
-	ui.Scroll(c).FillHeight().Shrink(0).ScrollbarAxes(false, true).Children(func() {
-		sidebar.NewSections(c, &app.page, sections, opts...).Width(196)
-	})
-}
-
 // modeTabs is the mode bar in the header's top-right corner: the three faces of
 // the glass. It wears the face it chooses, so the whole gallery turns at once.
 func (app *demo) modeTabs(c *ui.Context) {
@@ -697,13 +683,17 @@ func (app *demo) header(c *ui.Context, t theme.Theme) {
 // button builds a gallery button with the face the mode bar chose. The demo's
 // chrome follows it too, so the whole gallery turns at once.
 func (app *demo) button(c *ui.Context, label string, opts ...button.Option) button.Button {
+	return button.New(c, label, app.buttonOptions(opts...)...)
+}
+
+func (app *demo) buttonOptions(opts ...button.Option) []button.Option {
 	switch app.skin {
 	case skinLiquid:
 		opts = append(opts, button.Liquid(true))
 	case skinLens:
 		opts = append(opts, button.LiquidWith(app.lensFace))
 	}
-	return button.New(c, label, opts...)
+	return opts
 }
 
 // card builds a card with the pane the mode bar chose.
@@ -809,6 +799,8 @@ func (app *demo) overview(c *ui.Context, t theme.Theme) {
 			}
 		})
 	})
+
+	app.siteCheckCard(c)
 
 	// Fields: one clearable field per face.
 	section(c, t, app.note(t), "Fields", "Text inputs in Solid, Liquid and Lens.", func() {
@@ -1403,6 +1395,23 @@ func (app *demo) fields(c *ui.Context, t theme.Theme) {
 			app.field(c, &app.bad, input.Placeholder("you@example"), input.Name("Invalid"), input.Invalid(true)).Width(190)
 		})
 	})
+
+	section(c, t, app.note(t), "Pill shape", "Pill(true) rounds single-line fields and search bars into capsules.", func() {
+		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+			app.field(c, &app.searchQuery,
+				input.Placeholder("Search components…"),
+				input.Name("Pill search"),
+				input.Leading(iconPointer),
+				input.Clearable(true),
+				input.Pill(true),
+			).Width(240)
+			app.field(c, &app.email,
+				input.Placeholder("you@example.com"),
+				input.Name("Pill field"),
+				input.Pill(true),
+			).Width(210)
+		})
+	})
 }
 
 // selectItems are the options of the gallery's selects: an icon before each
@@ -1474,6 +1483,14 @@ func (app *demo) selects(c *ui.Context, t theme.Theme) {
 				append(app.selectOptions(), dropdown.Name("Disabled"), dropdown.Disabled(true), dropdown.Placeholder("Disabled"))...).Width(150)
 			dropdown.New(c, &app.stateChoices[2], selectItems,
 				append(app.selectOptions(), dropdown.Name("Invalid"), dropdown.Invalid(true), dropdown.Placeholder("Invalid"))...).Width(150)
+		})
+	})
+	section(c, t, app.note(t), "Pill shape", "Pill(true) rounds the trigger, popup rows and outer panel into concentric capsules.", func() {
+		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+			dropdown.New(c, &app.selectChoices[0], selectItems,
+				append(app.selectOptions(), dropdown.Name("Pill select"), dropdown.Pill(true))...).Width(180)
+			dropdown.New(c, &app.selectChoices[1], groupedSelectItems,
+				append(app.selectOptions(), dropdown.Name("Pill searchable"), dropdown.Searchable(true), dropdown.Clearable(true), dropdown.Pill(true))...).Width(200)
 		})
 	})
 }
@@ -2199,6 +2216,13 @@ func (app *demo) toastShowcase(c *ui.Context, t theme.Theme) {
 			toast.New(c, "Connection lost", append(app.toastOptions(), toast.Destructive, toast.Description("Retrying automatically…"), toast.Action("Retry", func() {}))...)
 		})
 	})
+
+	section(c, t, app.note(t), "Pill shape", "Pill(true) renders floating capsule toasts for compact single-line status feedback.", func() {
+		ui.Column(c).Gap(10).Children(func() {
+			toast.New(c, "Link copied to clipboard", append(app.toastOptions(), toast.Info, toast.Pill(true))...)
+			toast.New(c, "Changes saved", append(app.toastOptions(), toast.Success, toast.Pill(true), toast.Action("Undo", func() {}))...)
+		})
+	})
 }
 
 func (app *demo) textareaOptions() []textarea.Option {
@@ -2273,6 +2297,12 @@ func (app *demo) menus(c *ui.Context, t theme.Theme) {
 			for _, sz := range menu.Sizes {
 				menu.New(c, upper(sz.String())+" menu", items, append(app.menuOptions(), sz)...)
 			}
+		})
+	})
+	section(c, t, app.note(t), "Pill shape", "Pill(true) rounds the trigger and popup menu rows into concentric capsules.", func() {
+		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+			menu.New(c, "Pill actions", items, append(app.menuOptions(), menu.Leading(iconSettings), menu.Pill(true))...)
+			menu.New(c, "Pill LG", items, append(app.menuOptions(), menu.LG, menu.Pill(true))...)
 		})
 	})
 }
@@ -2917,6 +2947,20 @@ func (app *demo) icons(c *ui.Context, t theme.Theme) {
 	})
 }
 
+// pillButtons shows Pill(true) across variants in the selected skin.
+func (app *demo) pillButtons(c *ui.Context, t theme.Theme) {
+	section(c, t, app.note(t), "Pill buttons", "Pill(true) rounds buttons into capsules with extra horizontal padding on the selected face.", func() {
+		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			app.button(c, "Pill primary", button.Primary, button.MD, button.Pill(true))
+			app.button(c, "Pill outline", button.Outline, button.MD, button.Pill(true))
+			app.button(c, "Pill secondary", button.Secondary, button.MD, button.Pill(true))
+			app.button(c, "Pill glass", button.Glass, button.MD, button.Pill(true))
+			app.button(c, "Pill destructive", button.Destructive, button.MD, button.Pill(true))
+			app.button(c, "Pill continue", button.Primary, button.MD, button.Pill(true), button.Trailing(iconChevron))
+		})
+	})
+}
+
 // roundButtons shows Circle(true) across variants in the selected skin.
 func (app *demo) roundButtons(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Round buttons", "Circle(true) rounds icon buttons into circles on the selected face.", func() {
@@ -2981,6 +3025,18 @@ func (app *demo) tabBars(c *ui.Context, t theme.Theme) {
 					tabs.New(c, &app.tabSizes[i], tabs.Labels("Overview", "Metrics", "Settings"), opts...)
 				})
 			}
+		})
+	})
+	section(c, t, app.note(t), "Pill & rounded shapes", "Pill(true) and Pill(false) explicitly choose capsule or rounded-rect bars on any skin.", func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Pill(true)").FontSize(12).Width(68).TextColor(app.note(t))
+				tabs.New(c, &app.tabSizes[1], tabs.Labels("Overview", "Metrics", "Settings"), append(app.tabOptions(), tabs.Pill(true), tabs.Name("Pill tabs"))...)
+			})
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Pill(false)").FontSize(12).Width(68).TextColor(app.note(t))
+				tabs.New(c, &app.tabSizes[1], tabs.Labels("Overview", "Metrics", "Settings"), append(app.tabOptions(), tabs.Pill(false), tabs.Name("Rounded tabs"))...)
+			})
 		})
 	})
 	section(c, t, app.note(t), "Docked", "Top and Bottom dock the bar to a window's border: its outer corners square to it, its sides run straight into the frame, its pane's bloom stops there, and a press grows inward.", func() {
@@ -3155,6 +3211,23 @@ func (app *demo) segmentedShowcase(c *ui.Context, t theme.Theme) {
 			}
 		})
 	})
+
+	section(c, t, app.note(t), "Pill & rounded shapes", "Pill(true) and Pill(false) explicitly choose capsule or rounded-rect segments on any skin.", func() {
+		ui.Column(c).Gap(10).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Pill(true)").FontSize(12).Width(68).TextColor(app.note(t))
+				segmented.New(c, app.segSizes[1], segmented.Labels("Auto", "Light", "Dark"),
+					append(app.segmentedOptions(), segmented.Pill(true), segmented.Name("Pill segmented"),
+						segmented.OnSelect(func(sel int) { app.segSizes[1] = sel }))...)
+			})
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Pill(false)").FontSize(12).Width(68).TextColor(app.note(t))
+				segmented.New(c, app.segSizes[1], segmented.Labels("Auto", "Light", "Dark"),
+					append(app.segmentedOptions(), segmented.Pill(false), segmented.Name("Rounded segmented"),
+						segmented.OnSelect(func(sel int) { app.segSizes[1] = sel }))...)
+			})
+		})
+	})
 }
 
 func (app *demo) sidebarOptions() []sidebar.Option {
@@ -3201,6 +3274,18 @@ func (app *demo) sidebarShowcase(c *ui.Context, t theme.Theme) {
 				opts := append(app.sidebarOptions(), sidebar.MD, sidebar.Collapsed(true), sidebar.Name("Collapsed sidebar"))
 				sidebar.New(c, &app.sideCollapsed, collapsedItems, opts...).Width(52)
 				ui.Text(c, "Collapsed").FontSize(12).TextColor(app.note(t))
+			})
+
+			ui.Column(c).Gap(7).AlignItems(ui.Start).Children(func() {
+				roundedItems := []sidebar.Item{
+					{Label: "Inbox", Leading: iconGrid, Badge: "3"},
+					{Label: "Projects", Leading: iconCard},
+					{Label: "Analytics", Leading: iconChart},
+					{Label: "Settings", Leading: iconSettings},
+				}
+				opts := append(app.sidebarOptions(), sidebar.MD, sidebar.Pill(false), sidebar.Name("Rounded sidebar"))
+				sidebar.New(c, &app.sideChoices[1], roundedItems, opts...).Width(176)
+				ui.Text(c, "Pill(false)").FontSize(12).TextColor(app.note(t))
 			})
 		})
 	})
@@ -3635,6 +3720,14 @@ func (app *demo) steppers(c *ui.Context, t theme.Theme) {
 			})
 		})
 	})
+
+	section(c, t, app.note(t), "Pill shape", "Pill(true) rounds numeric steppers into capsules.", func() {
+		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
+			stepper.New(c, &app.stepperQty, 1, 20, stepper.SM, stepper.Pill(true), faceOpt)
+			stepper.New(c, &app.stepperQty, 1, 20, stepper.MD, stepper.Pill(true), faceOpt)
+			stepper.New(c, &app.stepperQty, 1, 20, stepper.LG, stepper.Pill(true), faceOpt)
+		})
+	})
 }
 
 func (app *demo) stepsPage(c *ui.Context, t theme.Theme) {
@@ -4023,6 +4116,13 @@ func (app *demo) paginations(c *ui.Context, t theme.Theme) {
 			pagination.New(c, &app.pageCompact, 7, pagination.SM, faceOpt)
 			pagination.New(c, &app.pageCompact, 7, pagination.MD, faceOpt)
 			pagination.New(c, &app.pageCompact, 7, pagination.LG, faceOpt)
+		})
+	})
+
+	section(c, t, app.note(t), "Pill & rounded shapes", "Pill(true) is the default capsule bar; Pill(false) switches to concentric rounded rectangles.", func() {
+		ui.Column(c).Gap(10).AlignItems(ui.Start).Children(func() {
+			pagination.New(c, &app.pageCompact, 7, pagination.MD, pagination.Pill(true), faceOpt)
+			pagination.New(c, &app.pageCompact, 7, pagination.MD, pagination.Pill(false), faceOpt)
 		})
 	})
 }

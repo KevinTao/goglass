@@ -75,3 +75,31 @@ func TestTransitionMatchesSquircleEndpoints(t *testing.T) {
 		t.Errorf("edge transition: got %v, want %v", vEdge, wantEdge)
 	}
 }
+
+func TestCapsuleAndRectPathGeometry(t *testing.T) {
+	// Capsule (120x32, r=16): corners outside the circular cap, midpoints inside,
+	// and exact bounding box preserved by cubic Bézier segments.
+	box := ui.Rect{X: 10, Y: 20, W: 120, H: 32}
+	for _, tc := range []struct {
+		name  string
+		radii [4]float32
+	}{
+		{"capsule", Capsule(box.W, box.H)},
+		{"rounded", Uniform(10)},
+	} {
+		p := Path(box, tc.radii, DefaultSmoothing)
+		got := p.Bounds()
+		if math.Abs(float64(got.X-box.X)) > 0.05 ||
+			math.Abs(float64(got.Y-box.Y)) > 0.05 ||
+			math.Abs(float64(got.W-box.W)) > 0.05 ||
+			math.Abs(float64(got.H-box.H)) > 0.05 {
+			t.Errorf("%s bounds = %v; want %v", tc.name, got, box)
+		}
+		if !p.Contains(box.X+box.W/2, box.Y+box.H/2) {
+			t.Errorf("%s center not contained", tc.name)
+		}
+		if p.Contains(box.X+0.5, box.Y+0.5) {
+			t.Errorf("%s outer corner should not be contained", tc.name)
+		}
+	}
+}

@@ -74,3 +74,18 @@ func TestFaces(t *testing.T) {
 		})
 	}
 }
+
+func TestPill(t *testing.T) {
+	for _, pill := range []bool{true, false} {
+		open := true
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(20).Children(func() {
+				menu.New(c, "Actions", []menu.Item{{Label: "Copy"}, {Label: "Paste"}}, menu.Open(&open), menu.Pill(pill))
+			})
+		}, 300, 200)
+		tt.Advance(200 * time.Millisecond)
+		if tt.Image() == nil || !tt.HasText("Copy") {
+			t.Fatalf("pill=%v: menu did not render cleanly", pill)
+		}
+	}
+}

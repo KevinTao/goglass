@@ -105,3 +105,18 @@ func TestSizesAndSkins(t *testing.T) {
 		t.Fatal("expected page 3 rendered")
 	}
 }
+
+func TestPill(t *testing.T) {
+	page := 2
+	for _, pill := range []bool{true, false} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
+				pagination.New(c, &page, 5, pagination.Solid(true), pagination.Pill(pill))
+				pagination.New(c, &page, 5, pagination.Lens(true), pagination.Pill(pill))
+			})
+		}, 500, 160)
+		if tt.Image() == nil || !tt.HasText("2") {
+			t.Fatalf("pill=%v: pagination did not render cleanly", pill)
+		}
+	}
+}

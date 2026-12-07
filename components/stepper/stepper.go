@@ -119,6 +119,11 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Pill rounds the stepper into a capsule (radius = height / 2).
+func Pill(pill bool) Option {
+	return optionFunc(func(cfg *config) { cfg.pill = pill })
+}
+
 type skin uint8
 
 const (
@@ -135,6 +140,7 @@ type config struct {
 	label    string
 	disabled bool
 	onChange func(float64)
+	pill     bool
 	skin     skin
 	face     ui.Material
 }
@@ -179,6 +185,9 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Stepper 
 	t := theme.Resolve(c)
 	height, btnW, valMinW, fontSize, iconSize := sizeMetrics(cfg.size)
 	radius := t.Radius
+	if cfg.pill {
+		radius = height / 2
+	}
 
 	el := ui.Row(c).Height(height).AlignItems(ui.Center).Radius(radius).Clip().
 		TextColor(t.Foreground)

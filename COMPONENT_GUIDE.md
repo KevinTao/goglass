@@ -64,6 +64,7 @@ var Sizes = []Size{SM, MD, LG}
 | 类别 | 统一命名 | 说明 |
 | --- | --- | --- |
 | 材质皮肤 | `Solid(bool)`、`Liquid(bool)`、`Lens(bool)`、`LiquidWith(...)` | 所有有玻璃表面的组件必备 |
+| 胶囊形态 | `Pill(bool)` | 控制控件及其同心容器/高亮是否采用全胶囊圆角（`button`、`input`、`dropdown`、`menu`、`stepper`、`segmented`、`tabs`、`sidebar`、`pagination`、`badge`、`breadcrumb`、`toast`） |
 | 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值回退相应的主题语义色。进度高亮用 `t.Progress`，`timebar.Tint` 控制日期刻度的墨色，默认用 `t.Foreground` |
 | 动效开关 | `Animated(bool)` | 默认 `true`；受 `ReduceMotion` 约束 |
 | 交互回调 | `OnClick(func())`、`OnChange(func(T))`、`OnSelect(func(int))` | 统一 `On<Action>` 前缀 |
