@@ -1,0 +1,353 @@
+package listbox
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/badge"
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/theme"
+)
+
+var sampleSVG = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>`))
+
+func sampleItems() []Item {
+	return []Item{
+		{ID: "sg-3", Label: "Singapore 03 TR", Badge: "SG", Meta: "366 ms"},
+		{ID: "sg-1", Label: "Singapore 01", Badge: "SG", Meta: "362 ms"},
+		{ID: "hk-13", Label: "Hong Kong 13", Badge: "HK", Meta: "368 ms"},
+		{ID: "hk-6", Label: "Hong Kong 06", Badge: "HK", Meta: "353 ms"},
+		{ID: "jp-3", Label: "Japan 03", Icon: sampleSVG, Meta: "361 ms", Disabled: true},
+		{ID: "us-1", Label: "United States 01", Icon: sampleSVG, RawIcon: true, Meta: "362 ms"},
+	}
+}
+
+func TestListboxRenderAndSelect(t *testing.T) {
+	items := sampleItems()
+	sel := 0
+	var gotSelect int = -1
+	var changedCount int
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		lb := New(c, &sel, items,
+			Name("Proxy nodes"),
+			Columns(3),
+			OnSelect(func(i int) { gotSelect = i }),
+		)
+		if lb.Changed() {
+			changedCount++
+		}
+	}, 720, 260)
+
+	if tt.Image() == nil {
+		t.Fatal("expected rendered image")
+	}
+	for _, want := range []string{"Singapore 03 TR", "366 ms", "Hong Kong 13", "United States 01"} {
+		if !tt.HasText(want) {
+			t.Errorf("missing text %q", want)
+		}
+	}
+
+	if _, ok := tt.AccessByRole(ui.RoleListBox, "Proxy nodes"); !ok {
+		t.Fatal("missing RoleListBox container")
+	}
+	if opt, ok := tt.AccessByRole(ui.RoleOption, "Singapore 03 TR"); !ok || !opt.Selected || !opt.Selectable || opt.Description != "366 ms" {
+		t.Fatalf("expected Singapore 03 TR selected with description 366 ms, got ok=%v opt=%+v", ok, opt)
+	}
+
+	// Click an enabled option.
+	if err := tt.Click("Hong Kong 13"); err != nil {
+		t.Fatal(err)
+	}
+	if sel != 2 || gotSelect != 2 || changedCount != 1 {
+		t.Fatalf("expected sel=2 gotSelect=2 changedCount=1, got sel=%d gotSelect=%d changedCount=%d", sel, gotSelect, changedCount)
+	}
+	if opt, ok := tt.AccessByRole(ui.RoleOption, "Hong Kong 13"); !ok || !opt.Selected {
+		t.Fatalf("expected Hong Kong 13 selected after click")
+	}
+
+	// Clicking a disabled option must not change selection.
+	if opt, ok := tt.AccessByRole(ui.RoleOption, "Japan 03"); !ok || !opt.Disabled {
+		t.Fatalf("expected Japan 03 disabled in accessibility tree")
+	}
+	_ = tt.Click("Japan 03")
+	if sel != 2 {
+		t.Fatalf("clicking disabled item changed sel to %d", sel)
+	}
+}
+
+func TestListboxSkinsThemesAndSizes(t *testing.T) {
+	items := sampleItems()
+	skins := []struct {
+		name string
+		opt  Option
+	}{
+		{"solid", Solid(true)},
+		{"liquid", Liquid(true)},
+		{"lens", Lens(true)},
+		{"custom", LiquidWith(glass.Blur{Radius: 12})},
+		{"frameless", Frameless(true)},
+	}
+
+	for _, dark := range []bool{false, true} {
+		for _, sk := range skins {
+			for _, sz := range Sizes {
+				name := fmt.Sprintf("dark=%v/%s/%s", dark, sk.name, sz.String())
+				t.Run(name, func(t *testing.T) {
+					sel := 1
+					th := theme.Light().UI()
+					if dark {
+						th = theme.Dark().UI()
+					}
+					tt := ui.NewTester(func(c *ui.Context) {
+						ui.Themed(c, th).Fill().Padding(16).Children(func() {
+							New(c, &sel, items, sz, sk.opt, Pill(sz == SM), Tint(ui.RGB(80, 160, 255)))
+						})
+					}, 680, 240)
+					if tt.Image() == nil {
+						t.Fatal("expected rendered image")
+					}
+					if !tt.HasText("Singapore 01") {
+						t.Fatal("expected item text")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestListboxFilterAndEmpty(t *testing.T) {
+	items := sampleItems()
+	sel := 0
+	query := "hong kong"
+	var selectedIdx int = -1
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, &sel, items,
+			Filter(query),
+			EmptyText("No matching nodes"),
+			OnSelect(func(i int) { selectedIdx = i }),
+		)
+	}, 640, 200)
+
+	if !tt.HasText("Hong Kong 13") || !tt.HasText("Hong Kong 06") {
+		t.Fatal("expected matching Hong Kong items")
+	}
+	if tt.HasText("Singapore 03 TR") {
+		t.Fatal("non-matching item should be hidden")
+	}
+
+	// Clicking filtered item reports its original index (3 for Hong Kong 06).
+	if err := tt.Click("Hong Kong 06"); err != nil {
+		t.Fatal(err)
+	}
+	if sel != 3 || selectedIdx != 3 {
+		t.Fatalf("expected original index 3, got sel=%d cb=%d", sel, selectedIdx)
+	}
+
+	// Filter to zero results shows EmptyText.
+	query = "antarctica"
+	tt.Frame()
+	if !tt.HasText("No matching nodes") {
+		t.Fatal("expected EmptyText when filter matches nothing")
+	}
+
+	// Empty slice also renders safely.
+	items = nil
+	query = ""
+	tt.Frame()
+	if !tt.HasText("No matching nodes") {
+		t.Fatal("expected EmptyText when items is nil")
+	}
+}
+
+func TestListboxAutoColumnsAndVirtualScroll(t *testing.T) {
+	items := make([]Item, 120)
+	for i := range items {
+		items[i] = Item{
+			ID:    fmt.Sprintf("node-%03d", i),
+			Label: fmt.Sprintf("Node %03d", i),
+			Meta:  fmt.Sprintf("%d ms", 20+i),
+		}
+	}
+	sel := 0
+	var scroll ui.ScrollState
+	var st *listboxState
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		lb := New(c, &sel, items,
+			MinColumnWidth(180),
+			MaxHeight(180),
+			Scroll(&scroll),
+		)
+		st = ui.Local(lb.Element, "gg:listbox-state", func() listboxState { return listboxState{} })
+	}, 640, 260)
+
+	tt.Frame()
+	if st.cols < 2 {
+		t.Fatalf("expected multiple auto columns on 640px width, got %d", st.cols)
+	}
+	// First item is visible; last item should be virtualized out before scrolling.
+	if !tt.HasText("Node 000") {
+		t.Fatal("expected Node 000 visible at top")
+	}
+	if tt.HasText("Node 119") {
+		t.Fatal("expected Node 119 virtualized off-screen before scrolling")
+	}
+
+	// Scroll down to bottom and verify last item becomes visible.
+	scroll.Y = 5000
+	tt.Frame()
+	if !tt.HasText("Node 119") {
+		t.Fatal("expected Node 119 visible after scrolling to bottom")
+	}
+}
+
+func TestListboxKeyboardNavigation(t *testing.T) {
+	items := sampleItems()
+	sel := 0
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, &sel, items, Columns(3), Animated(false))
+	}, 720, 260)
+
+	if err := tt.Click("Singapore 03 TR"); err != nil {
+		t.Fatal(err)
+	}
+	// Focus is on index 0; Right moves to index 1.
+	tt.Key(0, ui.KeyRight)
+	if sel != 1 {
+		t.Fatalf("expected KeyRight to select 1, got %d", sel)
+	}
+	// Down from index 0 moves by +3 to index 3.
+	tt.Key(0, ui.KeyDown)
+	if sel != 3 {
+		t.Fatalf("expected KeyDown to select 3, got %d", sel)
+	}
+}
+
+func TestListboxMotionAndPreferences(t *testing.T) {
+	items := sampleItems()
+	sel := 0
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, &sel, items, Columns(3))
+	}, 720, 240)
+
+	opt, ok := tt.AccessByRole(ui.RoleOption, "Singapore 01")
+	if !ok {
+		t.Fatal("missing Singapore 01")
+	}
+	cx := opt.Bounds.X + opt.Bounds.W/2
+	cy := opt.Bounds.Y + opt.Bounds.H/2
+	tt.Move(cx, cy)
+	tt.Advance(60 * time.Millisecond)
+	tt.Press(cx, cy)
+	tt.Advance(40 * time.Millisecond)
+	if tt.Image() == nil {
+		t.Fatal("expected image mid-press")
+	}
+
+	// ReduceMotion & ReduceTransparency must render cleanly.
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	tt.Frame()
+	if tt.Image() == nil {
+		t.Fatal("expected image under reduced preferences")
+	}
+}
+
+func TestListboxNilSelectedFiresCallback(t *testing.T) {
+	items := sampleItems()
+	got := -1
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, nil, items, Columns(3), OnSelect(func(i int) { got = i }))
+	}, 720, 240)
+	if err := tt.Click("Hong Kong 06"); err != nil {
+		t.Fatal(err)
+	}
+	if got != 3 {
+		t.Fatalf("expected callback index 3, got %d", got)
+	}
+}
+
+func TestListboxCustomSlotsAndChildButton(t *testing.T) {
+	sel := 0
+	pinged := 0
+	var renderSelected []bool
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		renderSelected = renderSelected[:0]
+		items := []Item{
+			{
+				ID:    "node-a",
+				Label: "Singapore 03",
+				Meta:  "366 ms",
+				Leading: func(c *ui.Context) {
+					badge.New(c, "SG", badge.SM, badge.Secondary)
+				},
+				Trailing: func(c *ui.Context) {
+					if button.New(c, "Ping A", button.Ghost, button.XS).Clicked() {
+						pinged++
+					}
+				},
+			},
+			{
+				ID:    "node-b",
+				Label: "Tokyo 01",
+				Meta:  "120 ms",
+				Trailing: func(c *ui.Context) {
+					if button.New(c, "Ping B", button.Ghost, button.XS).Clicked() {
+						pinged++
+					}
+				},
+			},
+			{
+				ID:    "node-c",
+				Label: "Custom Node",
+				Render: func(c *ui.Context, selected bool) {
+					renderSelected = append(renderSelected, selected)
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						ui.Text(c, "Custom Title").FontSize(13).SingleLine()
+						if selected {
+							ui.Text(c, "Active").FontSize(11).SingleLine()
+						} else {
+							ui.Text(c, "Idle").FontSize(11).SingleLine()
+						}
+					})
+				},
+			},
+		}
+		New(c, &sel, items, Columns(1), RowHeight(48))
+	}, 420, 260)
+
+	if !tt.HasText("SG") || !tt.HasText("Ping B") || !tt.HasText("Custom Title") || !tt.HasText("Idle") {
+		t.Fatalf("missing custom slot content: %v", tt.Texts())
+	}
+
+	// Clicking the child button inside item 1's Trailing slot must fire the
+	// button without changing the listbox's selection.
+	if err := tt.Click("Ping B"); err != nil {
+		t.Fatal(err)
+	}
+	if pinged != 1 {
+		t.Fatalf("expected child button click count 1, got %d", pinged)
+	}
+	if sel != 0 {
+		t.Fatalf("clicking child button should not select row 1, got sel=%d", sel)
+	}
+
+	// Clicking the custom Render item selects it and updates its selected flag.
+	if err := tt.Click("Custom Node"); err != nil {
+		t.Fatal(err)
+	}
+	if sel != 2 {
+		t.Fatalf("expected sel=2 after clicking Custom Node, got %d", sel)
+	}
+	if !tt.HasText("Active") {
+		t.Fatal("expected Render callback to receive selected=true")
+	}
+}

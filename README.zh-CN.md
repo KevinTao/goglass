@@ -237,6 +237,7 @@ go run ./examples/gallery -shot ./out
 | `components/barchart` | 分组、堆叠、百分比堆叠及水平玻璃柱状图 |
 | `components/piechart` | 饼图、环形图与南丁格尔玫瑰图，支持径向弹开与平滑形变 |
 | `components/table` | 玻璃数据表格，支持列排序、行选择、斑马纹与紧凑模式 |
+| `components/listbox` | 高密度多列紧凑选择网格，支持响应式分列、实时过滤与虚拟滚动 |
 
 ### 基础能力层
 | 包路径 | 说明 |

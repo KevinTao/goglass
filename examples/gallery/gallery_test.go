@@ -1159,6 +1159,34 @@ func TestNewComponentsPages(t *testing.T) {
 			t.Fatalf("table page missing content: %v", tt.Texts())
 		}
 	})
+	t.Run("listbox", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			app := newDemo()
+			app.page = pageListbox
+			app.skin = skin
+			tt := ui.NewTester(app.view, width, height)
+			if tt.Image() == nil || !tt.HasText("Singapore 01") {
+				t.Fatalf("skin=%s listbox page missing content", skinNames[skin])
+			}
+			if skin == skinSolid {
+				if err := tt.Click("Singapore 02"); err != nil {
+					t.Fatal(err)
+				}
+				if app.listboxSel != 1 {
+					t.Fatalf("expected listboxSel=1 after click, got %d", app.listboxSel)
+				}
+				if err := tt.Click("Favorite Singapore 02"); err != nil {
+					t.Fatal(err)
+				}
+				if !app.listboxFavs["SG-02"] {
+					t.Fatal("expected Favorite Singapore 02 to toggle SG-02 into favorites")
+				}
+				if app.listboxSel != 1 {
+					t.Fatalf("toggling favorite should preserve listboxSel=1, got %d", app.listboxSel)
+				}
+			}
+		}
+	})
 	t.Run("empty", func(t *testing.T) {
 		app := newDemo()
 		app.page = pageEmpty

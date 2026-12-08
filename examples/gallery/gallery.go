@@ -28,6 +28,7 @@ import (
 	"github.com/kevintao/goglass/components/gauge"
 	"github.com/kevintao/goglass/components/input"
 	"github.com/kevintao/goglass/components/linechart"
+	"github.com/kevintao/goglass/components/listbox"
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/navigator"
 	"github.com/kevintao/goglass/components/pagination"
@@ -119,6 +120,7 @@ const (
 	pageSteps
 	pageRoute
 	pageTable
+	pageListbox
 	pageEmpty
 	pagePagination
 	pageLineChart
@@ -139,7 +141,7 @@ var pageNames = []string{
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Context Menu", "Popover", "Bubble", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
-	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
+	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Listbox", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
 }
 
@@ -178,6 +180,7 @@ var pageNotes = []string{
 	"Multi-step glass progress indicator with glowing active ring, luminous connectors and gliding callout card.",
 	"Hop-by-hop route & chain visualizer with flowing pulse connectors, auto responsive layout and collapsible middle hops.",
 	"Glass data tables with sortable headers, row selection, striped and compact modes.",
+	"High-density multi-column selectable grid with virtualized scrolling, live filter and noise-free unselected rows.",
 	"Centered empty-state placeholders with icons, descriptions and optional actions.",
 	"Glass pagination bars with smart ellipsis collapsing and configurable sizes.",
 	"Smooth, linear and stepped line & area charts with reference lines, tooltips and interactive legends.",
@@ -198,7 +201,7 @@ var pageIcons = []*ui.SVG{
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconMenu, iconPopover, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
-	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
+	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconGrid, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
 }
 
@@ -248,6 +251,10 @@ type demo struct {
 
 	// sideChoices are the choices of the sidebar overview & page samples.
 	sideChoices   [3]int
+	listboxSel    int
+	listboxFilter string
+	listboxSize   int
+	listboxFavs   map[string]bool
 	sideCollapsed int
 	sideSizes     [3]int
 	sideSubOpen   bool
@@ -387,6 +394,8 @@ func newDemo() *demo {
 	d.stateChoices[0] = -1
 	d.segMode = 1
 	d.segPending = -1
+	d.listboxSize = 1
+	d.listboxFavs = map[string]bool{"SG-01": true, "SG-03": true}
 	d.featureChoices = [3]int{1, 0, 2}
 	d.password = "hunter2"
 	d.readOnlyVal = "Read-only glass field"
@@ -613,6 +622,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.routePage(c, t)
 	case pageTable:
 		app.tables(c, t)
+	case pageListbox:
+		app.listboxPage(c, t)
 	case pageEmpty:
 		app.empties(c, t)
 	case pagePagination:
@@ -3552,6 +3563,17 @@ func (app *demo) tableFace() table.Option {
 	}
 }
 
+func (app *demo) listboxFace() listbox.Option {
+	switch app.skin {
+	case skinLiquid:
+		return listbox.Liquid(true)
+	case skinLens:
+		return listbox.Lens(true)
+	default:
+		return listbox.Solid(true)
+	}
+}
+
 func (app *demo) emptyFace() empty.Option {
 	switch app.skin {
 	case skinLiquid:
@@ -4155,6 +4177,168 @@ func (app *demo) tables(c *ui.Context, t theme.Theme) {
 			table.EmptyText("No matching clusters in this region"),
 			faceOpt,
 		)
+	})
+}
+
+func (app *demo) listboxPage(c *ui.Context, t theme.Theme) {
+	faceOpt := app.listboxFace()
+
+	regions := []struct {
+		code  string
+		name  string
+		count int
+		base  int
+	}{
+		{"SG", "Singapore", 6, 355},
+		{"HK", "Hong Kong", 8, 348},
+		{"JP", "Japan", 6, 356},
+		{"US", "United States", 6, 362},
+		{"MY", "Malaysia", 4, 369},
+	}
+
+	items := make([]listbox.Item, 0, 30)
+	for _, reg := range regions {
+		for n := 1; n <= reg.count; n++ {
+			ms := reg.base + n*2
+			var mc ui.Color
+			if ms < 358 {
+				if t.Dark {
+					mc = ui.Oklch(0.72, 0.16, 150)
+				} else {
+					mc = ui.Oklch(0.55, 0.16, 150)
+				}
+			} else if ms >= 370 {
+				if t.Dark {
+					mc = ui.Oklch(0.78, 0.15, 78)
+				} else {
+					mc = ui.Oklch(0.62, 0.16, 75)
+				}
+			}
+			items = append(items, listbox.Item{
+				ID:        fmt.Sprintf("%s-%02d", reg.code, n),
+				Label:     fmt.Sprintf("%s %02d", reg.name, n),
+				Badge:     reg.code,
+				Meta:      fmt.Sprintf("%d ms", ms),
+				MetaColor: mc,
+				Disabled:  reg.code == "JP" && n == 5,
+			})
+		}
+	}
+
+	sz := listbox.MD
+	switch app.listboxSize {
+	case 0:
+		sz = listbox.SM
+	case 2:
+		sz = listbox.LG
+	}
+
+	section(c, t, app.note(t), "Compact multi-column node grid", "Noise-free unselected rows with responsive columns, live filtering, and virtualized scrolling.", func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				app.field(c, &app.listboxFilter,
+					input.SM,
+					input.Placeholder("Filter nodes or latency…"),
+					input.Name("Filter nodes"),
+					input.Clearable(true),
+					input.Pill(true),
+				).Width(240)
+				tabOpts := []tabs.Option{tabs.SM}
+				switch app.skin {
+				case skinLiquid:
+					tabOpts = append(tabOpts, tabs.Liquid(true))
+				case skinLens:
+					tabOpts = append(tabOpts, tabs.LiquidWith(app.tabLensFace))
+				}
+				tabs.New(c, &app.listboxSize, []tabs.Item{
+					{Label: "SM"}, {Label: "MD"}, {Label: "LG"},
+				}, tabOpts...)
+				ui.Spacer(c)
+				if app.listboxSel >= 0 && app.listboxSel < len(items) {
+					cur := items[app.listboxSel]
+					ui.Text(c, fmt.Sprintf("Selected: %s (%s)", cur.Label, cur.Meta)).
+						FontSize(12.5).TextColor(app.note(t))
+				}
+			})
+
+			listbox.New(c, &app.listboxSel, items,
+				faceOpt,
+				sz,
+				listbox.Name("Proxy nodes"),
+				listbox.MinColumnWidth(185),
+				listbox.MaxHeight(260),
+				listbox.Filter(app.listboxFilter),
+				listbox.EmptyText("No matching nodes"),
+			)
+		})
+	})
+
+	section(c, t, app.note(t), "Pill & custom slots (badges + favorite)", "Full-pill selection with Trailing badges and interactive star favorite buttons that toggle independently of row selection.", func() {
+		if app.listboxFavs == nil {
+			app.listboxFavs = map[string]bool{}
+		}
+		favColor := ui.Oklch(0.62, 0.16, 75)
+		if t.Dark {
+			favColor = ui.Oklch(0.78, 0.15, 78)
+		}
+		mini := make([]listbox.Item, 6)
+		copy(mini, items[:6])
+		favCount := 0
+		for i := range mini {
+			id := mini[i].ID
+			label := mini[i].Label
+			isFav := app.listboxFavs[id]
+			if isFav {
+				favCount++
+			}
+			idx := i
+			mini[i].Trailing = func(c *ui.Context) {
+				if idx == 0 {
+					badge.New(c, "IPLC", append(app.badgeOptions(), badge.SM, badge.Success)...)
+				} else if idx == 1 {
+					badge.New(c, "2x", append(app.badgeOptions(), badge.SM, badge.Warning)...)
+				}
+				icon := iconStarOutline
+				tip := "Add to favorites"
+				starColor := t.MutedText
+				if isFav {
+					icon = iconStarFilled
+					tip = "Remove from favorites"
+					starColor = favColor
+				}
+				favBtn := button.New(c, "",
+					button.Ghost,
+					button.IconXS,
+					button.Circle(true),
+					button.Leading(icon),
+					button.IconSize(13),
+					button.Name("Favorite "+label),
+					button.Tooltip(tip),
+				).TextColor(starColor)
+				if favBtn.Clicked() {
+					if app.listboxFavs[id] {
+						delete(app.listboxFavs, id)
+					} else {
+						app.listboxFavs[id] = true
+					}
+				}
+			}
+		}
+		miniSel := min(app.listboxSel, len(mini)-1)
+		if miniSel < 0 {
+			miniSel = 0
+		}
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Text(c, fmt.Sprintf("Favorites: %d", favCount)).FontSize(12).TextColor(app.note(t))
+			listbox.New(c, &miniSel, mini,
+				faceOpt,
+				listbox.MD,
+				listbox.Columns(2),
+				listbox.Pill(true),
+				listbox.Name("Quick picks"),
+				listbox.OnSelect(func(i int) { app.listboxSel = i }),
+			).MaxWidth(580)
+		})
 	})
 }
 

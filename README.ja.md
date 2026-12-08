@@ -237,6 +237,7 @@ go run ./examples/gallery -shot ./out
 | `components/barchart` | グループ・積み上げ・100% 積み上げ・横向きガラス棒グラフ |
 | `components/piechart` | 円グラフ・ドーナツ・ローズチャート（スプリング展開・滑らかな変形） |
 | `components/table` | ソート・行選択・ストライプ・コンパクト表示対応データテーブル |
+| `components/listbox` | レスポンシブ複数列・ライブ絞り込み・仮想スクロール対応の高密度選択グリッド |
 
 ### コア基盤
 | パッケージ | 説明 |

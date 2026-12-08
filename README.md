@@ -237,6 +237,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/barchart` | Grouped, stacked, percent-stacked & horizontal bar charts |
 | `components/piechart` | Pie, donut & rose charts with radial explode & smooth morphing |
 | `components/table` | Sortable, selectable glass data tables with striped & compact modes |
+| `components/listbox` | High-density multi-column selectable grid with responsive columns, live filtering & virtualized scrolling |
 
 ### Core Foundation
 | Package | Description |

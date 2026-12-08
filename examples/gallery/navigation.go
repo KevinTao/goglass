@@ -30,7 +30,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 			pagePagination, pageSteps, pageModules, pageTimeBar,
 		}},
 		{"Data & Charts", []int{
-			pageTable, pageLineChart, pageBarChart, pagePieChart,
+			pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,
 			pageGauge, pageCapsule, pageRoute,
 		}},
 		{"Experiments", []int{pagePopup, pageIridescent, pageLighting}},
