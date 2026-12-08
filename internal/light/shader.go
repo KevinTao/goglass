@@ -189,30 +189,6 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	intensity := clampF32(spec.resolvedIntensity(), 0, 2.5)
 	spread := spec.resolvedSpread(18)
 
-	if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
-		inset := w * 0.5
-		inner := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: max(0, r.W-2*inset), H: max(0, r.H-2*inset)}
-		if inner.W <= 0 || inner.H <= 0 {
-			return
-		}
-		fitted := corner.FitRadii(r.W, r.H, radii)
-		for i := range fitted {
-			fitted[i] = max(0, fitted[i]-inset)
-		}
-		path := corner.Path(inner, fitted, corner.DefaultSmoothing)
-		path.Join(ui.RoundJoin)
-		p.StrokePathGradient(path, max(1.1, w), ui.LinearGradient{
-			Angle: angleDeg + 90,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: scaleAlpha(mixColor(tint, ui.RGB(255, 255, 255), 0.35), 0.65*intensity), At: 0},
-				{Color: scaleAlpha(tint, 0.25*intensity), At: 0.5},
-				{Color: scaleAlpha(sec, 0.50*intensity), At: 1},
-			},
-		})
-		return
-	}
-
 	fitted := corner.FitRadii(r.W, r.H, radii)
 	darkVal := float32(0)
 	if spec.Dark {
@@ -239,7 +215,7 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 			"Intensity":    intensity,
 			"LightAngle":   angleDeg * float32(math.Pi) / 180.0,
 			"LightDir":     spec.incidentLightDirection(angleDeg),
-			"UseFresnel":   spec.IncidenceAngle != nil,
+			"RimOnly":      restrictTransparency(p),
 			"PrimaryCol":   toVec3(tint),
 			"SecondaryCol": toVec3(sec),
 			"HasSecondary": hasSec,
@@ -260,7 +236,7 @@ var Spread float
 var Intensity float
 var LightAngle float
 var LightDir vec3
-var UseFresnel bool
+var RimOnly bool
 var PrimaryCol vec3
 var SecondaryCol vec3
 var HasSecondary float
@@ -284,6 +260,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	t := max(-d, 0)
+	if RimOnly && t >= RimWidth+0.75 {
+		return vec4(0)
+	}
 	pNorm := p / max(halfBox, vec2(1))
 	l1 := vec2(cos(LightAngle), sin(LightAngle))
 	l2 := -l1
@@ -311,19 +290,20 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 	rimBand := smoothstep(RimWidth+0.75, 0.0, t)
 	rimFacing := 0.30 + 0.70*max(f1, f2*0.72)
-	rimA := clamp(rimBand*rimFacing*0.66*min(strength, 1.35), 0, 1)
-	rimCol := mix(localTint, vec3(1.0), 0.42)
-	if UseFresnel {
-		// The bevel turns from the screen normal toward the outer rim.
-		u := clamp(1.0-t/(RimWidth+0.75), 0.0, 1.0)
-		z := 1.0-u*u
-		z *= z
-		bevel := vec3(n*sqrt(max(0.0, 1.0-z*z)), z)
-		facing := clamp(dot(bevel, LightDir), 0.0, 1.0)
-		reflectance := schlick(facing)
-		reflected := reflectance * smoothstep(0.0, 0.15, facing)
-		rimA = clamp(rimA*0.42 + rimBand*reflected*min(strength, 1.35), 0, 1)
-		rimCol = mix(localTint, vec3(1.0), 0.25+0.45*reflectance)
+	// The bevel turns from the screen normal toward the outer rim.
+	u := clamp(1.0-t/(RimWidth+0.75), 0.0, 1.0)
+	z := 1.0-u*u
+	z *= z
+	bevel := vec3(n*sqrt(max(0.0, 1.0-z*z)), z)
+	facing := clamp(dot(bevel, LightDir), 0.0, 1.0)
+	reflectance := schlick(facing)
+	reflected := reflectance * smoothstep(0.0, 0.15, facing)
+	rimA := clamp(rimBand*(rimFacing*0.2772+reflected)*min(strength, 1.35), 0, 1)
+	rimCol := mix(localTint, vec3(1.0), 0.25+0.45*reflectance)
+	if RimOnly {
+		diffA = 0.0
+		wideVeil = 0.0
+		rimA = max(rimA, rimBand*0.42*min(strength, 1.35))
 	}
 
 	var contactA float
@@ -345,7 +325,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }
 `)
 
-// drawRectGlow paints a multi-layer luminous rim around a continuous-corner
+// drawRectGlow paints a Gaussian halo around a continuous-corner
 // rounded rect using the GPU Kage shader (zero path masks in the atlas).
 func drawRectGlow(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spec Spec) {
 	drawRectEdgeShader(p, r, radii, w, 1, 0, 0, 0, spec)
@@ -376,8 +356,8 @@ func drawRectEdgeShader(p *ui.Painter, r ui.Rect, radii [4]float32, w, mode, pha
 	if mode == 3 {
 		// For Pointer mode, Spread is the reveal radius; keep outer bloom pad compact.
 		pad = 7
-	} else if spec.BloomWidthScale > 0 {
-		haloSigma = w * spec.BloomWidthScale
+	} else {
+		haloSigma = w * spec.resolvedBloomWidthScale()
 		pad = max(pad, 4*haloSigma)
 	}
 	outer := ui.Rect{
@@ -477,16 +457,19 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	bloomScale := themeScale * strength
 
 	coreBand := smoothstep(RimWidth*0.75+0.65, 0.0, ad)
-	bloomWide := exp(-ad/max(RimWidth*2.8, 2.5)) * outFade
-	bloomTight := exp(-ad/max(RimWidth*1.3, 1.2)) * outFade
-	if HaloSigma > 0.0 {
+	var bloomWide float
+	var bloomTight float
+	if Mode < 2.5 {
 		r := ad/HaloSigma
 		bloomWide = gaussianHalo(r*r)
 		bloomTight = gaussianHalo(3.24*r*r)
+	} else {
+		bloomWide = exp(-ad/max(RimWidth*2.8, 2.5)) * outFade
+		bloomTight = exp(-ad/max(RimWidth*1.3, 1.2)) * outFade
 	}
 
 	if Mode < 1.5 {
-		// Mode 1: Glow (static multi-layer luminous rim + crisp core).
+		// Mode 1: Glow (Gaussian halo and crisp core).
 		bloomA := (bloomWide*0.18 + bloomTight*0.30) * bloomScale
 		coreA := coreBand * min(1.0, 0.88*strength)
 		coreCol := mix(PrimaryCol, vec3(1.0), 0.42)

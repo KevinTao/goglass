@@ -120,6 +120,10 @@ func drawFresnelStroke(p *ui.Painter, shape strokeShape, w float32, spec Spec) {
 	}
 	radius := w * 0.95
 	frostRadius := clampF32(spec.resolvedSpread(6)*0.5, radius, w*2.5)
+	rimOnly := restrictTransparency(p)
+	if rimOnly {
+		frostRadius = radius
+	}
 	pixel := float32(1)
 	if scale := p.Scale(); scale > 0 {
 		pixel = 1 / scale
@@ -128,7 +132,7 @@ func drawFresnelStroke(p *ui.Painter, shape strokeShape, w float32, spec Spec) {
 	uniforms["Radius"] = radius
 	uniforms["FrostRadius"] = frostRadius
 	uniforms["LightDir"] = spec.incidentLightDirection(spec.Angle)
-	uniforms["UseLightIncidence"] = spec.IncidenceAngle != nil
+	uniforms["RimOnly"] = rimOnly
 	uniforms["Center"] = lineSpecularCenter(spec)
 	uniforms["Strength"] = min(spec.resolvedIntensity(), 2) * spec.bloomScale()
 	uniforms["Primary"] = tint
@@ -141,7 +145,7 @@ var fresnelStrokeShader = shader.MustCompile(`package main
 var Radius float
 var FrostRadius float
 var LightDir vec3
-var UseLightIncidence bool
+var RimOnly bool
 var Center float
 var Strength float
 var Primary vec4
@@ -170,17 +174,17 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	slope := sqrt(max(0.0, 1.0-cosTheta*cosTheta))
 	normal := vec3(stroke.xy * (slope/max(d, 0.0001)), cosTheta)
 	facing := clamp(dot(normal, LightDir), 0.0, 1.0)
-	var illuminated float = 1.0
-	if UseLightIncidence {
-		cosTheta = facing
-		illuminated = smoothstep(0.0, 0.15, facing)
-	}
-	fresnel := schlick(cosTheta)
+	illuminated := smoothstep(0.0, 0.15, facing)
+	fresnel := schlick(facing)
 	coverage := 1.0-smoothstep(Radius-pixel, Radius+pixel, d)
 	sheen := 0.17*(1.0-smoothstep(0.0, FrostRadius, d))
 	if Arc.z > 0.0 {
 		// Preserve a tinted progress core while incidence changes the reflection.
 		sheen += 0.25*(1.0-smoothstep(Radius*0.42, Radius*0.60, d))
+	}
+	if RimOnly {
+		// A compact, higher-contrast core replaces the diffuse skirt.
+		sheen = coverage * 0.42
 	}
 	reflected := coverage * fresnel * mix(0.25, 1.0, facing) * illuminated * 1.15
 	alpha := min(1.0, (sheen + reflected) * tint.a * taper * Strength)

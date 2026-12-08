@@ -4,7 +4,7 @@
 //
 // Five composable lighting modes are supported through a single Spec:
 //
-//   - Glow: soft bloom with a crisp luminous core and optional tip flare.
+//   - Glow: Gaussian bloom with a crisp luminous core and optional tip flare.
 //   - Sweep: an animated light beam gliding continuously along a border, line,
 //     or arc (degrading to a calm static specular highlight under ReduceMotion).
 //   - Pointer: a pointer-following specular highlight that illuminates the
@@ -12,8 +12,7 @@
 //   - Iridescent: a Kage-shader chromatic rim with dual specular hotspots and
 //     soft outer bloom on rounded rects (and a multi-stop iridescent bloom
 //     stroke on lines and arcs), respecting ReduceTransparency.
-//   - Specular: a restrained, tinted translucent glass-edge specular highlight
-//     (directional tinted catch-light with no wide outer bloom).
+//   - Specular: a directional Fresnel highlight along a tinted glass edge.
 package light
 
 import (
@@ -109,8 +108,8 @@ type Spec struct {
 	Secondary ui.Color
 	// Width is the core stroke width in DIPs (<= 0 uses a geometry default).
 	Width float32
-	// BloomWidthScale enables a Gaussian halo on edge and arc Glow and Sweep
-	// and multiplies the halo width. Lines use a Gaussian halo by default.
+	// BloomWidthScale multiplies the Gaussian halo width of Glow and Sweep.
+	// Nonpositive values select the default width (1).
 	BloomWidthScale float32
 	// Intensity scales brightness and bloom strength (<= 0 defaults to 1.0).
 	Intensity float32
@@ -138,8 +137,8 @@ type Spec struct {
 	Spread float32
 	// Angle rotates directional specular/iridescence in degrees.
 	Angle float32
-	// IncidenceAngle, when set, measures the Specular light from the
-	// screen normal in degrees. Angle still controls the in-plane direction.
+	// IncidenceAngle measures the Specular light from the screen normal in
+	// degrees. Nil uses 54°. Angle controls the in-plane direction.
 	IncidenceAngle *float32
 	// AdaptiveRim modulates Specular highlight & contact edge against the
 	// underlying backdrop luminance so glass rims remain legible over both
@@ -176,6 +175,11 @@ func (s Spec) resolvedBloomWidthScale() float32 {
 		return s.BloomWidthScale
 	}
 	return 1
+}
+
+func restrictTransparency(p *ui.Painter) bool {
+	prefs := p.Preferences()
+	return prefs.ReduceTransparency || prefs.HighContrast
 }
 
 func (s Spec) resolvedPeriod() time.Duration {
@@ -311,7 +315,7 @@ func drawLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec, legacy bool) {
 		if s := p.Scale(); s > 0 {
 			w = max(w, 1/s)
 		}
-		if legacy || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+		if legacy {
 			drawLegacyLineSpecular(p, x0, y0, x1, y1, w, spec)
 		} else {
 			drawFresnelStroke(p, shape, w, spec)
@@ -339,16 +343,12 @@ func DrawArc(p *ui.Painter, cx, cy, rad, startRad, endRad float32, spec Spec) {
 	}
 	shape := strokeShape{center: pt{cx, cy}, arcRadius: rad, start: startRad,
 		sweep: clampF32(endRad-startRad, -2*math.Pi, 2*math.Pi)}
-	var gaussian *strokeShape
-	if spec.BloomWidthScale > 0 {
-		gaussian = &shape
-	}
 	switch spec.Mode {
 	case Glow:
-		drawPolylineGlow(p, pts, false, w, spec, spec.resolvedBloomWidthScale(), gaussian)
+		drawPolylineGlow(p, pts, false, w, spec, spec.resolvedBloomWidthScale(), &shape)
 	case Sweep:
 		ph := spec.phase(p, 0.72)
-		drawPolylineSweep(p, pts, false, w, ph, spec, spec.resolvedBloomWidthScale(), gaussian)
+		drawPolylineSweep(p, pts, false, w, ph, spec, spec.resolvedBloomWidthScale(), &shape)
 	case Pointer:
 		// Pointer coordinates are relative to the dial's top-left; callers
 		// using DrawArc with Pointer should pass Pointer coordinates offset
@@ -362,12 +362,7 @@ func DrawArc(p *ui.Painter, cx, cy, rad, startRad, endRad float32, spec Spec) {
 		ph := spec.phase(p, 0.0)
 		drawPolylineIridescent(p, pts, false, w, ph, spec)
 	case Specular:
-		prefs := p.Preferences()
-		if spec.IncidenceAngle != nil && !prefs.ReduceTransparency && !prefs.HighContrast {
-			drawFresnelStroke(p, shape, w, spec)
-		} else {
-			drawPolylineSpecular(p, pts, w, spec)
-		}
+		drawFresnelStroke(p, shape, w, spec)
 	}
 }
 
@@ -393,7 +388,7 @@ func DrawArcPointer(p *ui.Painter, cx, cy, rad, startRad, endRad, px, py float32
 	drawPolylinePointer(p, pts, false, w, px, py, spec)
 }
 
-// DrawPath paints Glow or Iridescent lighting along an arbitrary ui.Path.
+// DrawPath paints Glow, Iridescent, or Specular lighting along a ui.Path.
 func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 	if spec.Mode == None || p == nil || path == nil {
 		return
@@ -416,6 +411,7 @@ func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 		return
 	}
 	if spec.Mode == Specular {
+		col = lineSpecularTint(spec.Color)
 		angle := spec.Angle
 		if angle == 0 {
 			angle = 140
@@ -424,7 +420,10 @@ func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 		if sec.A == 0 {
 			sec = mixColor(col, ui.RGB(255, 255, 255), 0.35)
 		}
-		peak := mixColor(col, ui.RGB(255, 255, 255), 0.62)
+		// Treat an arbitrary path as a flat ribbon facing the camera.
+		fresnel := float32(0.04 + 0.96*math.Pow(1-math.Cos(spec.resolvedIncidence()), 5))
+		peak := mixColor(col, ui.RGB(255, 255, 255), 0.25+0.45*fresnel)
+		reflection := 0.36 + 0.64*fresnel
 		rimScale := float32(0.85)
 		if spec.Dark {
 			rimScale = 1.0
@@ -433,28 +432,56 @@ func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 			Angle: angle,
 			Oklab: true,
 			Stops: []ui.GradientStop{
-				{Color: scaleAlpha(peak, 0.64*rimScale*intensity), At: 0},
-				{Color: scaleAlpha(col, 0.32*rimScale*intensity), At: 0.30},
-				{Color: scaleAlpha(col, 0.10*rimScale*intensity), At: 0.56},
-				{Color: scaleAlpha(sec, 0.30*rimScale*intensity), At: 1},
+				{Color: scaleAlpha(peak, 0.90*reflection*rimScale*intensity), At: 0},
+				{Color: scaleAlpha(col, 0.48*reflection*rimScale*intensity), At: 0.30},
+				{Color: scaleAlpha(col, 0.15*reflection*rimScale*intensity), At: 0.56},
+				{Color: scaleAlpha(sec, 0.45*reflection*rimScale*intensity), At: 1},
 			},
 		})
 		return
 	}
 
 	if !reduceTrans {
-		p.StrokePath(path, w*3.0, scaleAlpha(col, 0.09*scale))
-		p.StrokePath(path, w*1.9, scaleAlpha(col, 0.18*scale))
-		p.StrokePath(path, w*1.25, scaleAlpha(col, 0.28*scale))
+		// Sample the Gaussian with nested strokes so paths retain their own
+		// dashes, joins and caps. Compensate for accumulated source-over alpha.
+		sigma := w * spec.resolvedBloomWidthScale()
+		peak := min(1, 0.28*scale) * float32(col.A) / 255
+		var previous float32
+		for i := 6; i > 0; i-- {
+			distance := float32(i) * 0.5
+			alpha := peak * float32(math.Exp(-0.5*float64(distance*distance)))
+			p.StrokePath(path, w+2*sigma*distance, col.Alpha((alpha-previous)/(1-previous)))
+			previous = alpha
+		}
 	}
 	p.StrokePath(path, w, scaleAlpha(col, min(1, 0.92*intensity)))
 	core := mixColor(col, ui.RGB(255, 255, 255), 0.52)
 	p.StrokePath(path, max(0.8, w*0.36), scaleAlpha(core, min(1, 0.80*intensity)))
 }
 
-// DrawTipFlare paints a luminous radial halo and crisp white-hot core dot at
-// (x, y), used at the leading tip of glowing progress arcs and light beams.
+// DrawTipFlare paints a Gaussian halo and crisp white-hot core dot at (x, y).
 func DrawTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Color, intensity float32, dark bool) {
+	if p == nil || intensity <= 0.004 {
+		return
+	}
+	if color.A == 0 {
+		color = defaultColor
+	}
+	if outerRadius <= 0 {
+		outerRadius = max(12, width*4.5)
+	}
+	if !restrictTransparency(p) {
+		strength := Spec{Dark: dark}.bloomScale() * min(intensity, 2)
+		tint := scaleAlpha(color, 0.52*strength)
+		tip := pt{x, y}
+		drawGaussianStroke(p, strokeShape{a: tip, b: tip}, max(0.5, outerRadius*0.28), tint, tint)
+	}
+	drawTipCore(p, x, y, width, color, intensity)
+}
+
+// drawGradientTipFlare is the colored flare used by Iridescent and by the
+// original Glow and Sweep comparison samples.
+func drawGradientTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Color, intensity float32, dark bool) {
 	if p == nil || intensity <= 0.004 {
 		return
 	}
@@ -589,7 +616,7 @@ func (s Spec) incidentLightDirection(azimuth float32) [3]float32 {
 }
 
 func lineSpecularCenter(spec Spec) float32 {
-	if spec.Angle == 0 && spec.IncidenceAngle == nil {
+	if spec.Angle == 0 {
 		return 0.5
 	}
 	// A face-on light has no in-plane offset. Use the same projected light

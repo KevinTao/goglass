@@ -143,7 +143,7 @@ type LightEffect uint8
 const (
 	// LightNone keeps only the standard glass rim and hairline (default).
 	LightNone LightEffect = iota
-	// LightGlow paints a soft luminous edge with multi-layer bloom.
+	// LightGlow paints a soft luminous edge with Gaussian bloom.
 	LightGlow
 	// LightSweep animates a flowing light beam traveling around the border.
 	LightSweep
@@ -152,8 +152,7 @@ const (
 	// LightIridescent paints a Kage-shader chromatic iridescent rim with
 	// specular hotspots and soft outer bloom.
 	LightIridescent
-	// LightSpecular paints a restrained, tinted translucent glass-edge
-	// specular highlight with directional catch-lights and no outer bloom.
+	// LightSpecular paints a tinted Fresnel highlight inside the glass edge.
 	LightSpecular
 )
 

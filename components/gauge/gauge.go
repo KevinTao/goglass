@@ -185,7 +185,7 @@ type LightEffect uint8
 const (
 	// LightNone follows the Style/Glow defaults (Glow on Arc, none on Classic).
 	LightNone LightEffect = iota
-	// LightGlow paints a luminous arc with multi-layer bloom and tip flare.
+	// LightGlow paints a luminous arc with a Gaussian halo and tip flare.
 	LightGlow
 	// LightSweep animates a flowing light beam sweeping along the progress arc.
 	LightSweep
@@ -193,8 +193,7 @@ const (
 	LightPointer
 	// LightIridescent paints a chromatic iridescent luminous arc.
 	LightIridescent
-	// LightSpecular paints a restrained, tinted translucent glass catch-light
-	// along the progress arc without wide outer bloom.
+	// LightSpecular paints a tinted Fresnel highlight along the progress arc.
 	LightSpecular
 )
 
@@ -355,9 +354,9 @@ func Tint(color ui.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
-// Interactive lets the pointer drag the needle round the dial, and gives the
-// gauge the arrows, Home and End, a focus mark, and the value assistive
-// technology reads. A gauge without it only reads, and takes no input.
+// Interactive previews the pointer's value on the dial and lets a click or
+// drag set it. It also enables arrow keys, Home and End, a focus mark, and
+// the value assistive technology reads.
 func Interactive(interactive bool) Option {
 	return optionFunc(func(cfg *config) { cfg.interactive = interactive })
 }
@@ -381,8 +380,8 @@ func OnChange(fn func(value float64)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
-// Animated enables the needle's spring and the scale's sweep at first sight,
-// respecting Reduce Motion (default true).
+// Animated enables the needle's spring, the scale's sweep at first sight,
+// and pointer feedback transitions, respecting Reduce Motion (default true).
 func Animated(animated bool) Option {
 	return optionFunc(func(cfg *config) { cfg.animated = animated })
 }
@@ -508,6 +507,7 @@ type state struct {
 	initDone bool
 	changed  bool
 	pending  bool
+	pointer  pointerState
 }
 
 // dial is the distances a gauge is drawn by, in the element's local axes.
@@ -583,6 +583,7 @@ func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
 	case chart.SkinLens:
 		return liquid.Material{
 			Style:        liquid.Regular,
+			Circular:     true,
 			Refraction:   max(8, g.bandWidth*0.8),
 			Bezel:        max(5, g.bandWidth*0.45),
 			BezelProfile: liquid.BezelConcave,
@@ -600,6 +601,7 @@ func inkGlass(cfg config, g dial, tint ui.Color) ui.Material {
 	case chart.SkinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: tint,
+			Circular:   true,
 			Refraction: max(6, g.bandWidth*0.8),
 			Bezel:      max(3, g.bandWidth*0.45),
 		}
@@ -616,6 +618,7 @@ func needleGlass(cfg config, tint ui.Color) ui.Material {
 	case chart.SkinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: tint,
+			Circular:   true,
 			Refraction: 6, Bezel: 3,
 		}
 	}
@@ -856,16 +859,31 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 			el.SetChanged() // the card is the element the caller holds
 		}
 
-		bounds := dialEl.LayoutBounds()
-		g := dialFor(bounds.W, bounds.H, cfg.small)
-		button, pressed := dialEl.PressedButton()
-		held := cfg.interactive && !cfg.disabled && pressed && button == 0
-		clicked := cfg.interactive && !cfg.disabled && dialEl.Clicked()
-		if held || clicked {
-			px, py, _ := dialEl.PointerPosition()
-			if f, ok := fractionAt(g, cfg, px, py); ok {
-				commit(lo + (hi-lo)*float64(f))
+		animate := cfg.animated && !c.Preferences().ReduceMotion
+		var feedback dialFeedback
+		var held bool
+		if cfg.interactive && !cfg.disabled {
+			bounds := dialEl.LayoutBounds()
+			g := dialFor(bounds.W, bounds.H, cfg.small)
+			px, py, over := dialEl.PointerPosition()
+			button, pressed := dialEl.PressedButton()
+			held = pressed && button == 0
+			clicked := dialEl.Clicked()
+			f, valid := fractionAt(g, cfg, px, py)
+			preview := lo + (hi-lo)*float64(f)
+			if valid && (held || clicked) {
+				commit(preview)
 			}
+			if cfg.step > 0 {
+				f = fractionAtValue(snapToStep(preview, lo, hi, cfg.step), lo, hi)
+			}
+			var pointer *pointerState
+			if st != nil {
+				pointer = &st.pointer
+			}
+			feedback = trackDialPointer(dialEl, pointer, f, valid && (over || held), held, animate)
+		} else if st != nil {
+			st.pointer.active = false
 		}
 
 		// The needle follows the value on a spring; at first sight it swings
@@ -873,8 +891,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 		target := fractionAtValue(clampValue(*value, lo, hi), lo, hi)
 		frac := target
 		entry := float32(1)
-		reduce := c.Preferences().ReduceMotion
-		if cfg.animated && !reduce {
+		if animate {
 			if st != nil && !st.initDone {
 				st.initDone = true
 				dialEl.Jump("gg:gauge-frac", 0)
@@ -890,11 +907,6 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 			})
 		}
 
-		hover := float32(0)
-		if cfg.interactive && !cfg.disabled {
-			_, _, over := dialEl.PointerPosition()
-			hover = dialEl.AnimateTo("gg:gauge-hover", motion.Bool(over && !held), fade)
-		}
 		focus := dialEl.AnimateTo("gg:gauge-focus",
 			motion.Bool(cfg.interactive && !cfg.disabled && dialEl.FocusVisible()), fade)
 		lightPtr := light.Track(dialEl, effectiveLightMode(cfg) == light.Pointer)
@@ -902,7 +914,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 
 		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
 			drawGauge(p, r, t, flatCard, cfg, dialFor(r.W, r.H, cfg.small),
-				frac, entry, hover, focus, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
+				frac, entry, focus, feedback, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
 		})
 	})
 
@@ -940,14 +952,14 @@ func showBezelTicksFor(cfg config) bool {
 
 // drawGauge paints the scale and the needle of one gauge.
 func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, hover, focus float32, lightPtr light.PointerState, reading float64, tint ui.Color,
+	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint ui.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	if r.W <= 0 || r.H <= 0 || g.radius < 8 {
 		return
 	}
 	if cfg.style == Arc {
-		drawArcGauge(p, r, t, flatCard, cfg, g, frac, entry, hover, focus, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
+		drawArcGauge(p, r, t, flatCard, cfg, g, frac, entry, focus, feedback, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
 		return
 	}
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -968,22 +980,18 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 	// The groove: a band recessed in the pane, lit along its upper edge. On
 	// the glass faces the band itself is glass, so that the page bends under
 	// the scale as it does under the card.
-	trackPath := annulusPath(cx, cy, g.bandInner, g.bandOuter, start, start+sweep*entry)
-	if trackPath != nil {
+	trackEnd := start + sweep*entry
+	if trackEnd > start && g.bandOuter > g.bandInner {
+		paint := bandPaint{border: t.Edge.Alpha(0.45), borderWidth: max(t.Hairline, 0.5)}
 		if glassBand {
+			trackPath := annulusPath(cx, cy, g.bandInner, g.bandOuter, start, trackEnd)
 			paintGlass(p, trackPath, dialBox, dialRadii, bandGlass(cfg, t, g))
 		} else {
-			p.FillPath(trackPath, t.Muted)
-			p.FillPathGradient(trackPath, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: t.Rim.Alpha(0.10), At: 0},
-					{Color: ui.Transparent, At: 0.55},
-					{Color: t.Shade.Alpha(0.06), At: 1},
-				},
-			})
+			paint.base = t.Muted
+			paint.start, paint.end = t.Rim.Alpha(0.10), t.Shade.Alpha(0.06)
+			paint.angle, paint.midAt = 180, 0.55
 		}
-		p.StrokePath(trackPath.Cap(ui.ButtCap), max(t.Hairline, 0.5), t.Edge.Alpha(0.45))
+		paintBand(p, dialBox, g.bandInner, g.bandOuter, start, trackEnd, paint)
 	}
 
 	// The zones: bands of product color lying in the groove, cut apart by
@@ -998,22 +1006,14 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 	if showProgress && frac > 0.0005 {
 		end := start + sweep*frac*entry
 		if !fromZone {
-			bar := annulusPath(cx, cy, g.bandInner, g.bandOuter, start, end)
-			if bar != nil {
-				if glassBand {
-					paintGlass(p, bar, dialBox, dialRadii, inkGlass(cfg, g, tint))
-				} else {
-					light := theme.Mix(tint, ui.RGB(255, 255, 255), 80)
-					dark := theme.Mix(tint, ui.RGB(0, 0, 0), 88)
-					p.FillPathGradient(bar, ui.LinearGradient{
-						Angle: 170,
-						Stops: []ui.GradientStop{
-							{Color: light, At: 0},
-							{Color: tint, At: 0.45},
-							{Color: dark, At: 1},
-						},
-					})
-				}
+			if glassBand {
+				paintGlass(p, annulusPath(cx, cy, g.bandInner, g.bandOuter, start, end), dialBox, dialRadii, inkGlass(cfg, g, tint))
+			} else {
+				paintBand(p, dialBox, g.bandInner, g.bandOuter, start, end, bandPaint{
+					angle: 170, midAt: 0.45, mid: tint,
+					start: theme.Mix(tint, ui.RGB(255, 255, 255), 80),
+					end:   theme.Mix(tint, ui.RGB(0, 0, 0), 88),
+				})
 			}
 		} else {
 			inner := g.bandInner + g.bandWidth*0.28
@@ -1032,7 +1032,7 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 	// inner wall and a cool fall across it, so that the band reads as cut
 	// into the dial rather than laid on it. The colored fills take the same
 	// light, which is what makes them panes of glass in the channel.
-	drawGroove(p, t, g, cx, cy, start, sweep, entry, trackPath, dialBox)
+	drawGroove(p, t, g, start, start+sweep*entry, dialBox)
 
 	// The scale: numbers outside the band, ticks inside it.
 	drawScale(p, t, cfg, g, cx, cy, start, sweep, entry, fmtVal)
@@ -1079,19 +1079,19 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 			})
 		} else if showGlowFor(cfg) {
 			tipX, tipY := pointOn(cx, cy, midR, end)
-			var clipCircle ui.Path
-			clipCircle.Circle(cx, cy, g.radius)
-			p.ClipPath(&clipCircle, func() {
-				light.DrawTipFlare(p, tipX, tipY, max(3, g.bandWidth*0.42), clamp(g.radius*0.34, 16, 48), tint, 1, t.Dark)
+			outerRadius := clamp(g.radius*0.34, 16, 48)
+			if cfg.lightBloomWidth > 0 {
+				outerRadius *= cfg.lightBloomWidth
+			}
+			p.Clip(dialBox, g.radius, func() {
+				light.DrawTipFlare(p, tipX, tipY, max(3, g.bandWidth*0.42), outerRadius, tint, 1, t.Dark)
 			})
 		}
 	}
 
-	// A quiet light where the pointer rests, and the ring the keys leave.
-	if hover > 0.01 {
-		p.StrokePath(arcPath(cx, cy, g.bandOuter+max(2, g.radius*0.015), start, start+sweep),
-			max(1.2, g.bandWidth*0.12), tint.Alpha(0.18*hover))
-	}
+	// The pointer previews a position on the scale. The focus ring is
+	// independent so the keyboard has a visible target.
+	drawDialPointer(p, t, cx, cy, (g.bandInner+g.bandOuter)*0.5, g.bandWidth, start, sweep, tint, feedback)
 	if focus > 0.01 {
 		ring := ui.Rect{
 			X: cx - g.radius - 1, Y: cy - g.radius - 1,
@@ -1110,7 +1110,7 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 // a glowing progress arc with no needle by default, a centered numeric value,
 // and the status label in the lower opening.
 func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, hover, focus float32, lightPtr light.PointerState, reading float64, tint ui.Color,
+	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint ui.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -1223,11 +1223,8 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 		drawArcReadout(p, t, cfg, cx, cy, rad, reading, fmtVal)
 	}
 
-	// 8. Interactive hover rim and keyboard focus ring.
-	if hover > 0.01 {
-		p.StrokePath(arcPath(cx, cy, rad-1.5, 0, 2*float32(math.Pi)),
-			max(1.2, rad*0.016), tint.Alpha(0.28*hover))
-	}
+	// 8. Pointer feedback on the track, and the keyboard focus ring.
+	drawDialPointer(p, t, cx, cy, trackR, trackW, start, sweep, tint, feedback)
 	if focus > 0.01 {
 		ring := ui.Rect{
 			X: cx - rad - 1, Y: cy - rad - 1,
@@ -1249,9 +1246,6 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 ) {
 	prefs := p.Preferences()
 	p.Shadow(dialBox, rad, 0, max(4, rad*0.05), max(12, rad*0.18), -2, t.Shade.Alpha(0.30))
-
-	var circle ui.Path
-	circle.Circle(cx, cy, max(0, rad-max(t.Hairline, 0.5)))
 
 	if prefs.ReduceTransparency || prefs.HighContrast {
 		p.Fill(dialBox, flatCard, rad)
@@ -1281,7 +1275,7 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 
 		// Subtle smoked depth and upper-left glass reflection so the dial
 		// stays legible over vivid or high-contrast backgrounds.
-		p.ClipPath(&circle, func() {
+		clipDial(p, cx, cy, max(0, rad-max(t.Hairline, 0.5)), func() {
 			centerTint := ui.RGBA(255, 255, 255, 0.08)
 			edgeTint := ui.RGBA(18, 24, 34, 0.14)
 			if t.Dark {
@@ -1312,15 +1306,10 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 
 	// Outer machined glass rim and inner bezel framing ring around the tick band.
 	rimW := clamp(rad*0.013, 1, 1.8)
-	outerRim := arcPath(cx, cy, rad-rimW*0.5, 0, 2*float32(math.Pi))
-	p.StrokePathGradient(outerRim, rimW, ui.LinearGradient{
-		Angle: 145,
-		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(230, 244, 255, 0.62), At: 0},
-			{Color: ui.RGBA(220, 238, 255, 0.28), At: 0.35},
-			{Color: t.Edge.Alpha(0.34), At: 0.62},
-			{Color: ui.RGBA(226, 242, 255, 0.36), At: 1},
-		},
+	paintBand(p, dialBox, rad-rimW, rad, 0, 2*math.Pi, bandPaint{
+		angle: 145, midAt: 0.35, extraAt: 0.62,
+		start: ui.RGBA(230, 244, 255, 0.62), mid: ui.RGBA(220, 238, 255, 0.28),
+		extra: t.Edge.Alpha(0.34), end: ui.RGBA(226, 242, 255, 0.36),
 	})
 	innerBezelR := rad - clamp(rad*0.072, 4.5, 8.5)
 	if innerBezelR > 8 {
@@ -1328,8 +1317,9 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 		if t.Dark {
 			bezelLine = ui.RGBA(210, 232, 250, 0.24)
 		}
-		p.StrokePath(arcPath(cx, cy, innerBezelR, 0, 2*float32(math.Pi)),
-			max(0.65, t.Hairline), bezelLine)
+		lineW := max(0.65, t.Hairline)
+		r := innerBezelR + lineW*0.5
+		p.Stroke(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, bezelLine, r, lineW)
 	}
 }
 
@@ -1422,10 +1412,8 @@ func drawArcProgress(p *ui.Painter, r ui.Rect, cx, cy, rad, trackR, arcW, start,
 		if spread <= 0 {
 			spread = clamp(rad*0.34, 16, 48)
 		}
-		var clipCircle ui.Path
 		clipR := max(8, rad-clamp(rad*0.072, 4.5, 8.5))
-		clipCircle.Circle(cx, cy, clipR)
-		p.ClipPath(&clipCircle, func() {
+		clipDial(p, cx, cy, clipR, func() {
 			light.DrawArcPointer(p, cx, cy, trackR, start, end, r.X+lightPtr.X, r.Y+lightPtr.Y, light.Spec{
 				Mode:            mode,
 				Color:           tint,
@@ -1592,14 +1580,11 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 		if color.A == 0 {
 			color = palette[i%len(palette)]
 		}
-		path := annulusPath(cx, cy, g.bandInner, g.bandOuter, a0, a1)
-		if path == nil {
-			continue
-		}
+		box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
 		if glassy(cfg) {
 			// The zone is a pane of tinted glass lying on the band's glass,
 			// so that the page bends through its color as well.
-			box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
+			path := annulusPath(cx, cy, g.bandInner, g.bandOuter, a0, a1)
 			radii := [4]float32{g.radius, g.radius, g.radius, g.radius}
 			tint := color.Alpha(zoneAlpha * float32(color.A) / 255)
 			paintGlass(p, path, box, radii, inkGlass(cfg, g, tint))
@@ -1607,13 +1592,9 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 			light := theme.Mix(color, ui.RGB(255, 255, 255), 84)
 			dark := theme.Mix(color, ui.RGB(0, 0, 0), 86)
 			alpha := zoneAlpha * float32(color.A) / 255
-			p.FillPathGradient(path, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: light.Alpha(alpha), At: 0},
-					{Color: color.Alpha(alpha), At: 0.5},
-					{Color: dark.Alpha(alpha), At: 1},
-				},
+			paintBand(p, box, g.bandInner, g.bandOuter, a0, a1, bandPaint{
+				angle: 180, midAt: 0.5,
+				start: light.Alpha(alpha), mid: color.Alpha(alpha), end: dark.Alpha(alpha),
 			})
 		}
 		// A cut of the page between two zones, so they read as separate
@@ -1636,24 +1617,27 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 		var cover ui.Material = glass.Glass{Style: glass.Clear}
 		if cfg.skin == chart.SkinLens {
 			cover = liquid.Material{
-				Style: liquid.Clear, Refraction: 30, Bezel: 20, Specular: true,
+				Style: liquid.Clear, Circular: true, Refraction: 30, Bezel: 20, Specular: true,
 			}
 		}
 		cover.PaintMaterial(p, dialBox, dialRadii)
 	} else {
 		// Solid's pane, and the one every face keeps when the desktop asks
 		// for opaque surfaces: a pane over the fills must not hide them.
-		face.Draw(p, dialBox, g.radius, t.Hairline, t.Control.Alpha(0.08), t.Edge.Alpha(0.35), []face.Line{
-			{Y: t.Hairline, C: t.Rim.Alpha(0.45)},
-			{Y: -t.Hairline, C: t.Shade.Alpha(0.10)},
-		}, 1)
+		h := t.Hairline
+		r := g.radius - h
+		box := ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}
+		p.Fill(box, t.Control.Alpha(0.08), r)
+		p.Clip(box, r, func() {
+			p.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: h}, t.Rim.Alpha(0.45), 0)
+			p.Fill(ui.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h}, t.Shade.Alpha(0.10), 0)
+		})
+		p.Stroke(dialBox, t.Edge.Alpha(0.35), g.radius, h)
 	}
 
 	// A reflection across the cover, from the upper left: what tells a
 	// circle of clear glass from a hole in the dial.
-	var circle ui.Path
-	circle.Circle(cx, cy, max(0, g.radius-max(t.Hairline, 0.5)))
-	p.ClipPath(&circle, func() {
+	clipDial(p, cx, cy, max(0, g.radius-max(t.Hairline, 0.5)), func() {
 		p.FillGradient(dialBox, ui.LinearGradient{
 			Angle: 135,
 			Stops: []ui.GradientStop{
@@ -1666,96 +1650,16 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 		}, 0)
 	})
 
-	rim := arcPath(cx, cy, g.radius-1, 0, 2*float32(math.Pi))
-	p.StrokePathGradient(rim, max(1, g.radius*0.012), ui.LinearGradient{
-		Angle: 150,
-		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(222, 240, 255, 0.48), At: 0},
-			{Color: ui.RGBA(222, 240, 255, 0.27), At: 0.28},
-			{Color: t.Edge.Alpha(0.22), At: 0.58},
-			{Color: ui.RGBA(222, 240, 255, 0.19), At: 1},
-		},
+	half := max(1, g.radius*0.012) * 0.5
+	paintBand(p, dialBox, g.radius-1-half, g.radius-1+half, 0, 2*math.Pi, bandPaint{
+		angle: 150, midAt: 0.28, extraAt: 0.58,
+		start: ui.RGBA(222, 240, 255, 0.48), mid: ui.RGBA(222, 240, 255, 0.27),
+		extra: t.Edge.Alpha(0.22), end: ui.RGBA(222, 240, 255, 0.19),
 	})
 }
 
-// drawGroove lights the channel the band lies in: a shadow under its outer
-// lip, a light along its inner wall and a cool fall across it, so that the
-// band reads as cut into the dial rather than laid on it. The colored fills
-// take the same light, which is what makes them panes of glass in the channel.
-func drawGroove(p *ui.Painter, t theme.Theme, g dial, cx, cy, start, sweep, entry float32,
-	path *ui.Path, dialBox ui.Rect,
-) {
-	if path == nil {
-		return
-	}
-	end := start + sweep*entry
-	if end <= start {
-		return
-	}
-
-	// A fall of light from above: the top of the channel darker, and the
-	// lower wall catching what comes down.
-	p.ClipPath(path, func() {
-		p.FillGradient(dialBox, ui.LinearGradient{
-			Angle: 180,
-			Stops: []ui.GradientStop{
-				{Color: t.Shade.Alpha(0.10), At: 0},
-				{Color: t.Rim.Alpha(0.12), At: 0.18},
-				{Color: t.Rim.Alpha(0.16), At: 0.30},
-				{Color: ui.Transparent, At: 0.55},
-				{Color: t.WellRim.Alpha(0.10), At: 1},
-			},
-		}, 0)
-	})
-
-	// The shadow under the outer lip, softening inward in steps, as the
-	// design system's groove shades under its upper lip.
-	for _, s := range []struct{ width, alpha float32 }{
-		{0.50, 0.14},
-		{0.32, 0.22},
-		{0.16, 0.30},
-	} {
-		w := g.bandWidth * s.width
-		r := g.bandOuter - max(t.Hairline, 0.5) - w*0.5
-		p.StrokePathGradient(arcPath(cx, cy, r, start, end), w, ui.LinearGradient{
-			Angle: 180,
-			Stops: []ui.GradientStop{
-				{Color: t.WellShade.Alpha(s.alpha), At: 0},
-				{Color: t.WellShade.Alpha(s.alpha * 0.40), At: 1},
-			},
-		})
-	}
-
-	// The light along the inner wall, the far lip's catch, stepped the same
-	// way so that it gathers toward the inner edge.
-	for _, s := range []struct{ width, alpha float32 }{
-		{0.34, 0.10},
-		{0.18, 0.18},
-		{0.09, 0.26},
-	} {
-		w := g.bandWidth * s.width
-		r := g.bandInner + max(t.Hairline, 0.5) + w*0.5
-		p.StrokePathGradient(arcPath(cx, cy, r, start, end), w, ui.LinearGradient{
-			Angle: 180,
-			Stops: []ui.GradientStop{
-				{Color: t.WellRim.Alpha(s.alpha * 0.35), At: 0},
-				{Color: t.WellRim.Alpha(s.alpha), At: 1},
-			},
-		})
-	}
-
-	// The lip's line of light, and the hairlines that keep the channel's
-	// edges crisp at every scale.
-	lip := max(0.8, g.bandWidth*0.08)
-	p.StrokePathGradient(arcPath(cx, cy, g.bandOuter-lip*0.5, start, end), lip, ui.LinearGradient{
-		Angle: 180,
-		Stops: []ui.GradientStop{
-			{Color: t.Rim.Alpha(0.62), At: 0},
-			{Color: t.Rim.Alpha(0.24), At: 1},
-		},
-	})
-	p.StrokePath(arcPath(cx, cy, g.bandOuter, start, end), max(t.Hairline, 0.5), t.Edge.Alpha(0.55))
-	p.StrokePath(arcPath(cx, cy, g.bandInner, start, end), max(t.Hairline, 0.5), t.Edge.Alpha(0.50))
+func clipDial(p *ui.Painter, cx, cy, radius float32, draw func()) {
+	p.Clip(ui.Rect{X: cx - radius, Y: cy - radius, W: 2 * radius, H: 2 * radius}, radius, draw)
 }
 
 // drawScale paints the numbered and unnumbered ticks and their labels.
@@ -1959,13 +1863,11 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 	}
 
 	p.Stroke(box, t.Edge.Alpha(0.42), radius, max(0.8, t.Hairline))
-	p.StrokePathGradient(arcPath(cx, cy, radius-1, 0, 2*float32(math.Pi)), max(0.9, radius*0.022), ui.LinearGradient{
-		Angle: 155,
-		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(235, 246, 255, 0.62), At: 0},
-			{Color: ui.RGBA(235, 246, 255, 0.24), At: 0.48},
-			{Color: ui.RGBA(235, 246, 255, 0.09), At: 1},
-		},
+	half := max(0.9, radius*0.022) * 0.5
+	paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
+		angle: 155, midAt: 0.48,
+		start: ui.RGBA(235, 246, 255, 0.62), mid: ui.RGBA(235, 246, 255, 0.24),
+		end: ui.RGBA(235, 246, 255, 0.09),
 	})
 
 	secondary := theme.Mix(t.Foreground, t.MutedText, 25)

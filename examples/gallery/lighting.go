@@ -39,6 +39,10 @@ type lineLightingState struct {
 	incidence float64 // degrees from the screen normal
 }
 
+func (s lineLightingState) glowWidthScale() float32 {
+	return float32(s.glowHalo / 100)
+}
+
 var bezelProfileLabels = segmented.Labels("Circle", "Soft", "Concave")
 
 func newLightingState() lightingState {
@@ -76,7 +80,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 	faceOpt := app.gaugeFace()
 	st := &app.lighting
 	effects := &app.lineLighting
-	glowHalo, sweepHalo := float32(effects.glowHalo/100), float32(effects.sweepHalo/100)
+	glowHalo, sweepHalo := effects.glowWidthScale(), float32(effects.sweepHalo/100)
 	incidence := float32(effects.incidence)
 	cardIncidence := card.LightIncidenceAngle(incidence)
 	separatorIncidence := separator.LightIncidenceAngle(incidence)
@@ -437,7 +441,7 @@ func lineLightingComparison(c *ui.Context, t theme.Theme, settings *lineLighting
 				}
 			})
 			for _, spec := range []light.Spec{
-				{Mode: light.Glow, Color: ui.Oklch(0.70, 0.17, 235), BloomWidthScale: float32(settings.glowHalo / 100)},
+				{Mode: light.Glow, Color: ui.Oklch(0.70, 0.17, 235), BloomWidthScale: settings.glowWidthScale()},
 				{Mode: light.Sweep, Color: ui.Oklch(0.72, 0.17, 195), BloomWidthScale: float32(settings.sweepHalo / 100), Animated: true, TipFlare: true},
 				{Mode: light.Specular, Color: ui.Oklch(0.76, 0.14, 225), Angle: -135, IncidenceAngle: &incidence, Spread: 8},
 			} {

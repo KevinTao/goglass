@@ -26,7 +26,7 @@ type LightEffect uint8
 const (
 	// LightNone draws only the standard glass hairline (default).
 	LightNone LightEffect = iota
-	// LightGlow paints a luminous glowing divider with soft bloom.
+	// LightGlow paints a luminous divider with Gaussian bloom.
 	LightGlow
 	// LightSweep animates a flowing light beam gliding along the divider.
 	LightSweep
@@ -34,8 +34,7 @@ const (
 	LightPointer
 	// LightIridescent paints a chromatic iridescent glowing line.
 	LightIridescent
-	// LightSpecular paints a restrained, tinted translucent glass-edge
-	// highlight tapering softly at both ends with no wide outer bloom.
+	// LightSpecular paints a tinted Fresnel highlight that tapers toward the ends.
 	LightSpecular
 )
 

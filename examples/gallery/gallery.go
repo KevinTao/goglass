@@ -334,6 +334,9 @@ type demo struct {
 	tableRow        int
 	tableSortCol    int
 	tableSortAsc    bool
+	tableOrder      []int
+	tableChecked    []bool
+	tableFilter     string
 	pageFaces       [3]int
 	pageNum         int
 	pageCompact     int
@@ -429,8 +432,10 @@ func newDemo() *demo {
 	d.stepsSizeStep = 1
 	d.routeSelected = 1
 	d.tableRow = 0
-	d.tableSortCol = 0
+	d.tableSortCol = -1
 	d.tableSortAsc = true
+	d.tableOrder = []int{0, 1, 2, 3, 4}
+	d.tableChecked = make([]bool, 5)
 	d.pageFaces = [3]int{2, 2, 2}
 	d.pageNum = 4
 	d.pageCompact = 1
@@ -4027,39 +4032,121 @@ func (app *demo) routePage(c *ui.Context, t theme.Theme) {
 
 func (app *demo) tables(c *ui.Context, t theme.Theme) {
 	faceOpt := app.tableFace()
-	cols := []table.Column{
-		{Title: "Service", Sortable: true},
-		{Title: "Region", Width: 110, Sortable: true},
-		{Title: "Status", Width: 100},
-		{Title: "Latency", Width: 96, Align: ui.End, Sortable: true},
+	type svcRow struct {
+		id, name, region, status, latency, version, endpoint string
+		disabled                                             bool
 	}
-	baseRows := []table.Row{
-		{Cells: []string{"api-gateway", "us-west-2", "Healthy", "12 ms"}},
-		{Cells: []string{"auth-service", "eu-central-1", "Healthy", "18 ms"}},
-		{Cells: []string{"billing-worker", "us-east-1", "Degraded", "84 ms"}},
-		{Cells: []string{"search-index", "ap-northeast-1", "Healthy", "26 ms"}},
-	}
-	rows := make([]table.Row, len(baseRows))
-	copy(rows, baseRows)
-	if app.tableSortCol >= 0 && app.tableSortCol < len(cols) {
-		col := app.tableSortCol
-		asc := app.tableSortAsc
-		sort.SliceStable(rows, func(i, j int) bool {
-			a, b := rows[i].Cells[col], rows[j].Cells[col]
-			if asc {
-				return a < b
-			}
-			return a > b
-		})
+	catalog := []svcRow{
+		{"svc-api", "api-gateway", "us-west-2", "Healthy", "12 ms", "v2.14.0", "https://api.us-west.internal", false},
+		{"svc-auth", "auth-service", "eu-central-1", "Healthy", "18 ms", "v1.9.3", "https://auth.eu-central.internal", false},
+		{"svc-bill", "billing-worker", "us-east-1", "Degraded", "84 ms", "v3.2.1", "https://billing.us-east.internal", false},
+		{"svc-search", "search-index", "ap-northeast-1", "Healthy", "26 ms", "v2.4.8", "https://search.ap-ne.internal", false},
+		{"svc-edge", "edge-cache", "eu-west-1", "Maintenance", "41 ms", "v1.11.0", "https://edge.eu-west.internal", true},
 	}
 
-	section(c, t, app.note(t), "Sortable & selectable", "Click a sortable header to reorder or click a row to select it.", func() {
-		table.New(c, cols, rows,
-			table.Selected(&app.tableRow),
-			table.SortBy(&app.tableSortCol, &app.tableSortAsc),
-			table.Striped(true),
-			faceOpt,
-		)
+	if len(app.tableOrder) != len(catalog) {
+		app.tableOrder = []int{0, 1, 2, 3, 4}
+	}
+	if len(app.tableChecked) != len(catalog) {
+		app.tableChecked = make([]bool, len(catalog))
+	}
+
+	ordered := make([]svcRow, len(app.tableOrder))
+	for i, idx := range app.tableOrder {
+		ordered[i] = catalog[idx]
+	}
+
+	cols := []table.Column{
+		{Title: "Service", Width: 170, MinWidth: 110, Sortable: true},
+		{Title: "Region", Width: 130, MinWidth: 90, Sortable: true},
+		{Title: "Status", Width: 120, MinWidth: 90, Render: func(c *ui.Context, row int) {
+			st := ordered[row].status
+			v := badge.Success
+			switch st {
+			case "Degraded":
+				v = badge.Warning
+			case "Maintenance":
+				v = badge.Secondary
+			}
+			badge.New(c, st, append(app.badgeOptions(), v, badge.SM, badge.Dot(true))...)
+		}},
+		{Title: "Latency", Width: 96, MinWidth: 72, Align: ui.End, Sortable: true},
+	}
+
+	rows := make([]table.Row, len(ordered))
+	for i, s := range ordered {
+		item := s
+		rows[i] = table.Row{
+			ID:       item.id,
+			Cells:    []string{item.name, item.region, item.status, item.latency},
+			Disabled: item.disabled,
+			Expand: func(c *ui.Context) {
+				ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Endpoint: "+item.endpoint).FontSize(12).TextColor(t.MutedText)
+					ui.Text(c, "Version: "+item.version).FontSize(12).TextColor(t.MutedText)
+				})
+			},
+		}
+	}
+
+	checkedCount := 0
+	for _, v := range app.tableChecked {
+		if v {
+			checkedCount++
+		}
+	}
+
+	section(c, t, app.note(t), "Interactive data table", "Drag the grip handle (or Alt+↑/↓) to reorder rows, drag header dividers to resize columns, check rows, expand details, or filter live.", func() {
+		ui.Column(c).Gap(10).FillWidth().Children(func() {
+			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+				app.field(c, &app.tableFilter,
+					input.Placeholder("Filter services or regions…"),
+					input.Name("Filter table"),
+					input.Leading(iconPointer),
+					input.Clearable(true),
+					input.Pill(true),
+					input.SM,
+				).Width(240)
+				ui.Text(c, fmt.Sprintf("%d checked", checkedCount)).FontSize(12).TextColor(app.note(t))
+			})
+			table.New(c, cols, rows,
+				table.Selected(&app.tableRow),
+				table.Checked(&app.tableChecked),
+				table.SortBy(&app.tableSortCol, &app.tableSortAsc),
+				table.OnSort(func(col int, asc bool) {
+					sort.SliceStable(app.tableOrder, func(i, j int) bool {
+						a, b := catalog[app.tableOrder[i]], catalog[app.tableOrder[j]]
+						var va, vb string
+						switch col {
+						case 0:
+							va, vb = a.name, b.name
+						case 1:
+							va, vb = a.region, b.region
+						case 3:
+							va, vb = a.latency, b.latency
+						}
+						if asc {
+							return va < vb
+						}
+						return va > vb
+					})
+				}),
+				table.Reorderable(true),
+				table.OnReorder(func(from, to int) {
+					table.Reorder(app.tableOrder, from, to)
+					table.Reorder(app.tableChecked, from, to)
+					if app.tableRow == from {
+						app.tableRow = to
+					}
+					app.tableSortCol = -1
+				}),
+				table.Resizable(true),
+				table.Filter(app.tableFilter),
+				table.MaxHeight(260),
+				table.Striped(true),
+				faceOpt,
+			)
+		})
 	})
 
 	section(c, t, app.note(t), "Compact & empty", "Compact row density and built-in empty fallback.", func() {
@@ -4387,10 +4474,12 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Glass arc dials", "Circular needleless glass dials with recessed grooves, luminous arc tips, and bottom status labels.", func() {
 		low, mid, critical := 29.0, 51.0, 70.0
 		cyan := ui.Oklch(0.75, 0.15, 220)
+		bloom := gauge.LightBloomWidth(app.lineLighting.glowWidthScale())
 		ui.Row(c).Wrap().Gap(20).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(190).Children(func() {
 				gauge.New(c, &low, 0, 100,
 					gauge.Arc,
+					bloom,
 					gauge.Label("Low"),
 					gauge.Tint(cyan),
 					gauge.Height(190),
@@ -4400,6 +4489,7 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 			ui.Column(c).Width(190).Children(func() {
 				gauge.New(c, &mid, 0, 100,
 					gauge.Arc,
+					bloom,
 					gauge.Label("Mid"),
 					gauge.Tint(amber),
 					gauge.Height(190),
@@ -4409,6 +4499,7 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 			ui.Column(c).Width(190).Children(func() {
 				gauge.New(c, &critical, 0, 100,
 					gauge.Arc,
+					bloom,
 					gauge.Label("Critical"),
 					gauge.Tint(red),
 					gauge.Height(190),
@@ -4485,7 +4576,7 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 		})
 	})
 
-	section(c, t, app.note(t), "Drag or use the keys", "An interactive gauge writes the app's value: drag the needle round the dial, or use the arrows, Home and End. It shares a value with the slider beside it.", func() {
+	section(c, t, app.note(t), "Drag or use the keys", "Hover to preview a setting, then click or drag to set it.", func() {
 		ui.Row(c).Wrap().Gap(24).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(300).Children(func() {
 				gauge.New(c, &app.gaugeThrottle, 0, 100,
@@ -4508,7 +4599,7 @@ func (app *demo) gauges(c *ui.Context, t theme.Theme) {
 				sliderOpts := append(app.sliderOptions(),
 					slider.Step(5), slider.Label("Throttle slider"))
 				slider.New(c, &app.gaugeThrottle, 0, 100, sliderOpts...)
-				ui.Text(c, "The gauge and the slider share one value.").
+				ui.Text(c, "Use the arrow keys, Home, or End to adjust the focused gauge.").
 					FontSize(12).TextColor(t.MutedText)
 				if app.gaugeNote != "" {
 					ui.Text(c, app.gaugeNote).FontSize(12).TextColor(app.note(t))

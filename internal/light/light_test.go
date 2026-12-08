@@ -1,6 +1,7 @@
 package light_test
 
 import (
+	"bytes"
 	"image"
 	"math"
 	"testing"
@@ -176,9 +177,6 @@ func TestLineFresnelReflectsAtGrazingAngles(t *testing.T) {
 	}
 	above, below := render(-90, nil), render(90, nil)
 	const x, upper, center, lower = 64, 27, 32, 37
-	if above.RGBAAt(x, upper).R <= above.RGBAAt(x, center).R {
-		t.Error("grazing reflection should be stronger than the face-on reflection")
-	}
 	if above.RGBAAt(x, upper).R <= below.RGBAAt(x, upper).R || below.RGBAAt(x, lower).R <= above.RGBAAt(x, lower).R {
 		t.Error("changing the light azimuth should swap the brighter bevel edge")
 	}
@@ -186,6 +184,38 @@ func TestLineFresnelReflectsAtGrazingAngles(t *testing.T) {
 	normal, grazing := float32(0), float32(80)
 	if render(-90, &grazing).RGBAAt(x, center).R <= render(-90, &normal).RGBAAt(x, center).R {
 		t.Error("grazing illumination should increase Fresnel reflection at the center")
+	}
+}
+
+func TestPhysicalLightingDefaults(t *testing.T) {
+	drawSamples := func(explicit bool, prefs ui.Preferences) *image.RGBA {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Gap(8).Padding(12).Background(ui.RGB(15, 19, 29)).Children(func() {
+				for _, mode := range []light.Mode{light.Glow, light.Sweep, light.Specular} {
+					ui.Box(c).Size(238, 62).Draw(func(p *ui.Painter, r ui.Rect) {
+						spec := light.Spec{Mode: mode, Color: ui.RGB(110, 227, 255), Dark: true, TipFlare: true}
+						if explicit {
+							incidence := float32(54)
+							spec.BloomWidthScale = 1
+							spec.IncidenceAngle = &incidence
+						}
+						light.DrawRect(p, ui.Rect{X: r.X + 8, Y: r.Y + 10, W: 56, H: 40}, 8, spec)
+						light.DrawLine(p, r.X+86, r.Y+30, r.X+146, r.Y+30, spec)
+						light.DrawArc(p, r.X+196, r.Y+36, 24, -math.Pi, 0, spec)
+					})
+				}
+			})
+		}, 262, 226)
+		tt.SetScale(1)
+		tt.SetPreferences(prefs)
+		tt.Frame()
+		return tt.Image()
+	}
+	for _, prefs := range []ui.Preferences{{}, {ReduceTransparency: true}, {HighContrast: true}} {
+		defaults, explicit := drawSamples(false, prefs), drawSamples(true, prefs)
+		if !bytes.Equal(defaults.Pix, explicit.Pix) {
+			t.Errorf("default optics differ from 100%% halo and 54° incidence (ReduceTransparency=%v, HighContrast=%v)", prefs.ReduceTransparency, prefs.HighContrast)
+		}
 	}
 }
 

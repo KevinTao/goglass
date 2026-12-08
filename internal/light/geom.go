@@ -272,19 +272,11 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 }
 
 func drawPolylineTip(p *ui.Painter, tip pt, w, radius float32, tint ui.Color, intensity float32, spec Spec, gaussianBloom bool) {
-	if intensity <= 0.004 {
-		return
-	}
 	if !gaussianBloom {
-		DrawTipFlare(p, tip.x, tip.y, w, radius, tint, intensity, spec.Dark)
+		drawGradientTipFlare(p, tip.x, tip.y, w, radius, tint, intensity, spec.Dark)
 		return
 	}
-	if !p.Preferences().ReduceTransparency && !p.Preferences().HighContrast {
-		strength := spec.bloomScale() * min(intensity, 2)
-		col := scaleAlpha(tint, 0.52*strength)
-		drawGaussianStroke(p, strokeShape{a: tip, b: tip}, max(0.5, radius*0.28), col, col)
-	}
-	drawTipCore(p, tip.x, tip.y, w, tint, intensity)
+	DrawTipFlare(p, tip.x, tip.y, w, radius, tint, intensity, spec.Dark)
 }
 
 // drawPolylinePointer illuminates the local region of an open polyline nearest
@@ -399,53 +391,8 @@ func drawPolylineIridescent(p *ui.Painter, pts []pt, closed bool, w, phase float
 		if outerR <= 0 {
 			outerR = clampF32(w*6.0, 14, 40)
 		}
-		DrawTipFlare(p, tip.x, tip.y, w, outerR, tipCol, intensity, spec.Dark)
+		drawGradientTipFlare(p, tip.x, tip.y, w, outerR, tipCol, intensity, spec.Dark)
 	}
-}
-
-// drawPolylineSpecular renders a restrained, tinted translucent glass catch-
-// light along an arc or open polyline using a single gradient path.
-func drawPolylineSpecular(p *ui.Painter, pts []pt, w float32, spec Spec) {
-	fullPath := pathFromPoints(pts, false)
-	if fullPath == nil {
-		return
-	}
-	tint := spec.Color
-	if tint.A == 0 {
-		tint = ui.RGB(244, 248, 255)
-	}
-	sec := spec.Secondary
-	if sec.A == 0 {
-		sec = tint
-	}
-	intensity := clampF32(spec.resolvedIntensity(), 0, 2.0)
-	scale := float32(0.76)
-	if spec.Dark {
-		scale = 1.0
-	}
-	reduceTrans := p.Preferences().ReduceTransparency || p.Preferences().HighContrast
-
-	if !reduceTrans {
-		spreadRatio := clampF32(spec.resolvedSpread(12)/8.0, 1.2, 2.6)
-		p.StrokePath(fullPath, w*spreadRatio, scaleAlpha(tint, 0.16*scale*intensity))
-	}
-
-	peakPos := float32(0.72)
-	if spec.Angle != 0 {
-		peakPos = clampF32(0.5+0.4*float32(math.Cos(float64(spec.Angle)*math.Pi/180)), 0.15, 0.85)
-	}
-	angle := segmentAngle(pts[0], pts[len(pts)-1])
-	peakCol := mixColor(tint, ui.RGB(255, 255, 255), 0.45)
-
-	p.StrokePathGradient(fullPath, w, ui.LinearGradient{
-		Angle: angle,
-		Oklab: true,
-		Stops: []ui.GradientStop{
-			{Color: scaleAlpha(tint, 0.28*scale*intensity), At: 0},
-			{Color: scaleAlpha(peakCol, 0.82*scale*intensity), At: peakPos},
-			{Color: scaleAlpha(sec, 0.46*scale*intensity), At: 1},
-		},
-	})
 }
 
 func slicePolyline(pts []pt, cum []float32, d0, d1 float32) []pt {

@@ -137,3 +137,53 @@ func TestLineLightingComparisonUpdatesBothColumnsDuringDrag(t *testing.T) {
 		})
 	}
 }
+
+func TestGalleryArcGaugesShareGlowWidth(t *testing.T) {
+	for _, sample := range []struct {
+		page  int
+		role  ui.Role
+		dials []string
+	}{
+		{pageGauge, ui.RoleProgress, []string{"Low", "Mid", "Critical"}},
+		{pageShowcase, ui.RoleSlider, []string{"Mood rating", "Energy rating", "Sleep rating"}},
+	} {
+		t.Run(pageNames[sample.page], func(t *testing.T) {
+			app := newDemo()
+			app.page = sample.page
+			app.appearance = appearanceDark
+			tt := ui.NewTester(app.view, width, height+160)
+			tt.SetScale(1)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			app.lineLighting.glowHalo = 50
+			tt.Advance(450 * time.Millisecond)
+
+			beforeFrame := tt.Image()
+			area := make([]image.Rectangle, len(sample.dials))
+			before := make([]*image.RGBA, len(sample.dials))
+			for i, name := range sample.dials {
+				dial, ok := tt.AccessByRole(sample.role, name)
+				if !ok {
+					t.Fatalf("missing dial %q", name)
+				}
+				r := dial.Bounds
+				area[i] = image.Rect(int(r.X), int(r.Y), int(r.X+r.W), int(r.Y+r.H)).Intersect(beforeFrame.Bounds())
+				if area[i].Empty() {
+					t.Fatalf("dial %q is outside the viewport", name)
+				}
+				before[i] = image.NewRGBA(area[i])
+				draw.Draw(before[i], area[i], beforeFrame, area[i].Min, draw.Src)
+			}
+
+			app.lineLighting.glowHalo = 200
+			tt.Frame()
+			afterFrame := tt.Image()
+			for i, name := range sample.dials {
+				after := image.NewRGBA(area[i])
+				draw.Draw(after, area[i], afterFrame, area[i].Min, draw.Src)
+				if bytes.Equal(before[i].Pix, after.Pix) {
+					t.Errorf("dial %q did not respond to the shared Glow halo setting", name)
+				}
+			}
+		})
+	}
+}

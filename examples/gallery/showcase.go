@@ -298,6 +298,7 @@ func (app *demo) showcaseTodayView(c *ui.Context, t theme.Theme) {
 
 	// 3. Three interactive Arc gauges: Mood, Energy, Sleep (matching 10/10 dials).
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
+		bloom := gauge.LightBloomWidth(app.lineLighting.glowWidthScale())
 		metrics := []struct {
 			name  string
 			val   *float64
@@ -312,6 +313,7 @@ func (app *demo) showcaseTodayView(c *ui.Context, t theme.Theme) {
 			app.card(c, card.Small(true), card.Content(func() {
 				gOpts := append(app.showcaseGaugeOptions(),
 					gauge.Arc,
+					bloom,
 					gauge.Small(true),
 					gauge.Frameless(true),
 					gauge.Height(132),

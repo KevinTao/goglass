@@ -1,8 +1,10 @@
 package gauge_test
 
 import (
+	"image"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -274,6 +276,86 @@ func TestGaugePointer(t *testing.T) {
 	if readonly != 20 {
 		t.Errorf("a gauge that only reads set %v; want 20", readonly)
 	}
+}
+
+func TestGaugePointerFeedbackFollowsTrack(t *testing.T) {
+	for _, style := range []gauge.Style{gauge.Classic, gauge.Arc} {
+		t.Run(style.String(), func(t *testing.T) {
+			value := 50.0
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Background(ui.RGB(18, 22, 34)).Children(func() {
+					gauge.New(c, &value, 0, 100, style, gauge.Frameless(true), gauge.Interactive(true),
+						gauge.Name("Dial"), gauge.Step(5), gauge.Height(240))
+				})
+			}, 240, 240)
+			tt.SetScale(1)
+			tt.Advance(time.Second)
+			info, ok := tt.AccessByRole(ui.RoleSlider, "Dial")
+			if !ok {
+				t.Fatal("missing interactive dial")
+			}
+			r := info.Bounds
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			x, y := int(cx), int(cy)
+			// Sample the track at twelve and three o'clock, outside the readout.
+			top := image.Rect(x-8, y-104, x+9, y-75)
+			right := image.Rect(x+75, y-8, x+104, y+9)
+			difference := func(a, b *image.RGBA, area image.Rectangle) int {
+				total := 0
+				for y := area.Min.Y; y < area.Max.Y; y++ {
+					for x := area.Min.X; x < area.Max.X; x++ {
+						a, b := a.RGBAAt(x, y), b.RGBAAt(x, y)
+						total += absInt(int(a.R)-int(b.R)) + absInt(int(a.G)-int(b.G)) + absInt(int(a.B)-int(b.B))
+					}
+				}
+				return total
+			}
+
+			idle := tt.Image()
+			topY := cy - r.H*0.35
+			tt.Move(cx, topY)
+			tt.Advance(200 * time.Millisecond)
+			hover := tt.Image()
+			if difference(idle, hover, top) < 250 || value != 50 {
+				t.Fatalf("hover should highlight the track without committing a value, got value %v", value)
+			}
+			tt.Press(cx, topY)
+			tt.Advance(220 * time.Millisecond)
+			if difference(hover, tt.Image(), top) < 150 || value != 50 {
+				t.Errorf("pressing the current value should change the highlight, got value %v", value)
+			}
+			tt.Release(cx, topY)
+			tt.Advance(250 * time.Millisecond)
+			if diff := difference(hover, tt.Image(), top); diff > 160 {
+				t.Errorf("release should restore hover feedback, got pixel difference %d", diff)
+			}
+
+			tt.Move(cx+r.W*0.35, cy)
+			tt.Advance(200 * time.Millisecond)
+			moved := tt.Image()
+			if difference(idle, moved, right) < 250 || difference(idle, moved, top) > 50 || value != 50 {
+				t.Errorf("highlight should follow the pointer along the track, got value %v", value)
+			}
+			tt.Move(cx, cy+r.H*0.35)
+			tt.Advance(200 * time.Millisecond)
+			if difference(idle, tt.Image(), right) > 50 || value != 50 {
+				t.Errorf("the gap in the scale should let the highlight fade, got value %v", value)
+			}
+
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+			tt.Frame()
+			idle = tt.Image()
+			tt.Move(cx+r.W*0.35, cy)
+			tt.Frame()
+			if difference(idle, tt.Image(), right) < 80 || value != 50 {
+				t.Errorf("the compact cue should appear immediately with reduced motion and transparency, got value %v", value)
+			}
+		})
+	}
+}
+
+func absInt(n int) int {
+	return max(n, -n)
 }
 
 func TestGaugeChanged(t *testing.T) {
