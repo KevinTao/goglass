@@ -99,10 +99,10 @@ func segmentAngle(a, b pt) float32 {
 	return float32(math.Atan2(float64(b.y-a.y), float64(b.x-a.x))*180/math.Pi) + 90
 }
 
-// drawPolylineGlow renders a multi-layer bloom + smooth tail-to-head saturated
+// drawPolylineGlow renders a soft bloom and smooth tail-to-head saturated
 // gradient along an open polyline using minimal path masks (1 path for lines,
 // 3-4 gradient chunks for long curved arcs).
-func drawPolylineGlow(p *ui.Painter, pts []pt, closed bool, w float32, spec Spec) {
+func drawPolylineGlow(p *ui.Painter, pts []pt, closed bool, w float32, spec Spec, haloWidth float32, gaussian *strokeShape) {
 	fullPath := pathFromPoints(pts, closed)
 	if fullPath == nil {
 		return
@@ -115,8 +115,17 @@ func drawPolylineGlow(p *ui.Painter, pts []pt, closed bool, w float32, spec Spec
 	reduceTrans := p.Preferences().ReduceTransparency || p.Preferences().HighContrast
 
 	if !reduceTrans {
-		p.StrokePath(fullPath, w*2.4, scaleAlpha(col, 0.10*scale))
-		p.StrokePath(fullPath, w*1.5, scaleAlpha(col, 0.20*scale))
+		if gaussian != nil {
+			start := scaleAlpha(col, 0.22*scale)
+			end := start
+			if hasSec {
+				end = scaleAlpha(sec, 0.22*scale)
+			}
+			drawGaussianStroke(p, *gaussian, w*1.05*haloWidth, start, end)
+		} else {
+			p.StrokePath(fullPath, w*(1+1.4*haloWidth), scaleAlpha(col, 0.10*scale))
+			p.StrokePath(fullPath, w*(1+0.5*haloWidth), scaleAlpha(col, 0.20*scale))
+		}
 	}
 
 	cum, total := polylineCumLen(pts)
@@ -163,7 +172,7 @@ func drawPolylineGlow(p *ui.Painter, pts []pt, closed bool, w float32, spec Spec
 		if outerR <= 0 {
 			outerR = clampF32(w*6.5, 14, 44)
 		}
-		DrawTipFlare(p, tip.x, tip.y, w, outerR, col, intensity, spec.Dark)
+		drawPolylineTip(p, tip, w, outerR*haloWidth, col, intensity, spec, gaussian != nil)
 	}
 }
 
@@ -184,7 +193,7 @@ func glowColorAt(col, sec ui.Color, hasSec bool, t, intensity float32) ui.Color 
 // drawPolylineSweep renders a traveling tapered light beam along an open
 // polyline using a single moving gradient sub-path per frame (1 path instead
 // of 14+ segmented paths, keeping GPU mask-atlas usage minimal).
-func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, spec Spec) {
+func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, spec Spec, haloWidth float32, gaussian *strokeShape) {
 	cum, total := polylineCumLen(pts)
 	if total <= 1e-3 {
 		return
@@ -225,16 +234,21 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 	hot := mixColor(col, ui.RGB(255, 255, 255), 0.58)
 
 	if !reduceTrans {
-		p.StrokePathGradient(beamPath, w*2.6, ui.LinearGradient{
-			Angle: angle,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: ui.Transparent, At: 0},
-				{Color: scaleAlpha(sec, 0.16*scale), At: 0.45},
-				{Color: scaleAlpha(col, 0.34*scale), At: 0.90},
-				{Color: scaleAlpha(col, 0.18*scale), At: 1},
-			},
-		})
+		if gaussian != nil {
+			drawGaussianStroke(p, gaussian.portion(d0/total, d1/total), w*1.2*haloWidth,
+				scaleAlpha(sec, 0.03*scale), scaleAlpha(col, 0.36*scale))
+		} else {
+			p.StrokePathGradient(beamPath, w*(1+1.6*haloWidth), ui.LinearGradient{
+				Angle: angle,
+				Oklab: true,
+				Stops: []ui.GradientStop{
+					{Color: ui.Transparent, At: 0},
+					{Color: scaleAlpha(sec, 0.16*scale), At: 0.45},
+					{Color: scaleAlpha(col, 0.34*scale), At: 0.90},
+					{Color: scaleAlpha(col, 0.18*scale), At: 1},
+				},
+			})
+		}
 	}
 	p.StrokePathGradient(beamPath, max(0.95, w*1.12), ui.LinearGradient{
 		Angle: angle,
@@ -253,8 +267,24 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 		if outerR <= 0 {
 			outerR = clampF32(w*5.5, 10, 32)
 		}
-		DrawTipFlare(p, tip.x, tip.y, w, outerR, col, intensity*0.85, spec.Dark)
+		drawPolylineTip(p, tip, w, outerR*haloWidth, col, intensity*0.85, spec, gaussian != nil)
 	}
+}
+
+func drawPolylineTip(p *ui.Painter, tip pt, w, radius float32, tint ui.Color, intensity float32, spec Spec, gaussianBloom bool) {
+	if intensity <= 0.004 {
+		return
+	}
+	if !gaussianBloom {
+		DrawTipFlare(p, tip.x, tip.y, w, radius, tint, intensity, spec.Dark)
+		return
+	}
+	if !p.Preferences().ReduceTransparency && !p.Preferences().HighContrast {
+		strength := spec.bloomScale() * min(intensity, 2)
+		col := scaleAlpha(tint, 0.52*strength)
+		drawGaussianStroke(p, strokeShape{a: tip, b: tip}, max(0.5, radius*0.28), col, col)
+	}
+	drawTipCore(p, tip.x, tip.y, w, tint, intensity)
 }
 
 // drawPolylinePointer illuminates the local region of an open polyline nearest

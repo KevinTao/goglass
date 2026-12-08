@@ -27,17 +27,17 @@ func paneState(press int) (*state, ui.Rect) {
 	}, bar
 }
 
-// TestDefaultFaceIsGlass checks the bar's default materials: a pane of mygo's
-// glass, frosted, with a pane of clear glass lying on it.
+// TestDefaultFaceIsGlass checks the bar's default materials: a frosted bar and
+// a frosted resting pane so the chosen tab stands out clearly at rest.
 func TestDefaultFaceIsGlass(t *testing.T) {
 	bar, pane := materials(theme.Theme{}, config{})
 	frost, ok := bar.(glass.Glass)
 	if !ok || frost.Style != glass.Regular {
 		t.Errorf("the default bar is %T %v; want glass.Glass Regular", bar, bar)
 	}
-	clear, ok := pane.(glass.Glass)
-	if !ok || clear.Style != glass.Clear {
-		t.Errorf("the default pane is %T %v; want glass.Glass Clear", pane, pane)
+	rest, ok := pane.(glass.Glass)
+	if !ok || rest.Style != glass.Regular {
+		t.Errorf("the default pane is %T %v; want glass.Glass Regular", pane, pane)
 	}
 }
 

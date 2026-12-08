@@ -744,10 +744,9 @@ func TestPaneOnlyMovesWhenSelectionChanges(t *testing.T) {
 		return best
 	}
 	rest := run()
-	if err := tt.Click("Buttons"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Move(0, 0) // keep the pointer's hover out of the samples
+	// Programmatic selection change moves the pane without pointer-click bloom.
+	selected = 1
+	tt.Frame()
 	tallest, shortest := rest, rest
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
@@ -824,14 +823,20 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
 	runAt := func() int {
-		run, _ := brightRun(tt, x, 0, 220, 100)
+		run, _ := brightRun(tt, x, 0, 220, 35)
 		return run
 	}
 	rest := runAt()
+	restMid := tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R
 	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
 	tt.Advance(300 * time.Millisecond)
 	if pressed := runAt(); pressed <= rest+1 {
 		t.Errorf("the pane is %d pixels tall pressed; want more than %d, its size at rest", pressed, rest+1)
+	}
+	// Pressed and enlarged, the pane becomes more transparent over the dark
+	// backdrop than its frosted resting state so labels remain clear.
+	if pressedMid := tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R; pressedMid >= restMid {
+		t.Errorf("pressed pane interior (%d) should be more transparent than frosted resting pane (%d)", pressedMid, restMid)
 	}
 	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
 	tt.Advance(700 * time.Millisecond)
@@ -840,9 +845,9 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	}
 }
 
-// TestPaneHoldsItsPressOnAClick checks that a quick click on the pane still
-// shows its growth, which then settles back.
-func TestPaneHoldsItsPressOnAClick(t *testing.T) {
+// TestPaneShrinksOnRelease checks that pressing any item grows the pane while
+// held and releasing immediately begins shrinking it back to rest, matching tabs.
+func TestPaneShrinksOnRelease(t *testing.T) {
 	selected := 0
 	tt := ui.NewTester(railOn(ui.RGB(20, 22, 26), &selected), 300, 220)
 	tt.SetScale(1)
@@ -851,20 +856,36 @@ func TestPaneHoldsItsPressOnAClick(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
+	target, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards")
+	if !ok {
+		t.Fatal("no Cards item")
+	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
 	run := func() int {
-		r, _ := brightRun(tt, x, 0, 220, 100)
+		r, _ := brightRun(tt, x, 0, 220, 35)
 		return r
 	}
 	rest := run()
-	tt.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
-	tt.Advance(100 * time.Millisecond)
-	if grown := run(); grown <= rest+1 {
-		t.Errorf("a click left the pane %d pixels tall; want more than %d while its press is held on", grown, rest+1)
+
+	// Holding down on another target item grows the pane while sliding to it.
+	tx, ty := target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2
+	tt.Press(tx, ty)
+	tt.Advance(120 * time.Millisecond)
+	held := run()
+	if held <= rest+1 {
+		t.Errorf("holding another item left the pane %d pixels tall; want more than %d", held, rest+1)
 	}
-	tt.Advance(700 * time.Millisecond)
+
+	// Releasing immediately starts shrinking back to rest.
+	tt.Release(tx, ty)
+	tt.Advance(60 * time.Millisecond)
+	shrinking := run()
+	if shrinking >= held {
+		t.Errorf("60ms after release the pane is %d pixels tall; want less than held %d", shrinking, held)
+	}
+	tt.Advance(300 * time.Millisecond)
 	if settled := run(); math.Abs(float64(settled-rest)) > 1 {
-		t.Errorf("the pane settled %d pixels tall after a click; want %d", settled, rest)
+		t.Errorf("the pane settled %d pixels tall after release; want %d", settled, rest)
 	}
 }
 
@@ -877,8 +898,8 @@ func TestPaneJelliesWhileDragged(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	from, _ := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	to, _ := tt.AccessByRole(ui.RoleTreeItem, "Cards")
-	x := int(from.Bounds.X + from.Bounds.W - 30)
-	rest, _ := brightRun(tt, x, 0, 220, 210)
+	x := int(from.Bounds.X + from.Bounds.W - 40)
+	rest, _ := brightRun(tt, x, 0, 220, 205)
 	tt.Press(from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
 	tt.Frame()
 	most := 0
@@ -886,7 +907,7 @@ func TestPaneJelliesWhileDragged(t *testing.T) {
 		tt.Move(from.Bounds.X+from.Bounds.W/2,
 			to.Bounds.Y+to.Bounds.H/2+float32(i)*8)
 		tt.Advance(16 * time.Millisecond)
-		if run, _ := brightRun(tt, x, 0, 220, 210); run > most {
+		if run, _ := brightRun(tt, x, 0, 220, 205); run > most {
 			most = run
 		}
 	}
@@ -910,7 +931,7 @@ func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
 	top := func() int {
-		_, y := brightRun(tt, x, 0, 220, 210)
+		_, y := brightRun(tt, x, 0, 220, 205)
 		return y
 	}
 	rest := top()

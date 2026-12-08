@@ -15,6 +15,7 @@ import (
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/separator"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -30,6 +31,12 @@ type lightingState struct {
 	fresnel     float64 // liquid.Material.Fresnel (0..1)
 	bezelMode   int     // 0=Circle, 1=Soft, 2=Concave
 	adaptiveRim bool    // liquid.Material.AdaptiveRim
+}
+
+type lineLightingState struct {
+	glowHalo  float64 // percent of the default halo width
+	sweepHalo float64 // percent of the default halo width
+	incidence float64 // degrees from the screen normal
 }
 
 var bezelProfileLabels = segmented.Labels("Circle", "Soft", "Concave")
@@ -68,6 +75,12 @@ var specularTintLabels = segmented.Labels("Frosted", "Glacier", "Cyan · Rose", 
 func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 	faceOpt := app.gaugeFace()
 	st := &app.lighting
+	effects := &app.lineLighting
+	glowHalo, sweepHalo := float32(effects.glowHalo/100), float32(effects.sweepHalo/100)
+	incidence := float32(effects.incidence)
+	cardIncidence := card.LightIncidenceAngle(incidence)
+	separatorIncidence := separator.LightIncidenceAngle(incidence)
+	gaugeIncidence := gauge.LightIncidenceAngle(incidence)
 	if st.tint < 0 || st.tint >= len(specularTints) {
 		st.tint = 0
 	}
@@ -83,6 +96,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 					card.Description(fmt.Sprintf("%s · %.0f° · Spread %.0f DIP · %.0f%%",
 						preset.name, st.angle, st.spread, st.intensity*100)),
 					card.LightSpecular,
+					cardIncidence,
 					card.LightColor(preset.primary),
 					card.LightSecondary(preset.secondary),
 					card.LightAngle(float32(st.angle)),
@@ -92,6 +106,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 						ui.Column(c).Gap(10).Children(func() {
 							separator.New(c,
 								separator.LightSpecular,
+								separatorIncidence,
 								separator.LightColor(preset.primary),
 								separator.LightSecondary(preset.secondary),
 								separator.LightAngle(float32(st.angle)),
@@ -148,6 +163,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 						gauge.Arc,
 						gauge.Label(preset.name),
 						gauge.LightSpecular,
+						gaugeIncidence,
 						gauge.Tint(gaugeTint),
 						gauge.LightSecondary(preset.secondary),
 						gauge.LightAngle(float32(st.angle)),
@@ -209,6 +225,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 						card.Description(item.desc),
 						card.Small(true),
 						card.LightSpecular,
+						cardIncidence,
 						card.LightColor(item.color),
 						card.LightSecondary(item.sec),
 						card.LightAngle(item.angle),
@@ -219,57 +236,61 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 		})
 	})
 
-	section(c, t, app.note(t), "Edge lighting modes", "Card perimeter effects powered by internal/light: Glow, Sweep, Pointer reveal (hover), and Kage-shader Iridescent rim.", func() {
+	section(c, t, app.note(t), "Edge lighting modes", "Gaussian Glow and Sweep, Pointer reveal, and Iridescent rims.", func() {
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			for _, item := range []struct {
 				title, desc string
 				effect      card.LightEffect
 				color       ui.Color
+				halo        float32
 			}{
-				{"Glow", "Multi-layer luminous rim.", card.LightGlow, ui.Oklch(0.70, 0.17, 235)},
-				{"Sweep", "Animated light beam around perimeter.", card.LightSweep, ui.Oklch(0.72, 0.17, 195)},
-				{"Pointer", "Hover edge to follow cursor specular.", card.LightPointer, ui.Oklch(0.74, 0.16, 265)},
-				{"Iridescent", "Kage shader chromatic rim & bloom.", card.LightIridescent, ui.Transparent},
+				{"Glow", "Soft light around the perimeter.", card.LightGlow, ui.Oklch(0.70, 0.17, 235), glowHalo},
+				{"Sweep", "Animated light beam around perimeter.", card.LightSweep, ui.Oklch(0.72, 0.17, 195), sweepHalo},
+				{"Pointer", "Hover edge to follow cursor specular.", card.LightPointer, ui.Oklch(0.74, 0.16, 265), 0},
+				{"Iridescent", "Kage shader chromatic rim & bloom.", card.LightIridescent, ui.Transparent, 0},
 			} {
 				app.card(c,
 					card.Title(item.title),
 					card.Description(item.desc),
 					card.Small(true),
 					card.Light(item.effect),
+					card.LightBloomWidth(item.halo),
 					card.LightColor(item.color),
 				).Width(210)
 			}
 		})
 	})
 
-	section(c, t, app.note(t), "Line lighting", "Separator dividers with Glow, Sweep, Pointer reveal, Iridescent, and directional Specular bevels.", func() {
+	section(c, t, app.note(t), "Line lighting", "Compare the effects and adjust the lighting across this page.", func() {
+		lineLightingComparison(c, t, effects)
 		app.card(c,
 			card.Small(true),
 			card.LightSpecular,
+			cardIncidence,
 			card.LightAngle(-135),
 			card.LightSpread(16),
 			card.Content(func() {
 				ui.Column(c).Gap(14).Children(func() {
-					separator.New(c, separator.Label("Glow"), separator.LightGlow, separator.LightColor(ui.Oklch(0.70, 0.17, 235)))
-					separator.New(c, separator.Label("Sweep"), separator.LightSweep, separator.LightColor(ui.Oklch(0.72, 0.17, 195)))
+					separator.New(c, separator.Label("Glow"), separator.LightGlow, separator.LightColor(ui.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
+					separator.New(c, separator.Label("Sweep"), separator.LightSweep, separator.LightColor(ui.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
 					separator.New(c, separator.Label("Pointer"), separator.LightPointer, separator.LightColor(ui.Oklch(0.74, 0.16, 265)))
 					separator.New(c, separator.Label("Iridescent"), separator.LightIridescent)
-					separator.New(c, separator.Label("Specular · Glacier"), separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 225)), separator.LightAngle(-135), separator.LightSpread(8))
-					separator.New(c, separator.Label("Specular · Amber"), separator.LightSpecular, separator.LightColor(ui.Oklch(0.78, 0.14, 75)), separator.LightAngle(-45), separator.LightSpread(14))
+					separator.New(c, separator.Label("Specular · Glacier"), separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 225)), separator.LightAngle(-135), separator.LightSpread(8), separatorIncidence)
+					separator.New(c, separator.Label("Specular · Amber"), separator.LightSpecular, separator.LightColor(ui.Oklch(0.78, 0.14, 75)), separator.LightAngle(-45), separator.LightSpread(14), separatorIncidence)
 					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "Vertical").FontSize(12.5).TextColor(t.MutedText)
-						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightGlow, separator.LightColor(ui.Oklch(0.70, 0.17, 235)))
+						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightGlow, separator.LightColor(ui.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
 						ui.Text(c, "Sweep").FontSize(12.5).TextColor(t.MutedText)
-						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightSweep, separator.LightColor(ui.Oklch(0.72, 0.17, 195)))
+						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightSweep, separator.LightColor(ui.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
 						ui.Text(c, "Specular").FontSize(12.5).TextColor(t.MutedText)
-						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 225)))
+						separator.New(c, separator.Vertical(true), separator.Length(18), separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 225)), separatorIncidence)
 					})
 				})
 			}),
 		).Width(420)
 	})
 
-	section(c, t, app.note(t), "Arc light modes", "Gauge progress arcs sharing the same internal/light primitives: Specular, Sweep, Pointer reveal, and Iridescent.", func() {
+	section(c, t, app.note(t), "Arc light modes", "Fresnel Specular, Gaussian Sweep, Pointer reveal, and Iridescent.", func() {
 		specVal, sweepVal, ptrVal, iriVal := 58.0, 64.0, 78.0, 86.0
 		ui.Row(c).Wrap().Gap(20).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(186).Children(func() {
@@ -277,6 +298,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 					gauge.Arc,
 					gauge.Label("Specular"),
 					gauge.LightSpecular,
+					gaugeIncidence,
 					gauge.LightAngle(-120),
 					gauge.LightSpread(16),
 					gauge.Tint(ui.Oklch(0.74, 0.15, 160)),
@@ -289,6 +311,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 					gauge.Arc,
 					gauge.Label("Sweep"),
 					gauge.LightSweep,
+					gauge.LightBloomWidth(sweepHalo),
 					gauge.Tint(ui.Oklch(0.72, 0.17, 200)),
 					gauge.Height(186),
 					faceOpt,
@@ -324,6 +347,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 				card.Description("Restrained cyan-rose glass specular."),
 				card.Small(true),
 				card.LightSpecular,
+				cardIncidence,
 				card.LightColor(ui.Oklch(0.76, 0.14, 215)),
 				card.LightSecondary(ui.Oklch(0.74, 0.15, 345)),
 				card.LightAngle(-135),
@@ -333,7 +357,7 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 				}),
 				card.Content(func() {
 					ui.Column(c).Gap(10).Children(func() {
-						separator.New(c, separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 215)), separator.LightSpread(10))
+						separator.New(c, separator.LightSpecular, separator.LightColor(ui.Oklch(0.76, 0.14, 215)), separator.LightSpread(10), separatorIncidence)
 						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, "Rollout").FontSize(12).TextColor(t.MutedText)
 							ui.Text(c, "78%").FontSize(12).FontWeight(600).TextColor(t.Foreground)
@@ -354,14 +378,16 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 				card.Description("Synchronized perimeter & arc sweep."),
 				card.Small(true),
 				card.LightSweep,
+				card.LightBloomWidth(sweepHalo),
 				card.LightColor(ui.Oklch(0.72, 0.17, 195)),
 				card.Content(func() {
 					ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						separator.New(c, separator.LightGlow, separator.LightColor(ui.Oklch(0.72, 0.17, 195)))
+						separator.New(c, separator.LightGlow, separator.LightColor(ui.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(glowHalo))
 						gauge.New(c, &loadVal, 0, 100,
 							gauge.Arc,
 							gauge.Label("CPU"),
 							gauge.LightSweep,
+							gauge.LightBloomWidth(sweepHalo),
 							gauge.Tint(ui.Oklch(0.72, 0.17, 195)),
 							gauge.Height(132),
 							faceOpt,
@@ -394,4 +420,49 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 			).Width(280)
 		})
 	})
+}
+
+func lineLightingComparison(c *ui.Context, t theme.Theme, settings *lineLightingState) {
+	const labelWidth = 68
+	incidence := float32(settings.incidence)
+	ui.Column(c).FillWidth().MaxWidth(536).Padding(12).Gap(6).
+		Background(t.Popover.Alpha(1)).Border(t.Hairline, t.Edge).Radius(t.ControlRadius).
+		Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Width(labelWidth).Shrink(0)
+				for _, heading := range []string{"Before", "After"} {
+					ui.Column(c).Basis(0).Grow(1).Padding(0, 14).Children(func() {
+						ui.Text(c, heading).FontSize(12).FontWeight(600).TextColor(t.Foreground)
+					})
+				}
+			})
+			for _, spec := range []light.Spec{
+				{Mode: light.Glow, Color: ui.Oklch(0.70, 0.17, 235), BloomWidthScale: float32(settings.glowHalo / 100)},
+				{Mode: light.Sweep, Color: ui.Oklch(0.72, 0.17, 195), BloomWidthScale: float32(settings.sweepHalo / 100), Animated: true, TipFlare: true},
+				{Mode: light.Specular, Color: ui.Oklch(0.76, 0.14, 225), Angle: -135, IncidenceAngle: &incidence, Spread: 8},
+			} {
+				spec.Dark = t.Dark
+				spec.Width = 2
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, spec.Mode.String()).Width(labelWidth).Shrink(0).FontSize(12).TextColor(t.MutedText)
+					for _, draw := range []func(*ui.Painter, float32, float32, float32, float32, light.Spec){light.DrawLegacyLine, light.DrawLine} {
+						ui.Box(c).Basis(0).Grow(1).Height(42).Radius(6).Background(t.Muted).Clip().
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								const inset = 18
+								x0, x1 := r.X+inset, r.X+r.W-inset
+								if x1 <= x0 {
+									return
+								}
+								y := r.Y + r.H/2
+								draw(p, x0, y, x1, y, spec)
+							})
+					}
+				})
+			}
+			ui.Row(c).FillWidth().Gap(14).Margin(6, 0, 0, 0).Children(func() {
+				labSlider(c, t, t.MutedText, "Glow halo", &settings.glowHalo, 50, 200, 1, fmt.Sprintf("%.0f%%", settings.glowHalo)).MinWidth(0).Basis(0).Grow(1)
+				labSlider(c, t, t.MutedText, "Sweep halo", &settings.sweepHalo, 50, 200, 1, fmt.Sprintf("%.0f%%", settings.sweepHalo)).MinWidth(0).Basis(0).Grow(1)
+				labSlider(c, t, t.MutedText, "Incidence angle", &settings.incidence, 0, 85, 1, fmt.Sprintf("%.0f°", settings.incidence)).MinWidth(0).Basis(0).Grow(1)
+			})
+		})
 }

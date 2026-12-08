@@ -275,7 +275,7 @@ const (
 	pressScale          = 1.03
 	pressHold           = 140 * time.Millisecond
 	bloomDelay          = 40 * time.Millisecond
-	paneOverhang        = 6
+	paneOverhang        = 9
 	stretchMax          = 0.38
 	stretchFactor       = 0.0007
 	leadFactor          = 0.008
@@ -289,7 +289,7 @@ const (
 var (
 	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
 	barSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
 )
 
 func slideSpring(distance float32) ui.Animation {
@@ -531,14 +531,14 @@ func materials(t theme.Theme, cfg config, tint ui.Color) (ui.Material, ui.Materi
 	gt := paneGlassTint(t, tint)
 	switch cfg.skin {
 	case skinFrost:
-		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Clear, Tint: gt}
+		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Regular, Tint: gt}
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Clear, Tint: gt}
+		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular, Tint: gt}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
-			Style: liquid.Clear, Tint: gt, Refraction: 24, Bezel: 14, Specular: true, Nested: true,
+			Style: liquid.Regular, Tint: gt, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
 		if cfg.face != nil {
@@ -849,7 +849,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	}
 
 	_, isLiquid := pane.(liquid.Material)
-	lifted := b.cfg.skin != skinSolid && isLiquid && s.bloom > 0.004
+	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.bloom > 0.004
 	if !lifted {
 		paint := func() {
 			switch b.cfg.skin {
@@ -867,6 +867,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 					rim = rim.MixOklab(s.tint.Alpha(0.80), 0.45*ta)
 					p.Shadow(box, shadowRadius, 0, 1, 5, 0, s.tint.Alpha(0.22*ta))
 				}
+				fill = fill.Alpha(1 - 0.78*clamp(s.bloom, 0, 1))
 				p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
 				face.DrawRadii(p, box, radii, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
 			default:

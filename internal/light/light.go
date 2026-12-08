@@ -4,7 +4,7 @@
 //
 // Five composable lighting modes are supported through a single Spec:
 //
-//   - Glow: multi-layer soft bloom with a crisp luminous core and optional tip flare.
+//   - Glow: soft bloom with a crisp luminous core and optional tip flare.
 //   - Sweep: an animated light beam gliding continuously along a border, line,
 //     or arc (degrading to a calm static specular highlight under ReduceMotion).
 //   - Pointer: a pointer-following specular highlight that illuminates the
@@ -32,7 +32,7 @@ type Mode uint8
 const (
 	// None disables extra edge lighting.
 	None Mode = iota
-	// Glow paints a luminous core with multi-layer soft bloom.
+	// Glow paints a luminous core with soft bloom.
 	Glow
 	// Sweep animates a flowing light beam along the perimeter, line, or arc.
 	Sweep
@@ -109,6 +109,9 @@ type Spec struct {
 	Secondary ui.Color
 	// Width is the core stroke width in DIPs (<= 0 uses a geometry default).
 	Width float32
+	// BloomWidthScale enables a Gaussian halo on edge and arc Glow and Sweep
+	// and multiplies the halo width. Lines use a Gaussian halo by default.
+	BloomWidthScale float32
 	// Intensity scales brightness and bloom strength (<= 0 defaults to 1.0).
 	Intensity float32
 	// Dark tunes alpha and bloom contrast for dark surfaces.
@@ -135,6 +138,9 @@ type Spec struct {
 	Spread float32
 	// Angle rotates directional specular/iridescence in degrees.
 	Angle float32
+	// IncidenceAngle, when set, measures the Specular light from the
+	// screen normal in degrees. Angle still controls the in-plane direction.
+	IncidenceAngle *float32
 	// AdaptiveRim modulates Specular highlight & contact edge against the
 	// underlying backdrop luminance so glass rims remain legible over both
 	// bright white and dark backgrounds (works on Solid, Liquid, and Lens).
@@ -163,6 +169,13 @@ func (s Spec) resolvedWidth(fallback float32) float32 {
 		return s.Width
 	}
 	return fallback
+}
+
+func (s Spec) resolvedBloomWidthScale() float32 {
+	if s.BloomWidthScale > 0 {
+		return s.BloomWidthScale
+	}
+	return 1
 }
 
 func (s Spec) resolvedPeriod() time.Duration {
@@ -251,6 +264,15 @@ func DrawRectRadii(p *ui.Painter, r ui.Rect, radii [4]float32, spec Spec) {
 // DrawLine paints lighting along a straight line segment from (x0, y0) to
 // (x1, y1), such as a horizontal or vertical separator.
 func DrawLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec) {
+	drawLine(p, x0, y0, x1, y1, spec, false)
+}
+
+// DrawLegacyLine paints the previous line lighting for the Gallery comparison.
+func DrawLegacyLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec) {
+	drawLine(p, x0, y0, x1, y1, spec, true)
+}
+
+func drawLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec, legacy bool) {
 	if spec.Mode == None || p == nil {
 		return
 	}
@@ -264,12 +286,17 @@ func DrawLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec) {
 	}
 
 	pts := sampleLine(x0, y0, x1, y1)
+	shape := strokeShape{a: pts[0], b: pts[1]}
+	var gaussian *strokeShape
+	if !legacy {
+		gaussian = &shape
+	}
 	switch spec.Mode {
 	case Glow:
-		drawPolylineGlow(p, pts, false, w, spec)
+		drawPolylineGlow(p, pts, false, w, spec, spec.resolvedBloomWidthScale(), gaussian)
 	case Sweep:
 		ph := spec.phase(p, 0.52)
-		drawPolylineSweep(p, pts, false, w, ph, spec)
+		drawPolylineSweep(p, pts, false, w, ph, spec, spec.resolvedBloomWidthScale(), gaussian)
 	case Pointer:
 		// PointerState is local to the element; caller passes line coords in
 		// painter space, so align relative to the segment origin.
@@ -280,7 +307,15 @@ func DrawLine(p *ui.Painter, x0, y0, x1, y1 float32, spec Spec) {
 		ph := spec.phase(p, 0.0)
 		drawPolylineIridescent(p, pts, false, w, ph, spec)
 	case Specular:
-		drawLineSpecular(p, x0, y0, x1, y1, spec.resolvedWidth(1.15), spec)
+		w := spec.resolvedWidth(1.15)
+		if s := p.Scale(); s > 0 {
+			w = max(w, 1/s)
+		}
+		if legacy || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+			drawLegacyLineSpecular(p, x0, y0, x1, y1, w, spec)
+		} else {
+			drawFresnelStroke(p, shape, w, spec)
+		}
 	}
 }
 
@@ -302,12 +337,18 @@ func DrawArc(p *ui.Painter, cx, cy, rad, startRad, endRad float32, spec Spec) {
 	if len(pts) < 2 {
 		return
 	}
+	shape := strokeShape{center: pt{cx, cy}, arcRadius: rad, start: startRad,
+		sweep: clampF32(endRad-startRad, -2*math.Pi, 2*math.Pi)}
+	var gaussian *strokeShape
+	if spec.BloomWidthScale > 0 {
+		gaussian = &shape
+	}
 	switch spec.Mode {
 	case Glow:
-		drawPolylineGlow(p, pts, false, w, spec)
+		drawPolylineGlow(p, pts, false, w, spec, spec.resolvedBloomWidthScale(), gaussian)
 	case Sweep:
 		ph := spec.phase(p, 0.72)
-		drawPolylineSweep(p, pts, false, w, ph, spec)
+		drawPolylineSweep(p, pts, false, w, ph, spec, spec.resolvedBloomWidthScale(), gaussian)
 	case Pointer:
 		// Pointer coordinates are relative to the dial's top-left; callers
 		// using DrawArc with Pointer should pass Pointer coordinates offset
@@ -321,7 +362,12 @@ func DrawArc(p *ui.Painter, cx, cy, rad, startRad, endRad float32, spec Spec) {
 		ph := spec.phase(p, 0.0)
 		drawPolylineIridescent(p, pts, false, w, ph, spec)
 	case Specular:
-		drawPolylineSpecular(p, pts, w, spec)
+		prefs := p.Preferences()
+		if spec.IncidenceAngle != nil && !prefs.ReduceTransparency && !prefs.HighContrast {
+			drawFresnelStroke(p, shape, w, spec)
+		} else {
+			drawPolylineSpecular(p, pts, w, spec)
+		}
 	}
 }
 
@@ -451,23 +497,21 @@ func DrawTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Colo
 		}, 0)
 	}
 
+	drawTipCore(p, x, y, width, color, intensity)
+}
+
+func drawTipCore(p *ui.Painter, x, y, width float32, color ui.Color, intensity float32) {
 	dotR := max(1.3, width*0.42)
 	core := mixColor(color, ui.RGB(255, 255, 255), 0.78)
 	p.Fill(ui.Rect{X: x - dotR, Y: y - dotR, W: 2 * dotR, H: 2 * dotR}, scaleAlpha(core, min(1, 0.96*intensity)), dotR)
 }
 
-// drawLineSpecular paints a restrained, tinted translucent glass bevel
+// drawLegacyLineSpecular paints a restrained, tinted translucent glass bevel
 // highlight along a straight line. Angle shifts the specular hotspot along the
 // line (0 deg = centered, negative = left/top, positive = right/bottom), and
 // Spread controls the soft frosted diffusion width in DIPs.
-func drawLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec) {
-	if s := p.Scale(); s > 0 {
-		w = max(w, 1/s)
-	}
-	tint := spec.Color
-	if tint.A == 0 {
-		tint = ui.RGB(244, 248, 255)
-	}
+func drawLegacyLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec) {
+	tint := lineSpecularTint(spec.Color)
 	sec := spec.Secondary
 	if sec.A == 0 {
 		sec = tint
@@ -480,11 +524,7 @@ func drawLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec) {
 	}
 	reduceTrans := p.Preferences().ReduceTransparency || p.Preferences().HighContrast
 
-	// Map Angle (degrees) into a specular center position in [0.15, 0.85].
-	center := float32(0.5)
-	if spec.Angle != 0 {
-		center = clampF32(0.5+0.35*float32(math.Cos(float64(spec.Angle)*math.Pi/180)), 0.15, 0.85)
-	}
+	center := lineSpecularCenter(spec)
 	loStop := max(0.05, center-0.28)
 	hiStop := min(0.95, center+0.28)
 
@@ -520,6 +560,42 @@ func drawLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec) {
 			{Color: ui.Transparent, At: 1},
 		},
 	})
+}
+
+func lineSpecularTint(color ui.Color) ui.Color {
+	if color.A == 0 {
+		return ui.RGB(244, 248, 255)
+	}
+	return color
+}
+
+const defaultIncidence = 54 * math.Pi / 180
+
+func (s Spec) resolvedIncidence() float64 {
+	if s.IncidenceAngle != nil {
+		return float64(clampF32(*s.IncidenceAngle, 0, 90)) * math.Pi / 180
+	}
+	return defaultIncidence
+}
+
+func (s Spec) incidentLightDirection(azimuth float32) [3]float32 {
+	angle := float64(azimuth) * math.Pi / 180
+	incidence := s.resolvedIncidence()
+	return [3]float32{
+		float32(math.Cos(angle) * math.Sin(incidence)),
+		float32(math.Sin(angle) * math.Sin(incidence)),
+		float32(math.Cos(incidence)),
+	}
+}
+
+func lineSpecularCenter(spec Spec) float32 {
+	if spec.Angle == 0 && spec.IncidenceAngle == nil {
+		return 0.5
+	}
+	// A face-on light has no in-plane offset. Use the same projected light
+	// direction for the legacy gradient and Fresnel highlight envelope.
+	projection := math.Cos(float64(spec.Angle)*math.Pi/180) * math.Sin(spec.resolvedIncidence())
+	return clampF32(0.5+0.35*float32(projection/math.Sin(defaultIncidence)), 0.15, 0.85)
 }
 
 // iridescentPalette samples the 5-stop neon-iridescent spectrum for t in [0, 1).

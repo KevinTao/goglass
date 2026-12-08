@@ -311,36 +311,39 @@ func metricsFor(s Size, t theme.Theme) metrics {
 // transition is how long an item's type takes to follow its state.
 const transition = 150 * time.Millisecond
 
-// The springs of the pane, as Liquid Glass's rails have them: one for a choice,
-// one for a drag, where it follows the pointer closely.
+// The springs of the pane, matching tabs: a distance-scaled critically damped
+// spring for a choice, a tight track spring for a drag, and a snappy bloom
+// spring for press growth and settle.
 var (
-	layoutSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.16}}
 	trackSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	// growSpring lifts the pane as it is pressed and lets it back down after;
-	// followSpring and jellySpring give the follow and the jelly their own,
-	// softer settle.
-	growSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.20}}
+	growSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
 	followSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}}
-	jellySpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.36}}
+	jellySpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.24}}
 	// iconSpring pops an icon and slides its label as the item is chosen or
 	// hovered; chevronSpring turns a submenu's chevron.
 	iconSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.30}}
 	chevronSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.22}}
 )
 
+// A longer slide gets a little more time, with a cap for tall rails, matching tabs.
+func slideSpring(distance float32) ui.Animation {
+	ms := 220 + 0.5*clamp(distance, 0, 320)
+	return ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(ms * float32(time.Millisecond))}}
+}
+
 // chevron is the mark a submenu turns open and closed.
 var chevron = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
 
 // The pane's press: how much it grows, how far it may follow the pointer out
-// of its item, how much it stretches as it moves, and how long a click holds
-// the press on so that a quick one shows it.
+// of its item, and how much it stretches as it moves.
 const (
-	growScale  = 1.08
-	followMax  = 10
-	jellyMax   = 0.26
-	jellyPull  = 0.008
-	jellySpeed = 0.00035
-	activeHold = 140 * time.Millisecond
+	growScale     = 1.08
+	paneOverhangX = 7.5 // DIPs the pressed lens overhangs past each vertical rail edge (past min f(t)=4.5 so borders refract)
+	paneOverhangY = 6   // DIPs the pressed lens blooms past top/bottom of the item
+	followMax     = 10
+	jellyMax      = 0.26
+	jellyPull     = 0.008
+	jellySpeed    = 0.00035
 )
 
 // New builds a sidebar of items, of which *selected is the index of the item
@@ -532,7 +535,6 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 		n := rows[row]
 		if n.all != *selected {
 			*selected = n.all
-			s.activeUntil = time.Time{}
 			rail.SetChanged()
 		}
 		s.chosenRow = row
@@ -556,7 +558,6 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 		if !open && tr.total > 0 && *selected != n.all && within(tr.nodes[*selected], n) {
 			*selected = n.all
 			s.chosenRow = row
-			s.activeUntil = time.Time{}
 			rail.SetChanged()
 		}
 		toggled, toggledOpen = n.all, open
@@ -887,14 +888,14 @@ func edgeRow(rows []*node, disabled []bool, last bool) int {
 func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 	switch cfg.skin {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Clear}
+		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
-		// A regular rail, and a clearer pane that reads as the item chosen
-		// on it, as a raised piece of the same glass.
+		// A regular rail, and a frosted nested pane at rest so the chosen item
+		// contrasts clearly; on press it lifts into a crystal-clear LiftedLens.
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
-			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, Nested: true,
+			Style: liquid.Regular, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
 		if cfg.face != nil {
@@ -930,9 +931,9 @@ type state struct {
 	grab          float32
 
 	grow, followY, jelly float32 // the pane's press growth, follow and deform
-	lastY                float32
-	lastTime             time.Time
-	activeUntil          time.Time // how long a quick click keeps the pane active
+	slideY, slideH       float32 // the target the current slide spring was built for
+	slide                ui.Animation
+	slideSet             bool
 }
 
 // paint sets the rail's draw callback, which lays the pane under the items and
@@ -972,32 +973,29 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 	}
 
 	// The rail itself keeps still: only the pane moves, so that a click or a
-	// drag never shifts the navigation under the pointer. Pressed, the pane
-	// grows and turns to clear glass; dragged, it follows the pointer and
-	// deforms like jelly.
-	active := s.press >= 0 && (s.pressedChosen || s.dragging) || now.Before(s.activeUntil)
+	// drag never shifts the navigation under the pointer. Held down, the pane
+	// grows and turns clear dynamically; released, it starts shrinking at once
+	// (matching tabs).
+	active := s.press >= 0
 	if c.Preferences().ReduceMotion {
 		// Less motion asks for still glass: the pane keeps its face and place.
 		s.grow, s.followY, s.jelly = 0, 0, 0
 	} else {
-		s.grow = rail.AnimateTo("gg:side-grow", boolFloat(active), growSpring)
-		if active {
-			// How far the pointer pulls the pane out of its place: a soft
-			// follow, and the stretch that makes the jelly.
-			pull := s.pointerY - s.grab - (s.y + s.h/2)
-			s.followY = rail.AnimateTo("gg:side-follow", soft(pull, followMax), followSpring)
-			velocity := float32(0)
-			if dt := now.Sub(s.lastTime).Seconds(); dt > 0 {
-				velocity = (s.y - s.lastY) / float32(dt)
-			}
-			stretch := abs(pull)*jellyPull + abs(velocity)*jellySpeed
-			s.jelly = rail.AnimateTo("gg:side-jelly", min(stretch, jellyMax), jellySpring)
-		} else {
-			s.followY = rail.AnimateTo("gg:side-follow", 0, followSpring)
-			s.jelly = rail.AnimateTo("gg:side-jelly", 0, jellySpring)
+		s.grow = clamp(rail.AnimateTo("gg:side-grow", boolFloat(active), growSpring), 0, 1)
+		pull := float32(0)
+		if s.press >= 0 && (s.pressedChosen || s.dragging) {
+			pull = s.pointerY - s.grab - (s.y + s.h/2)
 		}
+		s.followY = rail.AnimateTo("gg:side-follow", soft(pull, followMax), followSpring)
+		// Use the spring's analytical velocity (matching tabs) so jelly stretch
+		// stays smooth throughout the entire slide and settles cleanly on landing.
+		velocity := rail.Velocity("gg:side-y") + rail.Velocity("gg:side-h")/2
+		stretch := float32(0)
+		if active {
+			stretch = abs(pull)*jellyPull + abs(velocity)*jellySpeed
+		}
+		s.jelly = rail.AnimateTo("gg:side-jelly", min(stretch, jellyMax), jellySpring)
 	}
-	s.lastY, s.lastTime = s.y, now
 
 	s.focusIdx = -1
 	for i := range elems {
@@ -1032,10 +1030,6 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 			// keeps the offset.
 			s.press = pressed
 			s.pressedChosen = pressed < len(s.all) && s.all[pressed] == *b.selected
-			if !s.pressedChosen {
-				// A press on another item ends any hold the pane had.
-				s.activeUntil = time.Time{}
-			}
 			_, py, _ := elems[pressed].PointerPosition()
 			s.startY = rects[pressed].Y + py
 			s.pointerY = s.startY
@@ -1075,11 +1069,6 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 				s.chosenRow = i
 				elems[i].Focus()
 			}
-		} else if s.pressedChosen {
-			// Hold the press on for a moment, and ask for the frame that
-			// ends it: a quick click shows the growth without another input.
-			s.activeUntil = now.Add(activeHold)
-			c.After(activeHold)
 		}
 		s.press = -1
 		s.dragging = false
@@ -1093,15 +1082,25 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 		}
 	}
 
-	// The pane's target: the chosen item, or the item under the pointer while
-	// a drag goes on, its height following that item as it moves.
-	spring := layoutSpring
+	// The pane's target: preview a pressed item immediately (matching tabs),
+	// follow the pointer while dragging, or settle on the chosen item.
+	var spring ui.Animation
 	i := s.chosenRow
 	if i < 0 || i >= len(rects) {
 		i = 0
 	}
+	if s.press >= 0 && !s.dragging && s.press < len(rects) && (s.press >= len(s.disabled) || !s.disabled[s.press]) {
+		if !s.started {
+			s.x = b.Element.Jump("gg:side-x", rects[i].X)
+			s.y = b.Element.Jump("gg:side-y", rects[i].Y)
+			s.w = b.Element.Jump("gg:side-w", rects[i].W)
+			s.h = b.Element.Jump("gg:side-h", rects[i].H)
+		}
+		i = s.press
+	}
 	target := rects[i]
 	if s.dragging {
+		s.slideSet = false
 		spring = trackSpring
 		if n, ok := nearest(rects, s.disabled, s.pointerY-s.grab); ok {
 			target = rects[n]
@@ -1112,15 +1111,22 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 				rects[len(rects)-1].Y+rects[len(rects)-1].H-target.H/2)
 			target.Y = center - target.H/2
 		}
+	} else {
+		// Keep one distance-scaled spring for the whole slide, matching tabs.
+		if !s.slideSet || target.Y != s.slideY || target.H != s.slideH {
+			distance := max(abs((target.Y+target.H/2)-(s.y+s.h/2)), abs(target.H-s.h))
+			s.slide = slideSpring(distance)
+			s.slideY, s.slideH = target.Y, target.H
+			s.slideSet = true
+		}
+		spring = s.slide
 	}
 
 	if !s.started {
-		// The first target is where the pane starts: it does not fly in from
-		// the corner as the window opens.
-		s.x = b.Element.AnimateTo("gg:side-x", target.X, spring)
-		s.y = b.Element.AnimateTo("gg:side-y", target.Y, spring)
-		s.w = b.Element.AnimateTo("gg:side-w", target.W, spring)
-		s.h = b.Element.AnimateTo("gg:side-h", target.H, spring)
+		s.x = b.Element.Jump("gg:side-x", target.X)
+		s.y = b.Element.Jump("gg:side-y", target.Y)
+		s.w = b.Element.Jump("gg:side-w", target.W)
+		s.h = b.Element.Jump("gg:side-h", target.H)
 		s.started = true
 		return
 	}
@@ -1134,13 +1140,15 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 // draw paints the pane and the focus mark. The pane is drawn here, in the
 // rail's draw pass, so that the labels paint over it and a glass pane reads the
 // tray under it.
-func paneBox(r ui.Rect, s *state) (ui.Rect, float32) {
+func paneBox(r ui.Rect, m metrics, s *state) (ui.Rect, float32) {
 	// The pane grows around its middle when it is pressed, follows the
 	// pointer a little as it is dragged out, and stretches like jelly along
-	// the way.
+	// the way. Adding m.pad + paneOverhangX ensures the lifted lens overhangs
+	// the rail's left/right vertical borders consistently across SM/MD/LG so
+	// the vertical edges visibly refract through the curved capsule ends.
 	scale := 1 + (growScale-1)*s.grow
-	w := s.w * scale * (1 - 0.5*s.jelly)
-	h := s.h * scale * (1 + s.jelly)
+	w := (s.w + 2*(m.pad+paneOverhangX)*s.grow) * (1 - 0.5*s.jelly)
+	h := (s.h + 2*paneOverhangY*s.grow) * (1 + s.jelly)
 	// The grown, following pane stays inside the rail: what it would leave
 	// past the edge reads as a cut-off block, so the follow stops there.
 	cx, cy := r.X+s.x+s.w/2, r.Y+s.y+s.h/2+s.followY
@@ -1177,7 +1185,7 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, m metrics, s *
 		return
 	}
 	sx, sy := winW/lb.W, winH/lb.H
-	localBox, scale := paneBox(ui.Rect{W: lb.W, H: lb.H}, s)
+	localBox, scale := paneBox(ui.Rect{W: lb.W, H: lb.H}, m, s)
 	box := ui.Rect{
 		X: wx0 + localBox.X*sx,
 		Y: wy0 + localBox.Y*sy,
@@ -1210,7 +1218,7 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
-	box, scale := paneBox(r, s)
+	box, scale := paneBox(r, m, s)
 	inner := ui.Rect{X: box.X - r.X, Y: box.Y - r.Y, W: box.W, H: box.H}
 	var radii [4]float32
 	if b.cfg.pill {
@@ -1225,25 +1233,19 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
 	}
 
-	// At rest the item chosen lies in the glass face; held, it cross-fades
-	// smoothly into the stylesheet's pane as it grows and moves.
+	// At rest the chosen item sits on a frosted contrast pane; pressed and
+	// enlarged it becomes highly transparent so underlying text stays clear.
 	_, isLiquid := pane.(liquid.Material)
-	lifted := b.cfg.skin != skinSolid && isLiquid && s.grow > 0.004
+	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.grow > 0.004
 	switch {
 	case b.cfg.skin == skinSolid:
 		p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
 		g := clamp(s.grow, 0, 1)
-		if g < 0.99 {
-			// The chosen item lies in the glass plugin's clear glass: what is
-			// behind the rail shows through, bent at its rim.
-			glass.Glass{Style: glass.Clear, Tint: ui.RGB(255, 255, 255).Alpha(0.24 * (1 - g)), Interactive: true}.PaintMaterial(p, box, radii)
-		}
+		fillAlpha := 1 - 0.80*g
+		face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge,
+			[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
 		if g > 0.01 {
-			// Held, the stylesheet's pane fades in smoothly over the glass:
-			// its fill stopping inside the hairline, and the line of light
-			// along its top edge.
-			face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(g), t.Edge.Alpha(g),
-				[]face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(g)}}, 1)
+			corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(0.65*g))
 		}
 	default:
 		if pane != nil && !lifted {

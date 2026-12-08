@@ -202,6 +202,18 @@ func LightIntensity(intensity float32) Option {
 	return optionFunc(func(c *config) { c.lightIntensity = intensity })
 }
 
+// LightBloomWidth sets the Gaussian halo width for Glow and Sweep as a
+// multiple of the default width, independently of the core stroke.
+func LightBloomWidth(scale float32) Option {
+	return optionFunc(func(c *config) { c.lightBloomWidth = scale })
+}
+
+// LightIncidenceAngle sets the Specular light's angle from the screen normal,
+// in degrees, for Fresnel reflection around the perimeter.
+func LightIncidenceAngle(degrees float32) Option {
+	return optionFunc(func(c *config) { c.lightIncidence = &degrees })
+}
+
 // LightAngle sets the directional angle of edge lighting in degrees (e.g. -135
 // for upper-left, -45 for upper-right, 180 for left). Zero uses the mode's
 // default angle.
@@ -245,6 +257,8 @@ type config struct {
 	lightSecondary     ui.Color
 	lightIntensity     float32
 	lightAngle         float32
+	lightBloomWidth    float32
+	lightIncidence     *float32
 	lightSpread        float32
 	animated           bool
 }
@@ -365,17 +379,19 @@ func New(c *ui.Context, opts ...Option) Card {
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if lightMode != light.None {
 				light.DrawRect(p, r, radius, light.Spec{
-					Mode:        lightMode,
-					Color:       lightColor,
-					Secondary:   cfg.lightSecondary,
-					Intensity:   cfg.lightIntensity,
-					Angle:       cfg.lightAngle,
-					Spread:      cfg.lightSpread,
-					AdaptiveRim: lightMode == light.Specular,
-					Dark:        t.Dark,
-					Animated:    cfg.animated,
-					Pointer:     lightPtr,
-					TipFlare:    lightMode == light.Sweep,
+					Mode:            lightMode,
+					Color:           lightColor,
+					Secondary:       cfg.lightSecondary,
+					Intensity:       cfg.lightIntensity,
+					Angle:           cfg.lightAngle,
+					BloomWidthScale: cfg.lightBloomWidth,
+					IncidenceAngle:  cfg.lightIncidence,
+					Spread:          cfg.lightSpread,
+					AdaptiveRim:     lightMode == light.Specular,
+					Dark:            t.Dark,
+					Animated:        cfg.animated,
+					Pointer:         lightPtr,
+					TipFlare:        lightMode == light.Sweep,
 				})
 			}
 			if focus > 0.01 {

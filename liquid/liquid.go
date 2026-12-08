@@ -63,6 +63,13 @@ func LiftedLens(base ui.Material, lift float32) Material {
 	}
 	m.Style = Clear
 	m.Specular = true
+	// A lifted lens paints above text and icons: keep its interior crystal
+	// clear (no nested white veil, light tint only) so underlying labels stay
+	// sharp and legible while the outer bezel bends and catches light.
+	m.Nested = false
+	if m.Tint.A > 0 {
+		m.Tint.A = uint8(float32(m.Tint.A) * 0.25)
+	}
 	// Clear explicit large panel values so paintLens applies the lifted-lens
 	// short-side proportions (Bezel ~12%, Refraction ~15.5%).
 	m.Bezel = 0
@@ -314,23 +321,23 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	}
 	var bezel, refraction float32
 	if m.lift > 0 || m.Magnify > 1.001 {
-		// Raised optical lens (Glass-HQ/liquid-glass lensAt standard):
-		// only the outer ~12% bends with ~15.5% max rim displacement, leaving
-		// the center ~76% flat and sharp without duplicated ghost text.
+		// Raised optical lens: outer ~16% bends with ~19% max rim displacement
+		// so overhanging bar/rail borders visibly refract through the curved
+		// bezel while the central ~68% stays flat and crisp over the label.
 		lift := m.lift
 		if lift <= 0 {
 			lift = 1
 		}
 		bezel = m.Bezel
 		if bezel <= 0 {
-			bezel = max(1, 0.12*shortSide)
+			bezel = max(1, 0.16*shortSide)
 		}
-		bezel = min(bezel, max(1, 0.14*shortSide))
+		bezel = min(bezel, max(1, 0.18*shortSide))
 		refraction = m.Refraction
 		if refraction <= 0 {
-			refraction = max(1, 0.155*shortSide*lift)
+			refraction = max(1, 0.19*shortSide*lift)
 		}
-		refraction = min(refraction, max(1, 0.18*shortSide))
+		refraction = min(refraction, max(1, 0.22*shortSide))
 	} else {
 		// Standard glass surface: cap bezel to 22% of the shorter side (so at
 		// least 56% of the center stays unbent) and refraction to 28% (so rim
@@ -352,6 +359,14 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 
 	dark := p.Theme().Dark
 	tone := toneFor(m.Style, dark)
+	if m.lift > 0 {
+		// Suppress milky tone lift on a lifted lens so underlying text stays
+		// high-contrast and crisp through the enlarged glass.
+		keep := max(1-m.lift, 0)
+		tone.shadowLift *= keep
+		tone.rolloff *= keep
+		tone.tintWeight *= keep
+	}
 	rim, shade := float32(0), float32(0)
 	if m.Specular {
 		rim, shade = 0.55, 0.30

@@ -143,12 +143,12 @@ var (
 	nextIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
 
 	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.16}}
+	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
 	barSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
 )
 
 const (
-	paneOverhang  float32 = 5.5 // DIPs the pressed glass lens blooms past each side
+	paneOverhang  float32 = 8.5 // DIPs the pressed glass lens blooms past each side
 	pressScale    float32 = 1.02
 	stretchMax    float32 = 0.16
 	stretchFactor float32 = 0.00018
@@ -573,13 +573,9 @@ func drawSlider(
 			case skinLiquid:
 				glass.Glass{Style: glass.Clear}.PaintMaterial(p, box, radii)
 			default:
-				// Transparent refracting Liquid Glass lens for both Solid and Lens skins.
-				liquid.Material{
-					Style:      liquid.Clear,
-					Refraction: 8 + 22*s.bloom,
-					Bezel:      4 + 12*s.bloom,
-					Specular:   true,
-				}.PaintMaterial(p, box, radii)
+				// High-transparency refracting lens so page numbers underneath
+				// stay sharp and legible while pressed or dragged.
+				liquid.LiftedLens(restPaneMat, s.bloom).PaintMaterial(p, box, radii)
 			}
 			// Crisp specular edge rim so the magnified transparent lens reads clearly
 			// even over uniform backdrops.
@@ -685,15 +681,15 @@ func pageItems(cur, total, siblings int) []int {
 func materials(cfg config) (bar, restPane ui.Material) {
 	switch cfg.skin {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Clear}
+		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
 		return liquid.Material{
 				Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
 			}, liquid.Material{
-				Style: liquid.Clear, Refraction: 22, Bezel: 12, Specular: true,
+				Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
 			}
 	case skinCustom:
-		return cfg.face, glass.Glass{Style: glass.Clear}
+		return cfg.face, glass.Glass{Style: glass.Regular}
 	}
 	return nil, nil
 }

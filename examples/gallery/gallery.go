@@ -361,7 +361,8 @@ type demo struct {
 	iridescent iridescentState
 
 	// lighting holds the interactive specular tuning parameters for the Lighting page.
-	lighting lightingState
+	lighting     lightingState
+	lineLighting lineLightingState
 
 	// showcase holds the interactive state for the Daily Ritual app demo page.
 	showcase showcaseState
@@ -445,6 +446,7 @@ func newDemo() *demo {
 	d.popupTune = defaultPopupTune()
 	d.iridescent = newIridescentState()
 	d.lighting = newLightingState()
+	d.lineLighting = lineLightingState{glowHalo: 100, sweepHalo: 100, incidence: 54}
 	d.showcase = newShowcaseState()
 	if photo, err := ui.DecodeBitmap(backdropLightJPEG); err == nil {
 		d.photo = photo
@@ -3107,8 +3109,8 @@ func (app *demo) tabLensFace(t theme.Theme) (ui.Material, ui.Material) {
 		Refraction: 30, Bezel: 16, Specular: true,
 	}
 	pane := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Clear,
-		Refraction: 24, Bezel: 14, Specular: true,
+		SoftwareLens: app.softwareLens, Style: liquid.Regular,
+		Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 	}
 	return bar, pane
 }
@@ -3335,8 +3337,8 @@ func (app *demo) sidebarLensFace(t theme.Theme) (ui.Material, ui.Material) {
 		Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 	}
 	pane := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Clear,
-		Refraction: 24, Bezel: 14, Specular: true,
+		SoftwareLens: app.softwareLens, Style: liquid.Regular,
+		Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 	}
 	return rail, pane
 }

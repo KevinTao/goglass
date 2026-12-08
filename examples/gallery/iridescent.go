@@ -9,10 +9,10 @@ import (
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
-	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/components/slider"
-	"github.com/kevintao/goglass/theme"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/theme"
 )
 
 // iconSparkle is the 4-point star icon shown in the hero 3D Glass Card.
@@ -546,8 +546,8 @@ func drawNeonStageBackdrop(p *ui.Painter, r ui.Rect) {
 	orb(ui.RGBA(62, 198, 255, 0.62), r.W*0.86, r.H*0.22, r.W*0.21)
 }
 
-func labSlider(c *ui.Context, t theme.Theme, noteColor ui.Color, label string, val *float64, lo, hi, step float64, readout string) {
-	ui.Column(c).Width(185).Gap(6).Children(func() {
+func labSlider(c *ui.Context, t theme.Theme, noteColor ui.Color, label string, val *float64, lo, hi, step float64, readout string) ui.Element {
+	return ui.Column(c).Width(185).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(t.Foreground)
 			ui.Text(c, readout).FontSize(11.5).TextColor(noteColor)

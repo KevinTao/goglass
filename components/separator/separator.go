@@ -84,6 +84,18 @@ func LightIntensity(intensity float32) Option {
 	return optionFunc(func(cfg *config) { cfg.lightIntensity = intensity })
 }
 
+// LightBloomWidth sets the Gaussian halo width for Glow and Sweep as a
+// multiple of the default width, independently of the core stroke.
+func LightBloomWidth(scale float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightBloomWidth = scale })
+}
+
+// LightIncidenceAngle sets the Specular light's angle from the screen normal,
+// in degrees, for Fresnel reflection around the line.
+func LightIncidenceAngle(degrees float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightIncidence = &degrees })
+}
+
 // LightAngle shifts the specular highlight angle/position along the separator
 // in degrees.
 func LightAngle(degrees float32) Option {
@@ -124,17 +136,19 @@ func Inset(dips float32) Option {
 }
 
 type config struct {
-	vertical       bool
-	label          string
-	length         float32
-	inset          float32
-	lightEffect    LightEffect
-	lightColor     ui.Color
-	lightSecondary ui.Color
-	lightIntensity float32
-	lightAngle     float32
-	lightSpread    float32
-	animated       bool
+	vertical        bool
+	label           string
+	length          float32
+	inset           float32
+	lightEffect     LightEffect
+	lightColor      ui.Color
+	lightSecondary  ui.Color
+	lightIntensity  float32
+	lightAngle      float32
+	lightBloomWidth float32
+	lightIncidence  *float32
+	lightSpread     float32
+	animated        bool
 }
 
 // Separator is a built separator element.
@@ -174,17 +188,19 @@ func New(c *ui.Context, opts ...Option) Separator {
 			if mode != light.None {
 				x := r.X + w*0.5
 				light.DrawLine(p, x, r.Y, x, r.Y+r.H, light.Spec{
-					Mode:      mode,
-					Color:     lightColor,
-					Secondary: cfg.lightSecondary,
-					Width:     max(1.1, w*1.5),
-					Intensity: cfg.lightIntensity,
-					Angle:     cfg.lightAngle,
-					Spread:    cfg.lightSpread,
-					Dark:      t.Dark,
-					Animated:  cfg.animated,
-					Pointer:   ptr,
-					TipFlare:  mode == light.Sweep,
+					Mode:            mode,
+					Color:           lightColor,
+					Secondary:       cfg.lightSecondary,
+					Width:           max(1.1, w*1.5),
+					Intensity:       cfg.lightIntensity,
+					Angle:           cfg.lightAngle,
+					BloomWidthScale: cfg.lightBloomWidth,
+					IncidenceAngle:  cfg.lightIncidence,
+					Spread:          cfg.lightSpread,
+					Dark:            t.Dark,
+					Animated:        cfg.animated,
+					Pointer:         ptr,
+					TipFlare:        mode == light.Sweep,
 				})
 			}
 		})
@@ -231,18 +247,20 @@ func drawLine(c *ui.Context, t theme.Theme, cfg config, mode light.Mode, lightCo
 		if mode != light.None {
 			y := r.Y + h*0.5
 			light.DrawLine(p, r.X, y, r.X+r.W, y, light.Spec{
-				Mode:        mode,
-				Color:       lightColor,
-				Secondary:   cfg.lightSecondary,
-				Width:       max(1.1, h*1.5),
-				Intensity:   cfg.lightIntensity,
-				Angle:       cfg.lightAngle,
-				Spread:      cfg.lightSpread,
-				Dark:        t.Dark,
-				Animated:    cfg.animated,
-				PhaseOffset: phaseOffset,
-				Pointer:     ptr,
-				TipFlare:    mode == light.Sweep,
+				Mode:            mode,
+				Color:           lightColor,
+				Secondary:       cfg.lightSecondary,
+				Width:           max(1.1, h*1.5),
+				Intensity:       cfg.lightIntensity,
+				Angle:           cfg.lightAngle,
+				BloomWidthScale: cfg.lightBloomWidth,
+				IncidenceAngle:  cfg.lightIncidence,
+				Spread:          cfg.lightSpread,
+				Dark:            t.Dark,
+				Animated:        cfg.animated,
+				PhaseOffset:     phaseOffset,
+				Pointer:         ptr,
+				TipFlare:        mode == light.Sweep,
 			})
 		}
 	})

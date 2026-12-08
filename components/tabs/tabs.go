@@ -382,7 +382,7 @@ var (
 	barSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
 	// bloomSpring enlarges the pane under a press, and lets it settle back
 	// into the tray with a little pop.
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
 )
 
 // A longer slide gets a little more time, with a cap for wide bars.
@@ -398,7 +398,7 @@ const (
 	pressScale    = 1.03
 	pressHold     = 140 * time.Millisecond
 	bloomDelay    = 40 * time.Millisecond
-	paneOverhang  = 6
+	paneOverhang  = 9
 	stretchMax    = 0.38
 	stretchFactor = 0.0007
 	leadFactor    = 0.008
@@ -604,19 +604,22 @@ func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *sta
 func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 	switch cfg.skin {
 	case skinFrost:
-		// The default: a frosted bar of mygo's glass, so that what is behind
-		// it reads through toned and softened rather than hidden, and a pane
-		// of clear glass lying on it that barely blurs or tones.
-		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Clear}
+		// The default: a frosted bar and a brighter frosted resting pane so the
+		// active tab contrasts clearly; on press it lifts into a crystal-clear lens.
+		paneTint := ui.RGB(255, 255, 255).Alpha(0.36)
+		if t.Dark {
+			paneTint = ui.RGB(255, 255, 255).Alpha(0.18)
+		}
+		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Regular, Tint: paneTint}
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Clear}
+		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
-		// A regular bar, and a clearer pane that reads as the one chosen tab
-		// on it, as a raised piece of the same glass.
+		// A regular bar, and a frosted nested pane at rest so the chosen tab
+		// stands out clearly; on press it lifts into a crystal-clear LiftedLens.
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
-			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, Nested: true,
+			Style: liquid.Regular, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
 		if cfg.face != nil {
@@ -971,21 +974,20 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 
 	_, isLiquid := pane.(liquid.Material)
-	lifted := b.cfg.skin != skinSolid && isLiquid && s.bloom > 0.004
+	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.bloom > 0.004
 	if !lifted {
 		paint := func() {
 			switch b.cfg.skin {
 			case skinSolid:
-				// The chosen tab is a pane of clear glass lying in the tray: its
-				// short shadow, its fill stopping inside the hairline, and the
-				// line of light along its top edge. A docked bar keeps the
-				// shadow off the border it fuses with.
+				// The chosen tab sits on a frosted pane at rest and turns
+				// highly transparent while pressed and blooming so text stays crisp.
 				if b.cfg.side == Floating {
 					p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
 				} else {
 					corner.Clip(p, r, barR, func() { p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact) })
 				}
-				face.DrawRadii(p, box, radii, t.Hairline, t.Control, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+				fillAlpha := 1 - 0.78*clamp(s.bloom, 0, 1)
+				face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
 			default:
 				if pane != nil {
 					pane.PaintMaterial(p, box, radii)

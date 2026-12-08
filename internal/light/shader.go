@@ -238,6 +238,8 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 			"Spread":       max(2.0, spread),
 			"Intensity":    intensity,
 			"LightAngle":   angleDeg * float32(math.Pi) / 180.0,
+			"LightDir":     spec.incidentLightDirection(angleDeg),
+			"UseFresnel":   spec.IncidenceAngle != nil,
 			"PrimaryCol":   toVec3(tint),
 			"SecondaryCol": toVec3(sec),
 			"HasSecondary": hasSec,
@@ -257,12 +259,14 @@ var RimWidth float
 var Spread float
 var Intensity float
 var LightAngle float
+var LightDir vec3
+var UseFresnel bool
 var PrimaryCol vec3
 var SecondaryCol vec3
 var HasSecondary float
 var Dark float
 var AdaptiveRim float
-` + corner.KageShapeField + `
+` + corner.KageShapeField + kageSchlick + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
@@ -309,6 +313,18 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	rimFacing := 0.30 + 0.70*max(f1, f2*0.72)
 	rimA := clamp(rimBand*rimFacing*0.66*min(strength, 1.35), 0, 1)
 	rimCol := mix(localTint, vec3(1.0), 0.42)
+	if UseFresnel {
+		// The bevel turns from the screen normal toward the outer rim.
+		u := clamp(1.0-t/(RimWidth+0.75), 0.0, 1.0)
+		z := 1.0-u*u
+		z *= z
+		bevel := vec3(n*sqrt(max(0.0, 1.0-z*z)), z)
+		facing := clamp(dot(bevel, LightDir), 0.0, 1.0)
+		reflectance := schlick(facing)
+		reflected := reflectance * smoothstep(0.0, 0.15, facing)
+		rimA = clamp(rimA*0.42 + rimBand*reflected*min(strength, 1.35), 0, 1)
+		rimCol = mix(localTint, vec3(1.0), 0.25+0.45*reflectance)
+	}
 
 	var contactA float
 	if AdaptiveRim > 0.5 {
@@ -356,9 +372,13 @@ func drawRectEdgeShader(p *ui.Painter, r ui.Rect, radii [4]float32, w, mode, pha
 	}
 
 	pad := spec.resolvedSpread(8)
+	haloSigma := float32(0)
 	if mode == 3 {
 		// For Pointer mode, Spread is the reveal radius; keep outer bloom pad compact.
 		pad = 7
+	} else if spec.BloomWidthScale > 0 {
+		haloSigma = w * spec.BloomWidthScale
+		pad = max(pad, 4*haloSigma)
 	}
 	outer := ui.Rect{
 		X: r.X - pad,
@@ -393,6 +413,7 @@ func drawRectEdgeShader(p *ui.Painter, r ui.Rect, radii [4]float32, w, mode, pha
 			"Radii":           fitted,
 			"Smoothing":       float32(corner.DefaultSmoothing),
 			"RimWidth":        max(1.0, w),
+			"HaloSigma":       haloSigma,
 			"Mode":            mode,
 			"Phase":           phase,
 			"Span":            spec.resolvedSpan(),
@@ -416,6 +437,7 @@ var Pad float
 var Radii vec4
 var Smoothing float
 var RimWidth float
+var HaloSigma float
 var Mode float
 var Phase float
 var Span float
@@ -428,7 +450,7 @@ var RevealSigma float
 var Dark float
 
 const twoPi = 6.2831853
-` + corner.KageShapeField + `
+` + corner.KageShapeField + kageGaussianHalo + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
@@ -457,6 +479,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	coreBand := smoothstep(RimWidth*0.75+0.65, 0.0, ad)
 	bloomWide := exp(-ad/max(RimWidth*2.8, 2.5)) * outFade
 	bloomTight := exp(-ad/max(RimWidth*1.3, 1.2)) * outFade
+	if HaloSigma > 0.0 {
+		r := ad/HaloSigma
+		bloomWide = gaussianHalo(r*r)
+		bloomTight = gaussianHalo(3.24*r*r)
+	}
 
 	if Mode < 1.5 {
 		// Mode 1: Glow (static multi-layer luminous rim + crisp core).

@@ -128,6 +128,98 @@ func TestDrawLineAndArcModes(t *testing.T) {
 	}
 }
 
+func TestLineGaussianBloom(t *testing.T) {
+	for _, mode := range []light.Mode{light.Glow, light.Sweep} {
+		t.Run(mode.String(), func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+					light.DrawLine(p, 16.5, 32.5, 112.5, 32.5, light.Spec{
+						Mode: mode, Width: 2, Color: ui.RGB(255, 255, 255), Dark: true,
+					})
+				})
+			}, 130, 64)
+			tt.SetScale(1)
+			img := tt.Image()
+			const x = 74 // Inside the static sweep, away from its moving head.
+			near, mid, far := img.RGBAAt(x, 34).R, img.RGBAAt(x, 35).R, img.RGBAAt(x, 36).R
+			if !(near > mid && mid > far && far > 0) {
+				t.Errorf("halo should fall off smoothly beyond the core, got %d, %d, %d", near, mid, far)
+			}
+			if img.RGBAAt(x, 43).R != 0 {
+				t.Error("Gaussian tail should fade to the background")
+			}
+			if mode == light.Glow && (img.RGBAAt(116, 32).R == 0 || img.RGBAAt(123, 32).R != 0) {
+				t.Error("Glow should fade past the end of the line")
+			}
+			tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+			tt.Frame()
+			img = tt.Image()
+			if img.RGBAAt(x, 34).R != 0 || img.RGBAAt(x, 32).R == 0 {
+				t.Error("reducing transparency should suppress the halo and keep the core")
+			}
+		})
+	}
+}
+
+func TestLineFresnelReflectsAtGrazingAngles(t *testing.T) {
+	render := func(angle float32, incidence *float32) *image.RGBA {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				light.DrawLine(p, 16.5, 32.5, 112.5, 32.5, light.Spec{
+					Mode: light.Specular, Width: 6.25, Angle: angle, IncidenceAngle: incidence,
+					Color: ui.RGB(255, 255, 255), Dark: true,
+				})
+			})
+		}, 130, 64)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+	above, below := render(-90, nil), render(90, nil)
+	const x, upper, center, lower = 64, 27, 32, 37
+	if above.RGBAAt(x, upper).R <= above.RGBAAt(x, center).R {
+		t.Error("grazing reflection should be stronger than the face-on reflection")
+	}
+	if above.RGBAAt(x, upper).R <= below.RGBAAt(x, upper).R || below.RGBAAt(x, lower).R <= above.RGBAAt(x, lower).R {
+		t.Error("changing the light azimuth should swap the brighter bevel edge")
+	}
+	// At this azimuth the hotspot stays centered as the incidence changes.
+	normal, grazing := float32(0), float32(80)
+	if render(-90, &grazing).RGBAAt(x, center).R <= render(-90, &normal).RGBAAt(x, center).R {
+		t.Error("grazing illumination should increase Fresnel reflection at the center")
+	}
+}
+
+func TestGaussianArcHaloFollowsTheCurve(t *testing.T) {
+	render := func(width float32, clockwise bool) *image.RGBA {
+		end := float32(0)
+		if !clockwise {
+			end = -math.Pi
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				light.DrawArc(p, 60.5, 60.5, 30, -math.Pi/2, end, light.Spec{
+					Mode: light.Glow, Width: 2, Color: ui.RGB(255, 255, 255), Dark: true, BloomWidthScale: width,
+				})
+			})
+		}, 121, 121)
+		tt.SetScale(1)
+		return tt.Image()
+	}
+	for _, clockwise := range []bool{true, false} {
+		narrow, wide := render(0.5, clockwise), render(2, clockwise)
+		x := 85
+		if !clockwise {
+			x = 120 - x
+		}
+		if wide.RGBAAt(x, 35).R <= narrow.RGBAAt(x, 35).R {
+			t.Errorf("clockwise=%v: a wider halo should brighten pixels outside the arc", clockwise)
+		}
+		if wide.RGBAAt(120-x, 35).R != 0 {
+			t.Errorf("clockwise=%v: halo appeared on the opposite side of the dial", clockwise)
+		}
+	}
+}
+
 func TestDrawPathAndDegenerateInputs(t *testing.T) {
 	bg := ui.RGB(10, 12, 20)
 	tt := ui.NewTester(func(c *ui.Context) {

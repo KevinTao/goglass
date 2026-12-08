@@ -243,6 +243,18 @@ func LightSecondary(color ui.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
 }
 
+// LightBloomWidth sets the Gaussian halo width for Glow and Sweep as a
+// multiple of the default width, independently of the core stroke.
+func LightBloomWidth(scale float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightBloomWidth = scale })
+}
+
+// LightIncidenceAngle sets the Specular light's angle from the screen normal,
+// in degrees, for Fresnel reflection around the arc.
+func LightIncidenceAngle(degrees float32) Option {
+	return optionFunc(func(cfg *config) { cfg.lightIncidence = &degrees })
+}
+
 // LightAngle sets the directional angle in degrees for Specular and Iridescent
 // arc highlights.
 func LightAngle(degrees float32) Option {
@@ -436,26 +448,28 @@ type config struct {
 	small              bool
 	radius             float32
 
-	lo, hi       float64
-	start, sweep float32
-	anglesSet    bool
-	major, minor int
-	ticksSet     bool
-	tickLabels   bool
-	zones        []Zone
-	redline      *float64
-	progress     int
-	needle         int
-	glow           int
-	lightEffect    LightEffect
-	lightEffectSet bool
-	lightIntensity float32
-	lightSecondary ui.Color
-	lightAngle     float32
-	lightSpread    float32
-	bezelTicks     int
-	readout      bool
-	format       func(float64) string
+	lo, hi          float64
+	start, sweep    float32
+	anglesSet       bool
+	major, minor    int
+	ticksSet        bool
+	tickLabels      bool
+	zones           []Zone
+	redline         *float64
+	progress        int
+	needle          int
+	glow            int
+	lightEffect     LightEffect
+	lightEffectSet  bool
+	lightIntensity  float32
+	lightSecondary  ui.Color
+	lightAngle      float32
+	lightBloomWidth float32
+	lightIncidence  *float32
+	lightSpread     float32
+	bezelTicks      int
+	readout         bool
+	format          func(float64) string
 
 	tint        ui.Color
 	interactive bool
@@ -1049,17 +1063,19 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 				spread = clamp(g.radius*0.30, 14, 42)
 			}
 			light.DrawArcPointer(p, cx, cy, midR, start, end, r.X+lightPtr.X, r.Y+lightPtr.Y, light.Spec{
-				Mode:      mode,
-				Color:     tint,
-				Secondary: cfg.lightSecondary,
-				Width:     max(2.5, g.bandWidth*0.36),
-				Intensity: cfg.lightIntensity,
-				Angle:     cfg.lightAngle,
-				Dark:      t.Dark,
-				Animated:  cfg.animated,
-				Pointer:   lightPtr,
-				TipFlare:  showGlowFor(cfg) || mode == light.Glow || mode == light.Sweep,
-				Spread:    spread,
+				Mode:            mode,
+				Color:           tint,
+				Secondary:       cfg.lightSecondary,
+				Width:           max(2.5, g.bandWidth*0.36),
+				Intensity:       cfg.lightIntensity,
+				Angle:           cfg.lightAngle,
+				BloomWidthScale: cfg.lightBloomWidth,
+				IncidenceAngle:  cfg.lightIncidence,
+				Dark:            t.Dark,
+				Animated:        cfg.animated,
+				Pointer:         lightPtr,
+				TipFlare:        showGlowFor(cfg) || mode == light.Glow || mode == light.Sweep,
+				Spread:          spread,
 			})
 		} else if showGlowFor(cfg) {
 			tipX, tipY := pointOn(cx, cy, midR, end)
@@ -1411,17 +1427,19 @@ func drawArcProgress(p *ui.Painter, r ui.Rect, cx, cy, rad, trackR, arcW, start,
 		clipCircle.Circle(cx, cy, clipR)
 		p.ClipPath(&clipCircle, func() {
 			light.DrawArcPointer(p, cx, cy, trackR, start, end, r.X+lightPtr.X, r.Y+lightPtr.Y, light.Spec{
-				Mode:      mode,
-				Color:     tint,
-				Secondary: cfg.lightSecondary,
-				Width:     arcW,
-				Intensity: cfg.lightIntensity,
-				Angle:     cfg.lightAngle,
-				Dark:      dark,
-				Animated:  cfg.animated,
-				Pointer:   lightPtr,
-				TipFlare:  tipFlare || mode == light.Sweep || mode == light.Iridescent,
-				Spread:    spread,
+				Mode:            mode,
+				Color:           tint,
+				Secondary:       cfg.lightSecondary,
+				Width:           arcW,
+				Intensity:       cfg.lightIntensity,
+				Angle:           cfg.lightAngle,
+				BloomWidthScale: cfg.lightBloomWidth,
+				IncidenceAngle:  cfg.lightIncidence,
+				Dark:            dark,
+				Animated:        cfg.animated,
+				Pointer:         lightPtr,
+				TipFlare:        tipFlare || mode == light.Sweep || mode == light.Iridescent,
+				Spread:          spread,
 			})
 		})
 		return
