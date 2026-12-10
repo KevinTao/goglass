@@ -624,11 +624,15 @@ func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animati
 	}
 	// Pressed, the button sits down on the page: it moves a DIP, and the
 	// shadow under it gathers closer.
-	if press > 0 && !b.c.Preferences().ReduceMotion {
-		el.Translate(0, press)
+	if !b.c.Preferences().ReduceMotion {
+		if press > 0 {
+			el.Translate(0, press)
+		}
 		if b.cfg.pressScale < 1 {
-			scale := 1 - (1-b.cfg.pressScale)*press
-			el.Scale(scale, scale)
+			scale := motion.PressScale(el, "gg:press-scale", pressed, b.cfg.pressScale)
+			if scale != 1 {
+				el.Scale(scale, scale)
+			}
 		}
 	}
 

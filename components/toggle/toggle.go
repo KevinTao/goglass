@@ -199,9 +199,10 @@ const (
 )
 
 var (
-	slideSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.14}}
-	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond}}
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.14}}
+	slideSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.14}}
+	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond}}
+	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.14}}
+	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 )
 
 type state struct {
@@ -346,10 +347,12 @@ func (sw *Switch) updateAndPaint(c *ui.Context, t theme.Theme, m metrics, s *sta
 		s.bloom, s.stretch = 0, 0
 	} else {
 		bloom := float32(0)
+		bloomAnim := bloomBackSpring
 		if held && !now.Before(s.bloomAt) {
 			bloom = 1
+			bloomAnim = bloomSpring
 		}
-		s.bloom = clamp(el.AnimateTo("gg:switch-bloom", bloom, bloomSpring), 0, 1)
+		s.bloom = clamp(el.AnimateTo("gg:switch-bloom", bloom, bloomAnim), -0.25, 1.15)
 		speed := el.Velocity("gg:switch-pos") * travel
 		s.stretch = min(stretchMax, abs(speed)*stretchFactor)
 	}

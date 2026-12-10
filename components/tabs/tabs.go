@@ -377,12 +377,14 @@ func flushDocked(radii *[4]float32, pane, bar ui.Rect, side Side) {
 // takes the distance's own spring, from slideSpring.
 var (
 	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	// barSpring lifts the whole bar under a press and sets it back when the
-	// press ends. It settles without overshooting: only the size changes.
-	barSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
-	// bloomSpring enlarges the pane under a press, and lets it settle back
-	// into the tray with a little pop.
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	// barSpring lifts the whole bar under a press; barBackSpring lets it settle
+	// back with a slight bounce when the press ends.
+	barSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
+	barBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	// bloomSpring enlarges the pane under a press; bloomBackSpring lets it
+	// settle back into the tray with a slight bounce.
+	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 )
 
 // A longer slide gets a little more time, with a cap for wide bars.
@@ -580,7 +582,7 @@ func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *sta
 	lean := clamp(-s.lead*1.5, -18, 18)
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, s.bloom)
+	lm := liquid.LiftedLens(pane, clamp(s.bloom, 0, 1))
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -705,19 +707,23 @@ func (b *Tabs) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []
 		s.bloom = 0
 	} else {
 		target := float32(1)
+		scaleAnim := barBackSpring
 		if s.press >= 0 || s.dragging || now.Before(s.pressUntil) {
 			target = pressScale
+			scaleAnim = barSpring
 		}
-		s.scale = list.AnimateTo("gg:tab-scale", target, barSpring)
+		s.scale = list.AnimateTo("gg:tab-scale", target, scaleAnim)
 		list.Scale(s.scale, s.scale)
 
 		// The pane is the tab's own size at rest. Held down, it starts to
-		// grow after a short delay; let go, it shrinks again at once.
+		// grow after a short delay; let go, it shrinks again with a slight bounce.
 		bloom := float32(0)
+		bloomAnim := bloomBackSpring
 		if s.press >= 0 && !now.Before(s.bloomAt) {
 			bloom = 1
+			bloomAnim = bloomSpring
 		}
-		s.bloom = clamp(list.AnimateTo("gg:tab-bloom", bloom, bloomSpring), 0, 1)
+		s.bloom = clamp(list.AnimateTo("gg:tab-bloom", bloom, bloomAnim), -0.25, 1.15)
 	}
 
 	// The highlight the bar wears while it is held, at the pointer, as the

@@ -18,8 +18,10 @@ var (
 	// FastFade handles quick opacity transitions such as backdrop scrims.
 	FastFade = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 
-	// Press gives interactive controls a crisp springy press/release feel.
-	Press = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	// Press gives interactive controls a crisp springy press feel; PressBack
+	// adds a slight bounce when springing back to rest on release.
+	Press     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	PressBack = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 
 	// Toggle drives state indicators: checkmarks, radio dots, chevrons, sort
 	// arrows and active pills.
@@ -75,10 +77,12 @@ func PressScale(el ui.Element, key string, pressed bool, pressedScale float32) f
 		return 1
 	}
 	target := float32(1)
+	anim := PressBack
 	if pressed {
 		target = pressedScale
+		anim = Press
 	}
-	return el.AnimateTo(key, target, Press)
+	return el.AnimateTo(key, target, anim)
 }
 
 // BusyIndicator shows indeterminate work with a static ring under ReduceMotion.

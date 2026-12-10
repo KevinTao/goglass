@@ -256,9 +256,10 @@ const transition = 150 * time.Millisecond
 var (
 	trackSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
 	settleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond}}
-	// bloomSpring enlarges the knob under a press, and lets it settle back
-	// with a little pop.
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	// bloomSpring enlarges the knob under a press; bloomBackSpring lets it
+	// settle back with a slight bounce.
+	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
+	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 )
 
 // The press: how long it waits before the knob blooms, how far it blooms, how
@@ -427,10 +428,12 @@ func (b *Slider) paint(c *ui.Context, t theme.Theme, m metrics, s *state, fromRi
 		s.bloom, s.stretch, s.lead = 0, 0, 0
 	} else {
 		bloom := float32(0)
+		bloomAnim := bloomBackSpring
 		if held && !now.Before(s.bloomAt) {
 			bloom = 1
+			bloomAnim = bloomSpring
 		}
-		s.bloom = clamp(el.AnimateTo("gg:slider-bloom", bloom, bloomSpring), 0, 1)
+		s.bloom = clamp(el.AnimateTo("gg:slider-bloom", bloom, bloomAnim), -0.25, 1.15)
 
 		// How fast the knob is moving, across the track, adds to its
 		// stretch and its lean: a soft body dragged along, not a dot.

@@ -142,9 +142,11 @@ var (
 	prevIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`))
 	nextIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
 
-	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	barSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
+	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
+	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
+	barSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
+	barBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
 )
 
 const (
@@ -483,13 +485,19 @@ func updateSlider(
 		}
 	} else {
 		bloomTarget := motion.Bool(s.press >= 0 || s.dragging)
-		s.bloom = motion.Clamp01(bar.AnimateTo("gg:pg-bloom", bloomTarget, bloomSpring))
+		bloomAnim := bloomBackSpring
+		if bloomTarget > 0 {
+			bloomAnim = bloomSpring
+		}
+		s.bloom = clamp32(bar.AnimateTo("gg:pg-bloom", bloomTarget, bloomAnim), -0.25, 1.15)
 
 		scaleTarget := float32(1)
+		scaleAnim := barBackSpring
 		if s.press >= 0 || s.dragging {
 			scaleTarget = pressScale
+			scaleAnim = barSpring
 		}
-		s.scale = bar.AnimateTo("gg:pg-scale", scaleTarget, barSpring)
+		s.scale = bar.AnimateTo("gg:pg-scale", scaleTarget, scaleAnim)
 		if s.scale != 1 {
 			bar.Scale(s.scale, s.scale)
 		}
@@ -519,7 +527,7 @@ func drawSlider(
 			box := sliderBox(r, s)
 			rad := min(pillRadius, min(box.W, box.H)/2)
 			radii := [4]float32{rad, rad, rad, rad}
-			restAlpha := 1 - s.bloom
+			restAlpha := 1 - motion.Clamp01(s.bloom)
 
 			paintRest := func() {
 				if cfg.skin == skinSolid {
@@ -557,15 +565,16 @@ func drawSlider(
 		rad := box.H / 2
 		radii := [4]float32{rad, rad, rad, rad}
 
+		b := motion.Clamp01(s.bloom)
 		paintLens := func() {
 			// Soft elevated drop shadow as the glass lens lifts off the bar.
-			p.Shadow(box, rad, 0, 4*s.bloom, 14*s.bloom, -2, t.Shade.Alpha(0.55*s.bloom))
+			p.Shadow(box, rad, 0, 4*b, 14*b, -2, t.Shade.Alpha(0.55*b))
 
 			if p.Preferences().ReduceTransparency {
 				face.Draw(p, box, rad, t.Hairline,
-					t.Control.Alpha(0.35*s.bloom),
-					t.Rim.Alpha(0.9*s.bloom),
-					[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(s.bloom)}}, 1)
+					t.Control.Alpha(0.35*b),
+					t.Rim.Alpha(0.9*b),
+					[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(b)}}, 1)
 				return
 			}
 
@@ -575,13 +584,13 @@ func drawSlider(
 			default:
 				// High-transparency refracting lens so page numbers underneath
 				// stay sharp and legible while pressed or dragged.
-				liquid.LiftedLens(restPaneMat, s.bloom).PaintMaterial(p, box, radii)
+				liquid.LiftedLens(restPaneMat, b).PaintMaterial(p, box, radii)
 			}
 			// Crisp specular edge rim so the magnified transparent lens reads clearly
 			// even over uniform backdrops.
-			rim := ui.RGB(255, 255, 255).Alpha(0.55 * s.bloom)
+			rim := ui.RGB(255, 255, 255).Alpha(0.55 * b)
 			if t.Dark {
-				rim = ui.RGB(255, 255, 255).Alpha(0.38 * s.bloom)
+				rim = ui.RGB(255, 255, 255).Alpha(0.38 * b)
 			}
 			p.Stroke(box, rim, rad, max(t.Hairline, 1))
 		}

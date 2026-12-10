@@ -233,6 +233,19 @@ func Animated(animated bool) Option {
 	return optionFunc(func(c *config) { c.animated = animated })
 }
 
+// DragFollow enables or disables the press-and-drag follow and soft-body
+// stretch animation when the card is pressed and dragged (default true; always
+// respects Reduce Motion).
+func DragFollow(enabled bool) Option {
+	return optionFunc(func(c *config) { c.dragFollow = enabled })
+}
+
+// PressGrow enables or disables the press-grow scale animation when the card
+// is pressed (default true; always respects Reduce Motion).
+func PressGrow(enabled bool) Option {
+	return optionFunc(func(c *config) { c.pressGrow = enabled })
+}
+
 type skin uint8
 
 const (
@@ -260,11 +273,13 @@ type config struct {
 	lightIncidence     *float32
 	lightSpread        float32
 	animated           bool
+	dragFollow         bool
+	pressGrow          bool
 }
 
 // New builds a card showing the sections its options give, in that order.
 func New(c *ui.Context, opts ...Option) Card {
-	cfg := config{animated: true}
+	cfg := config{animated: true, dragFollow: true, pressGrow: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -408,7 +423,10 @@ func New(c *ui.Context, opts ...Option) Card {
 	// Pressed on a area of its own and moved, the card follows the pointer
 	// a little. A press on a control inside it is the control's, not the
 	// card's, so the card stays where it is then.
-	follow.Apply(c, el, el, follow.Options{})
+	follow.Apply(c, el, el, follow.Options{
+		NoFollow: !cfg.dragFollow,
+		NoGrow:   !cfg.pressGrow,
+	})
 	return Card{Element: el}
 }
 

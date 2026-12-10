@@ -315,10 +315,12 @@ const transition = 150 * time.Millisecond
 // spring for a choice, a tight track spring for a drag, and a snappy bloom
 // spring for press growth and settle.
 var (
-	trackSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	growSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	followSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}}
-	jellySpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.24}}
+	trackSpring      = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
+	growSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	growBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
+	followSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}}
+	followBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.38}}
+	jellySpring      = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.24}}
 	// iconSpring pops an icon and slides its label as the item is chosen or
 	// hovered; chevronSpring turns a submenu's chevron.
 	iconSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.30}}
@@ -981,12 +983,18 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 		// Less motion asks for still glass: the pane keeps its face and place.
 		s.grow, s.followY, s.jelly = 0, 0, 0
 	} else {
-		s.grow = clamp(rail.AnimateTo("gg:side-grow", boolFloat(active), growSpring), 0, 1)
+		growAnim := growBackSpring
+		if active {
+			growAnim = growSpring
+		}
+		s.grow = clamp(rail.AnimateTo("gg:side-grow", boolFloat(active), growAnim), -0.25, 1.15)
 		pull := float32(0)
+		followAnim := followBackSpring
 		if s.press >= 0 && (s.pressedChosen || s.dragging) {
 			pull = s.pointerY - s.grab - (s.y + s.h/2)
+			followAnim = followSpring
 		}
-		s.followY = rail.AnimateTo("gg:side-follow", soft(pull, followMax), followSpring)
+		s.followY = rail.AnimateTo("gg:side-follow", soft(pull, followMax), followAnim)
 		// Use the spring's analytical velocity (matching tabs) so jelly stretch
 		// stays smooth throughout the entire slide and settles cleanly on landing.
 		velocity := rail.Velocity("gg:side-y") + rail.Velocity("gg:side-h")/2
@@ -1202,7 +1210,7 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, m metrics, s *
 	}
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, s.grow)
+	lm := liquid.LiftedLens(pane, clamp(s.grow, 0, 1))
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {

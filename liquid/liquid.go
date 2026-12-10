@@ -244,10 +244,13 @@ func (m Material) BuildMaterial(e ui.Element) ui.Material {
 	if e.Pressed() {
 		press = 1
 	}
+	pressAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	if press > 0 {
+		pressAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.2}}
+	}
 	m.hover = e.AnimateTo("gg:liquid-hover", hover,
 		ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}})
-	m.press = e.AnimateTo("gg:liquid-press", press,
-		ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.2}})
+	m.press = e.AnimateTo("gg:liquid-press", press, pressAnim)
 	return m
 }
 
@@ -278,16 +281,19 @@ func (m Material) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 // over it, and by the same amount PaintMaterial paints it, so a caller drawing
 // over the pane covers what it sees.
 func (m Material) grown(box ui.Rect, radii [4]float32) (ui.Rect, [4]float32) {
-	if !m.Interactive || m.press <= 0 {
+	if !m.Interactive || m.press == 0 {
 		return box, radii
 	}
 	g := min(0.16, 8/max(box.W, box.H)) * m.press
 	dx, dy := box.W*g/2, box.H*g/2
+	if box.W+2*dx <= 0 || box.H+2*dy <= 0 {
+		return box, radii
+	}
 	box = ui.Rect{X: box.X - dx, Y: box.Y - dy, W: box.W + 2*dx, H: box.H + 2*dy}
 	d := (dx + dy) / 2
 	for i := range radii {
 		if radii[i] > 0 {
-			radii[i] += d
+			radii[i] = max(0, radii[i]+d)
 		}
 	}
 	return box, radii

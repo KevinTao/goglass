@@ -127,6 +127,51 @@ func TestGlowBoxFollowsThePress(t *testing.T) {
 	}
 }
 
+func TestInteractiveReboundBouncesSlightly(t *testing.T) {
+	m := liquid.Material{Style: liquid.Clear, Interactive: true, SoftwareLens: true}
+	const radius = float32(20)
+	var rest, cur ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			el := ui.ButtonBase(c).Size(40, 40).Radius(radius).Material(m)
+			box := el.LayoutBounds()
+			if rest.W == 0 {
+				rest = box
+			}
+			cur, _ = m.GlowBox(el, box, radius)
+		})
+	}, 100, 100)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+
+	cx, cy := rest.X+rest.W/2, rest.Y+rest.H/2
+	tt.Press(cx, cy)
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if cur.W <= rest.W {
+		t.Fatalf("pressed GlowBox W = %v; want > %v", cur.W, rest.W)
+	}
+
+	tt.Release(cx, cy)
+	minW := rest.W
+	for range 30 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if cur.W < minW {
+			minW = cur.W
+		}
+	}
+	if minW >= rest.W {
+		t.Errorf("rebound GlowBox min W = %v; want slight undershoot below %v", minW, rest.W)
+	}
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	if math.Abs(float64(cur.W-rest.W)) > 0.05 {
+		t.Errorf("rebound GlowBox did not settle: W = %v, want %v", cur.W, rest.W)
+	}
+}
+
 // TestSpecularIsAHairlineTopAndBottom checks the lens's light: the first
 // device pixel of the pane along its top and bottom edges, and nothing on the
 // sides, which keep the pane's shade. It is drawn that way by the shader and by

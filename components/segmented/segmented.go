@@ -287,9 +287,11 @@ const (
 )
 
 var (
-	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	barSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
-	bloomSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
+	barSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
+	barBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
+	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 )
 
 func slideSpring(distance float32) ui.Animation {
@@ -497,7 +499,7 @@ func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s
 	lean := clamp(-s.lead*1.5, -18, 18)
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, s.bloom)
+	lm := liquid.LiftedLens(pane, clamp(s.bloom, 0, 1))
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -617,17 +619,21 @@ func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, ele
 		s.bloom = 0
 	} else {
 		target := float32(1)
+		scaleAnim := barBackSpring
 		if s.press >= 0 || s.dragging || now.Before(s.pressUntil) {
 			target = pressScale
+			scaleAnim = barSpring
 		}
-		s.scale = list.AnimateTo("gg:seg-scale", target, barSpring)
+		s.scale = list.AnimateTo("gg:seg-scale", target, scaleAnim)
 		list.Scale(s.scale, s.scale)
 
 		bloom := float32(0)
+		bloomAnim := bloomBackSpring
 		if s.press >= 0 && !now.Before(s.bloomAt) {
 			bloom = 1
+			bloomAnim = bloomSpring
 		}
-		s.bloom = clamp(list.AnimateTo("gg:seg-bloom", bloom, bloomSpring), 0, 1)
+		s.bloom = clamp(list.AnimateTo("gg:seg-bloom", bloom, bloomAnim), -0.25, 1.15)
 	}
 
 	// Horizontal shake + destructive red edge flash on rejection.

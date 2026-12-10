@@ -173,7 +173,7 @@ func SoftwareLens(enable bool) Option {
 	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
 }
 
-// OpenDuration sets the opening spring duration (700ms by default).
+// OpenDuration sets the opening motion duration (550ms by default).
 func OpenDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -182,7 +182,7 @@ func OpenDuration(d time.Duration) Option {
 	})
 }
 
-// CloseDuration sets the closing/re-merge spring duration (400ms by default).
+// CloseDuration sets the closing/re-merge motion duration (350ms by default).
 func CloseDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -375,6 +375,8 @@ type popupMotion struct {
 	travel, size, adhesion, root float32
 }
 
+var panelEaseOut = ui.CubicBezier(0.23, 1, 0.32, 1)
+
 func animatePopup(trigger ui.Element, open bool, cfg config) (popupMotion, bool) {
 	const (
 		travelKey   = "gg:popup-morph"
@@ -393,12 +395,12 @@ func animatePopup(trigger ui.Element, open bool, cfg config) (popupMotion, bool)
 	}
 
 	travel := ui.Animation{Spring: ui.SpringOptions{Duration: cfg.closeDuration}}
-	size := ui.Animation{Spring: ui.SpringOptions{Duration: max(1, cfg.closeDuration-cfg.closeDuration/4)}}
+	size := travel
 	// As the panel returns, delay the adhesion until the gap has narrowed.
 	adhesion := ui.Animation{Duration: max(1, cfg.closeDuration/9*4), Ease: ui.EaseIn}
 	if open {
 		travel.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce}
-		size.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce * 0.6}
+		size = ui.Animation{Duration: cfg.openDuration, Ease: panelEaseOut}
 		adhesion.Duration = max(1, cfg.openDuration/2)
 		adhesion.Ease = ui.Linear
 	}
@@ -455,8 +457,8 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		merge:         56,
 		placement:     BottomStart,
 		skin:          skinLens,
-		openDuration:  700 * time.Millisecond,
-		closeDuration: 400 * time.Millisecond,
+		openDuration:  550 * time.Millisecond,
+		closeDuration: 350 * time.Millisecond,
 		bounce:        0.24,
 		pinchStart:    0.60,
 		pinchEnd:      0.95,
@@ -546,14 +548,12 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		var paintedAt time.Time
 		var sharedSurface liquid.Morph
 		var overlayClip ui.Rect
-		// Reveal the content once the glass has room for it. The text follows
-		// the center of the pane at its natural size and stays inside its rim.
-		// A quicker size spring on close lets the contents recede before
-		// the glass pulls back into the trigger.
+		const footerPadY = 12
+		pad := cfg.padding
 		bloom := panelBloom(cfg.sizeStart, channels.size)
+		// Keep the original progress-driven reveal in the manual morph preview.
 		contentAlpha := smoothstep(0.80, 0.99, bloom)
-		inert := !cfg.hasManual && (!*open || contentAlpha < 0.5)
-		panel.IgnoreInput(inert).AccessHidden(inert)
+		contentFits := channels.size == 1 && channels.travel == 1
 		anchorNow := rectOf(anchor.Element)
 		targetNow := st.lastTarget
 		measured := panel.LayoutBounds()
@@ -576,6 +576,22 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 				insetX := max(0, (targetNow.W-curRect.W)/2)
 				insetY := max(0, (targetNow.H-curRect.H)/2)
 				panel.ClipInset(insetY, insetX, insetY, insetX, frame.radius)
+				if !cfg.hasManual && !contentFits {
+					// Enable interaction when the clip reaches the padding on
+					// every side. The bridge can keep moving behind the controls.
+					padY := pad
+					if cfg.footer != nil {
+						padY = min(padY, footerPadY)
+					}
+					innerW := max(targetNow.W-2*max(pad, 0), 0)
+					innerH := max(targetNow.H-2*max(padY, 0), 0)
+					fit := min(curRect.W/max(innerW, curRect.W), curRect.H/max(innerH, curRect.H))
+					contentAlpha = smoothstep(0.80, 1, fit)
+					contentFits = fit >= 1
+				}
+			} else if !cfg.hasManual {
+				contentAlpha = 1
+				contentFits = true
 			}
 			if replaceFace && frame.merge > 0.25 {
 				tint := anchor.SurfaceTint
@@ -623,7 +639,8 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 				})
 			}
 		}
-		panel.Opacity(contentAlpha)
+		inert := !cfg.hasManual && (!*open || !contentFits)
+		panel.Opacity(contentAlpha).IgnoreInput(inert).AccessHidden(inert)
 
 		// Paint the liquid-separated glass surface on the canvas behind panel.
 		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -681,7 +698,6 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		})
 
 		// Build popup children (header, body, optional footer).
-		pad := cfg.padding
 		panel.Gap(10)
 		if cfg.footer != nil {
 			panel.Padding(pad, 0, 0, 0)
@@ -726,7 +742,7 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 				ui.Column(c).Padding(0, pad, 0, pad).Gap(8).Children(content)
 			}
 			if cfg.footer != nil {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(12, pad).
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(footerPadY, pad).
 					BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
 					Background(t.Muted.Alpha(0.35)).Children(cfg.footer)
 			}

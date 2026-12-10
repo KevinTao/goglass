@@ -670,12 +670,12 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	}
 	m.anchor = s.anchor
 	spreadTo := float32(0)
+	spreadAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.38}}
 	if over || held {
 		spreadTo = 1
+		spreadAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.08}}
 	}
-	s.spread = el.AnimateTo("gg:timebar-spread", spreadTo, ui.Animation{
-		Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.08},
-	})
+	s.spread = el.AnimateTo("gg:timebar-spread", spreadTo, spreadAnim)
 	m.spread = s.spread
 	if entered := over && !s.wasOver; entered {
 		s.preview = true
@@ -777,9 +777,11 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	// falls back onto the day the bar is on, which keeps its mark a little
 	// longer and thicker than the rest.
 	previewing := (over || held) && (s.preview || held)
-	s.swell = el.AnimateTo("gg:timebar-swell", motion.Bool(previewing), ui.Animation{
-		Duration: 180 * time.Millisecond, Ease: ui.EaseOut,
-	})
+	swellAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.38}}
+	if previewing {
+		swellAnim = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
+	}
+	s.swell = el.AnimateTo("gg:timebar-swell", motion.Bool(previewing), swellAnim)
 
 	if b.cfg.scroll != nil && (s.driving || s.needSync) {
 		if _, max, ok := scrollPos(b.cfg); ok && max > 0 {
@@ -1207,11 +1209,11 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 		d := abs(float32(i) - ord)
 		waveW := waveWeight(d)
 		core := f.coreWeight(tick.day)
-		length := f.swell*(base+(peak-base)*waveW) +
-			(1-f.swell)*(base+(dayL-base)*core)
+		length := max(1, f.swell*(base+(peak-base)*waveW)+
+			(1-f.swell)*(base+(dayL-base)*core))
 		w := f.swell*waveW + (1-f.swell)*core
-		width := tickWidth + (liveWidth-tickWidth)*w
-		color := ink.MixOklab(f.tint, w)
+		width := max(0.5, tickWidth+(liveWidth-tickWidth)*w)
+		color := ink.MixOklab(f.tint, clamp(w, 0, 1))
 		if tick.day == f.today {
 			// Today's own mark, in the progress color rather than the day's ink.
 			color = f.t.Progress

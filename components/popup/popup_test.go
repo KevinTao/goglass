@@ -81,6 +81,56 @@ func TestOpenDismissAndRetract(t *testing.T) {
 	}
 }
 
+func TestContentAcceptsInputBeforePopupSettles(t *testing.T) {
+	var open bool
+	var pop popup.Popup
+	accepted := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(24).Children(func() {
+			trigger := button.New(c, "Share", button.Primary)
+			if trigger.Clicked() {
+				open = true
+			}
+			pop = popup.New(c, trigger, &open, func() {
+				ui.Text(c, "Anyone with the link can view")
+			}, popup.Title("Share document"), popup.Footer(func() {
+				if button.New(c, "Copy link", button.Primary).Clicked() {
+					accepted = true
+					open = false
+				}
+			}))
+		})
+	}, 420, 320)
+	if err := tt.Click("Share"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.AccessByRole(ui.RolePopup, "Share document"); ok {
+		t.Fatal("popup should be hidden from accessibility while the content is clipped")
+	}
+
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if progress := pop.Progress(); progress <= 0 || progress >= 1 {
+		t.Fatalf("expected the glass to still be opening, got progress %v", progress)
+	}
+	if action, ok := tt.AccessByRole(ui.RoleButton, "Copy link"); !ok || !action.Focusable {
+		t.Fatal("popup action should be accessible during the opening motion")
+	}
+	tt.Key(0, ui.KeyTab)
+	if !tt.Focused("Copy link") {
+		t.Fatal("Tab should reach the action while the popup is opening")
+	}
+	if err := tt.Click("Copy link"); err != nil {
+		t.Fatal(err)
+	}
+	if !accepted || open {
+		t.Fatal("the popup action should respond to a click during opening")
+	}
+	if _, ok := tt.AccessByRole(ui.RolePopup, "Share document"); ok {
+		t.Fatal("popup should leave the accessibility tree as soon as it closes")
+	}
+}
+
 func TestReduceMotionDismissalUnmountsImmediately(t *testing.T) {
 	open := false
 	var pop popup.Popup
@@ -122,11 +172,11 @@ func TestBridgeTimingIsIndependentOfPanelTravel(t *testing.T) {
 	tt.Frame()
 	open = true
 	tt.Frame()
-	tt.Advance(230 * time.Millisecond)
+	tt.Advance(150 * time.Millisecond)
 	if merge := pop.MergeRadius(); merge <= 0 {
 		t.Fatalf("expected an attached bridge during opening, got merge %v", merge)
 	}
-	tt.Advance(130 * time.Millisecond)
+	tt.Advance(115 * time.Millisecond)
 	tt.Frame()
 	if travel, merge := pop.Progress(), pop.MergeRadius(); travel < 0.85 || travel >= 0.99 || merge != 0 {
 		t.Fatalf("expected the bridge to finish before the panel arrives, got travel %v and merge %v", travel, merge)
@@ -135,12 +185,12 @@ func TestBridgeTimingIsIndependentOfPanelTravel(t *testing.T) {
 
 	open = false
 	tt.Frame()
-	tt.Advance(65 * time.Millisecond)
+	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
 	if travel, merge := pop.Progress(), pop.MergeRadius(); travel >= 0.95 || merge != 0 {
 		t.Fatalf("expected the panel to start its return before rejoining, got travel %v and merge %v", travel, merge)
 	}
-	tt.Advance(53 * time.Millisecond)
+	tt.Advance(55 * time.Millisecond)
 	tt.Frame()
 	travel, merge := pop.Progress(), pop.MergeRadius()
 	if travel <= 0 || merge <= 0 {
@@ -301,7 +351,7 @@ func TestLiquidSeparationBridgeRendersMidFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Capture mid-separation frame where the liquid bridge connects button and popup.
-	tt.Advance(240 * time.Millisecond)
+	tt.Advance(170 * time.Millisecond)
 	img := tt.Image()
 	if img == nil {
 		t.Fatal("no mid-flight frame rendered")

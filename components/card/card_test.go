@@ -341,6 +341,126 @@ func TestPressGrowthCarriesTheTitle(t *testing.T) {
 	}
 }
 
+// TestDragFollowDisabled checks that DragFollow(false) stops the card from
+// moving with a drag while preserving PressGrow.
+func TestDragFollowDisabled(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Content(func() { ui.Box(c).Height(40).FillWidth() }),
+				card.DragFollow(false),
+			).Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	before := info.Bounds
+	beforeCenter := before.X + before.W/2
+	x, y := beforeCenter, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Advance(150 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	afterCenter := info.Bounds.X + info.Bounds.W/2
+	if math.Abs(float64(afterCenter-beforeCenter)) > 0.25 {
+		t.Errorf("card center moved to %v from %v with DragFollow(false)", afterCenter, beforeCenter)
+	}
+	if info.Bounds.W <= before.W+0.5 {
+		t.Errorf("card width is %v pressed (was %v); want PressGrow to remain active", info.Bounds.W, before.W)
+	}
+	tt.Release(x+30, y)
+}
+
+// TestPressGrowDisabled checks that PressGrow(false) stops the card from
+// scaling up on press while preserving DragFollow.
+func TestPressGrowDisabled(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Content(func() { ui.Box(c).Height(40).FillWidth() }),
+				card.PressGrow(false),
+			).Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	before := info.Bounds
+	beforeCenter := before.X + before.W/2
+	x, y := beforeCenter, before.Y+before.H/2
+
+	// Press without moving: card must not grow.
+	tt.Press(x, y)
+	tt.Advance(250 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	if math.Abs(float64(info.Bounds.W-before.W)) > 0.25 || math.Abs(float64(info.Bounds.H-before.H)) > 0.25 {
+		t.Errorf("card size changed to %vx%v from %vx%v on press with PressGrow(false)",
+			info.Bounds.W, info.Bounds.H, before.W, before.H)
+	}
+
+	// Dragging still follows the pointer.
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+1.5 {
+		t.Errorf("card center is %v after drag from %v; want DragFollow to remain active", center, beforeCenter)
+	}
+	tt.Release(x+30, y)
+}
+
+// TestDragFollowAndPressGrowBothDisabled checks that disabling both options
+// keeps the card completely still on press and drag.
+func TestDragFollowAndPressGrowBothDisabled(t *testing.T) {
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			card.New(c,
+				card.Title("Deploy"),
+				card.Content(func() { ui.Box(c).Height(40).FillWidth() }),
+				card.DragFollow(false),
+				card.PressGrow(false),
+			).Role(ui.RoleGroup).Label("card")
+		})
+	}
+	tt := ui.NewTester(view, 420, 260)
+	tt.SetScale(1)
+	tt.Advance(200 * time.Millisecond)
+	info, ok := tt.AccessByRole(ui.RoleGroup, "card")
+	if !ok {
+		t.Fatal("no card")
+	}
+	before := info.Bounds
+	x, y := before.X+before.W/2, before.Y+before.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(x+30*float32(i)/6, y)
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Advance(150 * time.Millisecond)
+	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
+	if info.Bounds != before {
+		t.Errorf("card bounds changed to %v from %v with DragFollow(false) and PressGrow(false)", info.Bounds, before)
+	}
+	tt.Release(x+30, y)
+}
+
 // TestFaces checks Solid, Liquid and Lens skins on a card.
 func TestFaces(t *testing.T) {
 	for _, tc := range []struct {

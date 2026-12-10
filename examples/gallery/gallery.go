@@ -228,7 +228,9 @@ type demo struct {
 	searchQuery   string
 	password      string
 	readOnlyVal   string
-	cardClicks    int
+	cardClicks     int
+	cardDragFollow bool
+	cardPressGrow  bool
 	progressVal   float64
 	capsuleValues [5]float64
 	photo         *ui.Bitmap
@@ -399,6 +401,8 @@ func newDemo() *demo {
 	d.featureChoices = [3]int{1, 0, 2}
 	d.password = "hunter2"
 	d.readOnlyVal = "Read-only glass field"
+	d.cardDragFollow = true
+	d.cardPressGrow = true
 	d.progressVal = 0.62
 	d.capsuleValues = [5]float64{0.78, 0.89, 0.67, 0.83, 0.79}
 	d.tbDay = time.Date(2026, 6, 15, 0, 0, 0, 0, time.Local)
@@ -1368,6 +1372,46 @@ func (app *demo) panels(c *ui.Context, t theme.Theme) {
 				card.Small(true),
 				card.OnClick(func() { app.cardClicks++ }),
 			).Width(320)
+		})
+	})
+
+	section(c, t, app.note(t), "Press motion", "DragFollow(bool) and PressGrow(bool) control press-drag following and press scaling independently.", func() {
+		ui.Column(c).Gap(14).Children(func() {
+			ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
+				toggle.New(c, &app.cardDragFollow, append(app.switchOptions(), toggle.SM, toggle.Label("DragFollow"))...)
+				toggle.New(c, &app.cardPressGrow, append(app.switchOptions(), toggle.SM, toggle.Label("PressGrow"))...)
+			})
+			ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
+				app.card(c,
+					card.Title("Live playground"),
+					card.Description(fmt.Sprintf("DragFollow(%v) · PressGrow(%v) — press and drag this card.", app.cardDragFollow, app.cardPressGrow)),
+					card.Small(true),
+					card.DragFollow(app.cardDragFollow),
+					card.PressGrow(app.cardPressGrow),
+				).Width(280)
+
+				app.card(c,
+					card.Title("No drag follow"),
+					card.Description("DragFollow(false) — scales on press, stays put on drag."),
+					card.Small(true),
+					card.DragFollow(false),
+				).Width(240)
+
+				app.card(c,
+					card.Title("No press grow"),
+					card.Description("PressGrow(false) — follows drag without scaling up."),
+					card.Small(true),
+					card.PressGrow(false),
+				).Width(240)
+
+				app.card(c,
+					card.Title("Static pane"),
+					card.Description("DragFollow(false) + PressGrow(false) — stays completely still."),
+					card.Small(true),
+					card.DragFollow(false),
+					card.PressGrow(false),
+				).Width(240)
+			})
 		})
 	})
 }
@@ -2391,8 +2435,8 @@ type popupTuneState struct {
 
 func defaultPopupTune() popupTuneState {
 	return popupTuneState{
-		openMs:        700,
-		closeMs:       400,
+		openMs:        550,
+		closeMs:       350,
 		bounce:        0.24,
 		gap:           20,
 		merge:         56,
