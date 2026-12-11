@@ -15,7 +15,7 @@ func TestTimeBarPage(t *testing.T) {
 	tt := ui.NewTester(app.view, width, height)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
-	for _, name := range []string{"Timeline left", "Timeline right", "Timeline top", "Timeline bottom", "Timeline auto"} {
+	for _, name := range []string{"Timeline left", "Timeline right", "Timeline top", "Timeline bottom", "Timeline auto", "Photo dates"} {
 		if _, ok := tt.AccessByRole(ui.RoleSlider, name); !ok {
 			t.Errorf("no %q rail", name)
 		}

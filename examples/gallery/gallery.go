@@ -273,6 +273,7 @@ type demo struct {
 	tbDay        time.Time
 	tbWideDay    time.Time
 	tbAutoDay    time.Time
+	tbDiscreteID string
 	tbScrolls    [4]ui.ScrollState
 	tbAutoScroll ui.ScrollState
 
@@ -411,6 +412,7 @@ func newDemo() *demo {
 	}
 	d.tbWideDay = time.Date(2024, 6, 15, 0, 0, 0, 0, time.Local)
 	d.tbAutoDay = d.tbDay
+	d.tbDiscreteID = "2026-12-11"
 	d.sliderValues = [3]float64{35, 60, 80}
 	d.sliderTipVal = 64
 	d.sliderSizes = [3]float64{25, 50, 75}
@@ -1833,7 +1835,7 @@ func (app *demo) timeBarOptions() []timebar.Option {
 	return []timebar.Option{timebar.Solid(true)}
 }
 
-// timeBars shows the rail on all four edges of a page, and a long range.
+// timeBars shows date ranges and controlled ticks on rails.
 func (app *demo) timeBars(c *ui.Context, t theme.Theme) {
 	section(c, t, app.note(t), "Four edges", "A year of days on each border; the pointer previews a day, a press or a drag takes the entries there.", func() {
 		ui.Row(c).Gap(16).Children(func() {
@@ -1859,6 +1861,41 @@ func (app *demo) timeBars(c *ui.Context, t theme.Theme) {
 	})
 	section(c, t, app.note(t), "Auto-hide", "Out of the way until the page scrolls or the pointer finds it; two seconds after both stop, it goes.", func() {
 		app.timeBarAutoPanel(c, t)
+	})
+	section(c, t, app.note(t), "Discrete ticks", "The app supplies a sparse list of dates and the current highlight.", func() {
+		app.timeBarDiscrete(c, t)
+	})
+}
+
+func (app *demo) timeBarDiscrete(c *ui.Context, t theme.Theme) {
+	ticks := []timebar.Tick{
+		{ID: "2026-12-11", Label: "December 11, 2026", Level: timebar.TickMonth},
+		{ID: "2026-12-02", Label: "December 2, 2026"},
+		{ID: "2026-10-07", Label: "October 7, 2026", Level: timebar.TickMonth},
+		{ID: "2025-08-19", Label: "August 19, 2025", Level: timebar.TickMonth},
+		{ID: "undated", Label: "Capture time unavailable"},
+	}
+	selectTick := func(id string) { app.tbDiscreteID = id }
+	opts := append([]timebar.Option{
+		timebar.Label("Photo dates"),
+		timebar.OnSeekID(selectTick),
+		timebar.OnDrag(func(ev timebar.DragEvent) {
+			if ev.Phase != timebar.DragCancel {
+				selectTick(ev.ID)
+			}
+		}),
+	}, app.timeBarOptions()...)
+	ui.Row(c).FillWidth().Height(160).AlignItems(ui.Center).
+		Background(t.Card).Radius(12).Children(func() {
+		ui.Column(c).Grow(1).Padding(16).Children(func() {
+			for _, tick := range ticks {
+				if tick.ID == app.tbDiscreteID {
+					ui.Text(c, tick.Label).TextColor(t.Foreground)
+					break
+				}
+			}
+		})
+		timebar.NewDiscrete(c, ticks, app.tbDiscreteID, opts...)
 	})
 }
 

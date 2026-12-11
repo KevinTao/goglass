@@ -205,7 +205,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/breadcrumb` | Glass pill or bare breadcrumb trail with icons & custom separators |
 | `components/pagination` | Smart ellipsis pagination bar with configurable sizes |
 | `components/command` | `⌘K` command palette with live search filtering, groups & shortcut hints |
-| `components/timebar` | Edge-docked date scrubber with day ticks, pointer preview, drag scroll & auto-hide |
+| `components/timebar` | Edge-docked date scrubber with date ranges, controlled discrete ticks, pointer preview, drag scroll & auto-hide |
 
 ### Surfaces, Feedback & Overlays
 | Package | Description |
