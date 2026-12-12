@@ -79,6 +79,13 @@ func LiftedLens(base ui.Material, lift float32) Material {
 	} else {
 		m.Magnify *= 1 + 0.06*lift
 	}
+	if f := 0.55 * lift; m.Fresnel < f {
+		m.Fresnel = f
+	}
+	if d := 0.25 * lift; m.Dispersion < d {
+		m.Dispersion = d
+	}
+	m.AdaptiveRim = true
 	m.lift = lift
 	return m
 }
@@ -389,6 +396,13 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		}
 		rim = min(rim+hoverBoost*m.hover, 1)
 	}
+	if rim > 0 && m.lift > 0 {
+		liftBoost := float32(0.16)
+		if dark {
+			liftBoost = 0.14
+		}
+		rim = min(rim+liftBoost*m.lift, 1)
+	}
 	adaptiveRim := m.AdaptiveRim
 	nestedLift := float32(0)
 	blur := float32(0)
@@ -492,6 +506,27 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 			})
 		} else {
 			glass.Blur{Radius: blur}.PaintMaterial(p, box, radii)
+		}
+	}
+	if m.lift > 0 {
+		sheen := float32(0.18) * m.lift
+		if p.Theme().Dark {
+			sheen = 0.14 * m.lift
+		}
+		drawSheen := func() {
+			p.FillGradient(box, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: ui.RGB(255, 255, 255).Alpha(sheen), At: 0},
+					{Color: ui.RGB(255, 255, 255).Alpha(sheen * 0.22), At: 0.42},
+					{Color: ui.Transparent, At: 0.85},
+				},
+			}, 0)
+		}
+		if corner.HasRadius(radii) && sm > 0 {
+			p.ClipPath(corner.Path(box, radii, sm), drawSheen)
+		} else {
+			p.Clip(box, radii[0], drawSheen)
 		}
 	}
 	if m.Nested {

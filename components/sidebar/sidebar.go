@@ -622,7 +622,7 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	// into an overlay above the sidebar items so it bends and magnifies the
 	// labels and icons underneath it.
 	if b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 {
-		b.paintLiftedLens(c, rail, m, s, pane)
+		b.paintLiftedLens(c, rail, t, m, s, pane)
 	}
 	if rail.Changed() && cfg.onChange != nil {
 		cfg.onChange(*selected)
@@ -1178,10 +1178,20 @@ func paneBox(r ui.Rect, m metrics, s *state) (ui.Rect, float32) {
 	}, scale
 }
 
+func paneRadii(box, rail ui.Rect, m metrics, s *state, pill bool, scale float32) [4]float32 {
+	if pill || m.itemRadius >= m.item/2-0.5 {
+		return corner.Capsule(box.W, box.H)
+	}
+	inner := ui.Rect{X: box.X - rail.X, Y: box.Y - rail.Y, W: box.W, H: box.H}
+	grow := max(float32(0), (box.H-s.h*scale)/2)
+	own := corner.Uniform(min(m.itemRadius*scale+grow, min(box.W, box.H)/2))
+	return corner.ConcentricRadii(inner, rail.W, rail.H, corner.Uniform(m.radius*scale), own)
+}
+
 // paintLiftedLens draws a clear refractive lens in an overlay above the
 // sidebar's items while the pane is pressed and growing, so backdrop refraction
 // samples the already-painted labels and icons underneath it.
-func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, m metrics, s *state, pane ui.Material) {
+func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
 	lb := rail.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return
@@ -1193,30 +1203,30 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, m metrics, s *
 		return
 	}
 	sx, sy := winW/lb.W, winH/lb.H
-	localBox, scale := paneBox(ui.Rect{W: lb.W, H: lb.H}, m, s)
+	localBox, _ := paneBox(ui.Rect{W: lb.W, H: lb.H}, m, s)
 	box := ui.Rect{
 		X: wx0 + localBox.X*sx,
 		Y: wy0 + localBox.Y*sy,
 		W: localBox.W * sx,
 		H: localBox.H * sy,
 	}
-	inner := ui.Rect{X: box.X - wx0, Y: box.Y - wy0, W: box.W, H: box.H}
-	k := min(sx, sy)
-	var radii [4]float32
-	if b.cfg.pill {
-		radii = corner.Capsule(box.W, box.H)
-	} else {
-		radii = corner.ConcentricRadii(inner, winW, winH, corner.Uniform(m.radius*k), corner.Uniform(m.itemRadius*scale*k))
-	}
+	radii := paneRadii(box, ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}, m, s, b.cfg.pill, min(sx, sy))
+	radius := max(radii[0], radii[1], radii[2], radii[3])
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, clamp(s.grow, 0, 1))
+	grow := clamp(s.grow, 0, 1)
+	base := pane
+	if base == nil {
+		base = liquid.Material{Style: liquid.Clear, Specular: true}
+	}
+	lm := liquid.LiftedLens(base, grow)
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
 			if !isLiquid && !p.Accelerated() {
 				return
 			}
+			p.Shadow(box, radius, 0, 2+4*grow, 6+10*grow, -2, t.Shade.Alpha(0.30*grow))
 			lm.PaintMaterial(p, box, radii)
 		})
 	})
@@ -1226,38 +1236,51 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
-	box, scale := paneBox(r, m, s)
-	inner := ui.Rect{X: box.X - r.X, Y: box.Y - r.Y, W: box.W, H: box.H}
-	var radii [4]float32
-	if b.cfg.pill {
-		radii = corner.Capsule(box.W, box.H)
-	} else {
-		radii = corner.ConcentricRadii(inner, r.W, r.H, corner.Uniform(m.radius), corner.Uniform(m.itemRadius*scale))
-	}
+	box, _ := paneBox(r, m, s)
+	radii := paneRadii(box, r, m, s, b.cfg.pill, 1)
 	radius := max(radii[0], radii[1], radii[2], radii[3])
-
-	if s.grow > 0.01 {
-		// Lifted off the tray, the pane gathers a deeper shadow under it.
-		p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
-	}
 
 	// At rest the chosen item sits on a frosted contrast pane; pressed and
 	// enlarged it becomes highly transparent so underlying text stays clear.
 	_, isLiquid := pane.(liquid.Material)
 	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.grow > 0.004
-	switch {
-	case b.cfg.skin == skinSolid:
-		p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
-		g := clamp(s.grow, 0, 1)
-		fillAlpha := 1 - 0.80*g
-		face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge,
-			[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
-		if g > 0.01 {
-			corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(0.65*g))
+	if !lifted {
+		if s.grow > 0.01 {
+			// Lifted off the tray, the pane gathers a deeper shadow under it.
+			p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
 		}
-	default:
-		if pane != nil && !lifted {
-			pane.PaintMaterial(p, box, radii)
+		switch {
+		case b.cfg.skin == skinSolid:
+			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
+			g := clamp(s.grow, 0, 1)
+			// Solid skin keeps its tactile frosted-glass character (no
+			// backdrop refraction shader): a semi-translucent lifted body,
+			// top dome highlight + bottom bounce light, and a crisp rim.
+			fillAlpha := 1 - 0.52*g
+			face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge,
+				[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+			if g > 0.01 {
+				topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
+				if t.Dark {
+					topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
+				}
+				corner.Clip(p, box, radii, func() {
+					p.FillGradient(box, ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: ui.RGB(255, 255, 255).Alpha(topSheen * g), At: 0},
+							{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * g), At: 0.36},
+							{Color: ui.Transparent, At: 0.62},
+							{Color: ui.RGB(255, 255, 255).Alpha(botBounce * g), At: 1},
+						},
+					}, 0)
+				})
+				corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*g))
+			}
+		default:
+			if pane != nil {
+				pane.PaintMaterial(p, box, radii)
+			}
 		}
 	}
 

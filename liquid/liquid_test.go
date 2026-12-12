@@ -722,3 +722,19 @@ func TestSubpixelEdgeContinuity(t *testing.T) {
 		prev = cur
 	}
 }
+
+func TestLiftedLensEnablesOpticalGlassDefaults(t *testing.T) {
+	lm := liquid.LiftedLens(nil, 1)
+	if lm.Style != liquid.Clear {
+		t.Fatalf("Style = %v; want Clear", lm.Style)
+	}
+	if !lm.Specular || !lm.AdaptiveRim {
+		t.Fatalf("expected Specular and AdaptiveRim enabled, got Specular=%v AdaptiveRim=%v", lm.Specular, lm.AdaptiveRim)
+	}
+	if lm.Fresnel <= 0 || lm.Dispersion <= 0 {
+		t.Fatalf("expected positive Fresnel and Dispersion on lifted lens, got Fresnel=%v Dispersion=%v", lm.Fresnel, lm.Dispersion)
+	}
+	if lm.Magnify <= 1 {
+		t.Fatalf("expected Magnify > 1, got %v", lm.Magnify)
+	}
+}

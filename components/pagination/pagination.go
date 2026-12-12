@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
@@ -523,20 +524,45 @@ func drawSlider(
 			}, 1)
 		}
 
-		if s.ready && s.w > 0 && s.h > 0 && s.bloom < 0.98 {
+		if s.ready && s.w > 0 && s.h > 0 && (cfg.skin == skinSolid || s.bloom <= 0.04) {
 			box := sliderBox(r, s)
-			rad := min(pillRadius, min(box.W, box.H)/2)
-			radii := [4]float32{rad, rad, rad, rad}
-			restAlpha := 1 - motion.Clamp01(s.bloom)
+			rad := sliderRadius(box, s, pillRadius, cfg.pill)
+			radii := corner.Uniform(rad)
+			b := motion.Clamp01(s.bloom)
 
 			paintRest := func() {
 				if cfg.skin == skinSolid {
-					p.Shadow(box, rad, 0, 1, 3, 0, t.Contact.Alpha(restAlpha))
-					face.Draw(p, box, rad, t.Hairline,
-						t.Control.Alpha(restAlpha),
-						t.Edge.Alpha(restAlpha),
-						[]face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(restAlpha)}}, 1)
-				} else if restPaneMat != nil && s.bloom <= 0.04 {
+					// Solid skin keeps its tactile frosted-glass character (no
+					// backdrop refraction shader): a semi-translucent lifted body,
+					// top dome highlight + bottom bounce light, and a crisp rim.
+					p.Shadow(box, rad, 0, 1, 3, 0, t.Contact)
+					if b > 0.01 {
+						p.Shadow(box, rad, 0, 2+4*b, 6+10*b, -1, t.Shade.Alpha(0.28*b))
+					}
+					fillAlpha := 1 - 0.52*b
+					face.DrawRadii(p, box, radii, t.Hairline,
+						t.Control.Alpha(fillAlpha),
+						t.Edge,
+						[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+					if b > 0.01 {
+						topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
+						if t.Dark {
+							topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
+						}
+						corner.Clip(p, box, radii, func() {
+							p.FillGradient(box, ui.LinearGradient{
+								Angle: 180,
+								Stops: []ui.GradientStop{
+									{Color: ui.RGB(255, 255, 255).Alpha(topSheen * b), At: 0},
+									{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * b), At: 0.36},
+									{Color: ui.Transparent, At: 0.62},
+									{Color: ui.RGB(255, 255, 255).Alpha(botBounce * b), At: 1},
+								},
+							}, 0)
+						})
+						corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*b))
+					}
+				} else if restPaneMat != nil {
 					restPaneMat.PaintMaterial(p, box, radii)
 				}
 			}
@@ -554,16 +580,16 @@ func drawSlider(
 		}
 	})
 
-	// Pass 2 (over page numbers, unclipped): when pressed or dragged, the
-	// slider blooms into a transparent clear refracting glass lens that
-	// magnifies and overflows the pagination bar.
+	// Pass 2 (over page numbers, unclipped): on glass skins, when pressed or
+	// dragged, the slider blooms into a transparent clear refracting glass lens
+	// that magnifies and overflows the pagination bar.
 	bar.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
+		if cfg.skin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
 			return
 		}
 		box := sliderBox(r, s)
-		rad := box.H / 2
-		radii := [4]float32{rad, rad, rad, rad}
+		rad := sliderRadius(box, s, pillRadius, cfg.pill)
+		radii := corner.Uniform(rad)
 
 		b := motion.Clamp01(s.bloom)
 		paintLens := func() {
@@ -602,6 +628,15 @@ func drawSlider(
 			paintLens()
 		}
 	})
+}
+
+func sliderRadius(box ui.Rect, s *sliderState, pillRadius float32, pill bool) float32 {
+	capR := min(box.W, box.H) / 2
+	if pill {
+		return capR
+	}
+	grow := max(float32(0), (box.H-s.h)/2)
+	return min(pillRadius+grow, capR)
 }
 
 func sliderBox(r ui.Rect, s *sliderState) ui.Rect {

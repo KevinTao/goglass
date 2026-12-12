@@ -225,6 +225,13 @@ type config struct {
 	onSelect func(int)
 }
 
+func (cfg config) isCapsule() bool {
+	if cfg.pillSet {
+		return cfg.pill
+	}
+	return cfg.skin != skinSolid
+}
+
 // Pill controls whether the control and its sliding thumb are rounded into
 // capsules (true) or rounded rectangles (false). When omitted, glass skins use
 // capsules and Solid uses rounded rectangles.
@@ -315,11 +322,7 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	}
 
 	t := theme.Resolve(c)
-	capsule := cfg.skin != skinSolid
-	if cfg.pillSet {
-		capsule = cfg.pill
-	}
-	m := metricsFor(cfg.size, t, capsule)
+	m := metricsFor(cfg.size, t, cfg.isCapsule())
 
 	list := ui.Row(c).
 		Shrink(0).
@@ -449,7 +452,7 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	dragChosen, dragFired := b.paint(c, t, m, s, elems, pane, now)
 
 	if b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 {
-		b.paintLiftedLens(c, list, m, s, pane)
+		b.paintLiftedLens(c, list, t, m, s, pane)
 	}
 
 	// Emit OnSelect without mutating selected.
@@ -474,7 +477,7 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	return *b
 }
 
-func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *state, pane ui.Material) {
+func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
 	lb := list.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return
@@ -493,13 +496,17 @@ func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s
 		W: localBox.W * sx,
 		H: localBox.H * sy,
 	}
-	inner := ui.Rect{X: box.X - wx0, Y: box.Y - wy0, W: box.W, H: box.H}
-	own := corner.Uniform(box.H / 2)
-	radii := corner.ConcentricRadii(inner, winW, winH, corner.Uniform(m.radius*min(sx, sy)), own)
+	radii := paneRadii(box, ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}, m, s, b.cfg.isCapsule(), min(sx, sy))
+	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 	lean := clamp(-s.lead*1.5, -18, 18)
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, clamp(s.bloom, 0, 1))
+	bloom := clamp(s.bloom, 0, 1)
+	base := pane
+	if base == nil {
+		base = liquid.Material{Style: liquid.Clear, Specular: true, Tint: paneGlassTint(t, s.tint)}
+	}
+	lm := liquid.LiftedLens(base, bloom)
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -507,6 +514,7 @@ func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s
 				return
 			}
 			paint := func() {
+				p.Shadow(box, shadowRadius, 0, 4*bloom, 12*bloom, -2, t.Shade.Alpha(0.32*bloom))
 				lm.PaintMaterial(p, box, radii)
 			}
 			if lean != 0 {
@@ -828,18 +836,24 @@ func paneBox(r ui.Rect, s *state) ui.Rect {
 	return box
 }
 
+func paneRadii(box, container ui.Rect, m metrics, s *state, capsule bool, scale float32) [4]float32 {
+	inner := ui.Rect{X: box.X - container.X, Y: box.Y - container.Y, W: box.W, H: box.H}
+	var own [4]float32
+	if capsule || m.tabRadius >= m.tab/2-0.5 {
+		own = corner.Capsule(box.W, box.H)
+	} else {
+		grow := max(float32(0), (box.H-s.h*scale)/2)
+		own = corner.Uniform(min(m.tabRadius*scale+grow, min(box.W, box.H)/2))
+	}
+	return corner.ConcentricRadii(inner, container.W, container.H, corner.Uniform(m.radius*scale), own)
+}
+
 func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, pendingActive bool) {
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
 	box := paneBox(r, s)
-	w, h := box.W, box.H
-	inner := ui.Rect{X: box.X - r.X, Y: box.Y - r.Y, W: w, H: h}
-	own := corner.Uniform(h / 2)
-	if b.cfg.skin == skinSolid {
-		own = corner.Uniform(min(m.tabRadius, min(w, h)/2))
-	}
-	radii := corner.ConcentricRadii(inner, r.W, r.H, corner.Uniform(m.radius), own)
+	radii := paneRadii(box, r, m, s, b.cfg.isCapsule(), 1)
 	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 
 	ta := float32(s.tint.A) / 255
@@ -873,9 +887,38 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 					rim = rim.MixOklab(s.tint.Alpha(0.80), 0.45*ta)
 					p.Shadow(box, shadowRadius, 0, 1, 5, 0, s.tint.Alpha(0.22*ta))
 				}
-				fill = fill.Alpha(1 - 0.78*clamp(s.bloom, 0, 1))
+				bloom := clamp(s.bloom, 0, 1)
+				// Solid skin keeps its tactile frosted-glass character (no
+				// backdrop refraction shader): a semi-translucent lifted body,
+				// top dome highlight + bottom bounce light, and a crisp rim.
+				fill = fill.Alpha(1 - 0.52*bloom)
 				p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
+				if bloom > 0.01 {
+					p.Shadow(box, shadowRadius, 0, 2+4*bloom, 6+10*bloom, -1, t.Shade.Alpha(0.28*bloom))
+				}
 				face.DrawRadii(p, box, radii, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+				if bloom > 0.01 {
+					topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
+					if t.Dark {
+						topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
+					}
+					corner.Clip(p, box, radii, func() {
+						p.FillGradient(box, ui.LinearGradient{
+							Angle: 180,
+							Stops: []ui.GradientStop{
+								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
+								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
+								{Color: ui.Transparent, At: 0.62},
+								{Color: ui.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
+							},
+						}, 0)
+					})
+					specRim := t.Rim.Alpha(rimAlpha * bloom)
+					if ta > 0.004 {
+						specRim = specRim.MixOklab(s.tint.Alpha(0.70*bloom), 0.45*ta)
+					}
+					corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), specRim)
+				}
 			default:
 				if pane != nil {
 					pane.PaintMaterial(p, box, radii)

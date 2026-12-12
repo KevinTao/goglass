@@ -99,3 +99,31 @@ func TestPaneBoxAtRestIsTheTab(t *testing.T) {
 		t.Errorf("the pane at rest is %v; want the tab %v", box, want)
 	}
 }
+
+func TestPaneRadiiScalesWithBloom(t *testing.T) {
+	th := theme.Light()
+	// SM in Solid skin has tab=22 and tabRadius=11.2 (>= tab/2): blooming must
+	// stay a full capsule (box.H / 2) rather than freezing at 11.2.
+	mSM := metricsFor(SM, th, false, false)
+	barSM := ui.Rect{X: 0, Y: 0, W: 200, H: mSM.bar}
+	sSM := &state{x: 3, y: 3, w: 60, h: mSM.tab, bloom: 1, press: 0}
+	boxSM := paneBox(barSM, sSM)
+	gotSM := paneRadii(boxSM, barSM, mSM, sSM, Floating, false, 1)
+	wantPill := boxSM.H / 2
+	for i, r := range gotSM {
+		if math.Abs(float64(r-wantPill)) > 0.01 {
+			t.Fatalf("SM bloomed corner %d = %v; want capsule %v (box=%v)", i, r, wantPill, boxSM)
+		}
+	}
+
+	// LG rounded-rect (Pill(false)) must grow its corner radius concentrically
+	// with the bloom overhang rather than staying stuck at m.tabRadius.
+	mLG := metricsFor(LG, th, false, false)
+	barLG := ui.Rect{X: 0, Y: 0, W: 240, H: mLG.bar}
+	sLG := &state{x: 3, y: 3, w: 80, h: mLG.tab, bloom: 1, press: 0}
+	boxLG := paneBox(barLG, sLG)
+	gotLG := paneRadii(boxLG, barLG, mLG, sLG, Floating, false, 1)
+	if gotLG[0] <= mLG.tabRadius+4 {
+		t.Fatalf("LG bloomed corner = %v; want concentric growth past tabRadius %v", gotLG[0], mLG.tabRadius)
+	}
+}

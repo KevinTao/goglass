@@ -277,6 +277,13 @@ type config struct {
 	onChange func(int)
 }
 
+func (cfg config) isCapsule() bool {
+	if cfg.pillSet {
+		return cfg.pill
+	}
+	return cfg.skin != skinSolid
+}
+
 // Tabs is a built tab bar. It is a ui.Element — the tab list — so Changed,
 // Focused and the rest of mygo's API still apply to it. Its tabs are read by
 // assistive technology as a tab list, each with the role of a tab.
@@ -425,11 +432,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 		return Tabs{Element: parts.List, selected: selected}
 	}
 	t := theme.Resolve(c)
-	capsule := cfg.skin != skinSolid
-	if cfg.pillSet {
-		capsule = cfg.pill
-	}
-	m := metricsFor(cfg.size, t, capsule, cfg.stacked)
+	m := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
 	radii := barRadii(cfg.side, m.radius)
 	// Clip keeps the tabs inside the tray. The pane is not a child: it is
 	// painted in the list's draw callback, before that clip, and may stand
@@ -540,7 +543,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 	// into an overlay above the tabs and surrounding elements so it bends and
 	// magnifies the labels and content underneath it.
 	if b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 {
-		b.paintLiftedLens(c, list, m, s, pane)
+		b.paintLiftedLens(c, list, t, m, s, pane)
 	}
 	if list.Changed() && cfg.onChange != nil {
 		cfg.onChange(*selected)
@@ -551,7 +554,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 // paintLiftedLens draws a clear refractive lens in an overlay above the tabs
 // and sibling elements while the pane is blooming under a press, so backdrop
 // refraction samples the already-painted tab labels, icons and surrounding page.
-func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *state, pane ui.Material) {
+func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
 	lb := list.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return
@@ -570,19 +573,18 @@ func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *sta
 		W: localBox.W * sx,
 		H: localBox.H * sy,
 	}
-	inner := ui.Rect{X: box.X - wx0, Y: box.Y - wy0, W: box.W, H: box.H}
-	own := corner.Uniform(box.H / 2)
-	scale := min(sx, sy)
-	barR := barRadii(b.cfg.side, m.radius)
-	for i := range barR {
-		barR[i] *= scale
-	}
-	radii := corner.ConcentricRadii(inner, winW, winH, barR, own)
-	flushDocked(&radii, box, ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}, b.cfg.side)
+	barRect := ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}
+	radii := paneRadii(box, barRect, m, s, b.cfg.side, b.cfg.isCapsule(), min(sx, sy))
+	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 	lean := clamp(-s.lead*1.5, -18, 18)
 
 	_, isLiquid := pane.(liquid.Material)
-	lm := liquid.LiftedLens(pane, clamp(s.bloom, 0, 1))
+	bloom := clamp(s.bloom, 0, 1)
+	base := pane
+	if base == nil {
+		base = liquid.Material{Style: liquid.Clear, Specular: true}
+	}
+	lm := liquid.LiftedLens(base, bloom)
 
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -590,6 +592,9 @@ func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, m metrics, s *sta
 				return
 			}
 			paint := func() {
+				if b.cfg.side == Floating {
+					p.Shadow(box, shadowRadius, 0, 4*bloom, 12*bloom, -2, t.Shade.Alpha(0.32*bloom))
+				}
 				lm.PaintMaterial(p, box, radii)
 			}
 			if lean != 0 {
@@ -956,6 +961,24 @@ func (b *Tabs) drawTrayLines(p *ui.Painter, r ui.Rect, t theme.Theme, barR [4]fl
 	})
 }
 
+func paneRadii(box, bar ui.Rect, m metrics, s *state, side Side, capsule bool, scale float32) [4]float32 {
+	inner := ui.Rect{X: box.X - bar.X, Y: box.Y - bar.Y, W: box.W, H: box.H}
+	var own [4]float32
+	if capsule || m.tabRadius >= m.tab/2-0.5 {
+		own = corner.Capsule(box.W, box.H)
+	} else {
+		grow := max(float32(0), (box.H-s.h*scale)/2)
+		own = corner.Uniform(min(m.tabRadius*scale+grow, min(box.W, box.H)/2))
+	}
+	barR := barRadii(side, m.radius)
+	for i := range barR {
+		barR[i] *= scale
+	}
+	radii := corner.ConcentricRadii(inner, bar.W, bar.H, barR, own)
+	flushDocked(&radii, box, bar, side)
+	return radii
+}
+
 // draw paints the tray's docked lines, the pane and the focus mark. The
 // pane is drawn here, in the list's draw pass, so that the labels paint over it
 // and a glass pane reads the tray under it. At rest it is the tab's own size;
@@ -969,14 +992,7 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	b.drawTrayLines(p, r, t, barR)
 
 	box := paneBox(r, s)
-	w, h := box.W, box.H
-	inner := ui.Rect{X: box.X - r.X, Y: box.Y - r.Y, W: w, H: h}
-	own := corner.Uniform(h / 2)
-	if b.cfg.skin == skinSolid {
-		own = corner.Uniform(min(m.tabRadius, min(w, h)/2))
-	}
-	radii := corner.ConcentricRadii(inner, r.W, r.H, barR, own)
-	flushDocked(&radii, box, r, b.cfg.side)
+	radii := paneRadii(box, r, m, s, b.cfg.side, b.cfg.isCapsule(), 1)
 	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 
 	_, isLiquid := pane.(liquid.Material)
@@ -985,15 +1001,41 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 		paint := func() {
 			switch b.cfg.skin {
 			case skinSolid:
-				// The chosen tab sits on a frosted pane at rest and turns
-				// highly transparent while pressed and blooming so text stays crisp.
-				if b.cfg.side == Floating {
+				// Solid skin keeps its tactile frosted-glass character (no
+				// backdrop refraction shader): a semi-translucent lifted body,
+				// top dome highlight + bottom bounce light, and a crisp rim.
+				bloom := clamp(s.bloom, 0, 1)
+				drawShadow := func() {
 					p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
-				} else {
-					corner.Clip(p, r, barR, func() { p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact) })
+					if bloom > 0.01 {
+						p.Shadow(box, shadowRadius, 0, 2+4*bloom, 6+10*bloom, -1, t.Shade.Alpha(0.28*bloom))
+					}
 				}
-				fillAlpha := 1 - 0.78*clamp(s.bloom, 0, 1)
+				if b.cfg.side == Floating {
+					drawShadow()
+				} else {
+					corner.Clip(p, r, barR, drawShadow)
+				}
+				fillAlpha := 1 - 0.52*bloom
 				face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+				if bloom > 0.01 {
+					topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
+					if t.Dark {
+						topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
+					}
+					corner.Clip(p, box, radii, func() {
+						p.FillGradient(box, ui.LinearGradient{
+							Angle: 180,
+							Stops: []ui.GradientStop{
+								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
+								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
+								{Color: ui.Transparent, At: 0.62},
+								{Color: ui.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
+							},
+						}, 0)
+					})
+					corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*bloom))
+				}
 			default:
 				if pane != nil {
 					pane.PaintMaterial(p, box, radii)
