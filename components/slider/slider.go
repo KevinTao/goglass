@@ -262,11 +262,13 @@ var (
 	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
 )
 
-// The press: how long it waits before the knob blooms, how far it blooms, how
-// far it stretches at speed, and how far it leans after the pointer.
+// The press: how long it waits before the knob blooms into an elongated glass
+// capsule, how far it expands in width/height, how far it stretches at speed,
+// and how far it leans after the pointer.
 const (
 	bloomDelay    = 40 * time.Millisecond
-	bloomGrow     = 3
+	bloomGrowW    = 0.95 // width growth ratio when held (elongates into a horizontal capsule)
+	bloomGrowH    = 0.25 // height growth ratio when held
 	stretchMax    = 0.35
 	stretchFactor = 0.0006
 	leadFactor    = 0.006
@@ -572,14 +574,14 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		}
 	}
 
-	// The knob: an ellipse a little longer than it is tall, bloomed past the
-	// track while held, stretched along the drag and leaned after it. Its
-	// corners are rounded to half its height, which runs the ends round and
-	// leaves the sides a few DIPs long.
+	// The knob: at rest a compact rounded pill matching the fill's tint; while
+	// clicked or dragged it elongates horizontally into a crystal-clear glass
+	// capsule that refracts the track and fill beneath it with chromatic
+	// dispersion and Fresnel specular rim lighting.
+	lift := clamp(max(s.bloom, 1-s.opaque), 0, 1)
 	stretch := 1 + s.stretch
-	grow := 2 * bloomGrow * s.bloom
-	kw := (m.knobW + grow) * stretch
-	kh := (m.knobH + grow) / (1 + 0.65*s.stretch)
+	kw := m.knobW * (1 + bloomGrowW*s.bloom) * stretch
+	kh := m.knobH * (1 + bloomGrowH*s.bloom) / (1 + 0.55*s.stretch)
 	box := ui.Rect{
 		X: center - kw/2,
 		Y: r.Y + r.H/2 - kh/2,
@@ -589,9 +591,92 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	knobRadius := kh / 2
 	radii := [4]float32{knobRadius, knobRadius, knobRadius, knobRadius}
 	paint := func() {
-		p.Shadow(box, knobRadius, 0, 1, 2, 0, t.Contact)
-		// The solid base: nearly opaque at rest, and gone while the pointer
-		// holds the knob, which is then the clear glass lying on the track.
+		// Contact shadow at rest transitions into a deeper elevated shadow as
+		// the capsule lifts off the track.
+		if restAlpha := 1 - lift; restAlpha > 0.01 {
+			p.Shadow(box, knobRadius, 0, 1, 2, 0, t.Contact.Alpha(restAlpha))
+		}
+		if lift > 0.01 {
+			p.Shadow(box, knobRadius, 0, 1+4*lift, 3+10*lift, -lift, t.Shade.Alpha(0.30*lift))
+		}
+
+		// When clicked/dragged (and transparency is allowed), each skin renders
+		// its own distinct elongated capsule style:
+		//   - Solid: translucent tactile solid-glass capsule (no refraction shader),
+		//     showing the track through a thinned body with dome sheen and crisp rim.
+		//   - Liquid: crystal-clear soft-bevel refractive capsule with gentle
+		//     chromatic dispersion and smooth Fresnel rim light.
+		//   - Lens: full convex magnifying optical lens with crisp chromatic
+		//     dispersion, strong diagonal Fresnel catch-light, and caustic sheen.
+		if lift > 0.01 && !p.Preferences().ReduceTransparency {
+			switch effectiveKnobSkin(b.cfg.skin, knob) {
+			case skinSolid:
+				solidFill := knobInk(t, tint).Alpha(0.16 + 0.84*clamp(s.opaque, 0, 1))
+				face.Draw(p, box, knobRadius, t.Hairline, solidFill, t.Edge, []face.Line{
+					{Y: t.Hairline, C: t.ControlRim},
+				}, 1)
+				topSheen, botBounce, rimAlpha := float32(0.32)*lift, float32(0.14)*lift, float32(0.72)*lift
+				if t.Dark {
+					topSheen, botBounce, rimAlpha = 0.22*lift, 0.10*lift, 0.48*lift
+				}
+				p.FillGradient(box, ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: ui.RGB(255, 255, 255).Alpha(topSheen), At: 0},
+						{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24), At: 0.36},
+						{Color: ui.Transparent, At: 0.62},
+						{Color: ui.RGB(255, 255, 255).Alpha(botBounce), At: 1},
+					},
+				}, knobRadius)
+				p.Stroke(box, t.Rim.Alpha(rimAlpha), knobRadius, max(t.Hairline, 1/p.Scale()))
+				return
+
+			case skinLiquid:
+				if op := clamp(s.opaque, 0, 1); op > 0.02 {
+					p.Fill(box, t.Popover.Alpha(0.92*op), knobRadius)
+					p.Fill(box, knobInk(t, tint).Alpha(op), knobRadius)
+				}
+				lm := liftedKnobMaterial(skinLiquid, knob, lift, box.H)
+				lm.PaintMaterial(p, box, radii)
+				sheen := float32(0.18) * lift
+				if t.Dark {
+					sheen = 0.12 * lift
+				}
+				p.FillGradient(box, ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: ui.RGB(255, 255, 255).Alpha(sheen), At: 0},
+						{Color: ui.RGB(255, 255, 255).Alpha(sheen * 0.20), At: 0.40},
+						{Color: ui.Transparent, At: 0.78},
+					},
+				}, knobRadius)
+				return
+
+			default: // skinLens
+				if op := clamp(s.opaque, 0, 1); op > 0.02 {
+					p.Fill(box, t.Popover.Alpha(0.92*op), knobRadius)
+					p.Fill(box, knobInk(t, tint).Alpha(op), knobRadius)
+				}
+				lm := liftedKnobMaterial(skinLens, knob, lift, box.H)
+				lm.PaintMaterial(p, box, radii)
+				topSheen, botBounce := float32(0.28)*lift, float32(0.15)*lift
+				if t.Dark {
+					topSheen, botBounce = 0.18*lift, 0.11*lift
+				}
+				p.FillGradient(box, ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: ui.RGB(255, 255, 255).Alpha(topSheen), At: 0},
+						{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.22), At: 0.36},
+						{Color: ui.Transparent, At: 0.68},
+						{Color: ui.RGB(255, 255, 255).Alpha(botBounce), At: 1},
+					},
+				}, knobRadius)
+				return
+			}
+		}
+
+		// Resting knob: nearly opaque pane wearing the fill's tint.
 		p.Fill(box, t.Popover.Alpha(0.02+0.96*clamp(s.opaque, 0, 1)), knobRadius)
 		if knob != nil {
 			knob.PaintMaterial(p, box, radii)
@@ -627,6 +712,66 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		return
 	}
 	p.Stroke(ring, t.Ring.Alpha(0.55*s.focus), knobRadius+off+width, width)
+}
+
+// effectiveKnobSkin resolves which of the three visual families (Solid, Liquid,
+// Lens) governs the dragged capsule knob, including LiquidWith custom materials.
+func effectiveKnobSkin(s skin, knob ui.Material) skin {
+	if s != skinCustom {
+		return s
+	}
+	switch knob.(type) {
+	case nil:
+		return skinSolid
+	case glass.Glass, *glass.Glass:
+		return skinLiquid
+	default:
+		return skinLens
+	}
+}
+
+// liftedKnobMaterial returns the crystal-clear optical glass material for the
+// elongated capsule knob while a Liquid or Lens slider is clicked or dragged.
+func liftedKnobMaterial(s skin, base ui.Material, lift, knobH float32) liquid.Material {
+	softLens := false
+	if bm, ok := base.(liquid.Material); ok {
+		softLens = bm.SoftwareLens
+	}
+	if s == skinLiquid {
+		// Liquid skin: smooth soft-bevel glass with gentle chromatic dispersion
+		// and subtle Fresnel catch-light.
+		lm := liquid.LiftedLens(liquid.Material{
+			Style:        liquid.Clear,
+			BezelProfile: liquid.BezelSoft,
+			Specular:     true,
+			Fresnel:      0.55 * lift,
+			Dispersion:   0.50 * lift,
+			LightAngle:   -135,
+			AdaptiveRim:  true,
+			SoftwareLens: softLens,
+		}, lift)
+		lm.Tint = ui.Transparent
+		lm.Bezel = max(2, knobH*0.20)
+		lm.Refraction = max(1.5, knobH*0.20*lift)
+		return lm
+	}
+	// Lens skin: crisp convex circular-arc magnifying lens with vivid chromatic
+	// dispersion and strong diagonal Fresnel rim lighting.
+	lm := liquid.LiftedLens(liquid.Material{
+		Style:        liquid.Clear,
+		BezelProfile: liquid.BezelCircle,
+		Magnify:      1 + 0.08*lift,
+		Specular:     true,
+		Fresnel:      0.80 * lift,
+		Dispersion:   0.85 * lift,
+		LightAngle:   -135,
+		AdaptiveRim:  true,
+		SoftwareLens: softLens,
+	}, lift)
+	lm.Tint = ui.Transparent
+	lm.Bezel = max(2, knobH*0.24)
+	lm.Refraction = max(2, knobH*0.26*lift)
+	return lm
 }
 
 // thinned returns c with its alpha scaled by f, for a pane that turns clearer.

@@ -445,9 +445,9 @@ func BenchmarkSoftwareRegularFrame(b *testing.B) {
 	b.ReportMetric(float64(durations[b.N-1-b.N/20])/float64(time.Millisecond), "ms/p95")
 }
 
-// TestDispersionSplitsChannelsInBezelOnly verifies that positive Dispersion
-// separates R and B channels inside the curved bezel while leaving the flat
-// interior achromatic and identical to Dispersion=0.
+// TestDispersionSplitsChannelsInBezelOnly verifies that default (0) and
+// positive Dispersion separate R and B channels inside the curved bezel while
+// leaving the flat interior achromatic and identical to Dispersion<0 (disabled).
 func TestDispersionSplitsChannelsInBezelOnly(t *testing.T) {
 	render := func(disp float32) *image.RGBA {
 		m := liquid.Material{
@@ -467,34 +467,44 @@ func TestDispersionSplitsChannelsInBezelOnly(t *testing.T) {
 		return tt.Image()
 	}
 
-	plain := render(0)
+	disabled := render(-1)
+	defaultDisp := render(0)
 	dispersed := render(0.6)
 
 	// Center [90..150, 75..105] is well inside the 20 DIP bezel: must remain untouched.
 	for y := 75; y < 105; y++ {
 		for x := 90; x < 150; x++ {
-			if a, b := plain.RGBAAt(x, y), dispersed.RGBAAt(x, y); a != b {
-				t.Fatalf("center changed with Dispersion at (%d,%d): %v vs %v", x, y, a, b)
+			a, b, c := disabled.RGBAAt(x, y), defaultDisp.RGBAAt(x, y), dispersed.RGBAAt(x, y)
+			if a != b || a != c {
+				t.Fatalf("center changed with Dispersion at (%d,%d): disabled=%v default=%v disp=%v", x, y, a, b, c)
 			}
 		}
 	}
 
-	// Bezel along left edge [41..58, 50..130] over black/white stripes must
-	// exhibit chromatic R/B separation.
-	chromatic := 0
-	for y := 50; y < 130; y++ {
-		for x := 41; x < 58; x++ {
-			c := dispersed.RGBAAt(x, y)
-			diff := int(c.R) - int(c.B)
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff > 20 {
-				chromatic++
+	countChromatic := func(img *image.RGBA) int {
+		n := 0
+		for y := 50; y < 130; y++ {
+			for x := 41; x < 58; x++ {
+				c := img.RGBAAt(x, y)
+				diff := int(c.R) - int(c.B)
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > 20 {
+					n++
+				}
 			}
 		}
+		return n
 	}
-	if chromatic == 0 {
+
+	if n := countChromatic(disabled); n != 0 {
+		t.Fatalf("Dispersion=-1 should disable chromatic separation, got %d chromatic bezel pixels", n)
+	}
+	if n := countChromatic(defaultDisp); n == 0 {
+		t.Fatal("default Dispersion=0 produced no chromatic R/B separation in the bezel")
+	}
+	if n := countChromatic(dispersed); n == 0 {
 		t.Fatal("Dispersion=0.6 produced no chromatic R/B separation in the bezel")
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/components/slider"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -393,4 +394,85 @@ func TestTicksAndValueTooltip(t *testing.T) {
 		t.Errorf("expected formatted value tooltip 50%%, got %v", tt.Texts())
 	}
 	tt.Release(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+}
+
+// TestPressedKnobMorphsIntoTransparentGlassCapsule verifies that pressing and
+// holding a slider elongates the knob into a transparent horizontal capsule
+// through which the filled track and groove remain visible.
+func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
+	v := 0.5
+	th := theme.Dark()
+	face := func(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
+		return liquid.Material{
+				SoftwareLens: true, Style: liquid.Regular,
+				Refraction: 5, Bezel: 3, Specular: true,
+			}, liquid.Material{
+				SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
+				Refraction: 5, Bezel: 3, Specular: true,
+			}, liquid.Material{
+				SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
+				Refraction: 9, Bezel: 6, Specular: true,
+			}
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Themed(c, th.UI()).Fill().Background(th.Background).Padding(24).Children(func() {
+			slider.New(c, &v, 0, 1, slider.MD, slider.Label("Vol"), slider.LiquidWith(face)).Width(240)
+		})
+	}, 288, 84)
+	tt.SetScale(1)
+
+	info, ok := tt.AccessByRole(ui.RoleSlider, "Vol")
+	if !ok {
+		t.Fatal("no slider")
+	}
+	r := info.Bounds
+	pad := padForTest(slider.MD)
+	cx := r.X + pad + (r.W-2*pad)*0.5
+	cy := r.Y + r.H/2
+
+	restImg := tt.Image()
+	tt.Press(cx, cy)
+	tt.Advance(260 * time.Millisecond)
+	heldImg := tt.Image()
+	tt.Release(cx, cy)
+
+	// Above the track inside the knob (cy-7): at rest it is opaque blue tint;
+	// while held it clears to transparent dark glass showing the dark backdrop.
+	restTop := restImg.RGBAAt(int(cx), int(cy-6))
+	heldTop := heldImg.RGBAAt(int(cx), int(cy-6))
+	if int(heldTop.B) >= int(restTop.B)-40 {
+		t.Errorf("pressed knob did not turn transparent: restTop=%v heldTop=%v", restTop, heldTop)
+	}
+
+	// Inside the elongated horizontal capsule to the right of the center (cx+16),
+	// the capsule rim should now extend past the resting 22 DIP knob (±11 DIPs).
+	restExt := restImg.RGBAAt(int(cx+16), int(cy-9))
+	heldExt := heldImg.RGBAAt(int(cx+16), int(cy-9))
+	if restExt == heldExt {
+		t.Errorf("pressed knob did not elongate into a horizontal capsule at x=%d,y=%d: both %v", int(cx+16), int(cy-9), heldExt)
+	}
+
+	// Solid skin keeps a tinted translucent solid-glass wash when held, distinct
+	// from Lens's crystal-clear refractive capsule.
+	vSolid := 0.5
+	ttSolid := ui.NewTester(func(c *ui.Context) {
+		ui.Themed(c, th.UI()).Fill().Background(th.Background).Padding(24).Children(func() {
+			slider.New(c, &vSolid, 0, 1, slider.MD, slider.Label("VolSolid"), slider.Solid(true)).Width(240)
+		})
+	}, 288, 84)
+	ttSolid.SetScale(1)
+	sInfo, ok := ttSolid.AccessByRole(ui.RoleSlider, "VolSolid")
+	if !ok {
+		t.Fatal("no solid slider")
+	}
+	scx := sInfo.Bounds.X + pad + (sInfo.Bounds.W-2*pad)*0.5
+	scy := sInfo.Bounds.Y + sInfo.Bounds.H/2
+	ttSolid.Press(scx, scy)
+	ttSolid.Advance(260 * time.Millisecond)
+	solidHeldTop := ttSolid.Image().RGBAAt(int(scx), int(scy-6))
+	ttSolid.Release(scx, scy)
+	if int(solidHeldTop.B) <= int(heldTop.B)+10 {
+		t.Errorf("expected Solid pressed knob to keep a distinct tinted glass wash vs Lens clear glass: solid=%v lens=%v",
+			solidHeldTop, heldTop)
+	}
 }

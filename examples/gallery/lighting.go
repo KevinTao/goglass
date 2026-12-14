@@ -125,13 +125,17 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 
 				// Live Liquid Glass P0/P1 Optics Card (Dispersion + Fresnel + BezelProfile + AdaptiveRim).
 				bezelProfile := liquid.BezelProfile(st.bezelMode)
+				disp := float32(st.dispersion)
+				if st.dispersion <= 0.001 {
+					disp = -1
+				}
 				liquidMat := liquid.Material{
 					Style:        liquid.Regular,
 					Refraction:   44,
 					Bezel:        20,
 					BezelProfile: bezelProfile,
 					Specular:     true,
-					Dispersion:   float32(st.dispersion),
+					Dispersion:   disp,
 					Fresnel:      float32(st.fresnel),
 					LightAngle:   float32(st.angle),
 					SpecularTint: preset.primary,

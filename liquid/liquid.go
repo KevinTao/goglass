@@ -82,7 +82,7 @@ func LiftedLens(base ui.Material, lift float32) Material {
 	if f := 0.55 * lift; m.Fresnel < f {
 		m.Fresnel = f
 	}
-	if d := 0.25 * lift; m.Dispersion < d {
+	if d := 0.65 * lift; m.Dispersion < d {
 		m.Dispersion = d
 	}
 	m.AdaptiveRim = true
@@ -91,13 +91,12 @@ func LiftedLens(base ui.Material, lift float32) Material {
 }
 
 // Enhanced returns m with goglass's calibrated optical defaults enabled:
-// subtle chromatic bezel dispersion (0.25, capped to a tight physical prism
-// offset) and smooth backdrop-luminance-adaptive rim contrast, while keeping
-// the outer 1-device-pixel specular rim razor-sharp. Any field already set to
-// a positive value on m is preserved.
+// chromatic bezel dispersion (0.48) and smooth backdrop-luminance-adaptive rim
+// contrast, while keeping the outer 1-device-pixel specular rim razor-sharp.
+// Any field already set to a non-zero value on m is preserved.
 func (m Material) Enhanced() Material {
 	if m.Dispersion == 0 {
-		m.Dispersion = 0.25
+		m.Dispersion = 0.48
 	}
 	m.AdaptiveRim = true
 	return m
@@ -178,9 +177,9 @@ type Material struct {
 	// sides left to the pane's edge. It does not follow the pointer.
 	Specular bool
 	// Dispersion controls chromatic edge aberration in the curved bezel in
-	// [0, 1] (0 disables extra channel sampling). When positive, red bends
-	// slightly further than blue along the bezel normal, producing subtle
-	// optical prism fringes without touching the flat interior.
+	// [0, 1]. Zero uses a calibrated optical default (0.40 for Clear, 0.32 for
+	// Regular) so refracting edges exhibit natural prism color fringing; a
+	// negative value explicitly disables chromatic dispersion.
 	Dispersion float32
 	// Fresnel adds smooth angle-dependent glass bevel reflectivity across the
 	// bezel in [0, 1] (0 keeps the classic 1px hairline specular). When
@@ -437,7 +436,19 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	// rotates to LightAngle (or -135° diagonal when Fresnel > 0) when optical
 	// bevel specular is enabled.
 	fresnel := min(max(m.Fresnel, 0), 1)
-	dispersion := min(max(m.Dispersion, 0), 1)
+	var dispersion float32
+	switch {
+	case m.Dispersion < 0:
+		dispersion = 0
+	case m.Dispersion == 0:
+		if m.Style == Clear {
+			dispersion = 0.40
+		} else {
+			dispersion = 0.32
+		}
+	default:
+		dispersion = min(m.Dispersion, 1)
+	}
 	lx, ly := float32(0), float32(-1)
 	if m.LightAngle != 0 {
 		rad := float64(m.LightAngle) * math.Pi / 180
@@ -772,20 +783,37 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	var sample vec4
 	var c vec3
 	if t < Bezel && Dispersion > 0.001 {
-		// Chromatic dispersion in the curved bezel: cap the R/B channel offset
-		// to a tight physical prism fringe (<= 2.2 DIPs) so strong Refraction
-		// never stretches dispersion into wavy color ripples along the edge.
+		// 5-band spectral chromatic dispersion in the curved bezel:
+		// wavelengths fan out along the bezel normal (Red -> Amber -> Green ->
+		// Cyan -> Blue) proportionally to refraction displacement so curved
+		// edges produce vivid rainbow prism fringing while uniform backdrops
+		// and the flat interior remain completely neutral.
 		disp := Refraction * edge
-		chroma := min(abs(disp)*0.08, 2.2) * Dispersion
-		sR := backdropSample(qBase - n*(disp+chroma) + half)
-		sG := backdropSample(qBase - n*disp + half)
-		sB := backdropSample(qBase - n*(disp-chroma) + half)
-		sample = sG
+		chroma := min(abs(disp)*0.28, 3.2) * Dispersion
+		s0 := backdropSample(qBase - n*(disp+chroma) + half)
+		s1 := backdropSample(qBase - n*(disp+chroma*0.5) + half)
+		s2 := backdropSample(qBase - n*disp + half)
+		s3 := backdropSample(qBase - n*(disp-chroma*0.5) + half)
+		s4 := backdropSample(qBase - n*(disp-chroma) + half)
+		sample = s2
+		c0 := s0.rgb / max(s0.a, 0.000001)
+		c1 := s1.rgb / max(s1.a, 0.000001)
+		c2 := s2.rgb / max(s2.a, 0.000001)
+		c3 := s3.rgb / max(s3.a, 0.000001)
+		c4 := s4.rgb / max(s4.a, 0.000001)
 		c = vec3(
-			sR.r/max(sR.a, 0.000001),
-			sG.g/max(sG.a, 0.000001),
-			sB.b/max(sB.a, 0.000001),
+			c0.r*0.55+c1.r*0.45,
+			c1.g*0.25+c2.g*0.50+c3.g*0.25,
+			c3.b*0.45+c4.b*0.55,
 		)
+		// Amplify spectral saturation only where refracted wavelengths diverge,
+		// keeping flat backgrounds completely achromatic.
+		spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
+		if spread > 0.001 {
+			lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+			boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+			c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+		}
 	} else {
 		q := qBase
 		if t < Bezel {

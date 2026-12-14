@@ -189,7 +189,7 @@ func resolveMaterial(t theme.Theme, opts SurfaceOptions) liquid.Material {
 			BezelProfile: liquid.BezelSoft,
 			Specular:     true,
 			Fresnel:      0.45,
-			Dispersion:   0.08,
+			Dispersion:   0.32,
 			AdaptiveRim:  true,
 		}
 	case SkinSolid:
@@ -208,7 +208,7 @@ func resolveMaterial(t theme.Theme, opts SurfaceOptions) liquid.Material {
 			BezelProfile: liquid.BezelSoft,
 			Specular:     true,
 			Fresnel:      0.65,
-			Dispersion:   0.14,
+			Dispersion:   0.48,
 			AdaptiveRim:  true,
 		}
 	}
@@ -378,16 +378,29 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	var c vec3
 	if t < Bezel && Dispersion > 0.001 {
 		disp := Refraction * edge
-		chroma := min(abs(disp)*0.08, 2.0) * Dispersion
-		sR := backdropSample(pos - n*(disp+chroma))
-		sG := backdropSample(pos - n*disp)
-		sB := backdropSample(pos - n*(disp-chroma))
-		sample = sG
+		chroma := min(abs(disp)*0.28, 3.0) * Dispersion
+		s0 := backdropSample(pos - n*(disp+chroma))
+		s1 := backdropSample(pos - n*(disp+chroma*0.5))
+		s2 := backdropSample(pos - n*disp)
+		s3 := backdropSample(pos - n*(disp-chroma*0.5))
+		s4 := backdropSample(pos - n*(disp-chroma))
+		sample = s2
+		c0 := s0.rgb / max(s0.a, 0.000001)
+		c1 := s1.rgb / max(s1.a, 0.000001)
+		c2 := s2.rgb / max(s2.a, 0.000001)
+		c3 := s3.rgb / max(s3.a, 0.000001)
+		c4 := s4.rgb / max(s4.a, 0.000001)
 		c = vec3(
-			sR.r/max(sR.a, 0.000001),
-			sG.g/max(sG.a, 0.000001),
-			sB.b/max(sB.a, 0.000001),
+			c0.r*0.55+c1.r*0.45,
+			c1.g*0.25+c2.g*0.50+c3.g*0.25,
+			c3.b*0.45+c4.b*0.55,
 		)
+		spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
+		if spread > 0.001 {
+			lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+			boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+			c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+		}
 	} else {
 		q := pos
 		if t < Bezel {

@@ -2006,6 +2006,9 @@ func (app *demo) sliders(c *ui.Context, t theme.Theme) {
 			disabled := append(app.sliderOptions(), slider.Disabled(true))
 			app.sliderSample(c, t, "Disabled", &app.sliderStates[0], 180, disabled)
 			tinted := append(app.sliderOptions(), slider.Tint(t.Destructive))
+			if app.skin == skinLens {
+				tinted = []slider.Option{slider.LiquidWith(app.sliderLensFaceTinted(t.Destructive)), slider.Tint(t.Destructive)}
+			}
 			app.sliderSample(c, t, "Tinted", &app.sliderStates[2], 180, tinted)
 		})
 	})
@@ -2951,19 +2954,28 @@ func (app *demo) sliderSample(c *ui.Context, t theme.Theme, name string, value *
 // both in the progress bar's azure, with the full optics an offline snapshot
 // asks for. A thin track's lens band is thin, so the optics stay small.
 func (app *demo) sliderLensFace(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
-	track := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Regular,
-		Refraction: 5, Bezel: 3, Specular: true,
+	return app.sliderLensFaceTinted(ui.Transparent)(t)
+}
+
+func (app *demo) sliderLensFaceTinted(tint ui.Color) slider.Face {
+	return func(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
+		if tint == ui.Transparent {
+			tint = t.Progress
+		}
+		track := liquid.Material{
+			SoftwareLens: app.softwareLens, Style: liquid.Regular,
+			Refraction: 5, Bezel: 3, Specular: true,
+		}
+		fill := liquid.Material{
+			SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: tint,
+			Refraction: 5, Bezel: 3, Specular: true,
+		}
+		knob := liquid.Material{
+			SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: tint,
+			Refraction: 9, Bezel: 6, Specular: true,
+		}
+		return track, fill, knob
 	}
-	fill := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: t.Progress,
-		Refraction: 5, Bezel: 3, Specular: true,
-	}
-	knob := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: t.Progress,
-		Refraction: 9, Bezel: 6, Specular: true,
-	}
-	return track, fill, knob
 }
 
 // switcher builds a row of small buttons choosing one of names.
