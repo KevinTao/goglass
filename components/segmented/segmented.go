@@ -46,6 +46,7 @@ import (
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -451,10 +452,6 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	b := &Segmented{Element: list, cfg: cfg, selected: selected, pending: pending}
 	dragChosen, dragFired := b.paint(c, t, m, s, elems, pane, now)
 
-	if b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 {
-		b.paintLiftedLens(c, list, t, m, s, pane)
-	}
-
 	// Emit OnSelect without mutating selected.
 	chosen := -1
 	if dragFired {
@@ -477,53 +474,32 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	return *b
 }
 
-func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
+func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
 	lb := list.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
-		return
+		return false
 	}
-	wx0, wy0 := list.LocalToWindow(0, 0)
-	wx1, wy1 := list.LocalToWindow(lb.W, lb.H)
-	winW, winH := wx1-wx0, wy1-wy0
-	if winW <= 0 || winH <= 0 {
-		return
-	}
-	sx, sy := winW/lb.W, winH/lb.H
-	localBox := paneBox(ui.Rect{W: lb.W, H: lb.H}, s)
-	box := ui.Rect{
-		X: wx0 + localBox.X*sx,
-		Y: wy0 + localBox.Y*sy,
-		W: localBox.W * sx,
-		H: localBox.H * sy,
-	}
-	radii := paneRadii(box, ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}, m, s, b.cfg.isCapsule(), min(sx, sy))
-	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
-	lean := clamp(-s.lead*1.5, -18, 18)
-
-	_, isLiquid := pane.(liquid.Material)
-	bloom := clamp(s.bloom, 0, 1)
-	base := pane
-	if base == nil {
-		base = liquid.Material{Style: liquid.Clear, Specular: true, Tint: paneGlassTint(t, s.tint)}
-	}
-	lm := liquid.LiftedLens(base, bloom)
-
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
-			if !isLiquid && !p.Accelerated() {
-				return
+	lifted.PaintOverlay(c, lifted.OverlaySpec{
+		Resolve: func() (lifted.Geometry, bool) {
+			lb := list.LayoutBounds()
+			if lb.W <= 0 || lb.H <= 0 {
+				return lifted.Geometry{}, false
 			}
-			paint := func() {
-				p.Shadow(box, shadowRadius, 0, 4*bloom, 12*bloom, -2, t.Shade.Alpha(0.32*bloom))
-				lm.PaintMaterial(p, box, radii)
-			}
-			if lean != 0 {
-				p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paint)
-			} else {
-				paint()
-			}
-		})
+			bar := ui.Rect{W: lb.W, H: lb.H}
+			box := paneBox(bar, s)
+			return lifted.Geometry{
+				Host:  list,
+				Box:   box,
+				Radii: paneRadii(box, bar, m, s, b.cfg.isCapsule(), 1),
+			}, true
+		},
+		Bloom:  s.bloom,
+		Lean:   clamp(-s.lead*1.5, -18, 18),
+		Pane:   pane,
+		Shadow: true,
+		Shade:  t.Shade,
 	})
+	return true
 }
 
 func paneGlassTint(t theme.Theme, tint ui.Color) ui.Color {
@@ -682,8 +658,13 @@ func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, ele
 		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 
 	pendingActive := b.pending >= 0
+	// An opaque lens must stay in the draw pass beneath the labels.
+	reduceTransparency := c.Preferences().ReduceTransparency
+	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
+		s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 &&
+		b.paintLiftedLens(c, list, t, m, s, pane)
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane, pendingActive)
+		b.draw(p, r, t, m, s, pane, lifted, pendingActive)
 	})
 	if s.rejectFlash > 0.004 {
 		flash := s.rejectFlash
@@ -848,7 +829,7 @@ func paneRadii(box, container ui.Rect, m metrics, s *state, capsule bool, scale 
 	return corner.ConcentricRadii(inner, container.W, container.H, corner.Uniform(m.radius*scale), own)
 }
 
-func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, pendingActive bool) {
+func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool, pendingActive bool) {
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
@@ -869,8 +850,8 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	}
 
 	_, isLiquid := pane.(liquid.Material)
-	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.bloom > 0.004
-	if !lifted {
+	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && b.cfg.skin != skinCustom
+	if !(lifted && (isLiquid || p.Accelerated())) {
 		paint := func() {
 			switch b.cfg.skin {
 			case skinSolid:
@@ -920,7 +901,9 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 					corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), specRim)
 				}
 			default:
-				if pane != nil {
+				if opaqueSelection {
+					face.OpaqueSelection(p, box, radii)
+				} else if pane != nil {
 					pane.PaintMaterial(p, box, radii)
 				}
 				if ta > 0.004 {

@@ -8,9 +8,8 @@
 //     Light and Dark appearances.
 //   - liquid: Liquid Glass optical refraction, continuous squircle corners and
 //     specular rim lighting as a reusable ui.Material.
-//   - components/*: 37 native UI components (buttons, cards, forms, overlays,
-//     navigation, charts, gauges, capsules, timebars and more), each supporting
-//     Solid, Liquid and Lens glass faces.
+//   - components/*: native UI component packages for buttons, cards, forms,
+//     overlays, navigation, charts, gauges, capsules, timebars and more.
 //   - examples/gallery: interactive showcase of every component across skins,
 //     appearances and backdrops.
 //

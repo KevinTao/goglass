@@ -84,6 +84,12 @@ func (in Input) Focused() bool {
 	return in.field.Focused()
 }
 
+// Control returns the editable element for focus and accessibility relations,
+// including when the visible field also contains icons or a clear button.
+func (in Input) Control() ui.Element {
+	return in.field
+}
+
 // TextSelection returns the field's current text selection range.
 func (in Input) TextSelection() (int, int) {
 	return in.field.TextSelection()

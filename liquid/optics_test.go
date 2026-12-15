@@ -1,0 +1,76 @@
+package liquid_test
+
+import (
+	"math"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/liquid"
+)
+
+func TestResolveOpticsBaseline(t *testing.T) {
+	// Zero/default Material on a 40 DIP tall panel: 16/36 DIP defaults are
+	// capped to 22%/28% of shortSide (8.8 / 11.2 DIP).
+	def := (liquid.Material{Style: liquid.Regular, Specular: true}).ResolveOptics(160, 40, false)
+	if math.Abs(float64(def.Bezel-8.8)) > 0.01 || math.Abs(float64(def.Refraction-11.2)) > 0.01 {
+		t.Fatalf("40 DIP default bezel/refraction = (%v, %v); want (8.8, 11.2)", def.Bezel, def.Refraction)
+	}
+	if def.Dispersion != 0.32 || def.DispersionSource != "default (regular)" {
+		t.Fatalf("regular zero dispersion = (%v, %q); want (0.32, default (regular))", def.Dispersion, def.DispersionSource)
+	}
+	if def.Rim != 0.55 || def.Shade != 0.30 || def.Blur <= 0 {
+		t.Fatalf("unexpected light regular rim/shade/blur: (%v, %v, %v)", def.Rim, def.Shade, def.Blur)
+	}
+
+	// Negative dispersion explicitly disables it.
+	off := (liquid.Material{Style: liquid.Clear, Dispersion: -1}).ResolveOptics(160, 80, true)
+	if off.Dispersion != 0 || off.DispersionSource != "disabled (<0)" {
+		t.Fatalf("negative dispersion = (%v, %q); want (0, disabled (<0))", off.Dispersion, off.DispersionSource)
+	}
+	if off.Blur != 0 {
+		t.Fatalf("Clear blur = %v; want 0", off.Blur)
+	}
+
+	// Enhanced and AsNested derived materials.
+	enh := (liquid.Material{Style: liquid.Regular, Specular: true}).Enhanced().ResolveOptics(200, 120, true)
+	if enh.Dispersion != 0.48 || !enh.AdaptiveRim || enh.Rim != 0.36 {
+		t.Fatalf("Enhanced dark resolved = %+v", enh)
+	}
+	nested := (liquid.Material{Style: liquid.Regular, Specular: true}).AsNested().ResolveOptics(200, 120, false)
+	if nested.NestedLift <= 0 || !nested.AdaptiveRim || nested.Blur >= def.Blur {
+		t.Fatalf("Nested resolved = %+v", nested)
+	}
+
+	// LiftedLens uses lifted short-side caps (18% / 22%) and Magnify > 1.
+	lifted := liquid.LiftedLens(liquid.Material{Style: liquid.Clear, Specular: true}, 1).ResolveOptics(120, 40, false)
+	if !lifted.Lifted || lifted.Magnify <= 1 || lifted.Dispersion < 0.65 || lifted.Bezel > 40*0.18+0.01 {
+		t.Fatalf("LiftedLens resolved = %+v", lifted)
+	}
+
+	// Separating Morph: Merge=0.26 uses Morph path, Merge=0.24 delegates to
+	// Material, while base rim/bezel/refraction/blur remain identical.
+	baseMat := liquid.Material{Style: liquid.Regular, Specular: true, Refraction: 28, Bezel: 14}
+	mJoined := liquid.Morph{
+		Material:      baseMat,
+		From:          ui.Rect{X: 10, Y: 10, W: 40, H: 40},
+		To:            ui.Rect{X: 10, Y: 70, W: 160, H: 120},
+		Merge:         0.26,
+		ExcludeAnchor: true,
+		Dispersion:    0.18,
+	}.ResolveOptics(true)
+	mSplit := liquid.Morph{
+		Material:      baseMat,
+		From:          ui.Rect{X: 10, Y: 10, W: 40, H: 40},
+		To:            ui.Rect{X: 10, Y: 70, W: 160, H: 120},
+		Merge:         0.24,
+		ExcludeAnchor: true,
+		Dispersion:    0.18,
+	}.ResolveOptics(true)
+	if mJoined.DelegatesToMaterial || !mSplit.DelegatesToMaterial {
+		t.Fatalf("expected Merge=0.26 joined (%v) and Merge=0.24 delegated (%v)", mJoined.DelegatesToMaterial, mSplit.DelegatesToMaterial)
+	}
+	if mJoined.Bezel != mSplit.Bezel || mJoined.Refraction != mSplit.Refraction || mJoined.Rim != mSplit.Rim || mJoined.Shade != mSplit.Shade || mJoined.Blur != mSplit.Blur {
+		t.Fatalf("joined vs split base optics diverged: joined=%+v split=%+v", mJoined, mSplit)
+	}
+}

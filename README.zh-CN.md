@@ -7,7 +7,7 @@
 
 **面向 [mygo](https://github.com/egoist/mygo) 原生桌面应用的 Solid Glass & Liquid Glass UI 组件库。**
 
-`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 37 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
+`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 48 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
 
 | 浅色模式 (Light) | 深色模式 (Dark) |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 核心特性
 
-- **37 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
+- **48 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
 - **统一的三套玻璃皮肤** — 所有组件均支持无缝切换：
   - **Solid（默认）**：烟熏半透明玻璃面板，带有清晰的顶部高光线、外描边与柔和景深阴影。
   - **Liquid**：基于 `mygo/plugins/glass` 的实时背景毛玻璃效果。
@@ -102,7 +102,7 @@ func main() {
 
 ## 交互式 Gallery 示例
 
-仓库在 [`examples/gallery`](examples/gallery) 提供了全部 37 个组件的交互式展示画廊：
+仓库在 [`examples/gallery`](examples/gallery) 提供了全部 48 个组件的交互式展示画廊：
 
 ```bash
 go run ./examples/gallery
@@ -185,6 +185,8 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | `components/button` | 7 种变体（`Primary`/`Outline`/`Secondary`/`Ghost`/`Destructive`/`Glass`/`Link`）、8 种尺寸、圆形图标按钮、加载态、按压放大与拖动跟随 |
 | `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
+| `components/form` | 响应式表单分区，支持标签、说明、错误关联与首个无效字段聚焦 |
+| `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区 |
 | `components/textarea` | 多行玻璃文本域，支持行数配置、字数统计与校验态 |
 | `components/dropdown` | 玻璃下拉选择器与动画弹层，支持搜索、分组、分割线与选中标记 |
 | `components/checkbox` | 玻璃复选框，支持半选态（indeterminate）、描述文案、自定义着色与校验态 |
@@ -217,7 +219,10 @@ go run ./examples/gallery -shot ./out
 | `components/drawer` | 左/右侧滑出式玻璃抽屉，支持滚动内容 |
 | `components/popover` | 锚定任意触发元素的悬浮玻璃气泡层，支持多方向定位 |
 | `components/popup` | 液态玻璃弹层，从触发元素变形展开，关闭时重新融入触发元素 |
-| `components/menu` | 操作/右键菜单，支持图标、快捷键、可勾选菜单项、分组与危险操作 |
+| `components/menu` | 按钮触发的操作菜单，支持图标、快捷键提示、勾选项、分组与危险操作 |
+| `components/toolbar` | 支持键盘导航、无障碍名称和原生溢出菜单的分组工具栏 |
+| `components/contextmenu` | 右键触发或按窗口坐标定位的上下文菜单，支持多级子菜单 |
+| `components/bubble` | 带指向箭头的对话气泡，可锚定元素或窗口坐标，支持自定义页脚 |
 | `components/toast` | 自动消失的浮层消息队列与内联通知横幅 |
 | `components/alert` | 内联语义提示条，支持操作按钮与关闭 |
 | `components/accordion` | 单开/多开可折叠玻璃手风琴面板 |
@@ -236,7 +241,7 @@ go run ./examples/gallery -shot ./out
 | `components/linechart` | 平滑/折线/阶梯折线图与面积图，支持参考线、悬浮提示与交互图例 |
 | `components/barchart` | 分组、堆叠、百分比堆叠及水平玻璃柱状图 |
 | `components/piechart` | 饼图、环形图与南丁格尔玫瑰图，支持径向弹开与平滑形变 |
-| `components/table` | 玻璃数据表格，支持列排序、行选择、斑马纹与紧凑模式 |
+| `components/table` | 玻璃数据表格，支持排序、行选择、固定行高视口构建、斑马纹与紧凑模式 |
 | `components/listbox` | 高密度多列紧凑选择网格，支持响应式分列、实时过滤与虚拟滚动 |
 
 ### 基础能力层
@@ -278,7 +283,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 37 个原生 UI 组件包
+├── components/         # 48 个原生 UI 组件包
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/
@@ -307,6 +312,12 @@ goglass/
 ```
 
 ---
+
+## 设计与规划
+
+[GoGlass 液态玻璃实现原理、组件设计与开发路线](docs/glass-lab/liquid-glass-roadmap.zh-CN.md) 汇总 liquid_glass_widgets 与 Liquidum 的对照分析、渲染与交互设计、实验数据、组件补全计划和验收方法。
+
+[开发顺序](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#plan) · [实验结论](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#evidence) · [组件清单](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#components) · [复测命令](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#reproduce)
 
 ## 运行测试
 

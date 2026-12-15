@@ -7,7 +7,7 @@
 
 **[mygo](https://github.com/egoist/mygo) ネイティブデスクトップアプリ向けの Solid Glass & Liquid Glass UI コンポーネントライブラリ。**
 
-`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 37 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
+`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 48 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
 
 | ライト (Light) | ダーク (Dark) |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 主な特徴
 
-- **37 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
+- **48 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
 - **3 つの統一グラススタイル** — すべてのコンポーネントで切り替え可能：
   - **Solid（デフォルト）**：上端のスペキュラライン、ヘアライン枠線、柔らかな影を備えたスモークガラスパネル。
   - **Liquid**：`mygo/plugins/glass` によるリアルタイム背景すりガラス表現。
@@ -102,7 +102,7 @@ func main() {
 
 ## インタラクティブ Gallery サンプル
 
-[`examples/gallery`](examples/gallery) に全 37 コンポーネントを一覧できるデモアプリを収録しています：
+[`examples/gallery`](examples/gallery) に全 48 コンポーネントを一覧できるデモアプリを収録しています：
 
 ```bash
 go run ./examples/gallery
@@ -185,6 +185,8 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | `components/button` | 7 バリアント、8 サイズ、丸型アイコンボタン、ローディング、押下拡大・ドラッグ追従 |
 | `components/input` | アイコン、クリアボタン、パスワード切替、バリデーション対応のテキスト入力 |
+| `components/form` | ラベル、説明、エラーを関連付け、最初の無効な項目にフォーカスできるレスポンシブフォーム |
+| `components/datepicker` | 上下限の日付を含む範囲、キーボード操作、タイムゾーン指定に対応した単一日付カレンダー |
 | `components/textarea` | 行数指定・文字数カウンター・バリデーション対応の複数行入力 |
 | `components/dropdown` | 検索・グループ・区切り線・チェックマーク対応のガラスセレクト |
 | `components/checkbox` | 不確定状態（indeterminate）・説明文・カスタム色対応チェックボックス |
@@ -217,7 +219,10 @@ go run ./examples/gallery -shot ./out
 | `components/drawer` | 左右エッジからスライド表示するガラスドロワー |
 | `components/popover` | 任意の要素にアンカー配置できるフローティングポップオーバー |
 | `components/popup` | トリガーから液体のように形を変えて開き、閉じるとトリガーに溶け込む Liquid Glass ポップアップ |
-| `components/menu` | アイコン・ショートカット・チェック可能項目・グループ対応メニュー |
+| `components/menu` | ボタンから開くメニュー。アイコン、ショートカット表示、チェック項目、グループ、破壊的操作に対応 |
+| `components/toolbar` | キーボード操作、アクセシブルな名前、ネイティブのオーバーフローメニューに対応するツールバー |
+| `components/contextmenu` | 右クリックまたはウィンドウ座標から開くコンテキストメニュー。サブメニューに対応 |
+| `components/bubble` | 要素またはウィンドウ座標を指す吹き出し。フッターをカスタマイズ可能 |
 | `components/toast` | 自動消去オーバーレイ通知スタックおよびインラインバナー |
 | `components/alert` | アクション・閉じるボタン付きインラインコールアウト |
 | `components/accordion` | 単一/複数展開対応の折りたたみガラスパネル |
@@ -236,7 +241,7 @@ go run ./examples/gallery -shot ./out
 | `components/linechart` | スムーズ/折れ線/階段状のライン & エリアチャート |
 | `components/barchart` | グループ・積み上げ・100% 積み上げ・横向きガラス棒グラフ |
 | `components/piechart` | 円グラフ・ドーナツ・ローズチャート（スプリング展開・滑らかな変形） |
-| `components/table` | ソート・行選択・ストライプ・コンパクト表示対応データテーブル |
+| `components/table` | ソート・行選択・固定行高の仮想表示・ストライプ・コンパクト表示対応データテーブル |
 | `components/listbox` | レスポンシブ複数列・ライブ絞り込み・仮想スクロール対応の高密度選択グリッド |
 
 ### コア基盤
@@ -276,7 +281,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 37 種類のネイティブ UI コンポーネント
+├── components/         # 48 種類のネイティブ UI コンポーネント
 ├── examples/
 │   └── gallery/        # 全コンポーネント収録のインタラクティブギャラリー
 ├── theme/              # ライト & ダーク デザイントークン

@@ -29,7 +29,6 @@
 package liquid
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -37,6 +36,7 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/optics"
 )
 
 // ConcentricRadii computes the four corner radii (TL, TR, BR, BL) of an inner
@@ -324,182 +324,46 @@ func (m Material) GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, 
 	return box, radii[0]
 }
 
-const frostBlur = 7.33
+const frostBlur = optics.FrostBlur
 
 func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
-	shortSide := min(box.W, box.H)
-	if shortSide <= 0 {
+	opt := m.ResolveOptics(box.W, box.H, p.Theme().Dark)
+	if opt.Bezel <= 0 || opt.Refraction <= 0 {
 		return
 	}
-	var bezel, refraction float32
-	if m.lift > 0 || m.Magnify > 1.001 {
-		// Raised optical lens: outer ~16% bends with ~19% max rim displacement
-		// so overhanging bar/rail borders visibly refract through the curved
-		// bezel while the central ~68% stays flat and crisp over the label.
-		lift := m.lift
-		if lift <= 0 {
-			lift = 1
-		}
-		bezel = m.Bezel
-		if bezel <= 0 {
-			bezel = max(1, 0.16*shortSide)
-		}
-		bezel = min(bezel, max(1, 0.18*shortSide))
-		refraction = m.Refraction
-		if refraction <= 0 {
-			refraction = max(1, 0.19*shortSide*lift)
-		}
-		refraction = min(refraction, max(1, 0.22*shortSide))
-	} else {
-		// Standard glass surface: cap bezel to 22% of the shorter side (so at
-		// least 56% of the center stays unbent) and refraction to 28% (so rim
-		// samples never pull across the center to duplicate text).
-		bezel = m.Bezel
-		if bezel <= 0 {
-			bezel = 16
-		}
-		bezel = min(bezel, max(1, 0.22*shortSide))
-		refraction = m.Refraction
-		if refraction <= 0 {
-			refraction = 36
-		}
-		refraction = min(refraction, max(1, 0.28*shortSide))
-	}
-	if bezel <= 0 || refraction <= 0 {
-		return
-	}
-
-	dark := p.Theme().Dark
-	tone := toneFor(m.Style, dark)
-	if m.lift > 0 {
-		// Suppress milky tone lift on a lifted lens so underlying text stays
-		// high-contrast and crisp through the enlarged glass.
-		keep := max(1-m.lift, 0)
-		tone.shadowLift *= keep
-		tone.rolloff *= keep
-		tone.tintWeight *= keep
-	}
-	rim, shade := float32(0), float32(0)
-	if m.Specular {
-		rim, shade = 0.55, 0.30
-		if dark {
-			// In dark mode, white-on-dark contrast is much stronger in sRGB;
-			// a gentler rim prevents harsh staircasing and ripples on curves.
-			rim, shade = 0.36, 0.24
-		}
-	}
-	if rim > 0 && m.hover > 0 {
-		hoverBoost := float32(0.18)
-		if dark {
-			hoverBoost = 0.12
-		}
-		rim = min(rim+hoverBoost*m.hover, 1)
-	}
-	if rim > 0 && m.lift > 0 {
-		liftBoost := float32(0.16)
-		if dark {
-			liftBoost = 0.14
-		}
-		rim = min(rim+liftBoost*m.lift, 1)
-	}
-	adaptiveRim := m.AdaptiveRim
-	nestedLift := float32(0)
-	blur := float32(0)
-	if m.Style == Regular {
-		blur = frostBlur
-	}
-	if m.Nested {
-		bezel = max(4, bezel*0.72)
-		refraction = max(4, refraction*0.65)
-		blur *= 0.68
-		if rim > 0 {
-			boost := float32(0.12)
-			if dark {
-				boost = 0.08
-			}
-			rim = min(rim+boost, 1)
-		}
-		adaptiveRim = true
-		nestedLift = 0.045
-		if dark {
-			nestedLift = 0.055
-		}
-	}
-	tint := [4]float32{
-		float32(m.Tint.R) / 255, float32(m.Tint.G) / 255,
-		float32(m.Tint.B) / 255, float32(m.Tint.A) / 255,
-	}
-	if tint[3] > 0 {
-		tint[3] = min(tint[3]*(1+0.1*m.hover), 1)
-	}
-	// The light runs along the top and the bottom edges by default, and
-	// rotates to LightAngle (or -135° diagonal when Fresnel > 0) when optical
-	// bevel specular is enabled.
-	fresnel := min(max(m.Fresnel, 0), 1)
-	var dispersion float32
-	switch {
-	case m.Dispersion < 0:
-		dispersion = 0
-	case m.Dispersion == 0:
-		if m.Style == Clear {
-			dispersion = 0.40
-		} else {
-			dispersion = 0.32
-		}
-	default:
-		dispersion = min(m.Dispersion, 1)
-	}
-	lx, ly := float32(0), float32(-1)
-	if m.LightAngle != 0 {
-		rad := float64(m.LightAngle) * math.Pi / 180
-		lx, ly = float32(math.Cos(rad)), float32(math.Sin(rad))
-	} else if fresnel > 0 {
-		rad := -135.0 * math.Pi / 180
-		lx, ly = float32(math.Cos(rad)), float32(math.Sin(rad))
-	}
-	specTint := [4]float32{
-		float32(m.SpecularTint.R) / 255, float32(m.SpecularTint.G) / 255,
-		float32(m.SpecularTint.B) / 255, float32(m.SpecularTint.A) / 255,
-	}
-	magnify := m.Magnify
-	if magnify <= 0 {
-		magnify = 1
-	}
-	lensShader.Draw(p, box, shader.Options{
-		BackdropBlur: blur,
-		Uniforms: map[string]any{
-			"Bezel":         bezel,
-			"BezelMode":     float32(m.BezelProfile),
-			"DepthInv":      1 / bezel,
-			"Refraction":    refraction,
-			"Dispersion":    dispersion,
-			"Fresnel":       fresnel,
-			"AdaptiveRim":   boolFloat(adaptiveRim),
-			"NestedLift":    nestedLift,
-			"SpecTint":      specTint,
-			"Magnify":       magnify,
-			"Radii":         fitRadii(box, radii),
-			"Smoothing":     m.smoothing(),
-			"HighContrast":  boolFloat(p.Preferences().HighContrast),
-			"Outline":       p.Theme().Text,
-			"Clear":         boolFloat(m.Style == Clear),
-			"ToneA":         tone.a,
-			"ToneB":         tone.b,
-			"ToneQ":         tone.q,
-			"Chroma":        tone.chroma,
-			"ToneWeight":    tone.weight,
-			"ShadowLift":    tone.shadowLift,
-			"Rolloff":       tone.rolloff,
-			"TintWeight":    tone.tintWeight,
-			"TintSlope":     tone.tintSlope,
-			"TintIntercept": tone.tintIntercept,
-			"Rim":           rim,
-			"Shade":         shade,
-			"Light":         []float32{lx, ly},
-			"Tint":          tint,
-			"TintBody":      tone.body,
-		},
-	})
+	values := lensShader.NewValues()
+	fitted := fitRadii(box, radii)
+	values.Float(lensBezel, opt.Bezel)
+	values.Float(lensBezelMode, float32(m.BezelProfile))
+	values.Float(lensDepthInv, 1/opt.Bezel)
+	values.Float(lensRefraction, opt.Refraction)
+	values.Float(lensDispersion, opt.Dispersion)
+	values.Float(lensFresnel, opt.Fresnel)
+	values.Float(lensAdaptiveRim, boolFloat(opt.AdaptiveRim))
+	values.Float(lensNestedLift, opt.NestedLift)
+	values.Vec4(lensSpecTint, opt.specTint[0], opt.specTint[1], opt.specTint[2], opt.specTint[3])
+	values.Float(lensMagnify, opt.Magnify)
+	values.Vec4(lensRadii, fitted[0], fitted[1], fitted[2], fitted[3])
+	values.Float(lensSmoothing, opt.smoothing)
+	values.Float(lensHighContrast, boolFloat(p.Preferences().HighContrast))
+	values.Color(lensOutline, p.Theme().Text)
+	values.Float(lensClear, boolFloat(m.Style == Clear))
+	values.Float(lensToneA, opt.tone.A)
+	values.Float(lensToneB, opt.tone.B)
+	values.Float(lensToneQ, opt.tone.Q)
+	values.Float(lensChroma, opt.tone.Chroma)
+	values.Float(lensToneWeight, opt.tone.Weight)
+	values.Float(lensShadowLift, opt.tone.ShadowLift)
+	values.Float(lensRolloff, opt.tone.Rolloff)
+	values.Float(lensTintWeight, opt.tone.TintWeight)
+	values.Float(lensTintSlope, opt.tone.TintSlope)
+	values.Float(lensTintIntercept, opt.tone.TintIntercept)
+	values.Float(lensRim, opt.Rim)
+	values.Float(lensShade, opt.Shade)
+	values.Vec2(lensLight, opt.LightX, opt.LightY)
+	values.Vec4(lensTint, opt.tint[0], opt.tint[1], opt.tint[2], opt.tint[3])
+	values.Float(lensTintBody, opt.tone.Body)
+	lensShader.Draw(p, box, shader.Options{BackdropBlur: opt.Blur, Values: values})
 }
 
 // paintSoftware avoids running the Kage interpreter for every device pixel.
@@ -658,43 +522,32 @@ func (m Material) paintOpaque(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	}
 }
 
-// tone is one appearance and material of the reference's calibrated tone.
-type tone struct {
-	a, b, q, chroma, weight  float32
-	shadowLift, rolloff      float32
-	tintWeight               float32
-	tintSlope, tintIntercept float32
-	body                     float32
-}
-
-// toneFor returns the reference's tone for style and appearance. The Regular
-// curve is its per-channel table; the Clear one is its shadow lift and the
-// shallow tint the reference mixes over it. The reference's extra lift for
-// glass nested inside glass is not applied: a material cannot see its parents.
-func toneFor(style Style, dark bool) tone {
-	if style == Regular {
-		if dark {
-			return tone{a: 0.105, b: 0.83, q: -0.2091, chroma: 1.0648, weight: 0.9, body: 0.78}
-		}
-		return tone{a: 0.36, b: 0.67, q: -0.1113, chroma: 1.1031, weight: 0.8, body: 0.78}
-	}
-	t := tone{body: 0.68}
-	if dark {
-		t.shadowLift, t.rolloff = 0.15, 0.2
-		t.tintWeight, t.tintSlope, t.tintIntercept = 0.14, 0.38, 0.2
-	} else {
-		t.shadowLift = 0.18
-		t.tintWeight, t.tintSlope, t.tintIntercept = 0.06, 0.78, 0.26
-	}
-	return t
-}
-
 func boolFloat(b bool) float32 {
 	if b {
 		return 1
 	}
 	return 0
 }
+
+// baseRim provides the same resting light for a single pane and a morph.
+func (m Material) baseRim(dark bool) (rim, shade float32) {
+	return optics.BaseRim(m.Specular, dark)
+}
+
+const kageBaseRim = `
+func baseRim(c, specCol vec3, n vec2, px, contactEdge float) vec3 {
+	if Rim <= 0 || px >= 1.5 {
+		return c
+	}
+	band := smoothstep(1.5, 0.25, px)
+	facing := abs(dot(n, Light))
+	shadeWeight := ((1-facing)*Shade + contactEdge) * band
+	c = c * (1 - clamp(shadeWeight, 0, 0.48))
+	spec := pow(clamp((facing-0.12)/0.68, 0, 1), 1.3)
+	rimMix := clamp(spec*Rim*band*(1-contactEdge*0.9), 0, 1)
+	return mix(c, specCol, rimMix)
+}
+`
 
 // lensShader is the pane's fragment shader: the reference's lens, its
 // per-channel tone, its tint and a one-device-pixel rim light along the top and
@@ -732,7 +585,7 @@ var Shade float
 var Light vec2
 var Tint vec4
 var TintBody float
-` + corner.KageShapeField + `
+` + corner.KageShapeField + kageBaseRim + optics.KageToneFuncs + `
 
 func bezelEdge(depth, mode float) float {
 	if mode > 1.5 {
@@ -747,16 +600,6 @@ func bezelEdge(depth, mode float) float {
 	}
 	// BezelCircle: classic convex circular-arc lens profile.
 	return 1 - sqrt((2-depth)*depth)
-}
-
-func regularTone(v float) float {
-	return clamp(mix(v, ToneA+ToneB*v+ToneQ*v*v, ToneWeight), 0, 1)
-}
-
-func clearTone(v float) float {
-	tone := v + ShadowLift*pow(max(1-v, 0), 3) - Rolloff*v*v*v
-	tinted := TintSlope*v + TintIntercept
-	return clamp(mix(tone, tinted, TintWeight), 0, 1)
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
@@ -876,14 +719,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			rimMix := clamp((0.20+0.80*spec)*Rim*band*(1-contactEdge*0.9), 0, 0.96)
 			c = mix(c, specCol, rimMix)
 		}
-	} else if Rim > 0 && px < 1.5 {
-		band := smoothstep(1.5, 0.25, px)
-		facing := abs(dot(n, Light))
-		shadeWeight := ((1-facing)*Shade + contactEdge) * band
-		c = c * (1 - clamp(shadeWeight, 0, 0.48))
-		spec := pow(clamp((facing-0.12)/0.68, 0, 1), 1.3)
-		rimMix := clamp(spec*Rim*band*(1-contactEdge*0.9), 0, 1)
-		c = mix(c, specCol, rimMix)
+	} else {
+		c = baseRim(c, specCol, n, px, contactEdge)
 	}
 	result := vec4(c*sample.a, sample.a)
 	if HighContrast > 0 {
@@ -893,3 +730,37 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	return result*alpha
 }
 `)
+
+// Resolve the uniform handles once. Each pane sets its own Values before drawing.
+var (
+	lensBezel         = lensShader.Uniform("Bezel")
+	lensBezelMode     = lensShader.Uniform("BezelMode")
+	lensDepthInv      = lensShader.Uniform("DepthInv")
+	lensRefraction    = lensShader.Uniform("Refraction")
+	lensDispersion    = lensShader.Uniform("Dispersion")
+	lensFresnel       = lensShader.Uniform("Fresnel")
+	lensAdaptiveRim   = lensShader.Uniform("AdaptiveRim")
+	lensNestedLift    = lensShader.Uniform("NestedLift")
+	lensSpecTint      = lensShader.Uniform("SpecTint")
+	lensMagnify       = lensShader.Uniform("Magnify")
+	lensRadii         = lensShader.Uniform("Radii")
+	lensSmoothing     = lensShader.Uniform("Smoothing")
+	lensHighContrast  = lensShader.Uniform("HighContrast")
+	lensOutline       = lensShader.Uniform("Outline")
+	lensClear         = lensShader.Uniform("Clear")
+	lensToneA         = lensShader.Uniform("ToneA")
+	lensToneB         = lensShader.Uniform("ToneB")
+	lensToneQ         = lensShader.Uniform("ToneQ")
+	lensChroma        = lensShader.Uniform("Chroma")
+	lensToneWeight    = lensShader.Uniform("ToneWeight")
+	lensShadowLift    = lensShader.Uniform("ShadowLift")
+	lensRolloff       = lensShader.Uniform("Rolloff")
+	lensTintWeight    = lensShader.Uniform("TintWeight")
+	lensTintSlope     = lensShader.Uniform("TintSlope")
+	lensTintIntercept = lensShader.Uniform("TintIntercept")
+	lensRim           = lensShader.Uniform("Rim")
+	lensShade         = lensShader.Uniform("Shade")
+	lensLight         = lensShader.Uniform("Light")
+	lensTint          = lensShader.Uniform("Tint")
+	lensTintBody      = lensShader.Uniform("TintBody")
+)

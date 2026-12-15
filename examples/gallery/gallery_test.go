@@ -1159,6 +1159,34 @@ func TestNewComponentsPages(t *testing.T) {
 			t.Fatalf("table page missing content: %v", tt.Texts())
 		}
 	})
+	t.Run("data browser", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			app := newDemo()
+			app.page, app.skin = pageDataBrowser, skin
+			tt := ui.NewTester(app.view, minWidth, minHeight)
+			if _, ok := tt.AccessByRole(ui.RoleMenuButton, "Actions for api-gateway in us-west-2"); !ok {
+				t.Errorf("skin=%s missing data browser row actions", skinNames[skin])
+			}
+			if err := tt.Click("Filter by date"); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"Start date", "End date"} {
+				if _, ok := tt.AccessByRole(ui.RolePopUpButton, name); !ok {
+					t.Errorf("skin=%s missing date picker %q", skinNames[skin], name)
+				}
+			}
+		}
+	})
+	t.Run("form settings", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			app := newDemo()
+			app.page, app.skin = pageSettingsForm, skin
+			tt := ui.NewTester(app.view, minWidth, minHeight)
+			if _, ok := tt.AccessByRole(ui.RoleTextField, "Alert email (required)"); !ok {
+				t.Errorf("skin=%s missing labeled settings input", skinNames[skin])
+			}
+		}
+	})
 	t.Run("listbox", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
@@ -1290,6 +1318,38 @@ func TestNewComponentsPages(t *testing.T) {
 					t.Fatal("dismissed popup should leave the accessibility tree")
 				}
 			})
+		}
+	})
+	t.Run("popup groups fusion", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.page, app.skin = pagePopup, skin
+				tt := ui.NewTester(app.view, width, height)
+				scrollToText(tt, "Groups fusion")
+				if err := tt.Click("Groups fusion"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(900 * time.Millisecond)
+				if !app.popupGroups {
+					t.Fatal("Groups fusion should open its popup state")
+				}
+				if _, ok := tt.AccessByRole(ui.RolePopup, "Groups fusion"); !ok || tt.Image() == nil {
+					t.Fatal("Groups fusion should open the Liquidum Groups popup")
+				}
+			})
+		}
+	})
+	t.Run("popup groups toggle", func(t *testing.T) {
+		app := newDemo()
+		app.page = pagePopup
+		tt := ui.NewTester(app.view, width, height)
+		scrollToText(tt, "Liquidum Groups union")
+		if err := tt.Click("Liquidum Groups union"); err != nil {
+			t.Fatal(err)
+		}
+		if !app.popupTune.groups {
+			t.Fatal("the Liquidum Groups union toggle did not reach popupTune")
 		}
 	})
 }

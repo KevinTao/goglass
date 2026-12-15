@@ -1,5 +1,6 @@
 # Go caches kept inside the workspace for sandboxed builds.
 .cache/
+.tmp-gocache/
 
 # Build output & local binaries.
 build/

@@ -142,14 +142,31 @@ func (app *demo) lightingPage(c *ui.Context, t theme.Theme) {
 					AdaptiveRim:  st.adaptiveRim,
 					SoftwareLens: app.softwareLens,
 				}
+				matOpt := liquidMat.ResolveOptics(260, 140, t.Dark)
+				morphOpt := liquid.Morph{
+					Material:      liquidMat,
+					From:          ui.Rect{X: 0, Y: 0, W: 44, H: 32},
+					To:            ui.Rect{X: 0, Y: 48, W: 260, H: 140},
+					Merge:         0.26,
+					ExcludeAnchor: true,
+					Dispersion:    float32(st.dispersion),
+				}.ResolveOptics(t.Dark)
 				card.New(c,
 					card.Title("Liquid Optics"),
 					card.Description(fmt.Sprintf("%s · Disp %.0f%% · Fresnel %.0f%%", bezelProfile, st.dispersion*100, st.fresnel*100)),
 					card.LiquidWith(liquidMat),
 					card.Content(func() {
-						ui.Column(c).Gap(10).Children(func() {
-							ui.Text(c, "Chromatic bezel dispersion, Fresnel bevel reflection, bezel profile & nested elevation.").
-								FontSize(12.5).TextColor(t.MutedText)
+						ui.Column(c).Gap(8).Children(func() {
+							ui.Text(c, fmt.Sprintf("Material: B %.1f/%0.f (%s) · R %.1f/%.0f (%s)",
+								matOpt.Bezel, matOpt.RequestedBezel, matOpt.BezelLimit,
+								matOpt.Refraction, matOpt.RequestedRefraction, matOpt.RefractionLimit)).
+								FontSize(11).TextColor(t.MutedText)
+							ui.Text(c, fmt.Sprintf("Blur %.2f · Disp %.2f (%s) · Rim %.2f/%.2f",
+								matOpt.Blur, matOpt.Dispersion, matOpt.DispersionSource, matOpt.Rim, matOpt.Shade)).
+								FontSize(11).TextColor(t.MutedText)
+							ui.Text(c, fmt.Sprintf("Morph(0.26): B %.1f · R %.1f · Disp %.3f · Rim %.2f/%.2f",
+								morphOpt.Bezel, morphOpt.Refraction, morphOpt.Dispersion, morphOpt.Rim, morphOpt.Shade)).
+								FontSize(11).TextColor(t.MutedText)
 							// Nested glass pill demonstrating glass-on-glass elevation.
 							nestedMat := liquidMat.AsNested()
 							ui.Row(c).Padding(6, 12).Radius(12).Material(nestedMat).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {

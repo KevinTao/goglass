@@ -67,14 +67,14 @@ func (s Size) apply(cfg *config) { cfg.size = s }
 
 // Item describes one selectable entry in a listbox grid.
 type Item struct {
-	ID        string              // optional stable identity across filters and reorders
-	Label     string              // primary single-line label (ellipsized when narrow)
-	Icon      *ui.SVG             // optional leading vector icon
-	RawIcon   bool                // draw Icon in its own SVG colors (e.g. country flags) via ui.Image
-	IconColor ui.Color            // optional tint for Icon when RawIcon is false
-	Badge     string              // optional short leading text/emoji when Icon is nil (e.g. "SG")
-	Meta      string              // optional right-aligned metric/value (e.g. "366 ms")
-	MetaColor ui.Color            // optional color for Meta; zero uses theme MutedText
+	ID        string                             // optional stable identity across filters and reorders
+	Label     string                             // primary single-line label (ellipsized when narrow)
+	Icon      *ui.SVG                            // optional leading vector icon
+	RawIcon   bool                               // draw Icon in its own SVG colors (e.g. country flags) via ui.Image
+	IconColor ui.Color                           // optional tint for Icon when RawIcon is false
+	Badge     string                             // optional short leading text/emoji when Icon is nil (e.g. "SG")
+	Meta      string                             // optional right-aligned metric/value (e.g. "366 ms")
+	MetaColor ui.Color                           // optional color for Meta; zero uses theme MutedText
 	Leading   func(c *ui.Context)                // optional custom leading content (overrides Icon and Badge)
 	Trailing  func(c *ui.Context)                // optional custom trailing content rendered after Meta (e.g. badge, dot, action button)
 	Render    func(c *ui.Context, selected bool) // optional custom cell body renderer (keeps grid, highlight, press physics, and keyboard nav)
@@ -447,11 +447,22 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 
 	// Filter items while preserving original indices.
 	query := strings.ToLower(strings.TrimSpace(cfg.filter))
-	visible := make([]int, 0, len(items))
-	for i, it := range items {
-		if query == "" || itemMatches(it, query) {
-			visible = append(visible, i)
+	visibleCount := len(items)
+	var filtered []int
+	if query != "" {
+		filtered = make([]int, 0, len(items))
+		for i := range items {
+			if itemMatches(items[i], query) {
+				filtered = append(filtered, i)
+			}
 		}
+		visibleCount = len(filtered)
+	}
+	originalIndex := func(visibleIndex int) int {
+		if filtered != nil {
+			return filtered[visibleIndex]
+		}
+		return visibleIndex
 	}
 
 	curSel := -1
@@ -482,7 +493,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 	reduceTrans := c.Preferences().ReduceTransparency
 
 	buildGrid := func(startRow, endRow, totalRows int, rowStride float32) {
-		if len(visible) == 0 {
+		if visibleCount == 0 {
 			ui.Row(c).FillWidth().Padding(24, m.padX).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, cfg.emptyText).FontSize(m.fontSize).TextColor(t.MutedText)
 			})
@@ -495,7 +506,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 
 		for rowIdx := startRow; rowIdx < endRow; rowIdx++ {
 			rowStart := rowIdx * cols
-			rowEnd := min(rowStart+cols, len(visible))
+			rowEnd := min(rowStart+cols, visibleCount)
 
 			rowEl := ui.Row(c).FillWidth().Gap(m.colGap).AlignItems(ui.Center)
 			if rowIdx < endRow-1 {
@@ -511,7 +522,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 						continue
 					}
 
-					orig := visible[vi]
+					orig := originalIndex(vi)
 					item := items[orig]
 					isSelected := orig == curSel
 
@@ -667,8 +678,8 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 					if !item.Disabled {
 						if cell.Clicked() {
 							selectIndex(orig)
-						} else if nextVi, ok := navTarget(cell, vi, cols, visible, items); ok {
-							selectIndex(visible[nextVi])
+						} else if next, ok := navTarget(cell, vi, cols, visibleCount, originalIndex, items); ok {
+							selectIndex(next)
 						}
 					}
 				}
@@ -683,11 +694,11 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 		}
 	}
 
-	totalRows := (len(visible) + cols - 1) / cols
+	totalRows := (visibleCount + cols - 1) / cols
 	rowStride := m.rowH + m.rowGap
 
 	root.Children(func() {
-		if cfg.maxHeight > 0 && len(visible) > 0 {
+		if cfg.maxHeight > 0 && visibleCount > 0 {
 			scrollState := cfg.scroll
 			if scrollState == nil {
 				scrollState = &st.scroll
@@ -848,7 +859,7 @@ func itemMatches(it Item, query string) bool {
 	return false
 }
 
-func navTarget(cell ui.Element, vi, cols int, visible []int, items []Item) (int, bool) {
+func navTarget(cell ui.Element, vi, cols, visibleCount int, originalIndex func(int) int, items []Item) (int, bool) {
 	step := 0
 	switch {
 	case cell.Shortcut(0, ui.KeyRight):
@@ -864,9 +875,9 @@ func navTarget(cell ui.Element, vi, cols int, visible []int, items []Item) (int,
 	}
 
 	next := vi + step
-	for next >= 0 && next < len(visible) {
-		if !items[visible[next]].Disabled {
-			return next, true
+	for next >= 0 && next < visibleCount {
+		if index := originalIndex(next); !items[index].Disabled {
+			return index, true
 		}
 		next += step
 	}
@@ -874,36 +885,25 @@ func navTarget(cell ui.Element, vi, cols int, visible []int, items []Item) (int,
 }
 
 func pruneSeenIDs(st *listboxState, items []Item) {
-	hasID := false
-	for _, it := range items {
-		if it.ID != "" {
-			hasID = true
-			break
+	previousCount := len(st.seenIDs)
+	clear(st.seenIDs)
+	for i := range items {
+		id := items[i].ID
+		if id == "" {
+			continue
 		}
-	}
-	if !hasID {
-		st.seenIDs = nil
-		return
-	}
-	if st.seenIDs == nil {
-		st.seenIDs = make(map[string]struct{}, len(items))
-	}
-	current := make(map[string]struct{}, len(items))
-	for _, it := range items {
-		if it.ID != "" {
-			current[it.ID] = struct{}{}
+		if st.seenIDs == nil {
+			st.seenIDs = make(map[string]struct{}, len(items))
 		}
-	}
-	for id := range st.seenIDs {
-		if _, ok := current[id]; !ok {
-			delete(st.seenIDs, id)
-		}
-	}
-	if len(current) < len(st.seenIDs)/2 {
-		st.seenIDs = current
-		return
-	}
-	for id := range current {
 		st.seenIDs[id] = struct{}{}
+	}
+	if count := len(st.seenIDs); count == 0 {
+		st.seenIDs = nil
+	} else if count < previousCount/2 {
+		compact := make(map[string]struct{}, count)
+		for id := range st.seenIDs {
+			compact[id] = struct{}{}
+		}
+		st.seenIDs = compact
 	}
 }

@@ -81,6 +81,53 @@ func TestOpenDismissAndRetract(t *testing.T) {
 	}
 }
 
+func TestPopupReversesBeforeSettling(t *testing.T) {
+	open, dismissals := false, 0
+	var pop popup.Popup
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(24).Children(func() {
+			trigger := button.New(c, "Share", button.Glass)
+			if trigger.Clicked() {
+				open = !open
+			}
+			pop = popup.New(c, trigger, &open, func() { ui.Text(c, "Shared links") },
+				popup.Lens(true), popup.OnDismiss(func() { dismissals++ }))
+		})
+	}, 420, 320)
+	click := func() {
+		t.Helper()
+		if err := tt.Click("Share"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click()
+	tt.Advance(180 * time.Millisecond)
+	opening := pop.Progress()
+	if !open || opening <= 0 || opening >= 1 {
+		t.Fatalf("expected partial opening, got open=%t progress=%g", open, opening)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(80 * time.Millisecond)
+	closing := pop.Progress()
+	if open || closing <= 0 || closing >= opening || dismissals != 1 {
+		t.Fatalf("expected retraction after Escape, got open=%t progress=%g dismissals=%d", open, closing, dismissals)
+	}
+	click()
+	tt.Advance(160 * time.Millisecond)
+	if !open || pop.Progress() <= closing {
+		t.Fatalf("expected opening from retraction, got open=%t progress=%g", open, pop.Progress())
+	}
+	tt.Advance(time.Second)
+	if !tt.HasText("Shared links") {
+		t.Fatal("reopened popup did not settle with its content")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if open || pop.Valid() || dismissals != 2 || !tt.Focused("Share") {
+		t.Errorf("after second Escape: open=%t mounted=%t dismissals=%d triggerFocused=%t", open, pop.Valid(), dismissals, tt.Focused("Share"))
+	}
+}
+
 func TestContentAcceptsInputBeforePopupSettles(t *testing.T) {
 	var open bool
 	var pop popup.Popup

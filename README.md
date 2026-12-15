@@ -7,7 +7,7 @@
 
 **Solid Glass & Liquid Glass UI component library for [mygo](https://github.com/egoist/mygo) native desktop apps.**
 
-`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 37 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
+`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 48 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
 
 | Light | Dark |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## Features
 
-- **37 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
+- **48 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
 - **Three Unified Glass Faces** — Every component supports:
   - **Solid** (default): smoked translucent panes with crisp top rim light, outer hairline, and soft depth shadow.
   - **Liquid**: frosted backdrop glass powered by `mygo/plugins/glass`.
@@ -102,7 +102,7 @@ func main() {
 
 ## Interactive Gallery Example
 
-The repository includes a full interactive showcase of all 37 components under [`examples/gallery`](examples/gallery):
+The repository includes a full interactive showcase of all 48 components under [`examples/gallery`](examples/gallery):
 
 ```bash
 go run ./examples/gallery
@@ -185,6 +185,8 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | --- | --- |
 | `components/button` | 7 variants (`Primary`, `Outline`, `Secondary`, `Ghost`, `Destructive`, `Glass`, `Link`), 8 sizes, round icon buttons, loading state, press-grow & drag follow |
 | `components/input` | Single-line glass text input with icons, clearable, password toggle, validation & read-only states |
+| `components/form` | Responsive form sections with labels, help text, errors and focus on the first invalid field |
+| `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, and a configurable time zone |
 | `components/textarea` | Multiline glass text area with configurable rows, character counter & validation |
 | `components/dropdown` | Glass select trigger and animated popup menu with search, groups, dividers & checkmarks |
 | `components/checkbox` | Glass checkbox with indeterminate state, descriptions, tint & validation |
@@ -217,7 +219,10 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/drawer` | Left/right slide-over glass sheets with scrollable content |
 | `components/popover` | Floating glass popover anchored to any trigger with configurable placement |
 | `components/popup` | Liquid Glass popup that morphs out of its trigger and merges back into it on dismissal |
-| `components/menu` | Context/action menu with icons, shortcuts, checkable items, groups & destructive actions |
+| `components/menu` | Button menu with icons, shortcut hints, checkable items, groups and destructive actions |
+| `components/toolbar` | Keyboard-navigable action groups with labeled buttons and a native overflow menu |
+| `components/contextmenu` | Right-click or coordinate-anchored menu with nested submenus |
+| `components/bubble` | Speech bubble anchored to an element or a window point, with an optional footer |
 | `components/toast` | Auto-dismissing overlay toast stack & inline notification banners |
 | `components/alert` | Persistent inline semantic callouts with actions & dismissal |
 | `components/accordion` | Single- or multi-open collapsible glass panels |
@@ -236,7 +241,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/linechart` | Smooth, linear & stepped line/area charts with tooltips, reference lines & legends |
 | `components/barchart` | Grouped, stacked, percent-stacked & horizontal bar charts |
 | `components/piechart` | Pie, donut & rose charts with radial explode & smooth morphing |
-| `components/table` | Sortable, selectable glass data tables with striped & compact modes |
+| `components/table` | Sortable, selectable glass data tables with fixed-height virtualization, striped & compact modes |
 | `components/listbox` | High-density multi-column selectable grid with responsive columns, live filtering & virtualized scrolling |
 
 ### Core Foundation
@@ -278,7 +283,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 37 native UI component packages
+├── components/         # 48 native UI component packages
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

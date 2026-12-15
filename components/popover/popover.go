@@ -147,17 +147,17 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 	panel := ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
 		switch cfg.placement {
 		case BottomEnd:
-			panel.AttachTo(anchor, ui.AnchorEnd, ui.AnchorEnd).Margin(6, 0, 0, 0)
+			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(6, 0, 0, 0)
 		case TopStart:
-			panel.AttachTo(anchor, ui.AnchorStart, ui.AnchorStart).Margin(0, 0, 6, 0)
+			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0)
 		case TopEnd:
-			panel.AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).Margin(0, 0, 6, 0)
+			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, 6, 0)
 		case RightStart:
-			panel.AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).Margin(0, 0, 0, 6)
+			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).Margin(0, 0, 0, 6)
 		case LeftStart:
-			panel.AttachTo(anchor, ui.AnchorStart, ui.AnchorStart).Margin(0, 6, 0, 0)
+			panel.AttachTo(anchor, ui.AnchorTopLeft, ui.AnchorTopRight).Margin(0, 6, 0, 0)
 		default: // BottomStart
-			panel.AttachTo(anchor, ui.AnchorStart, ui.AnchorEnd).Margin(6, 0, 0, 0)
+			panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0)
 		}
 
 		if cfg.width > 0 {

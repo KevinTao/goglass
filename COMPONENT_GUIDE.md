@@ -129,6 +129,7 @@ const (
 
 - `button.LiquidWith` 使用 `LiquidFace` 工厂，按主题、变体和悬停状态选择材质。`slider.LiquidWith` 分别定制轨道、填充和旋钮。`timebar.LiquidWith` 定制日期标签及刻度，刻度工厂接收当前墨色，便于保留选中日和今日的语义强调。`timebar` 的轨道区域保持通透。
 - `popup` 在触发器和浮层之间绘制液桥，默认使用 Lens。`popup.LiquidWith` 接收 `liquid.Material`，供 `liquid.Morph` 读取折射和倒角参数。`popup.Liquid` 是同一套液桥绘制中的明亮背景配方。
+- `popup.Groups(true)` 切换为 Liquidum GlassGroup 的宽融合对照：平滑并集宽度只按两侧外法线夹角和 `Merge` 取，不经过局部跨度/深度窗口、根部弯月面或 `NeckBias`。Gallery 的 Liquid Popup 页同时提供 `Groups fusion` 按钮和 tuning lab 开关；默认仍是原局部液桥。
 - 开启 `ReduceTransparency` 时，玻璃表面应呈现不透明填充和清晰边框，同时停止折射和背景模糊。`glass.Blur`、`glass.Glass` 和 `liquid.Material` 在绘制时处理降级。Solid 面板使用 `face.ApplyPane` 统一处理 `Blur` 或 `ControlBlur` 为 `0` 的路径，自绘的零模糊填充使用 `face.FlatFill`。两者都将主题填充合成到不透明的主题背景上。使用自定义材质时，应验证材质自身的降级，或切换到组件的 Solid 绘制。
 
 ---

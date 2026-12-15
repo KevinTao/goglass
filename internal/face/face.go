@@ -27,6 +27,16 @@ func FlatFill(c *ui.Context, fill ui.Color) ui.Color {
 	return fill.Over(background)
 }
 
+// OpaqueSelection paints a contrasting navigation pane beneath its labels.
+func OpaqueSelection(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	background, text := p.Theme().Background, p.Theme().Text
+	background.A = 255
+	corner.Fill(p, box, radii, text.Alpha(0.16).Over(background))
+	if p.Preferences().HighContrast {
+		corner.Stroke(p, box, radii, 2, text)
+	}
+}
+
 // ApplyPane draws a Solid Glass pane with the requested backdrop blur and fill.
 func ApplyPane(c *ui.Context, el ui.Element, blur float32, fill ui.Color) {
 	if blur > 0 {

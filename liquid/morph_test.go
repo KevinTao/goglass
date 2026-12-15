@@ -1,6 +1,7 @@
 package liquid_test
 
 import (
+	"fmt"
 	"image"
 	"testing"
 
@@ -8,6 +9,59 @@ import (
 
 	"github.com/kevintao/goglass/liquid"
 )
+
+func TestMorphRimContinuityAtSeparation(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		for _, dark := range []bool{false, true} {
+			for _, specular := range []bool{false, true} {
+				name := fmt.Sprintf("%dx/dark=%t/specular=%t", scale, dark, specular)
+				t.Run(name, func(t *testing.T) {
+					m := liquid.Morph{
+						Material:      liquid.Material{Style: liquid.Regular, Refraction: 38, Bezel: 18, Specular: specular, SoftwareLens: true},
+						From:          ui.Rect{X: 70, Y: 20, W: 80, H: 32},
+						FromRadii:     [4]float32{16, 16, 16, 16},
+						To:            ui.Rect{X: 30, Y: 62, W: 160, H: 90},
+						ToRadii:       [4]float32{18, 18, 18, 18},
+						Merge:         0.26,
+						ExcludeAnchor: true,
+						Dispersion:    0.18,
+					}
+					tt := ui.NewTesterWith(func(c *ui.Context) {
+						ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+							p.Fill(r, ui.RGB(20, 20, 24), 0)
+							m.Paint(p)
+						})
+					}, 220, 180, ui.TesterOptions{Dark: dark})
+					tt.SetScale(float32(scale))
+					samples := []struct {
+						name       string
+						x, y, diff int
+					}{
+						{"bottom", 110 * scale, 152*scale - 1, 2},
+						{"left", 30 * scale, 107 * scale, 2},
+						{"right", 190*scale - 1, 107 * scale, 2},
+						{"center", 110 * scale, 107 * scale, 0},
+					}
+					for _, merge := range []float32{0.24, 0.26} {
+						before := tt.Image()
+						m.Merge = merge
+						tt.Frame()
+						after := tt.Image()
+						for _, p := range samples {
+							a, b := before.RGBAAt(p.x, p.y), after.RGBAAt(p.x, p.y)
+							for _, c := range [][2]uint8{{a.R, b.R}, {a.G, b.G}, {a.B, b.B}} {
+								if delta := int(c[0]) - int(c[1]); delta < -p.diff || delta > p.diff {
+									t.Errorf("merge %.2f, %s: %v → %v exceeds delta %d", merge, p.name, a, b, p.diff)
+									break
+								}
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
 
 func renderMorph(t *testing.T, merge, anchorAlpha float32, softwareLens bool) *image.RGBA {
 	t.Helper()
@@ -229,5 +283,45 @@ func TestMorphSoftwarePath(t *testing.T) {
 	midSep := separated.RGBAAt(110, 57)
 	if midMerged.B <= midSep.B+20 {
 		t.Errorf("expected software bridge in gap when merged: merged=%v separated=%v", midMerged, midSep)
+	}
+}
+
+// TestMorphGroupBlendUsesFacingWidth verifies GroupBlend swaps the localized
+// liquid bridge for the broad Liquidum GlassGroup union: across a parallel
+// 22 DIP gap the blend reaches most of the 180 DIP panel's facing edge instead
+// of narrowing to a center neck. It also exercises the forced shader path on
+// a software painter (SoftwareLens remains false).
+func TestMorphGroupBlendUsesFacingWidth(t *testing.T) {
+	m := liquid.Morph{
+		Material:      liquid.Material{Style: liquid.Regular, Tint: ui.RGBA(40, 120, 255, 220)},
+		From:          ui.Rect{X: 24, Y: 18, W: 152, H: 34},
+		FromRadii:     [4]float32{12, 12, 12, 12},
+		To:            ui.Rect{X: 14, Y: 74, W: 180, H: 70},
+		ToRadii:       [4]float32{12, 12, 12, 12},
+		Direction:     ui.Point{Y: 1},
+		ExcludeAnchor: true,
+		Merge:         72,
+	}
+	span := func(img *image.RGBA) int {
+		n := 0
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			if img.RGBAAt(x, 63).B > 64 {
+				n++
+			}
+		}
+		return n
+	}
+	bridge := renderMorphFrame(t, m)
+	m.GroupBlend = true
+	group := renderMorphFrame(t, m)
+
+	if got := span(bridge); got >= 65 {
+		t.Fatalf("default bridge should stay localized, got %d DIP", got)
+	}
+	if got := span(group); got < 150 || got > 180 {
+		t.Fatalf("GroupBlend should span the facing edge (150..180 DIP), got %d", got)
+	}
+	if got := group.RGBAAt(100, 46); got.B > 35 {
+		t.Fatalf("GroupBlend covered the excluded anchor interior: %v", got)
 	}
 }

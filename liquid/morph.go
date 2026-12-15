@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/optics"
 )
 
 // Morph paints two Liquid Glass surfaces (From and To) unified by a polynomial
@@ -60,6 +61,12 @@ type Morph struct {
 	// Dispersion splits R/G/B refraction offsets along the curved bezel and
 	// liquid meniscus (0 = none, ~0.18 = subtle plasma-ui chromatic rim).
 	Dispersion float32
+	// GroupBlend substitutes Liquidum's GlassGroup union for the localized
+	// liquid bridge: the smooth-minimum width depends only on how directly
+	// the two outward normals face, with no span/depth window, root meniscus
+	// or neck bias. It is a comparison mode that reproduces the broad Group
+	// melt; Merge still sets the maximum blend width.
+	GroupBlend bool
 }
 
 // Paint draws the liquid-merged glass surface onto p.
@@ -84,7 +91,7 @@ func (m Morph) Paint(p *ui.Painter) {
 	}
 
 	bridge := m.bridgeLayout(merge)
-	if !p.Accelerated() && !m.Material.SoftwareLens {
+	if !p.Accelerated() && !m.Material.SoftwareLens && !m.GroupBlend {
 		m.paintSoftware(p, bridge, merge, !m.ExcludeAnchor && anchorAlpha >= 0.999)
 		return
 	}
@@ -114,95 +121,74 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 	if union.W <= 0 || union.H <= 0 {
 		return
 	}
+	// mygo snaps the shader quad and backdrop to device pixels. Use that
+	// same origin for the shape uniforms so padding cannot shift the rim.
+	scale := p.Scale()
+	x1 := float32(math.Ceil(float64((union.X+union.W)*scale))) / scale
+	y1 := float32(math.Ceil(float64((union.Y+union.H)*scale))) / scale
+	union.X = float32(math.Floor(float64(union.X*scale))) / scale
+	union.Y = float32(math.Floor(float64(union.Y*scale))) / scale
+	union.W, union.H = x1-union.X, y1-union.Y
 
-	shortSide := min(m.To.W, m.To.H)
-	bezel := m.Material.Bezel
-	if bezel <= 0 {
-		bezel = 16
-	}
-	bezel = min(bezel, max(1, 0.22*shortSide))
-
-	refraction := m.Material.Refraction
-	if refraction <= 0 {
-		refraction = 36
-	}
-	refraction = min(refraction, max(1, 0.28*shortSide))
-
-	dark := p.Theme().Dark
-	tone := toneFor(m.Material.Style, dark)
-	rim, shade := float32(0), float32(0)
-	if m.Material.Specular {
-		rim, shade = 0.55, 0.30
-		if dark {
-			rim, shade = 0.62, 0.36
-		}
+	opt := m.ResolveOptics(p.Theme().Dark)
+	if opt.Bezel <= 0 {
+		return
 	}
 	tint := func(c ui.Color) [4]float32 {
 		return [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255}
 	}
-	fromTint, toTint := tint(m.Material.Tint), tint(m.Material.Tint)
+	fromTint, toTint := opt.tint, opt.tint
 	if m.FromTint != nil {
 		fromTint = tint(*m.FromTint)
 	}
 	tintStart, tintEnd := bridge.tintRange()
-	blur := float32(0)
-	if m.Material.Style == Regular {
-		blur = frostBlur
-	}
+	radiiA := fitRadii(m.From, m.FromRadii)
+	radiiB := fitRadii(m.To, m.ToRadii)
 
-	fromRel := [4]float32{
-		m.From.X - union.X, m.From.Y - union.Y, m.From.W, m.From.H,
-	}
-	toRel := [4]float32{
-		m.To.X - union.X, m.To.Y - union.Y, m.To.W, m.To.H,
-	}
-
-	morphShader.Draw(p, union, shader.Options{
-		BackdropBlur: blur,
-		Uniforms: map[string]any{
-			"RectA":         fromRel[:],
-			"RadiiA":        fitRadii(m.From, m.FromRadii),
-			"FromEllipse":   boolFloat(m.FromEllipse),
-			"RectB":         toRel[:],
-			"RadiiB":        fitRadii(m.To, m.ToRadii),
-			"Merge":         merge,
-			"Attach":        []float32{bridge.center.X - union.X, bridge.center.Y - union.Y},
-			"Direction":     []float32{bridge.direction.X, bridge.direction.Y},
-			"SpanInv":       1 / bridge.span,
-			"DepthFadeInv":  1 / bridge.depth,
-			"Gap":           max(0, bridge.gap),
-			"RootCenter":    []float32{bridge.root.center.X - union.X, bridge.root.center.Y - union.Y},
-			"RootAxes":      []float32{bridge.root.halfWidth, bridge.root.reach, bridge.root.inset},
-			"NeckBias":      bridge.bias,
-			"AnchorAlpha":   anchorAlpha,
-			"ExcludeAnchor": boolFloat(m.ExcludeAnchor),
-			"Dispersion":    max(m.Dispersion, 0) * clamp01(merge/12),
-			"Bezel":         bezel,
-			"DepthInv":      1 / bezel,
-			"Refraction":    refraction,
-			"Smoothing":     m.Material.smoothing(),
-			"HighContrast":  boolFloat(p.Preferences().HighContrast),
-			"Outline":       p.Theme().Text,
-			"Clear":         boolFloat(m.Material.Style == Clear),
-			"ToneA":         tone.a,
-			"ToneB":         tone.b,
-			"ToneQ":         tone.q,
-			"Chroma":        tone.chroma,
-			"ToneWeight":    tone.weight,
-			"ShadowLift":    tone.shadowLift,
-			"Rolloff":       tone.rolloff,
-			"TintWeight":    tone.tintWeight,
-			"TintSlope":     tone.tintSlope,
-			"TintIntercept": tone.tintIntercept,
-			"Rim":           rim,
-			"Shade":         shade,
-			"Light":         []float32{0, -1},
-			"Tint":          toTint,
-			"FromTint":      fromTint,
-			"TintRange":     []float32{tintStart, tintEnd},
-			"TintBody":      tone.body,
-		},
-	})
+	values := morphShader.NewValues()
+	values.Vec4(morphRectA, m.From.X-union.X, m.From.Y-union.Y, m.From.W, m.From.H)
+	values.Vec4(morphRadiiA, radiiA[0], radiiA[1], radiiA[2], radiiA[3])
+	values.Float(morphFromEllipse, boolFloat(m.FromEllipse))
+	values.Vec4(morphRectB, m.To.X-union.X, m.To.Y-union.Y, m.To.W, m.To.H)
+	values.Vec4(morphRadiiB, radiiB[0], radiiB[1], radiiB[2], radiiB[3])
+	values.Float(morphMerge, merge)
+	values.Vec2(morphAttach, bridge.center.X-union.X, bridge.center.Y-union.Y)
+	values.Vec2(morphDirection, bridge.direction.X, bridge.direction.Y)
+	values.Float(morphGroups, boolFloat(m.GroupBlend))
+	values.Float(morphSpanInv, 1/bridge.span)
+	values.Float(morphDepthFadeInv, 1/bridge.depth)
+	values.Float(morphGap, max(0, bridge.gap))
+	values.Vec2(morphRootCenter, bridge.root.center.X-union.X, bridge.root.center.Y-union.Y)
+	values.Vec3(morphRootAxes, bridge.root.halfWidth, bridge.root.reach, bridge.root.inset)
+	values.Float(morphNeckBias, bridge.bias)
+	values.Float(morphAnchorAlpha, anchorAlpha)
+	values.Float(morphExcludeAnchor, boolFloat(m.ExcludeAnchor))
+	values.Float(morphDispersion, opt.Dispersion)
+	values.Float(morphBezel, opt.Bezel)
+	values.Float(morphDepthInv, 1/opt.Bezel)
+	values.Float(morphRefraction, opt.Refraction)
+	values.Float(morphSmoothing, opt.smoothing)
+	values.Float(morphHighContrast, boolFloat(p.Preferences().HighContrast))
+	values.Color(morphOutline, p.Theme().Text)
+	values.Float(morphClear, boolFloat(m.Material.Style == Clear))
+	values.Float(morphToneA, opt.tone.A)
+	values.Float(morphToneB, opt.tone.B)
+	values.Float(morphToneQ, opt.tone.Q)
+	values.Float(morphChroma, opt.tone.Chroma)
+	values.Float(morphToneWeight, opt.tone.Weight)
+	values.Float(morphShadowLift, opt.tone.ShadowLift)
+	values.Float(morphRolloff, opt.tone.Rolloff)
+	values.Float(morphTintWeight, opt.tone.TintWeight)
+	values.Float(morphTintSlope, opt.tone.TintSlope)
+	values.Float(morphTintIntercept, opt.tone.TintIntercept)
+	values.Float(morphRim, opt.Rim)
+	values.Float(morphShade, opt.Shade)
+	values.Vec2(morphLight, opt.LightX, opt.LightY)
+	values.Vec4(morphTint, toTint[0], toTint[1], toTint[2], toTint[3])
+	values.Vec4(morphFromTint, fromTint[0], fromTint[1], fromTint[2], fromTint[3])
+	values.Vec2(morphTintRange, tintStart, tintEnd)
+	values.Float(morphTintBody, opt.tone.Body)
+	morphShader.Draw(p, union, shader.Options{BackdropBlur: opt.Blur, Values: values})
 }
 
 // bridgeLayout describes the facing edge in window coordinates. Restricting
@@ -629,6 +615,7 @@ var Direction vec2
 var SpanInv float
 var DepthFadeInv float
 var Gap float
+var Groups float
 var RootCenter vec2
 var RootAxes vec3
 var NeckBias float
@@ -660,146 +647,10 @@ var FromTint vec4
 var TintRange vec2
 var TintBody float
 
-const squircle = 0.8125
-const halfPi = 1.5707963
-
-func transition(s, psi float) vec2 {
-	pa := halfPi - 0.7853982*s
-	span := halfPi + atan(s) - pa
-	if s < 0.001 || psi <= pa {
-		return vec2(1, 0)
-	}
-	u := clamp((psi-pa)/span, 0, 1)
-	root := sqrt(1 + s*s)
-	m1 := s * root * span
-	s2 := s * s
-	k1 := s2 * (-0.76417 + s*(0.00658+s*(1.63745-0.77474*s)))
-	k2 := s2 * (0.29963 + s*(-0.15395+s*(0.60184+0.57503*s)))
-	u2 := u * u
-	v := 1 - u
-	hermite := (2*u2*u - 3*u2 + 1) + (3*u2-2*u2*u)*root + (u2*u-u2)*m1
-	dHermite := (6*u2 - 6*u) + (6*u-6*u2)*root + (3*u2-2*u)*m1
-	bump := u2 * v * v
-	dBump := 2*u*v*v - 2*u2*v
-	value := hermite + k1*bump + k2*bump*u
-	slope := dHermite + k1*dBump + k2*(dBump*u+bump)
-	return vec2(value, slope/span)
-}
-
-// shapeField returns vec3(normal.x, normal.y, signedDistance) for a box of
-// half-size h with four continuous corners (Radii = TL, TR, BR, BL), matching
-// Glass-HQ/liquid-glass's glass.frag.glsl.
-func shapeField(rel, h vec2, radii vec4, smoothing, bezel float) vec3 {
-	splitLeft := h.y * (2*radii.x/max(radii.x+radii.w, 0.001) - 1)
-	splitRight := h.y * (2*radii.y/max(radii.y+radii.z, 0.001) - 1)
-	splitY := splitRight
-	if rel.x < 0 {
-		splitY = splitLeft
-	}
-	top := rel.y < splitY
-
-	splitTop := h.x * (2*radii.x/max(radii.x+radii.y, 0.001) - 1)
-	splitBottom := h.x * (2*radii.w/max(radii.w+radii.z, 0.001) - 1)
-	splitX := splitBottom
-	if top {
-		splitX = splitTop
-	}
-	left := rel.x < splitX
-
-	r := radii.z
-	if left {
-		if top {
-			r = radii.x
-		} else {
-			r = radii.w
-		}
-	} else if top {
-		r = radii.y
-	}
-
-	shareY := h.y - splitRight
-	if left {
-		if top {
-			shareY = splitLeft + h.y
-		} else {
-			shareY = h.y - splitLeft
-		}
-	} else if top {
-		shareY = splitRight + h.y
-	}
-
-	shareX := h.x - splitBottom
-	if top {
-		if left {
-			shareX = splitTop + h.x
-		} else {
-			shareX = h.x - splitTop
-		}
-	} else if left {
-		shareX = splitBottom + h.x
-	}
-
-	r = min(r, min(shareX, shareY))
-	most := squircle * clamp(smoothing, 0, 1)
-	sTop := float(0)
-	sSide := float(0)
-	if r > 0.001 {
-		sTop = clamp(shareX/r-1, 0, most)
-		sSide = clamp(shareY/r-1, 0, most)
-	}
-
-	side := vec2(1, 1)
-	if left {
-		side.x = -1
-	}
-	if top {
-		side.y = -1
-	}
-	q := rel*side - (h - vec2(r))
-	edge := max(q.x, q.y) - r
-	span := length(q)
-	phi := atan2(q.y, q.x)
-	if r > 0.001 && span > 0.0001 && phi >= -atan(sSide) && phi <= halfPi+atan(sTop) {
-		u := q / span
-		var shape vec2
-		if phi > 0.7853982 {
-			shape = transition(sTop, phi)
-		} else {
-			shape = transition(sSide, halfPi-phi) * vec2(1, -1)
-		}
-		rho := r * shape.x
-		slope := shape.y / shape.x
-		stretch := sqrt(1 + slope*slope)
-		n := (u - slope*vec2(-u.y, u.x)) / stretch * side
-		return vec3(n.x, n.y, max((span-rho)/stretch, edge))
-	}
-	var n vec2
-	if max(q.x, q.y) > 0 {
-		if q.x > q.y {
-			n = vec2(1, 0) * side
-		} else {
-			n = vec2(0, 1) * side
-		}
-	} else {
-		w := exp((q - vec2(max(q.x, q.y))) / max(bezel*0.35, 1))
-		n = normalize(w * side)
-	}
-	return vec3(n.x, n.y, edge)
-}
-
+` + corner.KageShapeField + kageBaseRim + optics.KageToneFuncs + `
 func smoothStep(e0, e1, x float) float {
 	t := clamp((x-e0)/max(e1-e0, 0.0001), 0, 1)
 	return t * t * (3 - 2*t)
-}
-
-func regularTone(v float) float {
-	return clamp(mix(v, ToneA+ToneB*v+ToneQ*v*v, ToneWeight), 0, 1)
-}
-
-func clearTone(v float) float {
-	tone := v + ShadowLift*pow(max(1-v, 0), 3) - Rolloff*v*v*v
-	tinted := TintSlope*v + TintIntercept
-	return clamp(mix(tone, tinted, TintWeight), 0, 1)
 }
 
 // ellipseField returns the signed distance estimated from the ellipse's
@@ -830,86 +681,111 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	dA := fA.z
 	dB := fB.z
 
-	// Same-facing edges stay flat. Across the join, the local blend
-	// falls off toward each shoulder and behind the anchor's pull edge.
-	across := vec2(Direction.y, -Direction.x)
-	x := dot(pos-Attach, across) * SpanInv
 	along := dot(pos-Attach, Direction)
-	y := clamp(1+along*DepthFadeInv, 0, 1)
-	crossFade := max(1-x*x, 0)
-	depthFade := y*y*(3-2*y)
-	facing := clamp((1-dot(fA.xy, fB.xy))/0.8, 0, 1)
-	k := Merge * facing * crossFade * depthFade
 	var d float
 	var s float
 	var n vec2
-	if k > 0.001 {
-		shift := float(0)
-		slope := float(0)
-		if Gap > 0 && NeckBias > 0 {
-			u := clamp(along/Gap, 0, 1)
-			t := 2*u*(1-u)
-			shift = Gap*NeckBias*t*t
-			slope = 4*NeckBias*t*(1-2*u)
-		}
-		s = clamp(0.5+0.5*(dB-dA-2*shift)/k, 0.0, 1.0)
-		d = mix(dB-shift, dA+shift, s) - k*s*(1.0-s)
-		// The spatial blend contributes to the curved rim normal. At the
-		// waist, the two facing normals can cancel each other out.
-		dk := Merge*facing*(-2*x*SpanInv*depthFade*across +
-			crossFade*6*y*(1-y)*DepthFadeInv*Direction)
-		n = mix(fB.xy, fA.xy, s) - s*(1-s)*dk + (2*s-1)*slope*Direction
-		l := length(n)
-		if l > 0.0001 {
-			n = n / l
+	if Groups > 0.5 {
+		// Liquidum's GlassGroup union: the smooth-minimum width follows only
+		// how directly the two outward normals face; no bridge window.
+		facing := clamp(0.5*(1-dot(fA.xy, fB.xy)), 0, 1)
+		k := Merge * facing
+		if k > 0.001 {
+			h := clamp((k-abs(dA-dB))/k, 0, 1)
+			d = min(dA, dB) - h*h*k*0.25
+			s = clamp(0.5+0.5*(dB-dA)/k, 0.0, 1.0)
+			n = mix(fB.xy, fA.xy, s)
+			l := length(n)
+			if l > 0.0001 {
+				n = n / l
+			} else {
+				n = vec2(0, -1)
+			}
 		} else {
-			n = vec2(0, -1)
+			if dA <= dB {
+				d, s, n = dA, 1.0, fA.xy
+			} else {
+				d, s, n = dB, 0.0, fB.xy
+			}
 		}
 	} else {
-		if dA <= dB {
-			d, s, n = dA, 1.0, fA.xy
+		// Same-facing edges stay flat. Across the join, the local blend
+		// falls off toward each shoulder and behind the anchor's pull edge.
+		across := vec2(Direction.y, -Direction.x)
+		x := dot(pos-Attach, across) * SpanInv
+		y := clamp(1+along*DepthFadeInv, 0, 1)
+		crossFade := max(1-x*x, 0)
+		depthFade := y*y*(3-2*y)
+		facing := clamp((1-dot(fA.xy, fB.xy))/0.8, 0, 1)
+		k := Merge * facing * crossFade * depthFade
+		if k > 0.001 {
+			shift := float(0)
+			slope := float(0)
+			if Gap > 0 && NeckBias > 0 {
+				u := clamp(along/Gap, 0, 1)
+				t := 2*u*(1-u)
+				shift = Gap*NeckBias*t*t
+				slope = 4*NeckBias*t*(1-2*u)
+			}
+			s = clamp(0.5+0.5*(dB-dA-2*shift)/k, 0.0, 1.0)
+			d = mix(dB-shift, dA+shift, s) - k*s*(1.0-s)
+			// The spatial blend contributes to the curved rim normal. At the
+			// waist, the two facing normals can cancel each other out.
+			dk := Merge*facing*(-2*x*SpanInv*depthFade*across +
+				crossFade*6*y*(1-y)*DepthFadeInv*Direction)
+			n = mix(fB.xy, fA.xy, s) - s*(1-s)*dk + (2*s-1)*slope*Direction
+			l := length(n)
+			if l > 0.0001 {
+				n = n / l
+			} else {
+				n = vec2(0, -1)
+			}
 		} else {
-			d, s, n = dB, 0.0, fB.xy
+			if dA <= dB {
+				d, s, n = dA, 1.0, fA.xy
+			} else {
+				d, s, n = dB, 0.0, fB.xy
+			}
 		}
-	}
 
-	// A broad meniscus pulls away from the trigger before the narrow
-	// bridge takes over. Its maximum width occurs at the corner tangent.
-	if RootAxes.x > 0.001 && RootAxes.y > 0.001 {
-		rootAlong := dot(pos-RootCenter, Direction)
-		axialRadius := RootAxes.y
-		axialSign := float(1)
-		if rootAlong < 0 {
-			axialRadius = RootAxes.z
-			axialSign = -1
-		}
-		u := clamp(abs(rootAlong)/axialRadius, 0, 1)
-		rootWidth := RootAxes.x * (1-u*u*(3-2*u))
-		rootX := dot(pos-RootCenter, across)
-		slope := 6*RootAxes.x*u*(1-u)*axialSign/axialRadius
-		normalLength := sqrt(1+slope*slope)
-		rootD := (abs(rootX)-rootWidth)/normalLength
-		rootNormal := (sign(rootX)*across+slope*Direction)/normalLength
-		// Keep antialiasing within the trigger's width when the root is
-		// only a fraction of a DIP deep and its side slope is very steep.
-		side := abs(rootX) - RootAxes.x
-		if side > rootD {
-			rootD = side
-			rootNormal = sign(rootX)*across
-		}
-		cap := abs(rootAlong) - axialRadius
-		if cap > rootD {
-			rootD = cap
-			rootNormal = axialSign*Direction
-		}
-		// Soften the join lower down, keeping the contact span exact.
-		blend := min(2, RootAxes.y*0.24) * smoothStep(0.08, 0.72, rootAlong/RootAxes.y)
-		weight := clamp(0.5+0.5*(d-rootD)/max(blend, 0.001), 0, 1)
-		if weight > 0 {
-			d = mix(d, rootD, weight) - blend*weight*(1-weight)
-			n = mix(n, rootNormal, weight)
-			n = n / max(length(n), 0.0001)
-			s *= 1-weight
+		// A broad meniscus pulls away from the trigger before the narrow
+		// bridge takes over. Its maximum width occurs at the corner tangent.
+		if RootAxes.x > 0.001 && RootAxes.y > 0.001 {
+			rootAlong := dot(pos-RootCenter, Direction)
+			axialRadius := RootAxes.y
+			axialSign := float(1)
+			if rootAlong < 0 {
+				axialRadius = RootAxes.z
+				axialSign = -1
+			}
+			u := clamp(abs(rootAlong)/axialRadius, 0, 1)
+			rootWidth := RootAxes.x * (1-u*u*(3-2*u))
+			rootX := dot(pos-RootCenter, across)
+			slope := 6*RootAxes.x*u*(1-u)*axialSign/axialRadius
+			normalLength := sqrt(1+slope*slope)
+			rootD := (abs(rootX)-rootWidth)/normalLength
+			rootNormal := (sign(rootX)*across+slope*Direction)/normalLength
+			// Keep antialiasing within the trigger's width when the root is
+			// only a fraction of a DIP deep and its side slope is very steep.
+			side := abs(rootX) - RootAxes.x
+			if side > rootD {
+				rootD = side
+				rootNormal = sign(rootX)*across
+			}
+			cap := abs(rootAlong) - axialRadius
+			if cap > rootD {
+				rootD = cap
+				rootNormal = axialSign*Direction
+			}
+			// Soften the join lower down, keeping the contact span exact.
+			blend := min(2, RootAxes.y*0.24) * smoothStep(0.08, 0.72, rootAlong/RootAxes.y)
+			weight := clamp(0.5+0.5*(d-rootD)/max(blend, 0.001), 0, 1)
+			if weight > 0 {
+				d = mix(d, rootD, weight) - blend*weight*(1-weight)
+				n = mix(n, rootNormal, weight)
+				n = n / max(length(n), 0.0001)
+				s *= 1-weight
+			}
 		}
 	}
 
@@ -962,13 +838,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		tinted := tint * (TintBody + (1-TintBody)*l)
 		c = mix(c, tinted, tintAlpha)
 	}
-	if Rim > 0 && px < 1.5 {
-		band := clamp(1.5-px, 0, 1)
-		facing := abs(dot(n, Light))
-		spec := pow(clamp((facing-0.12)/0.68, 0, 1), 1.3)
-		c = mix(c, vec3(1), spec*Rim*band)
-		c = c * (1 - (1-facing)*Shade*band)
-	}
+	c = baseRim(c, vec3(1), n, px, 0)
 	result := vec4(c*sample.a, sample.a)
 	if HighContrast > 0 {
 		ring := clamp((2-t)*pixelScale()+0.5, 0, 1) * Outline.a
@@ -977,3 +847,48 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	return result * alpha
 }
 `)
+
+var (
+	morphRectA         = morphShader.Uniform("RectA")
+	morphRadiiA        = morphShader.Uniform("RadiiA")
+	morphFromEllipse   = morphShader.Uniform("FromEllipse")
+	morphRectB         = morphShader.Uniform("RectB")
+	morphRadiiB        = morphShader.Uniform("RadiiB")
+	morphMerge         = morphShader.Uniform("Merge")
+	morphAttach        = morphShader.Uniform("Attach")
+	morphDirection     = morphShader.Uniform("Direction")
+	morphGroups        = morphShader.Uniform("Groups")
+	morphSpanInv       = morphShader.Uniform("SpanInv")
+	morphDepthFadeInv  = morphShader.Uniform("DepthFadeInv")
+	morphGap           = morphShader.Uniform("Gap")
+	morphRootCenter    = morphShader.Uniform("RootCenter")
+	morphRootAxes      = morphShader.Uniform("RootAxes")
+	morphNeckBias      = morphShader.Uniform("NeckBias")
+	morphAnchorAlpha   = morphShader.Uniform("AnchorAlpha")
+	morphExcludeAnchor = morphShader.Uniform("ExcludeAnchor")
+	morphDispersion    = morphShader.Uniform("Dispersion")
+	morphBezel         = morphShader.Uniform("Bezel")
+	morphDepthInv      = morphShader.Uniform("DepthInv")
+	morphRefraction    = morphShader.Uniform("Refraction")
+	morphSmoothing     = morphShader.Uniform("Smoothing")
+	morphHighContrast  = morphShader.Uniform("HighContrast")
+	morphOutline       = morphShader.Uniform("Outline")
+	morphClear         = morphShader.Uniform("Clear")
+	morphToneA         = morphShader.Uniform("ToneA")
+	morphToneB         = morphShader.Uniform("ToneB")
+	morphToneQ         = morphShader.Uniform("ToneQ")
+	morphChroma        = morphShader.Uniform("Chroma")
+	morphToneWeight    = morphShader.Uniform("ToneWeight")
+	morphShadowLift    = morphShader.Uniform("ShadowLift")
+	morphRolloff       = morphShader.Uniform("Rolloff")
+	morphTintWeight    = morphShader.Uniform("TintWeight")
+	morphTintSlope     = morphShader.Uniform("TintSlope")
+	morphTintIntercept = morphShader.Uniform("TintIntercept")
+	morphRim           = morphShader.Uniform("Rim")
+	morphShade         = morphShader.Uniform("Shade")
+	morphLight         = morphShader.Uniform("Light")
+	morphTint          = morphShader.Uniform("Tint")
+	morphFromTint      = morphShader.Uniform("FromTint")
+	morphTintRange     = morphShader.Uniform("TintRange")
+	morphTintBody      = morphShader.Uniform("TintBody")
+)

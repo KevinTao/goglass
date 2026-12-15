@@ -13,6 +13,7 @@
 package table
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -137,6 +138,14 @@ func MaxHeight(dips float32) Option {
 	return optionFunc(func(cfg *config) { cfg.maxHeight = dips })
 }
 
+// FixedRowHeight builds only the rows around the scroll viewport. Use it
+// with MaxHeight for rows with the same exact height. Custom cell content
+// must fit within that height. Tables with expand or reorder behavior use
+// their full row layout.
+func FixedRowHeight(dips float32) Option {
+	return optionFunc(func(cfg *config) { cfg.fixedRowHeight = dips })
+}
+
 // Striped tints alternating body rows with a subtle fill.
 func Striped(striped bool) Option {
 	return optionFunc(func(cfg *config) { cfg.striped = striped })
@@ -212,26 +221,27 @@ const (
 )
 
 type config struct {
-	selected    *int
-	checked     *[]bool
-	sortCol     *int
-	sortAsc     *bool
-	reorderable bool
-	resizable   bool
-	filter      string
-	maxHeight   float32
-	striped     bool
-	small       bool
-	emptyText   string
-	onSelect    func(int)
-	onCheck     func(int, bool)
-	onCheckAll  func(bool)
-	onSort      func(int, bool)
-	onReorder   func(int, int)
-	onResize    func(int, float32)
-	onExpand    func(int, bool)
-	skin        skin
-	face        ui.Material
+	selected       *int
+	checked        *[]bool
+	sortCol        *int
+	sortAsc        *bool
+	reorderable    bool
+	resizable      bool
+	filter         string
+	maxHeight      float32
+	fixedRowHeight float32
+	striped        bool
+	small          bool
+	emptyText      string
+	onSelect       func(int)
+	onCheck        func(int, bool)
+	onCheckAll     func(bool)
+	onSort         func(int, bool)
+	onReorder      func(int, int)
+	onResize       func(int, float32)
+	onExpand       func(int, bool)
+	skin           skin
+	face           ui.Material
 }
 
 // Table is a built data table element.
@@ -262,15 +272,18 @@ func (t Table) Reordered() (from, to int, ok bool) {
 }
 
 type tableState struct {
+	scroll   ui.ScrollState
+	focusRow string
+
 	// Drag-to-reorder state (indexes into visible rows).
-	dragFrom     int
-	dragTo       int
-	dragStartY   float32
-	dragCurY     float32
-	dragBloom    float32
-	dragging     bool
-	justDropped  bool
-	rowRects     []ui.Rect
+	dragFrom    int
+	dragTo      int
+	dragStartY  float32
+	dragCurY    float32
+	dragBloom   float32
+	dragging    bool
+	justDropped bool
+	rowRects    []ui.Rect
 
 	// Column resize state.
 	colWidths    []float32
@@ -398,6 +411,32 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 
 	reorderEnabled := cfg.reorderable || cfg.onReorder != nil
 	selectable := cfg.selected != nil || cfg.onSelect != nil
+	virtual := cfg.maxHeight > 0 && cfg.fixedRowHeight > 0 &&
+		!math.IsInf(float64(cfg.fixedRowHeight), 0) && !hasExpand && !reorderEnabled
+	start, end := 0, len(visible)
+	if virtual {
+		rowH = cfg.fixedRowHeight
+		st.scroll.Y = min(st.scroll.Y, max(0, float32(len(visible))*rowH-cfg.maxHeight))
+		if st.focusRow != "" {
+			st.scrollToRow(rows, visible, rowH, cfg.maxHeight)
+		}
+		start, end = fixedRowWindow(st.scroll.Y, cfg.maxHeight, rowH, len(visible))
+		el.RowCount(len(visible) + 1)
+	} else {
+		st.focusRow = ""
+	}
+	selectRow := func(ri int) {
+		if cfg.selected == nil {
+			selectedChanged = true
+		} else if *cfg.selected != ri {
+			*cfg.selected = ri
+			curSel = ri
+			selectedChanged = true
+		}
+		if cfg.onSelect != nil {
+			cfg.onSelect(ri)
+		}
+	}
 
 	// Compute tri-state select-all status across enabled visible rows.
 	checkedCount, enabledCount := 0, 0
@@ -434,7 +473,11 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 
 	el.Children(func() {
 		// Header row (sticky when MaxHeight > 0).
-		ui.Row(c).FillWidth().Height(headH).AlignItems(ui.Center).Role(ui.RoleRow).
+		header := ui.Row(c).FillWidth().Height(headH).AlignItems(ui.Center).Role(ui.RoleRow)
+		if virtual {
+			header.RowIndex(1)
+		}
+		header.
 			Background(t.Muted.Alpha(0.55)).
 			BorderWidth(0, 0, t.Hairline, 0).BorderColor(t.Border).Children(func() {
 			if reorderEnabled {
@@ -557,10 +600,16 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 				return
 			}
 
-			rowElems = make([]ui.Element, len(visible))
-			handleElems = make([]ui.Element, len(visible))
+			if reorderEnabled {
+				rowElems = make([]ui.Element, len(visible))
+				handleElems = make([]ui.Element, len(visible))
+			}
+			if start > 0 {
+				ui.Box(c).FillWidth().Height(float32(start) * rowH).Shrink(0).AccessHidden(true)
+			}
 
-			for vi, ri := range visible {
+			for vi := start; vi < end; vi++ {
+				ri := visible[vi]
 				row := rows[ri]
 				rowKey := rowStateKey(row, ri)
 				if row.ID != "" {
@@ -572,6 +621,9 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 				isExpanded := row.Expand != nil && st.expanded[rowKey]
 
 				rowWrap := ui.Column(c).FillWidth()
+				if virtual {
+					rowWrap.Height(rowH).Shrink(0)
+				}
 				if isDragging {
 					rowWrap.ZIndex(2)
 					if !c.Preferences().ReduceMotion {
@@ -610,6 +662,13 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 						rowEl = ui.Row(c)
 					}
 					rowEl.Role(ui.RoleRow).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
+					if virtual {
+						rowEl.Height(rowH).Clip().RowIndex(vi + 2)
+						if st.focusRow == rowKey {
+							rowEl.Focus(ui.FocusOptions{PreventScroll: true})
+							st.focusRow = ""
+						}
+					}
 					if vi > 0 && !isDragging {
 						rowEl.BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border.Alpha(0.65))
 					}
@@ -782,21 +841,18 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 					}
 
 					if !row.Disabled && selectable && !clickedAuxiliary && !st.dragging && rowEl.Clicked() {
-						if cfg.selected != nil {
-							if *cfg.selected != ri {
-								*cfg.selected = ri
-								curSel = ri
-								selectedChanged = true
-							}
-						} else {
-							selectedChanged = true
-						}
-						if cfg.onSelect != nil {
-							cfg.onSelect(ri)
+						selectRow(ri)
+					} else if virtual && selectable && !row.Disabled && rowEl.Focused() {
+						if next := fixedRowNavigation(rowEl, vi, visible, rows); next >= 0 {
+							st.focusRow = rowStateKey(rows[next], next)
+							selectRow(next)
+							c.Invalidate()
 						}
 					}
 
-					rowElems[vi] = rowEl
+					if reorderEnabled {
+						rowElems[vi] = rowEl
+					}
 
 					// Animated expandable detail drawer below the row.
 					if row.Expand != nil {
@@ -839,10 +895,16 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 					}
 				})
 			}
+			if end < len(visible) {
+				ui.Box(c).FillWidth().Height(float32(len(visible)-end) * rowH).Shrink(0).AccessHidden(true)
+			}
 		}
 
 		if cfg.maxHeight > 0 {
 			bodyEl = ui.Scroll(c).FillWidth().MaxHeight(cfg.maxHeight)
+			if cfg.fixedRowHeight > 0 {
+				bodyEl.TrackScroll(&st.scroll)
+			}
 			bodyEl.Children(buildBody)
 		} else {
 			bodyEl = ui.Column(c).FillWidth()

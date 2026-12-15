@@ -104,6 +104,15 @@ func Merge(dips float32) Option {
 	})
 }
 
+// Groups switches the liquid bridge to the broad Liquidum "Groups" union:
+// the blend width follows only the angle between the two facing normals
+// (Merge still sets its maximum), without the localized bridge window, root
+// meniscus or neck bias. Use it to compare the Group melt with the default
+// popup neck.
+func Groups(enable bool) Option {
+	return optionFunc(func(cfg *config) { cfg.groupBlend = enable })
+}
+
 // Radius overrides the popup's resting corner radius in DIPs.
 func Radius(dips float32) Option {
 	return optionFunc(func(cfg *config) {
@@ -328,6 +337,7 @@ type config struct {
 	bezel          float32
 	dispersion     float32
 	excludeAnchor  bool
+	groupBlend     bool
 	manualProgress float32
 	hasManual      bool
 }
@@ -609,6 +619,7 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 					NeckBias:    frame.neckBias,
 					AnchorAlpha: 1,
 					Dispersion:  cfg.dispersion,
+					GroupBlend:  cfg.groupBlend,
 				}
 				anchorClip, frontClip := splitAtTrigger(anchorNow, curRect, frame.direction)
 				overlayClip = frontClip
@@ -681,6 +692,7 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 				AnchorAlpha:   0.88 * (1 - smoothstep(pinchOff, cfg.pinchEnd, channels.adhesion)),
 				ExcludeAnchor: cfg.excludeAnchor,
 				Dispersion:    cfg.dispersion,
+				GroupBlend:    cfg.groupBlend,
 			}.Paint(p)
 
 			// For the Solid skin, add the crisp Solid Glass rim and hairline

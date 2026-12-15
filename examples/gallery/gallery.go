@@ -134,6 +134,8 @@ const (
 	pageSidebar
 	pageIridescent
 	pageLighting
+	pageDataBrowser
+	pageSettingsForm
 )
 
 var pageNames = []string{
@@ -143,6 +145,8 @@ var pageNames = []string{
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
 	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Listbox", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
+	"Data Browser",
+	"Form Settings",
 }
 
 var pageNotes = []string{
@@ -194,6 +198,8 @@ var pageNotes = []string{
 	"Sections with badges, externally controlled submenus, collapsed icon rail and sizes.",
 	"Experimental 3D iridescent glassmorphism with chromatic dispersion, inner glow & outer bloom.",
 	"Unified internal/light edge, line, and arc effects: tinted glass specular, glow, sweep, pointer reveal, and iridescent rim.",
+	"Find a service, inspect its deployment, or remove it from this local sample.",
+	"Edit alert preferences and validate the same fields in a dialog.",
 }
 
 var pageIcons = []*ui.SVG{
@@ -203,6 +209,8 @@ var pageIcons = []*ui.SVG{
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
 	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconGrid, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
+	iconTable,
+	iconSettings,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -222,34 +230,34 @@ type demo struct {
 	page       int
 	clicks     int
 	// demo state for interactive controls across pages.
-	email         string
-	name          string
-	bad           string
-	searchQuery   string
-	password      string
-	readOnlyVal   string
+	email          string
+	name           string
+	bad            string
+	searchQuery    string
+	password       string
+	readOnlyVal    string
 	cardClicks     int
 	cardDragFollow bool
 	cardPressGrow  bool
-	progressVal   float64
-	capsuleValues [5]float64
-	photo         *ui.Bitmap
-	photoDark     *ui.Bitmap
-	glitter       *glitterSheet
-	tab           int
-	tabEqual      int
-	tabSizes      [3]int
-	segMode       int
-	segPending    int
-	segUntil      time.Time
-	segFailNext   bool
-	segReject     int
-	segSizes      [3]int
-	module        int
-	moduleSmall   int
-	moduleFaces   [3]int
-	diagnostics   diagnosticsDemo
-	callouts      calloutsDemo
+	progressVal    float64
+	capsuleValues  [5]float64
+	photo          *ui.Bitmap
+	photoDark      *ui.Bitmap
+	glitter        *glitterSheet
+	tab            int
+	tabEqual       int
+	tabSizes       [3]int
+	segMode        int
+	segPending     int
+	segUntil       time.Time
+	segFailNext    bool
+	segReject      int
+	segSizes       [3]int
+	module         int
+	moduleSmall    int
+	moduleFaces    [3]int
+	diagnostics    diagnosticsDemo
+	callouts       calloutsDemo
 
 	// sideChoices are the choices of the sidebar overview & page samples.
 	sideChoices   [3]int
@@ -314,6 +322,7 @@ type demo struct {
 	popupRight   bool
 	popupCircle  bool
 	popupTinted  bool
+	popupGroups  bool
 	popupTune    popupTuneState
 	popupLast    popup.Popup
 
@@ -347,6 +356,8 @@ type demo struct {
 	tableOrder      []int
 	tableChecked    []bool
 	tableFilter     string
+	dataBrowser     dataBrowserDemo
+	settingsForm    settingsFormDemo
 	pageFaces       [3]int
 	pageNum         int
 	pageCompact     int
@@ -432,6 +443,7 @@ func newDemo() *demo {
 	d.promptText = "Summarize the changes in this pull request."
 	d.menuGrid = true
 	d.callouts = newCalloutsDemo()
+	d.dataBrowser = newDataBrowserDemo()
 	d.stepperFaces = [3]float64{2, 4, 8}
 	d.stepperQty = 3
 	d.stepperZoom = 1.0
@@ -628,6 +640,10 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.routePage(c, t)
 	case pageTable:
 		app.tables(c, t)
+	case pageDataBrowser:
+		app.dataBrowserPage(c, t)
+	case pageSettingsForm:
+		app.settingsFormPage(c)
 	case pageListbox:
 		app.listboxPage(c, t)
 	case pageEmpty:
@@ -2469,6 +2485,7 @@ type popupTuneState struct {
 	dispersion    float64
 	radius        float64
 	excludeAnchor bool
+	groups        bool
 	scrub         bool
 	scrubVal      float64
 }
@@ -2511,6 +2528,7 @@ func (app *demo) popupOptions() []popup.Option {
 		popup.Dispersion(float32(p.dispersion)),
 		popup.Radius(float32(p.radius)),
 		popup.ExcludeAnchor(p.excludeAnchor),
+		popup.Groups(p.groups),
 	}
 	switch app.skin {
 	case skinLiquid:
@@ -2639,7 +2657,26 @@ func (app *demo) popups(c *ui.Context, t theme.Theme) {
 				popup.Tint(t.Primary.Alpha(0.28)),
 				popup.BottomStart,
 			)...))
+
+			// The Liquidum GlassGroup union, copied for comparison: the same
+			// Share popup, but the smooth-minimum width follows only the angle
+			// between the facing normals and Merge.
+			btnGroups := app.button(c, "Groups fusion", button.Glass, button.MD, button.Leading(iconSparkle))
+			if btnGroups.Clicked() {
+				app.popupGroups = !app.popupGroups
+			}
+			track(popup.New(c, btnGroups, &app.popupGroups, func() {
+				ui.Text(c, "The whole facing edge melts together; there is no localized liquid neck.").FontSize(13).TextColor(t.MutedText)
+			}, append(app.popupOptions(),
+				popup.Groups(true),
+				popup.Title("Groups fusion"),
+				popup.Description("Liquidum's broad GlassGroup union, copied for comparison."),
+				popup.Width(270),
+				popup.BottomStart,
+			)...))
 		})
+
+		ui.Text(c, "Groups fusion uses popup.Groups(true): the blend width follows only the facing normals and Merge; the bridge window, root meniscus and neck bias are bypassed.").FontSize(12).TextColor(t.MutedText)
 	})
 
 	section(c, t, app.note(t), "Parameter tuning lab", "Adjust timing, separation trajectory, adhesion pinch-off and glass optics live. Enable Manual scrub to freeze and drag Share's progress.", func() {
@@ -2648,6 +2685,7 @@ func (app *demo) popups(c *ui.Context, t theme.Theme) {
 				// Toggles row: ExcludeAnchor + Manual scrub.
 				ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
 					toggle.New(c, &p.excludeAnchor, append(app.switchOptions(), toggle.SM, toggle.Label("Exclude button interior"))...)
+					toggle.New(c, &p.groups, append(app.switchOptions(), toggle.SM, toggle.Label("Liquidum Groups union"))...)
 					toggle.New(c, &p.scrub, append(app.switchOptions(), toggle.SM, toggle.Label("Manual scrub (Share)"))...)
 				})
 				if p.scrub {

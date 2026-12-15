@@ -58,6 +58,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -618,12 +619,6 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 
 	b := &Sidebar{Element: rail, cfg: cfg, selected: selected}
 	b.paint(c, t, m, s, elems, pane)
-	// While pressed and growing on a glass rail, lift a clear refractive lens
-	// into an overlay above the sidebar items so it bends and magnifies the
-	// labels and icons underneath it.
-	if b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 {
-		b.paintLiftedLens(c, rail, t, m, s, pane)
-	}
 	if rail.Changed() && cfg.onChange != nil {
 		cfg.onChange(*selected)
 	}
@@ -1014,8 +1009,13 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 	s.focus = rail.AnimateTo("gg:side-focus", boolFloat(s.focusIdx >= 0),
 		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 
+	// An opaque lens must stay in the draw pass beneath the labels.
+	reduceTransparency := c.Preferences().ReduceTransparency
+	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
+		s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 &&
+		b.paintLiftedLens(c, rail, t, m, s, pane)
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane)
+		b.draw(p, r, t, m, s, pane, lifted)
 	})
 }
 
@@ -1191,48 +1191,38 @@ func paneRadii(box, rail ui.Rect, m metrics, s *state, pill bool, scale float32)
 // paintLiftedLens draws a clear refractive lens in an overlay above the
 // sidebar's items while the pane is pressed and growing, so backdrop refraction
 // samples the already-painted labels and icons underneath it.
-func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
+func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
 	lb := rail.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
-		return
+		return false
 	}
-	wx0, wy0 := rail.LocalToWindow(0, 0)
-	wx1, wy1 := rail.LocalToWindow(lb.W, lb.H)
-	winW, winH := wx1-wx0, wy1-wy0
-	if winW <= 0 || winH <= 0 {
-		return
-	}
-	sx, sy := winW/lb.W, winH/lb.H
-	localBox, _ := paneBox(ui.Rect{W: lb.W, H: lb.H}, m, s)
-	box := ui.Rect{
-		X: wx0 + localBox.X*sx,
-		Y: wy0 + localBox.Y*sy,
-		W: localBox.W * sx,
-		H: localBox.H * sy,
-	}
-	radii := paneRadii(box, ui.Rect{X: wx0, Y: wy0, W: winW, H: winH}, m, s, b.cfg.pill, min(sx, sy))
-	radius := max(radii[0], radii[1], radii[2], radii[3])
-
-	_, isLiquid := pane.(liquid.Material)
 	grow := clamp(s.grow, 0, 1)
-	base := pane
-	if base == nil {
-		base = liquid.Material{Style: liquid.Clear, Specular: true}
-	}
-	lm := liquid.LiftedLens(base, grow)
-
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
-			if !isLiquid && !p.Accelerated() {
-				return
+	lifted.PaintOverlay(c, lifted.OverlaySpec{
+		Resolve: func() (lifted.Geometry, bool) {
+			lb := rail.LayoutBounds()
+			if lb.W <= 0 || lb.H <= 0 {
+				return lifted.Geometry{}, false
 			}
-			p.Shadow(box, radius, 0, 2+4*grow, 6+10*grow, -2, t.Shade.Alpha(0.30*grow))
-			lm.PaintMaterial(p, box, radii)
-		})
+			bar := ui.Rect{W: lb.W, H: lb.H}
+			box, _ := paneBox(bar, m, s)
+			return lifted.Geometry{
+				Host:  rail,
+				Box:   box,
+				Radii: paneRadii(box, bar, m, s, b.cfg.pill, 1),
+			}, true
+		},
+		Bloom:       grow,
+		Pane:        pane,
+		Shadow:      true,
+		Shade:       t.Shade,
+		ShadowY:     2 + 4*grow,
+		ShadowBlur:  6 + 10*grow,
+		ShadowAlpha: 0.30 * grow,
 	})
+	return true
 }
 
-func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material) {
+func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool) {
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
@@ -1243,8 +1233,8 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	// At rest the chosen item sits on a frosted contrast pane; pressed and
 	// enlarged it becomes highly transparent so underlying text stays clear.
 	_, isLiquid := pane.(liquid.Material)
-	lifted := b.cfg.skin != skinSolid && (isLiquid || p.Accelerated()) && s.grow > 0.004
-	if !lifted {
+	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && b.cfg.skin != skinCustom
+	if !(lifted && (isLiquid || p.Accelerated())) {
 		if s.grow > 0.01 {
 			// Lifted off the tray, the pane gathers a deeper shadow under it.
 			p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
@@ -1278,13 +1268,15 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 				corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*g))
 			}
 		default:
-			if pane != nil {
+			if opaqueSelection {
+				face.OpaqueSelection(p, box, radii)
+			} else if pane != nil {
 				pane.PaintMaterial(p, box, radii)
 			}
 		}
 	}
 
-	if a := clamp(1-s.grow, 0, 1); a > 0.01 {
+	if a := clamp(1-s.grow, 0, 1); !opaqueSelection && a > 0.01 {
 		// At rest the pane is clear glass: a brighter wash over its face, a
 		// sheen from the top edge, and a rim of light all round it; held, the
 		// wash eases out as the stylesheet's pane takes over.

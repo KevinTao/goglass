@@ -1,0 +1,96 @@
+package form_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/form"
+	"github.com/kevintao/goglass/components/input"
+)
+
+func TestFormLabelsErrorsAndResponsiveLayout(t *testing.T) {
+	const caption = "Service label (required)"
+	const hint = "Appears in deployment notices."
+	const message = "Enter a distinctive label for the service so the people receiving an alert can identify which deployment it refers to."
+	var value, second string
+	var built form.Form
+	var requestFocus bool
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		built = form.New(c, func(f *form.Form) {
+			f.Section("Notifications", func() {
+				f.Field("Service label", func() ui.Element {
+					in := input.New(c, &value, input.Clearable(true), input.Invalid(true))
+					in.FillWidth()
+					return in.Control()
+				}, form.ID("service"), form.Required(true), form.Description(hint), form.Error(message))
+				f.Field("Contact", func() ui.Element {
+					in := input.New(c, &second)
+					in.FillWidth()
+					return in.Control()
+				}, form.ID("contact"), form.Error("Enter a contact address."))
+			})
+		}, form.Name("Alert form"))
+		if requestFocus {
+			built.FocusFirstInvalid()
+			requestFocus = false
+		}
+	}, 680, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	if _, ok := tt.AccessByRole(ui.RoleGroup, "Notifications"); !ok {
+		t.Fatal("section has no accessible name")
+	}
+	field, ok := tt.AccessByRole(ui.RoleTextField, caption)
+	if !ok || !field.Invalid || !slices.Contains(field.DescribedBy, hint) || !slices.Contains(field.ErrorMessage, message) {
+		t.Fatalf("field relations are missing: %+v", field)
+	}
+	label, ok := tt.AccessByRole(ui.RoleText, caption)
+	if !ok || label.Bounds.X >= field.Bounds.X {
+		t.Fatalf("wide layout did not put the label beside the control: label=%+v field=%+v", label.Bounds, field.Bounds)
+	}
+	if err := tt.Click(caption); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Focused(caption) {
+		t.Fatal("clicking the label did not focus the input")
+	}
+	tt.Type("gateway")
+	tt.SetSize(330, 420)
+	field, ok = tt.AccessByRole(ui.RoleTextField, caption)
+	label, labelOK := tt.AccessByRole(ui.RoleText, caption)
+	if !ok || !labelOK || label.Bounds.Y >= field.Bounds.Y || !field.Focused || field.Value != "gateway" {
+		t.Fatalf("resize lost layout, focus or value: label=%+v field=%+v", label.Bounds, field)
+	}
+	errorText, ok := tt.AccessByRole(ui.RoleText, message)
+	if !ok || errorText.Bounds.H <= 20 || errorText.Bounds.X+errorText.Bounds.W > 330 {
+		t.Fatalf("error should wrap inside the narrow form: %+v", errorText.Bounds)
+	}
+	if err := tt.Click("Contact"); err != nil {
+		t.Fatal(err)
+	}
+	requestFocus = true
+	tt.Frame()
+	if !tt.Focused(caption) {
+		t.Fatal("failed submission should focus the first invalid field")
+	}
+}
+
+func TestFocusFirstInvalidSkipsDisabledControl(t *testing.T) {
+	var unavailable, email string
+	focused := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		fields := form.New(c, func(f *form.Form) {
+			f.Field("Unavailable", func() ui.Element {
+				return ui.TextInput(c, &unavailable).Disabled(true)
+			}, form.Error("Unavailable."))
+			f.Field("Email", func() ui.Element {
+				return ui.TextInput(c, &email)
+			}, form.Error("Required."))
+		})
+		focused = fields.FocusFirstInvalid()
+	}, 360, 220)
+	if !focused || !tt.Focused("Email") {
+		t.Fatal("the first enabled invalid control was not focused")
+	}
+}

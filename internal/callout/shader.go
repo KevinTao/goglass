@@ -1,12 +1,11 @@
 package callout
 
 import (
-	"math"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/optics"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -88,7 +87,7 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 	radii := corner.FitRadii(fr.Body.W, fr.Body.H, corner.Uniform(fr.Radius))
 
 	dark := t.Dark
-	tone := calloutTone(mat.Style, dark, opts.Skin == SkinSolid)
+	tone := optics.ToneFor(mat.Style == liquid.Clear, dark)
 
 	rim, shade := float32(0.55), float32(0.30)
 	if dark {
@@ -105,11 +104,11 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 		dispersion = 0
 	}
 
-	rad := -135.0 * math.Pi / 180
-	if mat.LightAngle != 0 {
-		rad = float64(mat.LightAngle) * math.Pi / 180
+	lightAngle := mat.LightAngle
+	if lightAngle == 0 {
+		lightAngle = -135
 	}
-	lx, ly := float32(math.Cos(rad)), float32(math.Sin(rad))
+	lx, ly := optics.ResolveLight(lightAngle, fresnel)
 
 	tintCol := mat.Tint
 	if opts.Tint.A > 0 {
@@ -152,17 +151,17 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 			"Dispersion":    dispersion,
 			"Fresnel":       fresnel,
 			"Clear":         boolFloat(mat.Style == liquid.Clear),
-			"ToneA":         tone.a,
-			"ToneB":         tone.b,
-			"ToneQ":         tone.q,
-			"Chroma":        tone.chroma,
-			"ToneWeight":    tone.weight,
-			"ShadowLift":    tone.shadowLift,
-			"Rolloff":       tone.rolloff,
-			"TintWeight":    tone.tintWeight,
-			"TintSlope":     tone.tintSlope,
-			"TintIntercept": tone.tintIntercept,
-			"TintBody":      tone.body,
+			"ToneA":         tone.A,
+			"ToneB":         tone.B,
+			"ToneQ":         tone.Q,
+			"Chroma":        tone.Chroma,
+			"ToneWeight":    tone.Weight,
+			"ShadowLift":    tone.ShadowLift,
+			"Rolloff":       tone.Rolloff,
+			"TintWeight":    tone.TintWeight,
+			"TintSlope":     tone.TintSlope,
+			"TintIntercept": tone.TintIntercept,
+			"TintBody":      tone.Body,
 			"Rim":           rim,
 			"Shade":         shade,
 			"Light":         []float32{lx, ly},
@@ -214,32 +213,6 @@ func resolveMaterial(t theme.Theme, opts SurfaceOptions) liquid.Material {
 	}
 }
 
-type toneParams struct {
-	a, b, q, chroma, weight  float32
-	shadowLift, rolloff      float32
-	tintWeight               float32
-	tintSlope, tintIntercept float32
-	body                     float32
-}
-
-func calloutTone(style liquid.Style, dark, solid bool) toneParams {
-	if style == liquid.Regular {
-		if dark {
-			return toneParams{a: 0.105, b: 0.83, q: -0.2091, chroma: 1.0648, weight: 0.9, body: 0.78}
-		}
-		return toneParams{a: 0.36, b: 0.67, q: -0.1113, chroma: 1.1031, weight: 0.8, body: 0.78}
-	}
-	t := toneParams{body: 0.68}
-	if dark {
-		t.shadowLift, t.rolloff = 0.15, 0.2
-		t.tintWeight, t.tintSlope, t.tintIntercept = 0.14, 0.38, 0.2
-	} else {
-		t.shadowLift = 0.18
-		t.tintWeight, t.tintSlope, t.tintIntercept = 0.06, 0.78, 0.26
-	}
-	return t
-}
-
 func boolFloat(b bool) float32 {
 	if b {
 		return 1
@@ -286,7 +259,7 @@ var SolidFill vec4
 var MasterAlpha float
 var HighContrast float
 var Outline vec4
-` + corner.KageShapeField + `
+` + corner.KageShapeField + optics.KageToneFuncs + `
 
 func sdTriangleIsosceles(p vec2, q vec2) float {
 	px := abs(p.x)
@@ -350,16 +323,6 @@ func calloutNormal(pos vec2) vec2 {
 		return vec2(0, -1)
 	}
 	return g / l
-}
-
-func regularTone(v float) float {
-	return clamp(mix(v, ToneA+ToneB*v+ToneQ*v*v, ToneWeight), 0, 1)
-}
-
-func clearTone(v float) float {
-	tone := v + ShadowLift*pow(max(1-v, 0), 3) - Rolloff*v*v*v
-	tinted := TintSlope*v + TintIntercept
-	return clamp(mix(tone, tinted, TintWeight), 0, 1)
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {

@@ -64,3 +64,33 @@ func TestFaces(t *testing.T) {
 		})
 	}
 }
+
+func TestPlacementUsesBothAnchorAxes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		side    popover.Placement
+		matches func(anchor, panel ui.Rect) bool
+	}{
+		{"bottom start", popover.BottomStart, func(a, p ui.Rect) bool { return p.X == a.X && p.Y > a.Y+a.H }},
+		{"bottom end", popover.BottomEnd, func(a, p ui.Rect) bool { return p.X+p.W == a.X+a.W && p.Y > a.Y+a.H }},
+		{"top start", popover.TopStart, func(a, p ui.Rect) bool { return p.X == a.X && p.Y+p.H < a.Y }},
+		{"top end", popover.TopEnd, func(a, p ui.Rect) bool { return p.X+p.W == a.X+a.W && p.Y+p.H < a.Y }},
+		{"right start", popover.RightStart, func(a, p ui.Rect) bool { return p.X > a.X+a.W && p.Y == a.Y }},
+		{"left start", popover.LeftStart, func(a, p ui.Rect) bool { return p.X+p.W < a.X && p.Y == a.Y }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open := true
+			tt := ui.NewTesterWith(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(140, 200, 0, 200).Children(func() {
+					anchor := button.New(c, "Anchor").Width(100)
+					popover.New(c, anchor, &open, nil, tc.side, popover.Width(180), popover.Title("Preview"))
+				})
+			}, 640, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			anchor, anchorOK := tt.AccessByRole(ui.RoleButton, "Anchor")
+			panel, panelOK := tt.AccessByRole(ui.RolePopup, "Preview")
+			if !anchorOK || !panelOK || !tc.matches(anchor.Bounds, panel.Bounds) {
+				t.Fatalf("wrong panel position: anchor=%v panel=%v", anchor.Bounds, panel.Bounds)
+			}
+		})
+	}
+}
