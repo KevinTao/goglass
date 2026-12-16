@@ -136,6 +136,7 @@ const (
 	pageLighting
 	pageDataBrowser
 	pageSettingsForm
+	pageIOSPopup
 )
 
 var pageNames = []string{
@@ -147,6 +148,7 @@ var pageNames = []string{
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
 	"Data Browser",
 	"Form Settings",
+	"iOS Popup",
 }
 
 var pageNotes = []string{
@@ -200,6 +202,7 @@ var pageNotes = []string{
 	"Unified internal/light edge, line, and arc effects: tinted glass specular, glow, sweep, pointer reveal, and iridescent rim.",
 	"Find a service, inspect its deployment, or remove it from this local sample.",
 	"Edit alert preferences and validate the same fields in a dialog.",
+	"Try the calendar toolbar and the eight buttons below. Press Esc to close.",
 }
 
 var pageIcons = []*ui.SVG{
@@ -211,6 +214,7 @@ var pageIcons = []*ui.SVG{
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
 	iconTable,
 	iconSettings,
+	iconCalendar,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -325,6 +329,8 @@ type demo struct {
 	popupGroups  bool
 	popupTune    popupTuneState
 	popupLast    popup.Popup
+	iosPopup     calendarPopup
+	morphLab     morphLab
 
 	// alert and breadcrumb demo states.
 	alertDismissed bool
@@ -476,6 +482,7 @@ func newDemo() *demo {
 	d.crumbDepth = 3
 	d.sideSubOpen = true
 	d.popupTune = defaultPopupTune()
+	d.morphLab = defaultMorphLab()
 	d.iridescent = newIridescentState()
 	d.lighting = newLightingState()
 	d.lineLighting = lineLightingState{glowHalo: 100, sweepHalo: 100, incidence: 54}
@@ -616,6 +623,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		app.bubblesPage(c, t)
 	case pagePopup:
 		app.popups(c, t)
+	case pageIOSPopup:
+		app.iosPopupPage(c, t)
 	case pageAccordion:
 		app.accordions(c, t)
 	case pageAlert:

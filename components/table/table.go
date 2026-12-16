@@ -43,6 +43,7 @@ type Row struct {
 	ID       string              // optional stable identity across sorts and reorders
 	Cells    []string            // plain-text cell values (also used for Filter and accessibility)
 	Expand   func(c *ui.Context) // optional expandable detail panel rendered beneath the row
+	Tint     ui.Color            // optional semantic tint color for the row and its selected highlight
 	Disabled bool
 }
 
@@ -294,6 +295,16 @@ type tableState struct {
 	// Expanded row state keyed by Row.ID or row index string.
 	expanded      map[string]bool
 	expandHeights map[string]float32
+
+	// Sliding selection highlight state (in bodyContent coordinates).
+	selY       float32
+	selH       float32
+	selAlpha   float32
+	selStarted bool
+	selSlideY  float32
+	selSlideH  float32
+	selSlide   ui.Animation
+	selSlideOK bool
 }
 
 var (
@@ -306,6 +317,7 @@ const (
 	gripColW   float32 = 30
 	checkColW  float32 = 34
 	expandColW float32 = 30
+	resizeColW float32 = 8
 	defaultMin float32 = 48
 )
 
@@ -465,6 +477,18 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 	st.justDropped = false
 
 	var bodyEl ui.Element
+	var bodyContent ui.Element
+	var selRowEl ui.Element
+	selHovered := false
+	selVisIdx := -1
+	if curSel >= 0 {
+		for vi, ri := range visible {
+			if ri == curSel {
+				selVisIdx = vi
+				break
+			}
+		}
+	}
 	var rowElems []ui.Element
 	var handleElems []ui.Element
 	var expandInners map[string]ui.Element
@@ -569,7 +593,7 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 				headerCells = append(headerCells, cell)
 
 				if cfg.resizable && ci < len(columns)-1 {
-					resizer := ui.ButtonBase(c).Width(8).FillHeight().Shrink(0).
+					resizer := ui.ButtonBase(c).Width(resizeColW).FillHeight().Shrink(0).
 						AlignItems(ui.Center).Justify(ui.Center).
 						FocusRing(false).Cursor(ui.CursorResizeColumn).
 						Label("Resize " + col.Title)
@@ -661,7 +685,7 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 					} else {
 						rowEl = ui.Row(c)
 					}
-					rowEl.Role(ui.RoleRow).FillWidth().MinHeight(rowH).AlignItems(ui.Center)
+					rowEl.Role(ui.RoleRow).FillWidth().MinHeight(rowH).AlignItems(ui.Center).Justify(ui.Start)
 					if virtual {
 						rowEl.Height(rowH).Clip().RowIndex(vi + 2)
 						if st.focusRow == rowKey {
@@ -679,7 +703,6 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 						face.FocusInset(rowEl, t.FocusLine, t.ControlRadius)
 					}
 
-					selMix := rowEl.AnimateTo("gg:tbl-row-sel", motion.Bool(isSelected), motion.Color)
 					hovMix := rowEl.AnimateTo("gg:tbl-row-hov", motion.Bool(!row.Disabled && selectable && rowEl.Hovered() && !isSelected && !st.dragging), motion.Color)
 					switch {
 					case isDragging:
@@ -691,8 +714,15 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 								BorderWidth(t.Hairline, t.Hairline, t.Hairline, t.Hairline).
 								BorderColor(t.Progress.Alpha(0.65))
 						}
-					case selMix > 0.01:
-						rowEl.Background(t.Accent.Alpha(0.14 * selMix))
+					case row.Tint.A > 0 && !isSelected:
+						tintAlpha := float32(0.10)
+						if t.Dark {
+							tintAlpha = 0.14
+						}
+						if hovMix > 0.01 {
+							tintAlpha += 0.06 * hovMix
+						}
+						rowEl.Background(row.Tint.Alpha(tintAlpha))
 					case hovMix > 0.01:
 						rowEl.Background(t.Hover.Alpha(hovMix))
 					case cfg.striped && vi%2 == 1:
@@ -818,6 +848,9 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 								ui.Text(c, val).FontSize(fontSize).FontWeight(fw).TextColor(tc).
 									SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 							})
+							if cfg.resizable && ci < len(columns)-1 {
+								ui.Box(c).Width(resizeColW).FillHeight().Shrink(0).AccessHidden(true)
+							}
 						}
 					})
 
@@ -842,12 +875,24 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 
 					if !row.Disabled && selectable && !clickedAuxiliary && !st.dragging && rowEl.Clicked() {
 						selectRow(ri)
+						selVisIdx = vi
 					} else if virtual && selectable && !row.Disabled && rowEl.Focused() {
 						if next := fixedRowNavigation(rowEl, vi, visible, rows); next >= 0 {
 							st.focusRow = rowStateKey(rows[next], next)
 							selectRow(next)
+							for nvi, nri := range visible {
+								if nri == next {
+									selVisIdx = nvi
+									break
+								}
+							}
 							c.Invalidate()
 						}
+					}
+
+					if ri == curSel {
+						selRowEl = rowEl
+						selHovered = !row.Disabled && rowEl.Hovered() && !st.dragging
 					}
 
 					if reorderEnabled {
@@ -905,12 +950,138 @@ func New(c *ui.Context, columns []Column, rows []Row, opts ...Option) Table {
 			if cfg.fixedRowHeight > 0 {
 				bodyEl.TrackScroll(&st.scroll)
 			}
-			bodyEl.Children(buildBody)
+			bodyEl.Children(func() {
+				bodyContent = ui.Column(c).FillWidth()
+				bodyContent.Children(buildBody)
+			})
 		} else {
 			bodyEl = ui.Column(c).FillWidth()
+			bodyContent = bodyEl
 			bodyEl.Children(buildBody)
 		}
 	})
+
+	// Paint the sliding selection highlight behind body rows so switching rows
+	// glides smoothly to the newly selected row instead of jumping.
+	if selectable && bodyContent.Valid() {
+		var targetY, targetH float32
+		hasTarget := false
+		if !st.dragging && selVisIdx >= 0 {
+			if selRowEl.Valid() {
+				cb := bodyContent.LayoutBounds()
+				rb := selRowEl.LayoutBounds()
+				if cb.W > 0 && rb.H > 0 {
+					targetY = rb.Y - cb.Y
+					targetH = rb.H
+					hasTarget = true
+				}
+			}
+			if !hasTarget && virtual {
+				targetY = float32(selVisIdx) * rowH
+				targetH = rowH
+				hasTarget = true
+			}
+		}
+
+		if hasTarget {
+			if !st.selStarted || c.Preferences().ReduceMotion {
+				st.selY = bodyContent.Jump("gg:tbl-sel-y", targetY)
+				st.selH = bodyContent.Jump("gg:tbl-sel-h", targetH)
+				st.selStarted = true
+				st.selSlideOK = false
+			} else {
+				if !st.selSlideOK || targetY != st.selSlideY || targetH != st.selSlideH {
+					dist := max(abs32(targetY-st.selY), abs32(targetH-st.selH))
+					ms := 200 + 0.45*min(dist, 320)
+					st.selSlide = ui.Animation{Spring: ui.SpringOptions{
+						Duration: time.Duration(ms * float32(time.Millisecond)),
+						Bounce:   0.06,
+					}}
+					st.selSlideY, st.selSlideH = targetY, targetH
+					st.selSlideOK = true
+				}
+				st.selY = bodyContent.AnimateTo("gg:tbl-sel-y", targetY, st.selSlide)
+				st.selH = bodyContent.AnimateTo("gg:tbl-sel-h", targetH, st.selSlide)
+			}
+		} else if curSel >= 0 && selVisIdx >= 0 && !st.dragging && !st.selStarted {
+			c.Invalidate()
+		}
+
+		alphaTarget := motion.Bool(hasTarget)
+		if c.Preferences().ReduceMotion {
+			st.selAlpha = motion.Clamp01(bodyContent.Jump("gg:tbl-sel-a", alphaTarget))
+		} else {
+			st.selAlpha = motion.Clamp01(bodyContent.AnimateTo("gg:tbl-sel-a", alphaTarget, motion.Color))
+		}
+		if !hasTarget && st.selAlpha <= 0.004 {
+			st.selStarted = false
+			st.selSlideOK = false
+		}
+
+		if st.selAlpha > 0.004 && st.selH > 0 {
+			selY, selH, selAmt := st.selY, st.selH, st.selAlpha
+			specTint := t.Progress
+			if curSel >= 0 && curSel < len(rows) && rows[curSel].Tint.A > 0 {
+				specTint = rows[curSel].Tint
+			}
+			tintAlpha := float32(0.14)
+			if t.Dark {
+				tintAlpha = 0.18
+			}
+			if selHovered {
+				tintAlpha += 0.03
+			}
+			paneTint := specTint.Alpha(tintAlpha * selAmt)
+			selPane := liquid.Material{
+				Style:        liquid.Regular,
+				Tint:         paneTint,
+				Refraction:   44,
+				Bezel:        20,
+				BezelProfile: liquid.BezelCircle,
+				Specular:     true,
+				Dispersion:   0.55 * selAmt,
+				Fresnel:      0.72 * selAmt,
+				LightAngle:   -135,
+				SpecularTint: specTint.Alpha(selAmt),
+				AdaptiveRim:  true,
+			}.AsNested()
+			bodyContent.Draw(func(p *ui.Painter, r ui.Rect) {
+				if r.W <= 0 || selH <= 0 {
+					return
+				}
+				band := ui.Rect{
+					X: r.X,
+					Y: r.Y + selY,
+					W: r.W,
+					H: selH,
+				}
+				var radii [4]float32
+
+				if p.Preferences().ReduceTransparency {
+					face.OpaqueSelection(p, band, radii)
+					return
+				}
+
+				p.Shadow(band, 0, 0, 1, 3, 0, t.Shade.Alpha(0.22*selAmt))
+				selPane.PaintMaterial(p, band, radii)
+				if p.Accelerated() {
+					return
+				}
+
+				// Software renderer fallback approximating Liquid Optics'
+				// Fresnel + tinted specular rim when the GPU shader is unavailable.
+				fillAlpha := float32(0.10)
+				if t.Dark {
+					fillAlpha = 0.14
+				}
+				if selHovered {
+					fillAlpha += 0.03
+				}
+				p.Fill(band, specTint.Alpha(fillAlpha*selAmt), 0)
+				p.Stroke(band, specTint.Alpha(0.55*selAmt), 0, max(t.Hairline, 1/p.Scale()))
+			})
+		}
+	}
 
 	// Record measured heights of expandable detail panels for smooth height animation.
 	for k, inner := range expandInners {
@@ -1081,9 +1252,9 @@ func trackResize(st *tableState, columns []Column, headerCells, handles []ui.Ele
 			}
 			if btn, held := h.PressedButton(); held && btn == 0 {
 				st.resizeCol = ci
-				px, _, _ := h.PointerPosition()
-				hb := h.LayoutBounds()
-				st.resizeStartX = hb.X + px
+				px, py, _ := h.PointerPosition()
+				winX, _ := h.LocalToWindow(px, py)
+				st.resizeStartX = winX
 				startW := columns[ci].Width
 				if ci < len(st.colWidths) && st.colWidths[ci] > 0 {
 					startW = st.colWidths[ci]
@@ -1108,9 +1279,8 @@ func trackResize(st *tableState, columns []Column, headerCells, handles []ui.Ele
 	}
 	h := handles[ci]
 	_, held := h.PressedButton()
-	px, _, _ := h.PointerPosition()
-	hb := h.LayoutBounds()
-	curX := hb.X + px
+	px, py, _ := h.PointerPosition()
+	curX, _ := h.LocalToWindow(px, py)
 	minW := columns[ci].MinWidth
 	if minW <= 0 {
 		minW = defaultMin

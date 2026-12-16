@@ -6,6 +6,9 @@
 //
 //   - theme: design tokens (panes, rims, shadows, radii, semantic colors) for
 //     Light and Dark appearances.
+//   - curve: reusable animation timing (easing) functions ported from
+//     liquid_glass_widgets and liquidum (EaseOutCubic, EaseInCubic,
+//     EaseInOutCubic, BackOut, Interval, Flipped, etc.).
 //   - liquid: Liquid Glass optical refraction, continuous squircle corners and
 //     specular rim lighting as a reusable ui.Material.
 //   - components/*: native UI component packages for buttons, cards, forms,

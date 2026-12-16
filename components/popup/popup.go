@@ -24,6 +24,7 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/morph"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -84,7 +85,8 @@ func Padding(dips float32) Option {
 }
 
 // Gap sets the resting separation distance between the trigger button and the
-// popup in DIPs (20 by default).
+// popup in DIPs (20 by default). IOSMorph offsets the shared edge instead
+// and defaults to zero.
 func Gap(dips float32) Option {
 	return optionFunc(func(cfg *config) {
 		if dips >= 0 {
@@ -182,7 +184,7 @@ func SoftwareLens(enable bool) Option {
 	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
 }
 
-// OpenDuration sets the opening motion duration (550ms by default).
+// OpenDuration sets the opening motion duration (550ms by default, 420ms for IOSMorph).
 func OpenDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -191,7 +193,7 @@ func OpenDuration(d time.Duration) Option {
 	})
 }
 
-// CloseDuration sets the closing/re-merge motion duration (350ms by default).
+// CloseDuration sets the closing/re-merge motion duration (350ms by default, 560ms for IOSMorph).
 func CloseDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -200,7 +202,7 @@ func CloseDuration(d time.Duration) Option {
 	})
 }
 
-// Bounce sets the opening spring bounce in [0, 0.6] (0.24 by default).
+// Bounce sets the opening spring bounce in [0, 0.6] (0.24 by default, 0.12 for IOSMorph).
 func Bounce(bounce float64) Option {
 	return optionFunc(func(cfg *config) {
 		if bounce < 0 {
@@ -291,7 +293,8 @@ func ExcludeAnchor(exclude bool) Option {
 }
 
 // ManualProgress sets the travel, growth and bridge animation channels to the
-// same fixed progress in [0, 1] for inspecting the morph.
+// same fixed progress in [0, 1] for inspecting the morph. For IOSMorph
+// this is normalized time along the opening track.
 func ManualProgress(p float32) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.manualProgress = motion.Clamp01(p)
@@ -299,16 +302,17 @@ func ManualProgress(p float32) Option {
 	})
 }
 
-type skin uint8
-
 const (
-	skinLens skin = iota
-	skinLiquid
-	skinSolid
-	skinCustom
+	skinLens   = morph.Lens
+	skinLiquid = morph.Liquid
+	skinSolid  = morph.Solid
+	skinCustom = morph.Custom
 )
 
 type config struct {
+	ios            bool
+	morphStyle     morph.Style
+	morphBlur      float32
 	title          string
 	description    string
 	footer         func()
@@ -322,7 +326,7 @@ type config struct {
 	tint           ui.Color
 	placement      Placement
 	onDismiss      func()
-	skin           skin
+	skin           morph.Skin
 	customMat      liquid.Material
 	softwareLens   bool
 	openDuration   time.Duration
@@ -463,13 +467,13 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 	cfg := config{
 		width:         260,
 		padding:       16,
-		gap:           20,
+		gap:           -1,
+		morphStyle:    morph.DefaultStyle(),
+		morphBlur:     13,
 		merge:         56,
 		placement:     BottomStart,
 		skin:          skinLens,
-		openDuration:  550 * time.Millisecond,
-		closeDuration: 350 * time.Millisecond,
-		bounce:        0.24,
+		bounce:        -1,
 		pinchStart:    0.60,
 		pinchEnd:      0.95,
 		leadPower:     0.88,
@@ -488,6 +492,21 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		return Popup{}
 	}
 
+	if cfg.ios {
+		return newIOSPopup(c, anchor, open, content, cfg)
+	}
+	if cfg.openDuration == 0 {
+		cfg.openDuration = 550 * time.Millisecond
+	}
+	if cfg.closeDuration == 0 {
+		cfg.closeDuration = 350 * time.Millisecond
+	}
+	if cfg.gap < 0 {
+		cfg.gap = 20
+	}
+	if cfg.bounce < 0 {
+		cfg.bounce = .24
+	}
 	st := ui.Local(anchor.Element, "gg:popup-state", func() animState { return animState{} })
 	if !st.inited {
 		st.inited = true
@@ -558,7 +577,6 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		var paintedAt time.Time
 		var sharedSurface liquid.Morph
 		var overlayClip ui.Rect
-		const footerPadY = 12
 		pad := cfg.padding
 		bloom := panelBloom(cfg.sizeStart, channels.size)
 		// Keep the original progress-driven reveal in the manual morph preview.
@@ -709,64 +727,7 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 			}
 		})
 
-		// Build popup children (header, body, optional footer).
-		panel.Gap(10)
-		if cfg.footer != nil {
-			panel.Padding(pad, 0, 0, 0)
-		} else {
-			panel.Padding(pad, 0, pad, 0)
-		}
-		panel.Children(func() {
-			if cfg.title != "" || cfg.description != "" || cfg.closable {
-				ui.Row(c).Padding(0, pad, 0, pad).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-						if cfg.title != "" {
-							ui.Text(c, cfg.title).FontSize(14).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground).SingleLine()
-						}
-						if cfg.description != "" {
-							ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.4).TextColor(t.MutedText)
-						}
-					})
-					if cfg.closable {
-						cls := ui.ButtonBase(c).Size(22, 22).Shrink(0).Radius(999).
-							AlignItems(ui.Center).Justify(ui.Center).
-							Cursor(ui.CursorPointer).FocusRing(false).Label("Close")
-						hov := cls.AnimateTo("gg:popup-cls-hov", motion.Bool(cls.Hovered()), motion.Color)
-						sc := motion.PressScale(cls, "gg:popup-cls-press", cls.Pressed(), 0.88)
-						cls.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-						if hov > 0.01 {
-							cls.Background(t.Hover.Alpha(hov))
-						}
-						if sc != 1 {
-							cls.Scale(sc, sc)
-						}
-						cls.Children(func() {
-							ui.Icon(c, closeIcon).Size(13, 13)
-						})
-						if cls.Clicked() {
-							*open = false
-							dismissed = true
-						}
-					}
-				})
-			}
-			if content != nil {
-				ui.Column(c).Padding(0, pad, 0, pad).Gap(8).Children(content)
-			}
-			if cfg.footer != nil {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(footerPadY, pad).
-					BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
-					Background(t.Muted.Alpha(0.35)).Children(cfg.footer)
-			}
-		})
-
-		// Dismiss on Escape or clicking outside (presses on trigger button are
-		// not considered outside thanks to AttachTo). Disabled while scrubbing
-		// manually via ManualProgress.
-		if !cfg.hasManual && *open && (panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside()) {
-			*open = false
-			dismissed = true
-		}
+		dismissed = buildPanel(c, t, panel, open, content, cfg)
 	})
 
 	if dismissed && cfg.onDismiss != nil {
@@ -783,6 +744,72 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		elapsed:     elapsed,
 		mergeRadius: curMerge,
 	}
+}
+
+const footerPadY = 12
+
+func buildPanel(c *ui.Context, t theme.Theme, panel ui.Element, open *bool, content func(), cfg config) bool {
+	pad := cfg.padding
+	dismissed := false
+	// Build popup children (header, body, optional footer).
+	panel.Gap(10)
+	if cfg.footer != nil {
+		panel.Padding(pad, 0, 0, 0)
+	} else {
+		panel.Padding(pad, 0, pad, 0)
+	}
+	panel.Children(func() {
+		if cfg.title != "" || cfg.description != "" || cfg.closable {
+			ui.Row(c).Padding(0, pad, 0, pad).Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+					if cfg.title != "" {
+						ui.Text(c, cfg.title).FontSize(14).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground).SingleLine()
+					}
+					if cfg.description != "" {
+						ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.4).TextColor(t.MutedText)
+					}
+				})
+				if cfg.closable {
+					cls := ui.ButtonBase(c).Size(22, 22).Shrink(0).Radius(999).
+						AlignItems(ui.Center).Justify(ui.Center).
+						Cursor(ui.CursorPointer).FocusRing(false).Label("Close")
+					hov := cls.AnimateTo("gg:popup-cls-hov", motion.Bool(cls.Hovered()), motion.Color)
+					sc := motion.PressScale(cls, "gg:popup-cls-press", cls.Pressed(), 0.88)
+					cls.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
+					if hov > 0.01 {
+						cls.Background(t.Hover.Alpha(hov))
+					}
+					if sc != 1 {
+						cls.Scale(sc, sc)
+					}
+					cls.Children(func() {
+						ui.Icon(c, closeIcon).Size(13, 13)
+					})
+					if cls.Clicked() {
+						*open = false
+						dismissed = true
+					}
+				}
+			})
+		}
+		if content != nil {
+			ui.Column(c).Padding(0, pad, 0, pad).Gap(8).Children(content)
+		}
+		if cfg.footer != nil {
+			ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(footerPadY, pad).
+				BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
+				Background(t.Muted.Alpha(0.35)).Children(cfg.footer)
+		}
+	})
+
+	// Dismiss on Escape or clicking outside (presses on trigger button are
+	// not considered outside thanks to AttachTo). Disabled while scrubbing
+	// manually via ManualProgress.
+	if !cfg.hasManual && *open && (panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside()) {
+		*open = false
+		dismissed = true
+	}
+	return dismissed
 }
 
 func attachPanel(panel, anchor ui.Element, placement Placement, gap float32) {
@@ -1004,6 +1031,10 @@ func materialFor(cfg config, t theme.Theme) liquid.Material {
 			Tint:       cfg.tint,
 		}
 	}
+	return applyOptics(m, cfg)
+}
+
+func applyOptics(m liquid.Material, cfg config) liquid.Material {
 	if cfg.hasRefraction {
 		m.Refraction = cfg.refraction
 	}

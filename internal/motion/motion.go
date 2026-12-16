@@ -34,6 +34,37 @@ var (
 	Slide = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.04}}
 )
 
+// Timed builds a timed ui.Animation using duration d and easing curve ease
+// (for example, curve.EaseOutCubic.Easing()).
+func Timed(d time.Duration, ease ui.Easing) ui.Animation {
+	return ui.Animation{Duration: d, Ease: ease}
+}
+
+// TimedNonMotion builds a timed ui.Animation that still runs smoothly under
+// ReduceMotion (suitable for color, opacity, and scrim fades).
+func TimedNonMotion(d time.Duration, ease ui.Easing) ui.Animation {
+	return ui.Animation{Duration: d, Ease: ease, NonMotion: true}
+}
+
+// WithCurve returns a copy of anim using ease as its timing curve. If anim was
+// spring-driven, its spring is cleared and its Duration falls back to the
+// spring's duration (or 220ms) so the timing curve takes effect.
+func WithCurve(anim ui.Animation, ease ui.Easing) ui.Animation {
+	if ease == nil {
+		return anim
+	}
+	if anim.Duration == 0 {
+		if anim.Spring.Duration > 0 {
+			anim.Duration = anim.Spring.Duration
+		} else {
+			anim.Duration = 220 * time.Millisecond
+		}
+	}
+	anim.Spring = ui.SpringOptions{}
+	anim.Ease = ease
+	return anim
+}
+
 // Bool converts a boolean state to 0 or 1 for Element.AnimateTo.
 func Bool(v bool) float32 {
 	if v {

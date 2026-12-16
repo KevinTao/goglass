@@ -1,0 +1,172 @@
+package morph
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestRecordingLandmarks(t *testing.T) {
+	source := Endpoint{ui.Rect{X: 121, Y: 15, W: 164, H: 44}, 22}
+	dest := Endpoint{ui.Rect{X: 37, Y: 15, W: 251, H: 146}, 34}
+	for _, tc := range []struct {
+		ms   int
+		back bool
+		want ui.Rect
+		tail float32
+	}{
+		{54, false, ui.Rect{X: 112, Y: 26, W: 104, H: 80}, 15},
+		{114, false, ui.Rect{X: 64, Y: 35, W: 190, H: 133}, 0},
+		{257, false, ui.Rect{X: 34, Y: 16, W: 258, H: 148}, 0},
+		{216, true, ui.Rect{X: 120, Y: 9, W: 129, H: 74}, 64},
+		{430, true, ui.Rect{X: 120, Y: 14, W: 166, H: 46}, 0},
+	} {
+		d := OpenDuration
+		if tc.back {
+			d = CloseDuration
+		}
+		f := DefaultStyle().Resolve(source, dest, Down, float32(tc.ms)/float32(d.Milliseconds()), tc.back)
+		checkRect(t, f.Bounds, tc.want)
+		if math.Abs(float64(f.Bounds.W-f.Body.W-tc.tail)) > 1 {
+			t.Errorf("tail at %d ms: %+v", tc.ms, f)
+		}
+	}
+}
+
+func checkRect(t *testing.T, got, want ui.Rect) {
+	t.Helper()
+	for _, d := range []float32{got.X - want.X, got.Y - want.Y, got.W - want.W, got.H - want.H} {
+		if !(d >= -1 && d <= 1) {
+			t.Fatalf("got %+v, want %+v within 1 DIP", got, want)
+		}
+	}
+}
+
+func TestLocalGeometry(t *testing.T) {
+	style := DefaultStyle()
+	for _, pair := range [][2]ui.Rect{
+		{{X: 33, Y: 80, W: 28, H: 28}, {X: 33, Y: 80, W: 280, H: 150}},
+		{{X: 55, Y: 32, W: 200, H: 48}, {X: 55, Y: 32, W: 200, H: 110}},
+		{{X: 50, Y: 65, W: 205, H: 56}, {X: 15, Y: 65, W: 240, H: 100}},
+		{{X: 60, Y: 120, W: 90, H: 32}, {X: 60, Y: 120, W: 64, H: 32}},
+	} {
+		a, b := pair[0], pair[1]
+		for _, dir := range []Direction{Down, Up, Right, Left} {
+			from, to := Endpoint{dir.world(a), 10}, Endpoint{dir.world(b), 20}
+			for _, back := range []bool{false, true} {
+				for i := 0; i <= 100; i++ {
+					phase := float32(i) / 100
+					f := style.Resolve(from, to, dir, phase, back)
+					base := style.Resolve(Endpoint{a, 10}, Endpoint{b, 20}, Down, phase, back)
+					checkRect(t, dir.local(f.Bounds), base.Bounds)
+					checkRect(t, dir.local(f.Body), base.Body)
+					checkRect(t, dir.local(f.Tail), base.Tail)
+					if f.Body.W <= 0 || f.Body.H <= 0 || f.Merge > 0 && (f.Tail.W <= 0 || f.Tail.H <= 0) {
+						t.Fatalf("degenerate frame: %+v", f)
+					}
+					if i == 0 || i == 100 {
+						want := from
+						if (i == 100) != back {
+							want = to
+						}
+						if f.Bounds != want.Bounds || f.Radius != want.Radius {
+							t.Fatalf("endpoint %+v, want %+v", f, want)
+						}
+					}
+				}
+			}
+			drop := dir.local(style.Resolve(from, to, dir, .1286, false).Bounds)
+			if drop.W >= a.W {
+				t.Fatalf("missing contraction: %+v", drop)
+			}
+			if a.W == a.H && (!a.Contains(drop.X+drop.W/2, drop.Y+drop.H/2) || drop.H > 2*drop.W) {
+				t.Errorf("icon detached: %+v", drop)
+			}
+		}
+	}
+}
+
+func TestTransitionReversal(t *testing.T) {
+	var clock Transition
+	now := time.Now()
+	clock.Play(now, true)
+	clock.Advance(now.Add(OpenDuration), OpenDuration, false)
+	now = now.Add(OpenDuration)
+	clock.Play(now, false)
+	now = now.Add(216 * time.Millisecond)
+	clock.Advance(now, CloseDuration, false)
+	phase := clock.Time
+	clock.Play(now, true)
+	if !clock.Returning || clock.Time != phase || !clock.Running() {
+		t.Fatal("interrupted return switched paths")
+	}
+	clock.Advance(now.Add(217*time.Millisecond), CloseDuration, false)
+	if clock.Progress() != 1 || clock.Running() {
+		t.Fatal("did not settle back at the menu")
+	}
+}
+
+func TestMorphSettings(t *testing.T) {
+	from := Endpoint{ui.Rect{X: 20, Y: 10, W: 180, H: 40}, 20}
+	to := Endpoint{ui.Rect{X: 20, Y: 10, W: 250, H: 140}, 26}
+	style := DefaultStyle()
+	resolve := func(phase float32) Frame { return style.Resolve(from, to, Down, phase, false) }
+	if resolve(.0952).Merge <= 0 || resolve(.6119).Bounds.W <= to.Bounds.W {
+		t.Fatal("expected a trailing lobe and overshoot by default")
+	}
+	style.Tail = 0
+	style.Bounce = 0
+	style.Contraction = 0
+	if f := resolve(.0952); f.Merge != 0 || f.Bounds.W != from.Bounds.W {
+		t.Fatalf("tail and contraction were disabled: %+v", f)
+	}
+	if f := resolve(.6119); f.Bounds.W > to.Bounds.W || f.Bounds.H > to.Bounds.H {
+		t.Fatalf("bounce was disabled: %+v", f)
+	}
+}
+
+// A positive merge alone is insufficient: a tail inside the main
+// rounded rect still looks like a scale animation. Check the silhouette
+// in both directions with the gallery's icon, pill and toolbar sizes.
+func TestLiquidTrailAtEveryPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		dir            Direction
+		source, target ui.Rect
+	}{
+		{"bottom start", Down, ui.Rect{W: 28, H: 28}, ui.Rect{W: 156, H: 120}},
+		{"bottom center", Down, ui.Rect{X: 64, W: 72, H: 28}, ui.Rect{W: 200, H: 158}},
+		{"bottom end", Down, ui.Rect{X: 116, W: 120, H: 36}, ui.Rect{W: 236, H: 158}},
+		{"right", Right, ui.Rect{W: 85, H: 32}, ui.Rect{W: 280, H: 194}},
+		{"left", Left, ui.Rect{X: 120, W: 124, H: 38}, ui.Rect{W: 244, H: 158}},
+		{"top start", Up, ui.Rect{Y: 134, W: 57, H: 24}, ui.Rect{W: 190, H: 158}},
+		{"top center", Up, ui.Rect{X: 90, Y: 84, W: 36, H: 36}, ui.Rect{W: 216, H: 120}},
+		{"top end", Up, ui.Rect{X: 208, Y: 160, W: 96, H: 36}, ui.Rect{W: 304, H: 196}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			short := min(tc.source.W, tc.source.H)
+			from, to := Endpoint{tc.source, short / 2}, Endpoint{tc.target, 23}
+			for _, back := range []bool{false, true} {
+				phase := float32(.115)
+				if back {
+					phase = .34
+				}
+				s := DefaultStyle()
+				f := s.Resolve(from, to, tc.dir, phase, back)
+				body, bar := tc.dir.local(f.Body), tc.dir.local(f.Tail)
+				if f.Merge <= 0 || max(f.Bounds.W-f.Body.W, f.Bounds.H-f.Body.H) < .15*short {
+					t.Errorf("missing exposed tail on return=%t: %+v", back, f)
+				}
+				if body.Y+body.H/2 <= bar.Y+bar.H/2 || bar.Y+bar.H <= body.Y || bar.X+bar.W <= body.X || body.X+body.W <= bar.X {
+					t.Errorf("tail detached or leading the drop on return=%t: %+v", back, f)
+				}
+				s.Tail = 0
+				if plain := s.Resolve(from, to, tc.dir, phase, back); plain.Merge != 0 || plain.Bounds != plain.Body {
+					t.Errorf("trail still visible with Tail=0: %+v", plain)
+				}
+			}
+		})
+	}
+}

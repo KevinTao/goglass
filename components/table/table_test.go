@@ -104,6 +104,132 @@ func TestTableSelectAndSort(t *testing.T) {
 	}
 }
 
+func TestTableSelectedRowVisibility(t *testing.T) {
+	cols := []table.Column{{Title: "Name"}, {Title: "Status", Width: 100}}
+	rows := []table.Row{
+		{Cells: []string{"api-gateway", "Healthy"}},
+		{Cells: []string{"worker-01", "Idle"}},
+	}
+	sel := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			table.New(c, cols, rows, table.Selected(&sel))
+		})
+	}, 420, 200)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	img := tt.Image()
+	row0, ok := tt.AccessByRole(ui.RoleCell, "api-gateway")
+	if !ok {
+		t.Fatal("missing selected row cell")
+	}
+	row1, ok := tt.AccessByRole(ui.RoleCell, "worker-01")
+	if !ok {
+		t.Fatal("missing unselected row cell")
+	}
+
+	// Sample the row background near the right edge of the Name column (empty area).
+	sx := int(row0.Bounds.X + row0.Bounds.W - 8)
+	c0 := img.RGBAAt(sx, int(row0.Bounds.Y+row0.Bounds.H/2))
+	c1 := img.RGBAAt(sx, int(row1.Bounds.Y+row1.Bounds.H/2))
+	diff := absInt(int(c0.R)-int(c1.R)) + absInt(int(c0.G)-int(c1.G)) + absInt(int(c0.B)-int(c1.B))
+	if diff < 25 {
+		t.Fatalf("selected row fill contrast too low: selected=%v unselected=%v (L1 diff=%d)", c0, c1, diff)
+	}
+}
+
+func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
+	cols := []table.Column{{Title: "Name"}, {Title: "Status", Width: 100}}
+	rows := []table.Row{
+		{Cells: []string{"row-0", "OK"}},
+		{Cells: []string{"row-1", "OK"}},
+		{Cells: []string{"row-2", "OK"}},
+	}
+	sel := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			table.New(c, cols, rows, table.Selected(&sel))
+		})
+	}, 420, 260)
+	// Settle initial highlight on row 0.
+	tt.Advance(300 * time.Millisecond)
+
+	cell0, _ := tt.AccessByRole(ui.RoleCell, "row-0")
+	cell1, _ := tt.AccessByRole(ui.RoleCell, "row-1")
+	cell2, _ := tt.AccessByRole(ui.RoleCell, "row-2")
+	sx := int(cell0.Bounds.X + cell0.Bounds.W - 8)
+
+	// Measure baseline unselected color at row 2 before clicking it.
+	base := tt.Image().RGBAAt(sx, int(cell2.Bounds.Y+cell2.Bounds.H/2))
+	colorDiff := func(y float32) int {
+		c := tt.Image().RGBAAt(sx, int(y))
+		return absInt(int(c.R)-int(base.R)) + absInt(int(c.G)-int(base.G)) + absInt(int(c.B)-int(base.B))
+	}
+
+	// Click row 2 and advance partway through the slide (~60ms): highlight should
+	// be gliding across the middle row (row 1) rather than having snapped to row 2.
+	if err := tt.Click("row-2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(60 * time.Millisecond)
+	midDiff := colorDiff(cell1.Bounds.Y + cell1.Bounds.H/2)
+	if midDiff < 20 {
+		t.Fatalf("expected sliding highlight to pass through row-1 at 60ms (diff=%d)", midDiff)
+	}
+
+	// After settling, row 2 should be highlighted and row 1 back to baseline.
+	tt.Advance(450 * time.Millisecond)
+	if d := colorDiff(cell2.Bounds.Y + cell2.Bounds.H/2); d < 25 {
+		t.Fatalf("expected highlight to settle on row-2 (diff=%d)", d)
+	}
+	if d := colorDiff(cell1.Bounds.Y + cell1.Bounds.H/2); d > 5 {
+		t.Fatalf("expected row-1 to return to baseline after slide settled (diff=%d)", d)
+	}
+}
+
+func TestTableRowTint(t *testing.T) {
+	cols := []table.Column{{Title: "Name"}, {Title: "Status", Width: 100}}
+	rows := []table.Row{
+		{Cells: []string{"plain-row", "OK"}},
+		{Cells: []string{"warn-row", "Degraded"}, Tint: ui.RGB(245, 158, 11)},
+		{Cells: []string{"err-row", "Down"}, Tint: ui.RGB(239, 68, 68)},
+	}
+	sel := 2
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			table.New(c, cols, rows, table.Selected(&sel))
+		})
+	}, 420, 260)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	img := tt.Image()
+	plainCell, _ := tt.AccessByRole(ui.RoleCell, "plain-row")
+	warnCell, _ := tt.AccessByRole(ui.RoleCell, "warn-row")
+	errCell, _ := tt.AccessByRole(ui.RoleCell, "err-row")
+	sx := int(plainCell.Bounds.X + plainCell.Bounds.W - 8)
+
+	plainPx := img.RGBAAt(sx, int(plainCell.Bounds.Y+plainCell.Bounds.H/2))
+	warnPx := img.RGBAAt(sx, int(warnCell.Bounds.Y+warnCell.Bounds.H/2))
+	errPx := img.RGBAAt(sx, int(errCell.Bounds.Y+errCell.Bounds.H/2))
+
+	warnDiff := absInt(int(warnPx.R)-int(plainPx.R)) + absInt(int(warnPx.G)-int(plainPx.G)) + absInt(int(warnPx.B)-int(plainPx.B))
+	if warnDiff < 15 {
+		t.Fatalf("expected tinted unselected row to differ from plain row: plain=%v warn=%v (diff=%d)", plainPx, warnPx, warnDiff)
+	}
+	if errPx.R <= errPx.B {
+		t.Fatalf("expected red-tinted selected row to lean warm/red: got %v", errPx)
+	}
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 func TestTableEmptyAndSkins(t *testing.T) {
 	cols := []table.Column{{Title: "Item"}}
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -332,6 +458,103 @@ func TestTableColumnResize(t *testing.T) {
 
 	if resizedCol != 0 || resizedW < 170 {
 		t.Fatalf("expected col 0 resized to ~180, got col=%d w=%v", resizedCol, resizedW)
+	}
+}
+
+func TestTableColumnResizeKeepsBodyAligned(t *testing.T) {
+	cols := []table.Column{
+		{Title: "Service", Width: 140, MinWidth: 80},
+		{Title: "Region", Width: 110, MinWidth: 70},
+		{Title: "Latency", Width: 90, MinWidth: 60, Align: ui.End},
+	}
+	rows := []table.Row{
+		{Cells: []string{"api-gateway", "us-west-2", "12 ms"}},
+	}
+	sel := -1
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			table.New(c, cols, rows,
+				table.Selected(&sel),
+				table.Resizable(true),
+			)
+		})
+	}, 720, 220)
+
+	assertAligned := func(stage string) (svcCell, regCell, latCell ui.Rect) {
+		t.Helper()
+		pairs := [][2]string{
+			{"Service", "api-gateway"},
+			{"Region", "us-west-2"},
+			{"Latency", "12 ms"},
+		}
+		var out [3]ui.Rect
+		for i, p := range pairs {
+			hdr, ok := tt.AccessByRole(ui.RoleColumnHeader, p[0])
+			if !ok {
+				t.Fatalf("%s: missing header %q", stage, p[0])
+			}
+			cell, ok := tt.AccessByRole(ui.RoleCell, p[1])
+			if !ok {
+				t.Fatalf("%s: missing cell %q", stage, p[1])
+			}
+			if math.Abs(float64(hdr.Bounds.X-cell.Bounds.X)) > 0.5 || math.Abs(float64(hdr.Bounds.W-cell.Bounds.W)) > 0.5 {
+				t.Fatalf("%s: col %q misaligned: header=(x=%.1f w=%.1f) cell=(x=%.1f w=%.1f)",
+					stage, p[0], hdr.Bounds.X, hdr.Bounds.W, cell.Bounds.X, cell.Bounds.W)
+			}
+			out[i] = cell.Bounds
+		}
+		return out[0], out[1], out[2]
+	}
+
+	svc0, reg0, lat0 := assertAligned("initial")
+
+	// Drag Service right edge +50px wider.
+	handle, ok := tt.AccessByRole(ui.RoleButton, "Resize Service")
+	if !ok {
+		t.Fatal("missing resize handle for Service")
+	}
+	x, y := handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x+50, y)
+	tt.Frame()
+	tt.Release(x+50, y)
+	tt.Frame()
+
+	svc1, reg1, lat1 := assertAligned("after widen")
+	if math.Abs(float64(svc1.X-svc0.X)) > 0.5 {
+		t.Fatalf("widening col 0 should keep its left edge fixed: before=%.1f after=%.1f", svc0.X, svc1.X)
+	}
+	if svc1.W <= svc0.W+45 {
+		t.Fatalf("expected col 0 cell to widen by ~50px: before=%.1f after=%.1f", svc0.W, svc1.W)
+	}
+	if reg1.X <= reg0.X+45 || lat1.X <= lat0.X+45 {
+		t.Fatalf("expected following cells to shift right by ~50px: reg %.1f->%.1f, lat %.1f->%.1f", reg0.X, reg1.X, lat0.X, lat1.X)
+	}
+
+	// Drag Service right edge -30px narrower.
+	handle, ok = tt.AccessByRole(ui.RoleButton, "Resize Service")
+	if !ok {
+		t.Fatal("missing resize handle for Service after widen")
+	}
+	x, y = handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
+	tt.Press(x, y)
+	tt.Frame()
+	tt.Move(x-30, y)
+	tt.Frame()
+	tt.Release(x-30, y)
+	tt.Frame()
+
+	svc2, reg2, lat2 := assertAligned("after narrow")
+	if math.Abs(float64(svc2.X-svc0.X)) > 0.5 {
+		t.Fatalf("narrowing col 0 should keep its left edge fixed: before=%.1f after=%.1f", svc0.X, svc2.X)
+	}
+	if svc2.W >= svc1.W-25 {
+		t.Fatalf("expected col 0 cell to narrow by ~30px: before=%.1f after=%.1f", svc1.W, svc2.W)
+	}
+	if reg2.X >= reg1.X-25 || lat2.X >= lat1.X-25 {
+		t.Fatalf("expected following cells to shift left by ~30px: reg %.1f->%.1f, lat %.1f->%.1f", reg1.X, reg2.X, lat1.X, lat2.X)
 	}
 }
 
