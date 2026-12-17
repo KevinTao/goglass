@@ -906,6 +906,39 @@ func TestNewComponentsPages(t *testing.T) {
 			})
 		}
 	})
+	t.Run("photo card", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.skin = skin
+				app.page = pagePhotoCard
+				tt := ui.NewTester(app.view, width, height)
+				if tt.Image() == nil {
+					t.Fatal("photo card page rendered nil image")
+				}
+				for _, want := range []string{"DSC04821.ARW", "RAW", "2 selected"} {
+					if !tt.HasText(want) {
+						t.Errorf("missing %q on photo card page", want)
+					}
+				}
+				if err := tt.Click("Clear selection"); err != nil {
+					t.Fatal(err)
+				}
+				if !tt.HasText("0 selected") {
+					t.Errorf("expected 0 selected after clearing, got %v", tt.Texts())
+				}
+				if !app.photoCards.lighting {
+					t.Fatal("expected photo card lighting to default to true")
+				}
+				if err := tt.Click("Lighting"); err != nil {
+					t.Fatal(err)
+				}
+				if app.photoCards.lighting {
+					t.Error("clicking Lighting switch did not toggle lighting off")
+				}
+			})
+		}
+	})
 	t.Run("checkbox", func(t *testing.T) {
 		app := newDemo()
 		app.page = pageCheckbox

@@ -90,6 +90,7 @@ const (
 	pageShowcase
 	pageButtons
 	pageCards
+	pagePhotoCard
 	pageSiteChecks
 	pageFields
 	pageSelects
@@ -139,7 +140,7 @@ const (
 )
 
 var pageNames = []string{
-	"Overview", "Daily Ritual", "Buttons", "Cards", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
+	"Overview", "Daily Ritual", "Buttons", "Cards", "Photo Card", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Context Menu", "Popover", "Bubble", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
@@ -154,6 +155,7 @@ var pageNotes = []string{
 	"Reference-inspired wellness app built with goglass cards, arc gauges, badges and tabs.",
 	"Variants, edge finish, sizes, icons, round buttons, loading and press feedback.",
 	"Standard, compact with header action, and interactive clickable cards.",
+	"Concentric darkroom micro-glass photo frames with pointer frame glow, lit-glass selection and Clear lens corner badges.",
 	"Sample data for a public egress connection and four site checks.",
 	"Sizes, leading/trailing icons, clearable, password toggle and validation states.",
 	"Sizes, clearable, searchable with groups & dividers, max height and states.",
@@ -203,7 +205,7 @@ var pageNotes = []string{
 }
 
 var pageIcons = []*ui.SVG{
-	iconGrid, iconSun, iconPointer, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
+	iconGrid, iconSun, iconPointer, iconCard, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconMenu, iconPopover, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
@@ -393,7 +395,8 @@ type demo struct {
 	lineLighting lineLightingState
 
 	// showcase holds the interactive state for the Daily Ritual app demo page.
-	showcase showcaseState
+	showcase   showcaseState
+	photoCards photoCardDemo
 
 	softwareLens bool // full optics for offline snapshots
 
@@ -491,6 +494,7 @@ func newDemo() *demo {
 	if photo, err := ui.DecodeBitmap(backdropDarkJPEG); err == nil {
 		d.photoDark = photo
 	}
+	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
 	return d
 }
 
@@ -590,6 +594,8 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 		}
 	case pageCards:
 		app.panels(c, t)
+	case pagePhotoCard:
+		app.photoCardsPage(c, t)
 	case pageSiteChecks:
 		app.siteCheckCard(c)
 		app.siteCheckRows(c, t)

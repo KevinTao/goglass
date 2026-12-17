@@ -18,7 +18,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 		{"Basics", []int{
 			pageButtons, pageFields, pageSettingsForm, pageSelects, pageTextArea, pageSwitch,
 			pageCheckbox, pageRadio, pageSlider, pageStepper,
-			pageCards, pageBadge, pageProgress, pageAlert, pageAvatar,
+			pageCards, pagePhotoCard, pageBadge, pageProgress, pageAlert, pageAvatar,
 			pageSkeleton, pageEmpty, pageSeparator,
 		}},
 		{"Advanced", []int{

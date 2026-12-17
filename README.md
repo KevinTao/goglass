@@ -213,6 +213,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | Package | Description |
 | --- | --- |
 | `components/card` | Smoked glass panel with header, description, action, content & footer sections |
+| `components/photocard` | Scroll-safe concentric darkroom micro-glass photo frame with pointer frame glow, lit-glass selection & Clear lens corner badges |
 | `components/diagnostics` | Independently placeable public IP, location, site checks, refresh, and details views |
 | `components/sitecheck` | Two-line result tile and composable glass surface, status dot, and latency text |
 | `components/dialog` | Modal & alert confirmation glass dialogs |

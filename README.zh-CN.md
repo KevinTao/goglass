@@ -213,6 +213,7 @@ go run ./examples/gallery -shot ./out
 | 包路径 | 说明 |
 | --- | --- |
 | `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
+| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态与 Clear 透镜角标 |
 | `components/diagnostics` | 可单独摆放的公网 IP、归属地、站点检测区、刷新及详情入口 |
 | `components/sitecheck` | 双行站点检测小卡片，玻璃底、状态圆点和结果文字可独立组合 |
 | `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
