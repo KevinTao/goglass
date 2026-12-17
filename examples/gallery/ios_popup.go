@@ -74,14 +74,7 @@ func (app *demo) iosPopupPage(c *ui.Context, t theme.Theme) {
 	s := &app.iosPopup
 	s.Advance(c.Now(), s.duration()<<s.speed, c.Preferences().ReduceMotion)
 	bar := calendarToolbar.Bounds
-	skin := morph.Solid
-	switch app.skin {
-	case skinLiquid:
-		skin = morph.Liquid
-	case skinLens:
-		skin = morph.Lens
-	}
-	surface := morph.NewSurface(skin, t)
+	surface := morph.NewSurface(app.popupSkin(), t)
 	surface.Material.SoftwareLens = app.softwareLens
 	ui.Column(c).Width(402).AlignSelf(ui.Center).Gap(16).Children(func() {
 		var panel, trigger ui.Element
@@ -167,7 +160,6 @@ func (app *demo) iosPopupPage(c *ui.Context, t theme.Theme) {
 	if s.Running() {
 		c.AnimationFrame()
 	}
-	app.morphExamples(c, t)
 }
 
 func calendarWeek(c *ui.Context, t theme.Theme) {

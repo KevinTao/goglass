@@ -9,7 +9,7 @@ import (
 
 func TestIOSPopupGallery(t *testing.T) {
 	app := newDemo()
-	app.page = pageIOSPopup
+	app.page, app.popupMode = pagePopup, popupIOS
 	s := &app.iosPopup
 	tt := ui.NewTester(app.view, minWidth, minHeight)
 	click := func(label string) {
@@ -54,7 +54,7 @@ func TestIOSPopupGallery(t *testing.T) {
 
 func TestIOSPopupPlayback(t *testing.T) {
 	app := newDemo()
-	app.page = pageIOSPopup
+	app.page, app.popupMode = pagePopup, popupIOS
 	s := &app.iosPopup
 	tt := ui.NewTester(app.view, width, height)
 	if err := tt.Click("0.25×"); err != nil {
@@ -87,7 +87,7 @@ func TestIOSPopupPlayback(t *testing.T) {
 
 func TestMorphExamples(t *testing.T) {
 	app := newDemo()
-	app.page = pageIOSPopup
+	app.page, app.popupMode = pagePopup, popupIOS
 	tt := ui.NewTesterWith(app.view, minWidth, minHeight, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	scrollToText(tt, "Button morphs")
 	tt.Advance(300 * time.Millisecond)
@@ -134,7 +134,7 @@ func TestMorphExamples(t *testing.T) {
 
 func TestIOSPopupCalendarSkins(t *testing.T) {
 	app := newDemo()
-	app.page, app.appearance = pageIOSPopup, appearanceLight
+	app.page, app.popupMode, app.appearance = pagePopup, popupIOS, appearanceLight
 	tt := ui.NewTesterWith(app.view, minWidth, minHeight, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, NoHover: true}})
 	// Sample the red date behind the gap between the second and third
 	// rows. The backdrop stays fixed as the gallery's skin changes.

@@ -38,6 +38,12 @@ func main() {
 
 	app := newDemo()
 	if *page != "" {
+		switch strings.ToLower(*page) {
+		case "card pull", "liquid button":
+			*page, app.popupMode = pageNames[pagePopup], popupDrop
+		case "ios popup":
+			*page, app.popupMode = pageNames[pagePopup], popupIOS
+		}
 		p, ok := parseName(pageNames, *page)
 		if !ok {
 			log.Fatalf("unknown page %q", *page)

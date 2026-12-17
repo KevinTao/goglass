@@ -502,7 +502,7 @@ func TestSidebarGroups(t *testing.T) {
 	for page, want := range map[string]string{
 		"Daily Ritual": "Start", "Buttons": "Basics", "Site Checks": "Advanced",
 		"Sidebar": "Navigation", "Time bar": "Navigation", "Line Chart": "Data & Charts",
-		"Liquid Popup": "Experiments", "iOS Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments",
+		"Liquid Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments",
 	} {
 		if got := groupOf[page]; got != want {
 			t.Errorf("%q is in %q, want %q", page, got, want)

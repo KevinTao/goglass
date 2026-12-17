@@ -136,7 +136,6 @@ const (
 	pageLighting
 	pageDataBrowser
 	pageSettingsForm
-	pageIOSPopup
 )
 
 var pageNames = []string{
@@ -148,7 +147,6 @@ var pageNames = []string{
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
 	"Data Browser",
 	"Form Settings",
-	"iOS Popup",
 }
 
 var pageNotes = []string{
@@ -173,7 +171,7 @@ var pageNotes = []string{
 	"Right-click and coordinate-anchored glass context menus with an integrated pointer triangle and submenus.",
 	"Floating glass popovers anchored to any trigger with custom placements and interactive content.",
 	"Speech-bubble glass dialogs with an integrated pointer triangle and Liquid Popover spring emergence.",
-	"Liquid Glass popup layers that separate from buttons via metaball smooth-minimum morphing and re-merge on dismiss.",
+	"Choose an animation, then click a button to open its popup.",
 	"Single-open and multi-open collapsible glass panels with subtitles, badges and icons.",
 	"Persistent inline callouts with semantic variants, inline actions and dismissal.",
 	"Photo and initials avatars with sizes, square shape, presence dots and overlapping groups.",
@@ -202,7 +200,6 @@ var pageNotes = []string{
 	"Unified internal/light edge, line, and arc effects: tinted glass specular, glow, sweep, pointer reveal, and iridescent rim.",
 	"Find a service, inspect its deployment, or remove it from this local sample.",
 	"Edit alert preferences and validate the same fields in a dialog.",
-	"Try the calendar toolbar and the eight buttons below. Press Esc to close.",
 }
 
 var pageIcons = []*ui.SVG{
@@ -214,7 +211,6 @@ var pageIcons = []*ui.SVG{
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
 	iconTable,
 	iconSettings,
-	iconCalendar,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -322,6 +318,7 @@ type demo struct {
 	menuRulers   bool
 	popoverOpen  bool
 	popoverRight bool
+	popupMode    int
 	popupShare   bool
 	popupRight   bool
 	popupCircle  bool
@@ -330,6 +327,7 @@ type demo struct {
 	popupTune    popupTuneState
 	popupLast    popup.Popup
 	iosPopup     calendarPopup
+	cardPull     cardPullDemo
 	morphLab     morphLab
 
 	// alert and breadcrumb demo states.
@@ -551,7 +549,9 @@ func (app *demo) gallery(c *ui.Context) {
 				ui.Column(c).Gap(22).Padding(0, 0, 8, 0).Children(func() {
 					app.pageIntro(c, t)
 					app.pageContent(c, t)
-					app.live(c, t)
+					if app.page != pagePopup || app.popupMode != popupDrop {
+						app.live(c, t)
+					}
 				})
 			})
 		})
@@ -561,6 +561,10 @@ func (app *demo) gallery(c *ui.Context) {
 
 // pageIntro names the page the sidebar chose, and says what it shows.
 func (app *demo) pageIntro(c *ui.Context, t theme.Theme) {
+	if app.page == pagePopup {
+		app.popupIntro(c, t)
+		return
+	}
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Text(c, pageNames[app.page]).FontSize(20).FontWeight(600).TextColor(t.Foreground)
 		ui.Text(c, pageNotes[app.page]).FontSize(13).TextColor(app.note(t)).SingleLine()
@@ -622,9 +626,15 @@ func (app *demo) pageContent(c *ui.Context, t theme.Theme) {
 	case pageBubble:
 		app.bubblesPage(c, t)
 	case pagePopup:
-		app.popups(c, t)
-	case pageIOSPopup:
-		app.iosPopupPage(c, t)
+		switch app.popupMode {
+		case popupDrop:
+			app.cardPullPage(c, t)
+		case popupIOS:
+			app.iosPopupPage(c, t)
+		default:
+			app.popups(c, t)
+		}
+		app.morphExamples(c, t)
 	case pageAccordion:
 		app.accordions(c, t)
 	case pageAlert:
@@ -751,11 +761,15 @@ func (app *demo) card(c *ui.Context, opts ...card.Option) card.Card {
 	case skinLiquid:
 		opts = append(opts, card.Liquid(true))
 	case skinLens:
-		opts = append(opts, card.LiquidWith(liquid.Material{
-			SoftwareLens: app.softwareLens, Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true,
-		}))
+		opts = append(opts, card.LiquidWith(app.cardLensFace()))
 	}
 	return card.New(c, opts...)
+}
+
+func (app *demo) cardLensFace() liquid.Material {
+	return liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true,
+	}
 }
 
 // field builds a text field with the pane the mode bar chose.
@@ -831,9 +845,7 @@ func (app *demo) overview(c *ui.Context, t theme.Theme) {
 			}{
 				{"Solid", []card.Option{card.Solid(true)}},
 				{"Liquid", []card.Option{card.Liquid(true)}},
-				{"Lens", []card.Option{card.LiquidWith(liquid.Material{
-					SoftwareLens: app.softwareLens, Style: liquid.Regular, Refraction: 44, Bezel: 20, Specular: true,
-				})}},
+				{"Lens", []card.Option{card.LiquidWith(app.cardLensFace())}},
 			} {
 				opts := append([]card.Option{
 					card.Title(f.name),

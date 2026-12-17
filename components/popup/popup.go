@@ -1,6 +1,6 @@
-// Package popup draws a Liquid Glass popup layer that emerges from a
-// components/button trigger via liquid separation (metaball smooth-minimum SDF
-// morphing) and re-merges back into the button on dismissal.
+// Package popup draws a popup from a button or custom anchor. LiquidMorph
+// is the default liquid bridge. DropMorph pulls a rounded drop free of the
+// trigger. IOSMorph expands the trigger itself into the panel.
 //
 //	btn := button.New(c, "Share", button.Glass, button.MD)
 //	if btn.Clicked() {
@@ -43,7 +43,13 @@ const (
 	TopEnd
 	RightStart
 	LeftStart
+	RightCenter
+	LeftCenter
 )
+
+func (p Placement) horizontal() bool {
+	return p == RightStart || p == LeftStart || p == RightCenter || p == LeftCenter
+}
 
 func (p Placement) apply(cfg *config) { cfg.placement = p }
 
@@ -184,7 +190,7 @@ func SoftwareLens(enable bool) Option {
 	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
 }
 
-// OpenDuration sets the opening motion duration (550ms by default, 420ms for IOSMorph).
+// OpenDuration sets the opening motion duration (550ms by default, 420ms for IOSMorph, 560ms for DropMorph).
 func OpenDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -193,7 +199,7 @@ func OpenDuration(d time.Duration) Option {
 	})
 }
 
-// CloseDuration sets the closing/re-merge motion duration (350ms by default, 560ms for IOSMorph).
+// CloseDuration sets the closing/re-merge motion duration (350ms by default, 560ms for IOSMorph and DropMorph).
 func CloseDuration(d time.Duration) Option {
 	return optionFunc(func(cfg *config) {
 		if d > 0 {
@@ -293,7 +299,7 @@ func ExcludeAnchor(exclude bool) Option {
 }
 
 // ManualProgress sets the travel, growth and bridge animation channels to the
-// same fixed progress in [0, 1] for inspecting the morph. For IOSMorph
+// same fixed progress in [0, 1] for inspecting the morph. For IOSMorph and DropMorph
 // this is normalized time along the opening track.
 func ManualProgress(p float32) Option {
 	return optionFunc(func(cfg *config) {
@@ -309,8 +315,23 @@ const (
 	skinCustom = morph.Custom
 )
 
+type animation uint8
+
+const (
+	liquidMode animation = iota
+	dropMode
+	iosMode
+)
+
+// LiquidMorph selects the default spring-driven liquid bridge.
+func LiquidMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = liquidMode }) }
+
+// DropMorph pulls a rounded drop from the trigger and pinches the neck
+// before the panel settles. Opening and closing each take 560 ms by default.
+func DropMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = dropMode }) }
+
 type config struct {
-	ios            bool
+	mode           animation
 	morphStyle     morph.Style
 	morphBlur      float32
 	title          string
@@ -453,17 +474,21 @@ type Anchor struct {
 // New shows a Liquid Glass popup that separates from trigger while *open is
 // true, and smoothly merges back into trigger when *open becomes false.
 func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts ...Option) Popup {
-	return NewAnchor(c, Anchor{
+	return newPopup(c, Anchor{
 		Element:        trigger.Element,
 		CornerRadius:   trigger.CornerRadius(),
 		SurfaceTint:    trigger.SurfaceTint(),
 		ReplaceSurface: trigger.ReplaceSurface,
-	}, open, content, opts...)
+	}, open, content, trigger.ContentOpacity, opts...)
 }
 
 // NewAnchor shows a Liquid Glass popup that separates from anchor while *open
 // is true, and smoothly merges back into anchor when *open becomes false.
 func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ...Option) Popup {
+	return newPopup(c, anchor, open, content, nil, opts...)
+}
+
+func newPopup(c *ui.Context, anchor Anchor, open *bool, content func(), fadeTrigger func(float32), opts ...Option) Popup {
 	cfg := config{
 		width:         260,
 		padding:       16,
@@ -492,17 +517,20 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		return Popup{}
 	}
 
-	if cfg.ios {
-		return newIOSPopup(c, anchor, open, content, cfg)
+	if cfg.gap < 0 {
+		cfg.gap = 20
+		if cfg.mode == iosMode {
+			cfg.gap = 0
+		}
+	}
+	if cfg.mode != liquidMode {
+		return newTimedPopup(c, anchor, open, content, cfg, fadeTrigger)
 	}
 	if cfg.openDuration == 0 {
 		cfg.openDuration = 550 * time.Millisecond
 	}
 	if cfg.closeDuration == 0 {
 		cfg.closeDuration = 350 * time.Millisecond
-	}
-	if cfg.gap < 0 {
-		cfg.gap = 20
 	}
 	if cfg.bounce < 0 {
 		cfg.bounce = .24
@@ -561,15 +589,7 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
 
 		// 2. Popup content container anchored to the trigger button.
-		panel = ui.Box(c).Role(ui.RolePopup).FocusRing(false).TextColor(t.Foreground)
-		attachPanel(panel, anchor.Element, cfg.placement, cfg.gap)
-		if cfg.width > 0 {
-			panel.Width(cfg.width)
-		}
-		if cfg.title != "" {
-			panel.Label(cfg.title)
-		}
-		panel.Radius(targetRadius).Clip()
+		panel = newPanel(c, t, anchor.Element, cfg, targetRadius)
 		mat := materialFor(cfg, t)
 		pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
 		replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
@@ -746,6 +766,90 @@ func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ..
 	}
 }
 
+// The two keyframed modes use a reversible clock. LiquidMorph keeps its
+// independent spring channels so switching modes cannot retime the bridge.
+func newTimedPopup(c *ui.Context, anchor Anchor, open *bool, content func(), cfg config, fadeTrigger func(float32)) Popup {
+	trigger := anchor.Element
+	key, defaultOpen, defaultClose := "gg:ios-popup", morph.OpenDuration, morph.CloseDuration
+	if cfg.mode == dropMode {
+		key, defaultOpen, defaultClose = "gg:drop-popup", morph.DropDuration, morph.DropDuration
+	}
+
+	clock := ui.Local(trigger, key, func() morph.Transition { return morph.Transition{} })
+	if cfg.hasManual {
+		clock.Returning = false
+		clock.Seek(float64(cfg.manualProgress))
+	} else if clock.Open != *open || (!clock.Running() && clock.Progress() != motion.Bool(*open)) {
+		clock.Play(c.Now(), *open)
+	}
+	duration := cfg.openDuration
+	if duration == 0 {
+		duration = defaultOpen
+	}
+	if clock.Returning {
+		duration = cfg.closeDuration
+		if duration == 0 {
+			duration = defaultClose
+		}
+	}
+	clock.Advance(c.Now(), duration, c.Preferences().ReduceMotion)
+	if clock.Running() {
+		c.AnimationFrame()
+	}
+	pop := Popup{progress: clock.Progress(), elapsed: time.Duration(clock.Time * float64(duration))}
+	if pop.progress == 0 && !clock.Running() {
+		return pop
+	}
+	t := theme.Resolve(c)
+	if !cfg.hasRadius {
+		cfg.radius = 2 * t.Radius
+		if cfg.mode == dropMode {
+			cfg.radius = 31
+		}
+	}
+	if anchor.CornerRadius <= 0 {
+		anchor.CornerRadius = t.ControlRadius
+	}
+	before := *open
+	ui.Overlay(c, func() {
+		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
+		panel := newPanel(c, t, trigger, cfg, cfg.radius)
+		pop.Element = panel
+		if cfg.mode == dropMode {
+			pop.mergeRadius = applyDrop(c, t, anchor, canvas, panel, cfg, pop.progress, *open, fadeTrigger)
+		} else {
+			pop.mergeRadius = applyIOS(c, t, anchor, canvas, panel, cfg, clock, *open)
+		}
+		pop.dismissed = buildPanel(c, t, panel, open, content, cfg)
+		if pop.dismissed && panel.FocusWithin() {
+			trigger.Focus()
+		}
+	})
+	if pop.dismissed && cfg.onDismiss != nil {
+		cfg.onDismiss()
+	}
+	if *open != before {
+		c.Invalidate()
+	}
+	return pop
+}
+
+func newPanel(c *ui.Context, t theme.Theme, trigger ui.Element, cfg config, radius float32) ui.Element {
+	panel := ui.Box(c).Role(ui.RolePopup).FocusRing(false).TextColor(t.Foreground).Radius(radius).Clip()
+	if cfg.width > 0 {
+		panel.Width(cfg.width)
+	}
+	if cfg.title != "" {
+		panel.Label(cfg.title)
+	}
+	if cfg.mode == iosMode {
+		attachMorph(panel, trigger, cfg.placement, cfg.gap)
+	} else {
+		attachPanel(panel, trigger, cfg.placement, cfg.gap)
+	}
+	return panel
+}
+
 const footerPadY = 12
 
 func buildPanel(c *ui.Context, t theme.Theme, panel ui.Element, open *bool, content func(), cfg config) bool {
@@ -824,6 +928,10 @@ func attachPanel(panel, anchor ui.Element, placement Placement, gap float32) {
 		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, gap, 0)
 	case TopEnd:
 		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, gap, 0)
+	case RightCenter:
+		panel.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, gap)
+	case LeftCenter:
+		panel.AttachTo(anchor, ui.AnchorLeft, ui.AnchorRight).Margin(0, gap, 0, 0)
 	case RightStart:
 		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).Margin(0, 0, 0, gap)
 	case LeftStart:
@@ -906,7 +1014,7 @@ func morphGeometry(anchor, target ui.Rect, radius float32, cfg config, channels 
 
 	// Work in coordinates where X is across the attachment and Y is along
 	// it. The laid-out target determines the sign, including viewport flips.
-	horizontal := cfg.placement == RightStart || cfg.placement == LeftStart
+	horizontal := cfg.placement.horizontal()
 	if horizontal {
 		anchor = ui.Rect{X: anchor.Y, Y: anchor.X, W: anchor.H, H: anchor.W}
 		target = ui.Rect{X: target.Y, Y: target.X, W: target.H, H: target.W}

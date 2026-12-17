@@ -11,10 +11,47 @@ import (
 	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/stepper"
+	"github.com/kevintao/goglass/components/tabs"
 	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/internal/morph"
 	"github.com/kevintao/goglass/theme"
 )
+
+const (
+	popupLiquid = iota
+	popupDrop
+	popupIOS
+)
+
+func (app *demo) popupSkin() morph.Skin {
+	switch app.skin {
+	case skinLiquid:
+		return morph.Liquid
+	case skinLens:
+		return morph.Lens
+	default:
+		return morph.Solid
+	}
+}
+
+func (app *demo) popupIntro(c *ui.Context, t theme.Theme) {
+	before := app.popupMode
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, pageNames[pagePopup]).FontSize(20).FontWeight(600).TextColor(t.Foreground)
+			tabs.New(c, &app.popupMode, tabs.Labels("Liquid Morph", "Drop Morph", "iOS Morph"), append(app.tabOptions(), tabs.Name("Popup animation"), tabs.SM, tabs.Equal(true))...).Absolute().Top(0).Right(12).Width(310)
+		})
+		ui.Text(c, pageNotes[pagePopup]).FontSize(13).TextColor(app.note(t)).SingleLine()
+	})
+	if before != app.popupMode {
+		app.popupShare, app.popupRight, app.popupCircle, app.popupTinted, app.popupGroups = false, false, false, false, false
+		app.popupLast = popup.Popup{}
+		app.cardPull.Transition = morph.Transition{}
+		app.iosPopup.Transition = morph.Transition{}
+		clear(app.morphLab.open[:])
+		app.morphLab.scrub = false
+	}
+}
 
 type morphExample struct {
 	label, title, direction string
@@ -82,18 +119,29 @@ func (app *demo) morphExamples(c *ui.Context, t theme.Theme) {
 			})
 		}))
 	})
-	app.morphTuning(c, t)
+	if app.popupMode == popupIOS {
+		app.morphTuning(c, t)
+	}
 }
 
 func (app *demo) morphTrigger(c *ui.Context, t theme.Theme, i int, ex morphExample) {
 	lab := &app.morphLab
 	open := &lab.open[i]
-	opts := []popup.Option{popup.IOSMorph(), ex.placement, popup.Title(ex.title), popup.Width(ex.width),
-		popup.Padding(12), popup.Radius(23), popup.MorphContraction(float32(lab.contraction)),
-		popup.MorphTail(float32(lab.tail)), popup.MorphBlur(float32(lab.blur)), popup.MorphCurve(app.iosPopup.timingCurve()),
-		popup.Bounce(lab.bounce),
-		popup.OpenDuration(time.Duration(lab.openMS) * time.Millisecond << app.iosPopup.speed),
-		popup.CloseDuration(time.Duration(lab.closeMS) * time.Millisecond << app.iosPopup.speed)}
+	opts := []popup.Option{ex.placement, popup.Title(ex.title), popup.Width(ex.width),
+		popup.Padding(12), popup.Radius(23)}
+	switch app.popupMode {
+	case popupLiquid:
+		opts = append(opts, popup.LiquidMorph())
+	case popupDrop:
+		duration := morph.DropDuration << app.cardPull.speed
+		opts = append(opts, popup.DropMorph(), popup.OpenDuration(duration), popup.CloseDuration(duration))
+	case popupIOS:
+		opts = append(opts, popup.IOSMorph(), popup.MorphContraction(float32(lab.contraction)),
+			popup.MorphTail(float32(lab.tail)), popup.MorphBlur(float32(lab.blur)), popup.MorphCurve(app.iosPopup.timingCurve()),
+			popup.Bounce(lab.bounce),
+			popup.OpenDuration(time.Duration(lab.openMS)*time.Millisecond<<app.iosPopup.speed),
+			popup.CloseDuration(time.Duration(lab.closeMS)*time.Millisecond<<app.iosPopup.speed))
+	}
 	switch app.skin {
 	case skinSolid:
 		opts = append(opts, popup.Solid(true))

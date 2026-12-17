@@ -375,10 +375,11 @@ type config struct {
 // element's: Clicked, Hovered, Focused and the rest.
 type Button struct {
 	ui.Element
-	cfg    config
-	c      *ui.Context
-	radius float32
-	tint   ui.Color
+	contentRow ui.Element
+	cfg        config
+	c          *ui.Context
+	radius     float32
+	tint       ui.Color
 }
 
 // CornerRadius returns the button's resolved corner radius in DIPs.
@@ -389,6 +390,14 @@ func (b Button) CornerRadius() float32 {
 // SurfaceTint returns the color of the button's current face.
 func (b Button) SurfaceTint() ui.Color {
 	return b.tint
+}
+
+// ContentOpacity fades the label, icons and custom content of a built
+// button together without changing its layout, surface or focus target.
+func (b Button) ContentOpacity(alpha float32) {
+	if b.contentRow.Valid() {
+		b.contentRow.Opacity(motion.Clamp01(alpha))
+	}
 }
 
 // ReplaceSurface paints a temporary face below the button's existing content.
@@ -861,6 +870,7 @@ func (b *Button) content(m metrics, underline bool) {
 	}
 
 	row := ui.Row(b.c).Gap(m.gap).AlignItems(ui.Center).Justify(ui.Center)
+	b.contentRow = row
 	if !m.square {
 		row = row.Padding(0, padR, 0, padL)
 	}

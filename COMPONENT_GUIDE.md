@@ -128,16 +128,24 @@ const (
 | `LiquidWith(...)` | 接收 `ui.Material` 或按绘制部位与状态提供材质 | 供调用方自定义折射和色调 |
 
 - `button.LiquidWith` 使用 `LiquidFace` 工厂，按主题、变体和悬停状态选择材质。`slider.LiquidWith` 分别定制轨道、填充和旋钮。`timebar.LiquidWith` 定制日期标签及刻度，刻度工厂接收当前墨色，便于保留选中日和今日的语义强调。`timebar` 的轨道区域保持通透。
-- `popup` 在触发器和浮层之间绘制液桥，默认使用 Lens。`popup.LiquidWith` 接收 `liquid.Material`，供 `liquid.Morph` 读取折射和倒角参数。`popup.Liquid` 是同一套液桥绘制中的明亮背景配方。
+- `popup.LiquidMorph()` 在触发器和浮层之间绘制液桥，默认使用 Lens。`popup.LiquidWith` 接收 `liquid.Material`，供 `liquid.Morph` 读取折射和倒角参数。`popup.Liquid` 是同一套液桥绘制中的明亮背景配方。
 - `popup.Groups(true)` 切换为 Liquidum GlassGroup 的宽融合对照：平滑并集宽度只按两侧外法线夹角和 `Merge` 取，不经过局部跨度/深度窗口、根部弯月面或 `NeckBias`。Gallery 的 Liquid Popup 页同时提供 `Groups fusion` 按钮和 tuning lab 开关；默认仍是原局部液桥。
-- `popup.IOSMorph()` 让触发器本身收缩并展开成菜单。传入 `popup.New` 或 `popup.NewAnchor` 即可使用。默认展开 420 ms、收起 560 ms，动画中途切换会沿当前轨迹折返。未传入该选项时继续使用原来的液桥分离动画。
+- `popup.IOSMorph()` 让触发器本身收缩并展开成菜单。传入 `popup.New` 或 `popup.NewAnchor` 即可使用。默认展开 420 ms、收起 560 ms，动画中途切换会沿当前轨迹折返。
 - 开启 `ReduceTransparency` 时，玻璃表面应呈现不透明填充和清晰边框，同时停止折射和背景模糊。`glass.Blur`、`glass.Glass` 和 `liquid.Material` 在绘制时处理降级。Solid 面板使用 `face.ApplyPane` 统一处理 `Blur` 或 `ControlBlur` 为 `0` 的路径，自绘的零模糊填充使用 `face.FlatFill`。两者都将主题填充合成到不透明的主题背景上。使用自定义材质时，应验证材质自身的降级，或切换到组件的 Solid 绘制。
 
 ---
 
-### iOS 弹层示例
+### 通用 Popup
 
-每帧都调用 `popup.New`，以便关闭时继续绘制回收动画。弹层按实际内容计算高度，随窗口边缘自动翻转。方向表示从按钮哪一侧展开，例如 `BottomEnd` 对齐按钮与菜单的右上角（从左到右布局），菜单向左下方生长。`Gap` 默认 0，表示两者共享起始边。
+`popup.New` 接收按钮、打开状态和弹层内容构建函数。用 `button.Content` 自定义按钮内部的文字、图标或头像。每帧都调用 `popup.New`，以便收起时继续绘制动画。用以下选项切换动画，省略时沿用 Liquid Morph。传入多个动画选项时，最后一个生效。
+
+| 动画 | 默认展开 / 收起 | 默认间距 | 效果 |
+| --- | --- | --- | --- |
+| `popup.LiquidMorph()` | 550 / 350 ms | 20 DIP | 弹簧驱动液桥分离，支持 `Merge`、`Groups` 和收颈参数 |
+| `popup.DropMorph()` | 560 / 560 ms | 20 DIP | 水滴从按钮伸出，连接处变细后断开。按钮内容淡出并显示收起箭头 |
+| `popup.IOSMorph()` | 420 / 560 ms | 0 DIP | 按钮从共用边缘展开成菜单，收起时还原 |
+
+弹层根据实际内容计算高度，靠近窗口边缘时可自动翻转。`TopCenter`、`BottomCenter`、`LeftCenter`、`RightCenter` 分别向上、下、左、右居中展开。用 `Width`、`Gap`、`Radius` 设置宽度、间距和圆角。按 Esc、点击外部或点击内置关闭按钮会触发 `OnDismiss`。
 
 ```go
 btn := button.New(c, "更多", button.Glass, button.Pill(true))
@@ -148,14 +156,14 @@ popup.New(c, btn, &app.open, func() {
     if ui.Button(c, "完成").Clicked() {
         app.open = false
     }
-}, popup.IOSMorph(), popup.BottomEnd, popup.Width(220), popup.Title("操作"))
+}, popup.DropMorph(), popup.BottomCenter, popup.Width(220), popup.Title("操作"))
 ```
 
-`popup.New` 自动读取按钮当前底色，收缩时保留原色，展开时过渡到弹层材质。自定义工具栏可用 `popup.NewAnchor(c, popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTint: fill}, ...)`，其中 `fill` 与工具栏实际填充色一致。用 `popup.Solid(true)`、`popup.Liquid(true)` 或 `popup.Lens(true)` 选择弹层材质，默认使用 Lens。
+在 iOS Morph 中，`popup.New` 自动读取按钮当前底色，收缩时保留原色，展开时过渡到弹层材质。自定义工具栏可用 `popup.NewAnchor(c, popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTint: fill}, ...)`，其中 `fill` 与工具栏实际填充色一致。Drop Morph 下自定义锚点保留自己的尺寸和内容。用 `popup.Solid(true)`、`popup.Liquid(true)` 或 `popup.Lens(true)` 选择弹层材质，默认使用 Lens。
 
-用 `MorphContraction` 调节收缩比例（0–0.8），`MorphTail` 调节液滴拖尾（0–1，设为 0 关闭拖尾），`MorphBlur` 调节背景模糊（DIP）。`OpenDuration`、`CloseDuration` 和 `Bounce` 控制时长与回弹。`ManualProgress` 按展开时间比例定位，用于逐帧预览。
+iOS Morph 用 `MorphContraction` 调节收缩比例（0–0.8），`MorphTail` 调节液滴拖尾（0–1，设为 0 关闭拖尾），`MorphBlur` 调节背景模糊（DIP）。三种模式都支持 `OpenDuration` 和 `CloseDuration`。Liquid 和 iOS 可用 `Bounce` 调节回弹。`ManualProgress` 按展开时间比例定位，用于逐帧预览。
 
-运行 `go run ./examples/gallery -page "iOS Popup"`，在 **Button morphs** 中试用八个位置。打开 **Layout** 可实时增减选项，打开 **Scrub opening** 可选择按钮并拖动进度。初始进度为 11.5%，方便对比各方向的液滴和拖尾。
+运行 `go run ./examples/gallery -page "Liquid Popup"`，用页首选项切换三种动画。Drop Morph 可切换长按钮、短按钮、圆形按钮及四个位置。每种模式下的 **Button morphs** 都提供同一组八个示例。打开 **Layout** 可实时增减选项，打开 **Scrub opening** 可选择按钮并拖动进度。初始进度为 11.5%，方便对比各方向的液滴和拖尾。
 
 ## 5. 绘制、圆角与层级规范（含 `mygo/ui` 避坑指南）
 

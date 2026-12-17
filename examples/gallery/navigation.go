@@ -33,7 +33,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 			pageDataBrowser, pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,
 			pageGauge, pageCapsule, pageRoute,
 		}},
-		{"Experiments", []int{pagePopup, pageIOSPopup, pageIridescent, pageLighting}},
+		{"Experiments", []int{pagePopup, pageIridescent, pageLighting}},
 	}
 
 	sections := make([]sidebar.Section, 0, len(groups))
