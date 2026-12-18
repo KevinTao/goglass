@@ -290,7 +290,7 @@ func (m Material) grown(box ui.Rect, radii [4]float32) (ui.Rect, [4]float32) {
 	if !m.Interactive || m.press == 0 {
 		return box, radii
 	}
-	g := min(0.16, 8/max(box.W, box.H)) * m.press
+	g := min(0.045, 2.2/max(box.W, box.H)) * m.press
 	dx, dy := box.W*g/2, box.H*g/2
 	if box.W+2*dx <= 0 || box.H+2*dy <= 0 {
 		return box, radii

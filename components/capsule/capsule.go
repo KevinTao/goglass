@@ -428,8 +428,8 @@ func New(c *ui.Context, value float64, opts ...Option) Capsule {
 			// Solid Glass buttons and cards. If a custom material already grows
 			// on press, disable follow's own grow to avoid double-scaling.
 			follow.Apply(c, vessel, vessel, follow.Options{
-				Max:    12,
-				Deform: 0.16,
+				Max:    2.0,
+				Deform: 0.09,
 				NoGrow: isInteractiveMaterial(shellMat),
 			})
 		})

@@ -305,8 +305,9 @@ func TestPressGrowAndDragFollow(t *testing.T) {
 	tt.Move(cx+28, cy)
 	tt.Advance(160 * time.Millisecond)
 	dragged, _ := tt.AccessByRole(ui.RoleButton, "HK IPLC 01 (24 ms)")
-	if dragged.Bounds.X <= pressed.Bounds.X {
-		t.Errorf("expected dragged node to lean right (X > %v), got %v", pressed.Bounds.X, dragged.Bounds.X)
+	if dragged.Bounds.X+dragged.Bounds.W/2 <= pressed.Bounds.X+pressed.Bounds.W/2 {
+		t.Errorf("expected dragged node center to lean right (> %v), got %v",
+			pressed.Bounds.X+pressed.Bounds.W/2, dragged.Bounds.X+dragged.Bounds.W/2)
 	}
 
 	tt.Release(cx+28, cy)

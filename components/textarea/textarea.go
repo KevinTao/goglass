@@ -291,7 +291,7 @@ func New(c *ui.Context, value *string, opts ...Option) TextArea {
 	}
 
 	if !cfg.disabled {
-		follow.Apply(c, el, pressSrc, follow.Options{Max: 3, Deform: 0.02})
+		follow.Apply(c, el, pressSrc, follow.Options{Max: 1.0, Deform: 0.025})
 	}
 
 	ta := TextArea{Element: el, field: field}

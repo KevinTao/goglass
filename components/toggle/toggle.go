@@ -29,6 +29,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -191,19 +192,11 @@ func metricsFor(s Size) metrics {
 
 const (
 	transition    = 150 * time.Millisecond
-	bloomDelay    = 40 * time.Millisecond
 	bloomGrow     = 2.5
-	stretchMax    = 0.30
-	stretchFactor = 0.0007
 	dragThreshold = 4
 )
 
-var (
-	slideSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.14}}
-	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond}}
-	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.14}}
-	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-)
+var slideSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.14}}
 
 type state struct {
 	pos      float32
@@ -295,7 +288,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, t theme.Theme, m metrics, s *sta
 		if !s.held {
 			s.held = true
 			s.dragging = false
-			s.bloomAt = now.Add(bloomDelay)
+			s.bloomAt = now.Add(motion.BloomDelay)
 			if ok {
 				s.startX = px
 			}
@@ -327,7 +320,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, t theme.Theme, m metrics, s *sta
 	spring := slideSpring
 	if s.dragging {
 		targetPos = s.dragFrac
-		spring = trackSpring
+		spring = motion.Track
 	}
 	if fromRight {
 		targetPos = 1 - targetPos
@@ -346,15 +339,9 @@ func (sw *Switch) updateAndPaint(c *ui.Context, t theme.Theme, m metrics, s *sta
 	if c.Preferences().ReduceMotion {
 		s.bloom, s.stretch = 0, 0
 	} else {
-		bloom := float32(0)
-		bloomAnim := bloomBackSpring
-		if held && !now.Before(s.bloomAt) {
-			bloom = 1
-			bloomAnim = bloomSpring
-		}
-		s.bloom = clamp(el.AnimateTo("gg:switch-bloom", bloom, bloomAnim), -0.25, 1.15)
+		s.bloom = motion.PressBloom(el, "gg:switch-bloom", held && !now.Before(s.bloomAt))
 		speed := el.Velocity("gg:switch-pos") * travel
-		s.stretch = min(stretchMax, abs(speed)*stretchFactor)
+		s.stretch, _ = motion.VelocityDeform(speed, motion.SwitchDeform)
 	}
 
 	s.glow, s.glowX, s.glowY = glow.Apply(el, held)

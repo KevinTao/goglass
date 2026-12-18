@@ -47,6 +47,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/lifted"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -381,38 +382,10 @@ func flushDocked(radii *[4]float32, pane, bar ui.Rect, side Side) {
 	}
 }
 
-// The springs of the pane: a drag follows the pointer closely, and a choice
-// takes the distance's own spring, from slideSpring.
-var (
-	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	// barSpring lifts the whole bar under a press; barBackSpring lets it settle
-	// back with a slight bounce when the press ends.
-	barSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
-	barBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
-	// bloomSpring enlarges the pane under a press; bloomBackSpring lets it
-	// settle back into the tray with a slight bounce.
-	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-)
-
-// A longer slide gets a little more time, with a cap for wide bars.
-func slideSpring(distance float32) ui.Animation {
-	ms := 220 + 0.5*clamp(distance, 0, 320)
-	return ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(ms * float32(time.Millisecond))}}
-}
-
-// The bar's press: how much it grows, how long a tap holds that growth so a
-// short click still shows it, how long a press waits before the pane blooms,
-// how far the pane stretches at speed, and how far it blooms past its tab.
+// The bar's press: how much it grows and how far its pane blooms past its tab.
 const (
-	pressScale    = 1.03
-	pressHold     = 140 * time.Millisecond
-	bloomDelay    = 40 * time.Millisecond
-	paneOverhang  = 9
-	stretchMax    = 0.38
-	stretchFactor = 0.0007
-	leadFactor    = 0.008
-	leadMax       = 6
+	pressScale   = 1.03
+	paneOverhang = 9
 )
 
 // New builds a tab bar of items, of which *selected is the index of the tab
@@ -611,8 +584,9 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 // how far it is stretched, and the drag of a press on a tab. It lives in the
 // list element's local state.
 type state struct {
-	ready    bool // the tabs have been laid out once
-	started  bool // the pane has taken its first target
+	builtOnce bool // at least one build pass has committed layout for this bar
+	ready     bool // the tabs have been laid out once
+	started   bool // the pane has taken its first target
 	x, y     float32
 	w, h     float32
 	rects    []ui.Rect // the tabs' boxes, in the list's coordinates
@@ -655,15 +629,23 @@ type state struct {
 func (b *Tabs) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []ui.Element, pane ui.Material) {
 	list := b.Element
 
-	// The pane has nowhere to go until the tabs have been laid out once.
+	// The pane has nowhere to go until this bar has committed layout at least
+	// once. On the very first build frame, recycled elements can still report
+	// stale LayoutBounds from a previous view.
 	rects := make([]ui.Rect, len(elems))
-	ready := len(elems) > 0
-	for i := range elems {
-		r, ok := localBounds(elems[i], list)
-		if !ok {
-			ready = false
+	ready := s.builtOnce && len(elems) > 0
+	if !s.builtOnce {
+		s.builtOnce = true
+		c.AnimationFrame()
+	}
+	if ready {
+		for i := range elems {
+			r, ok := localBounds(elems[i], list)
+			if !ok {
+				ready = false
+			}
+			rects[i] = r
 		}
-		rects[i] = r
 	}
 
 	now := c.Now()
@@ -682,24 +664,12 @@ func (b *Tabs) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []
 		}
 		s.bloom = 0
 	} else {
-		target := float32(1)
-		scaleAnim := barBackSpring
-		if s.press >= 0 || s.dragging || now.Before(s.pressUntil) {
-			target = pressScale
-			scaleAnim = barSpring
-		}
-		s.scale = list.AnimateTo("gg:tab-scale", target, scaleAnim)
+		s.scale = motion.BarScale(list, "gg:tab-scale", s.press >= 0 || s.dragging || now.Before(s.pressUntil), pressScale)
 		list.Scale(s.scale, s.scale)
 
 		// The pane is the tab's own size at rest. Held down, it starts to
 		// grow after a short delay; let go, it shrinks again with a slight bounce.
-		bloom := float32(0)
-		bloomAnim := bloomBackSpring
-		if s.press >= 0 && !now.Before(s.bloomAt) {
-			bloom = 1
-			bloomAnim = bloomSpring
-		}
-		s.bloom = clamp(list.AnimateTo("gg:tab-bloom", bloom, bloomAnim), -0.25, 1.15)
+		s.bloom = motion.PressBloom(list, "gg:tab-bloom", s.press >= 0 && !now.Before(s.bloomAt))
 	}
 
 	// The highlight the bar wears while it is held, at the pointer, as the
@@ -729,9 +699,9 @@ func (b *Tabs) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []
 // pointer while one is dragged.
 func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) {
 	pulse := func() {
-		if until := now.Add(pressHold); s.pressUntil.Before(until) {
+		if until := now.Add(motion.PressHold); s.pressUntil.Before(until) {
 			s.pressUntil = until
-			c.After(pressHold)
+			c.After(motion.PressHold)
 		}
 	}
 
@@ -753,7 +723,7 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 			pulse()
 			// A quick tap passes without the pane's growth: the bloom
 			// waits for the press to be held a moment.
-			s.bloomAt = now.Add(bloomDelay)
+			s.bloomAt = now.Add(motion.BloomDelay)
 			px, _, _ := elems[pressed].PointerPosition()
 			s.startX = rects[pressed].X + px
 			s.pointerX = s.startX
@@ -811,11 +781,26 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		// Start the spring at the selection just as on an already painted bar.
 		if !s.started {
 			s.x = b.Element.Jump("gg:tab-x", rects[i].X)
+			s.y = b.Element.Jump("gg:tab-y", rects[i].Y)
 			s.w = b.Element.Jump("gg:tab-w", rects[i].W)
+			s.h = b.Element.Jump("gg:tab-h", rects[i].H)
+			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
+	if !s.started {
+		s.x = b.Element.Jump("gg:tab-x", target.X)
+		s.y = b.Element.Jump("gg:tab-y", target.Y)
+		s.w = b.Element.Jump("gg:tab-w", target.W)
+		s.h = b.Element.Jump("gg:tab-h", target.H)
+		s.stretch, s.lead = 0, 0
+		s.started = true
+		if !s.chosenKnown {
+			s.lastChosen, s.chosenKnown = *b.selected, true
+		}
+		return
+	}
 	if s.dragging {
 		if n, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
 			target = rects[n]
@@ -828,13 +813,13 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		}
 		// A drag follows the pointer closely, whatever the distance.
 		s.slideSet = false
-		spring = trackSpring
+		spring = motion.Track
 	} else {
 		// A choice keeps one spring for its whole slide: a far tab gets a
 		// longer one, and it is not remade as the pane closes in.
 		if !s.slideSet || target.X != s.slideX || target.W != s.slideW {
 			distance := max(abs((target.X+target.W/2)-(s.x+s.w/2)), abs(target.W-s.w))
-			s.slide = slideSpring(distance)
+			s.slide = motion.SlideSpring(distance)
 			s.slideX, s.slideW = target.X, target.W
 			s.slideSet = true
 		}
@@ -850,8 +835,7 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 	// The center moves with both the left edge and the width. Its spring
 	// velocity stays continuous on retarget and is zero under Reduce Motion.
 	velocity := b.Element.Velocity("gg:tab-x") + b.Element.Velocity("gg:tab-w")/2
-	s.stretch = min(stretchMax, abs(velocity)*stretchFactor)
-	s.lead = clamp(velocity*leadFactor, -leadMax, leadMax)
+	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
 	if !s.chosenKnown {
 		s.lastChosen, s.chosenKnown = *b.selected, true
 	} else if *b.selected != s.lastChosen {
@@ -867,10 +851,8 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 // box stays inside the bar's width, so that a long slide brakes instead of
 // running past the background.
 func paneBox(r ui.Rect, s *state) ui.Rect {
-	stretch := 1 + s.stretch
 	grow := 2 * paneOverhang * s.bloom
-	w := (s.w + grow) * stretch
-	h := (s.h + grow) / (1 + 0.65*s.stretch)
+	w, h := motion.StretchSize(s.w+grow, s.h+grow, s.stretch)
 	center := s.x + s.w/2
 	if n := len(s.rects); n > 0 {
 		first, last := s.rects[0], s.rects[n-1]

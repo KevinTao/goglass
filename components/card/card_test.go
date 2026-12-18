@@ -200,7 +200,7 @@ func TestFollowsThePointer(t *testing.T) {
 	}
 	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
 	beforeCenter := before.X + before.W/2
-	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+1.5 {
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+0.05 {
 		t.Errorf("the card's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
 	}
 	if info.Bounds.W <= before.W+0.2 {
@@ -250,8 +250,8 @@ func TestAChildKeepsThePress(t *testing.T) {
 		t.Errorf("the card moved to %v from %v for a press on its button", titleAfter.X, title.X)
 	}
 	shipAfter, _ := tt.Find("Ship it")
-	if shipAfter.X <= ship.X+1 {
-		t.Errorf("the footer button is at %v after a drag from %v; want it to follow", shipAfter.X, ship.X)
+	if shipAfter.X+shipAfter.W/2 <= ship.X+ship.W/2+0.1 {
+		t.Errorf("the footer button center is at %v after a drag from %v; want it to follow", shipAfter.X+shipAfter.W/2, ship.X+ship.W/2)
 	}
 }
 
@@ -419,7 +419,7 @@ func TestPressGrowDisabled(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 	}
 	info, _ = tt.AccessByRole(ui.RoleGroup, "card")
-	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+1.5 {
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+0.05 {
 		t.Errorf("card center is %v after drag from %v; want DragFollow to remain active", center, beforeCenter)
 	}
 	tt.Release(x+30, y)

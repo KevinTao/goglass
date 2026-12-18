@@ -862,7 +862,7 @@ func TestFollowsThePointer(t *testing.T) {
 	}
 	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
 	beforeCenter := before.X + before.W/2
-	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+2 {
+	if center := info.Bounds.X + info.Bounds.W/2; center <= beforeCenter+0.1 {
 		t.Errorf("the button's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
 	}
 	if info.Bounds.W <= before.W+0.3 {
@@ -964,7 +964,7 @@ func TestPressGrowthCarriesTheLabel(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	info, _ = tt.AccessByRole(ui.RoleButton, "Wide button")
 	w1, h1 := glyphs(info.Bounds)
-	if w1 <= w0+1 {
+	if w1 <= w0 {
 		t.Errorf("the label is %d wide pressed, was %d; want it to grow with the button", w1, w0)
 	}
 	if h1 <= h0 {

@@ -59,6 +59,7 @@ import (
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -312,27 +313,14 @@ func metricsFor(s Size, t theme.Theme) metrics {
 // transition is how long an item's type takes to follow its state.
 const transition = 150 * time.Millisecond
 
-// The springs of the pane, matching tabs: a distance-scaled critically damped
-// spring for a choice, a tight track spring for a drag, and a snappy bloom
-// spring for press growth and settle.
+// The springs of the pane, shared via internal/motion so sidebar, tabs,
+// segmented, pagination, slider, and toggle move with one unified rhythm.
 var (
-	trackSpring      = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	growSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	growBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-	followSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}}
-	followBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.38}}
-	jellySpring      = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.24}}
 	// iconSpring pops an icon and slides its label as the item is chosen or
 	// hovered; chevronSpring turns a submenu's chevron.
 	iconSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.30}}
 	chevronSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.22}}
 )
-
-// A longer slide gets a little more time, with a cap for tall rails, matching tabs.
-func slideSpring(distance float32) ui.Animation {
-	ms := 220 + 0.5*clamp(distance, 0, 320)
-	return ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(ms * float32(time.Millisecond))}}
-}
 
 // chevron is the mark a submenu turns open and closed.
 var chevron = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
@@ -978,18 +966,14 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 		// Less motion asks for still glass: the pane keeps its face and place.
 		s.grow, s.followY, s.jelly = 0, 0, 0
 	} else {
-		growAnim := growBackSpring
-		if active {
-			growAnim = growSpring
-		}
-		s.grow = clamp(rail.AnimateTo("gg:side-grow", boolFloat(active), growAnim), -0.25, 1.15)
+		s.grow = motion.PressBloom(rail, "gg:side-grow", active)
 		pull := float32(0)
-		followAnim := followBackSpring
+		followAnim := motion.FollowBack
 		if s.press >= 0 && (s.pressedChosen || s.dragging) {
 			pull = s.pointerY - s.grab - (s.y + s.h/2)
-			followAnim = followSpring
+			followAnim = motion.Follow
 		}
-		s.followY = rail.AnimateTo("gg:side-follow", soft(pull, followMax), followAnim)
+		s.followY = rail.AnimateTo("gg:side-follow", motion.Soft(pull, followMax), followAnim)
 		// Use the spring's analytical velocity (matching tabs) so jelly stretch
 		// stays smooth throughout the entire slide and settles cleanly on landing.
 		velocity := rail.Velocity("gg:side-y") + rail.Velocity("gg:side-h")/2
@@ -997,7 +981,7 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 		if active {
 			stretch = abs(pull)*jellyPull + abs(velocity)*jellySpeed
 		}
-		s.jelly = rail.AnimateTo("gg:side-jelly", min(stretch, jellyMax), jellySpring)
+		s.jelly = rail.AnimateTo("gg:side-jelly", min(stretch, jellyMax), motion.Jelly)
 	}
 
 	s.focusIdx = -1
@@ -1014,8 +998,14 @@ func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems
 	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
 		s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 &&
 		b.paintLiftedLens(c, rail, t, m, s, pane)
+	// When the enlarged pane stays in the rail's draw pass (Solid skin or
+	// ReduceTransparency), paint the capsule ends that overhang past the rail's
+	// vertical edges in a pass-through overlay so clipping ancestors such as
+	// ui.Scroll never slice them off, while keeping the interior beneath labels.
+	overhangOverlay := !lifted && s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 &&
+		b.paintOverhangOverlay(c, rail, t, m, s, pane)
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane, lifted)
+		b.draw(p, r, t, m, s, pane, lifted, overhangOverlay)
 	})
 }
 
@@ -1109,7 +1099,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	target := rects[i]
 	if s.dragging {
 		s.slideSet = false
-		spring = trackSpring
+		spring = motion.Track
 		if n, ok := nearest(rects, s.disabled, s.pointerY-s.grab); ok {
 			target = rects[n]
 		}
@@ -1123,7 +1113,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 		// Keep one distance-scaled spring for the whole slide, matching tabs.
 		if !s.slideSet || target.Y != s.slideY || target.H != s.slideH {
 			distance := max(abs((target.Y+target.H/2)-(s.y+s.h/2)), abs(target.H-s.h))
-			s.slide = slideSpring(distance)
+			s.slide = motion.SlideSpring(distance)
 			s.slideY, s.slideH = target.Y, target.H
 			s.slideSet = true
 		}
@@ -1151,7 +1141,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 func paneBox(r ui.Rect, m metrics, s *state) (ui.Rect, float32) {
 	// The pane grows around its middle when it is pressed, follows the
 	// pointer a little as it is dragged out, and stretches like jelly along
-	// the way. Adding m.pad + paneOverhangX ensures the lifted lens overhangs
+	// the way. Adding m.pad + paneOverhangX ensures the pressed pane overhangs
 	// the rail's left/right vertical borders consistently across SM/MD/LG so
 	// the vertical edges visibly refract through the curved capsule ends.
 	scale := 1 + (growScale-1)*s.grow
@@ -1222,12 +1212,99 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme,
 	return true
 }
 
-func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool) {
+// paintOverhangOverlay paints the left and right overhanging ends of an
+// enlarged non-lifted pane (Solid skin or ReduceTransparency) in an unclipped
+// overlay so parent clipping containers (such as ui.Scroll) never clip them,
+// while the interior stays in rail.Draw beneath the item labels.
+func (b *Sidebar) paintOverhangOverlay(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+	lb := rail.LayoutBounds()
+	if lb.W <= 0 || lb.H <= 0 {
+		return false
+	}
+	ui.Overlay(c, func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
+			lb := rail.LayoutBounds()
+			if lb.W <= 0 || lb.H <= 0 {
+				return
+			}
+			bar := ui.Rect{W: lb.W, H: lb.H}
+			box, _ := paneBox(bar, m, s)
+			if box.X >= 0 && box.X+box.W <= bar.W {
+				return
+			}
+			place, ok := lifted.PlacementOf(rail, box)
+			if !ok {
+				return
+			}
+			radii := paneRadii(box, bar, m, s, b.cfg.pill, 1)
+			const shadowPad = 24
+			p.Transform(place.Transform, 0, 0, func() {
+				if box.X < 0 {
+					left := ui.Rect{
+						X: box.X - shadowPad,
+						Y: box.Y - shadowPad,
+						W: -(box.X - shadowPad),
+						H: box.H + 2*shadowPad,
+					}
+					p.Clip(left, 0, func() {
+						b.paintPane(p, box, radii, t, s, pane, false)
+					})
+				}
+				if box.X+box.W > bar.W {
+					right := ui.Rect{
+						X: bar.W,
+						Y: box.Y - shadowPad,
+						W: (box.X + box.W + shadowPad) - bar.W,
+						H: box.H + 2*shadowPad,
+					}
+					p.Clip(right, 0, func() {
+						b.paintPane(p, box, radii, t, s, pane, false)
+					})
+				}
+			})
+		})
+	})
+	return true
+}
+
+func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted, overhangOverlay bool) {
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
 	box, _ := paneBox(r, m, s)
 	radii := paneRadii(box, r, m, s, b.cfg.pill, 1)
+
+	paint := func() {
+		b.paintPane(p, box, radii, t, s, pane, lifted)
+	}
+	if overhangOverlay && (box.X < r.X || box.X+box.W > r.X+r.W) {
+		const shadowPad = 24
+		p.Clip(ui.Rect{X: r.X, Y: box.Y - shadowPad, W: r.W, H: box.H + 2*shadowPad}, 0, paint)
+	} else {
+		paint()
+	}
+
+	if s.focus <= 0.01 || s.focusIdx < 0 || s.focusIdx >= len(s.rects) {
+		return
+	}
+	fr := s.rects[s.focusIdx]
+	box = ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
+	if b.cfg.skin == skinSolid {
+		// A crisp line a DIP off the item, as the design system draws focus.
+		off, width := float32(1), float32(2)
+		corner.Stroke(p, ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
+			W: box.W + 2*(off+width), H: box.H + 2*(off+width)},
+			corner.Uniform(m.itemRadius+off+width), width, t.FocusLine.Alpha(s.focus))
+		corner.Stroke(p, ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
+			corner.Uniform(m.itemRadius+off), off, t.Background.Alpha(s.focus))
+		return
+	}
+	// On glass, the keyboard's mark is the quiet tint of the item under it, as
+	// the reference's rails light.
+	corner.Fill(p, box, corner.Uniform(m.itemRadius), t.Foreground.Alpha(0.08*s.focus))
+}
+
+func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, s *state, pane ui.Material, lifted bool) {
 	radius := max(radii[0], radii[1], radii[2], radii[3])
 
 	// At rest the chosen item sits on a frosted contrast pane; pressed and
@@ -1300,25 +1377,6 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		})
 		corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), rim.Alpha(a))
 	}
-
-	if s.focus <= 0.01 || s.focusIdx < 0 || s.focusIdx >= len(s.rects) {
-		return
-	}
-	fr := s.rects[s.focusIdx]
-	box = ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
-	if b.cfg.skin == skinSolid {
-		// A crisp line a DIP off the item, as the design system draws focus.
-		off, width := float32(1), float32(2)
-		corner.Stroke(p, ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
-			W: box.W + 2*(off+width), H: box.H + 2*(off+width)},
-			corner.Uniform(m.itemRadius+off+width), width, t.FocusLine.Alpha(s.focus))
-		corner.Stroke(p, ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
-			corner.Uniform(m.itemRadius+off), off, t.Background.Alpha(s.focus))
-		return
-	}
-	// On glass, the keyboard's mark is the quiet tint of the item under it, as
-	// the reference's rails light.
-	corner.Fill(p, box, corner.Uniform(m.itemRadius), t.Foreground.Alpha(0.08*s.focus))
 }
 
 // localBounds returns an element's box relative to another's, from the layout
@@ -1354,20 +1412,6 @@ func abs(v float32) float32 {
 		return -v
 	}
 	return v
-}
-
-// soft clamps v toward limit, easing into it as interactive glass does: a
-// small movement follows almost one for one, and a large one approaches the
-// limit without reaching it.
-func soft(v, limit float32) float32 {
-	if v == 0 || limit <= 0 {
-		return 0
-	}
-	sign := float32(1)
-	if v < 0 {
-		sign, v = -1, -v
-	}
-	return sign * limit * (1 - 1/(v*0.55/limit+1))
 }
 
 func clamp(v, lo, hi float32) float32 {

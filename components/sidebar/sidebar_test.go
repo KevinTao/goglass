@@ -1265,3 +1265,75 @@ func TestPill(t *testing.T) {
 		})
 	}
 }
+
+// TestSolidOverhangNotClippedInScroll checks that pressing a Solid sidebar
+// inside a clipping ui.Scroll container preserves the full horizontal overhang
+// at both ends without clipping while keeping the label sharp.
+func TestSolidOverhangNotClippedInScroll(t *testing.T) {
+	selected := 0
+	bg := ui.RGB(20, 22, 26)
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(bg).Padding(24).Children(func() {
+			ui.Scroll(c).Height(180).Shrink(0).ScrollbarAxes(false, true).Children(func() {
+				sidebar.New(c, &selected, []sidebar.Item{
+					{Label: "Overview"},
+					{Label: "Buttons"},
+					{Label: "Cards"},
+				}, sidebar.Solid(true)).Width(196)
+			})
+		})
+	}
+	tt := ui.NewTester(view, 280, 240)
+	tt.SetScale(1)
+	tt.Advance(400 * time.Millisecond)
+
+	tree, ok := tt.AccessByRole(ui.RoleTree, "Navigation")
+	if !ok {
+		t.Fatal("no Navigation tree")
+	}
+	item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
+	if !ok {
+		t.Fatal("no Overview item")
+	}
+	midY := int(item.Bounds.Y + item.Bounds.H/2)
+	leftX := int(tree.Bounds.X - 3)
+	rightX := int(tree.Bounds.X + tree.Bounds.W + 3)
+
+	// At rest, pixels outside the rail show the dark page background.
+	restImg := tt.Image()
+	if r := restImg.RGBAAt(leftX, midY).R; r > 30 {
+		t.Fatalf("rest left outside pixel = %d; want dark bg ~20", r)
+	}
+	if r := restImg.RGBAAt(rightX, midY).R; r > 30 {
+		t.Fatalf("rest right outside pixel = %d; want dark bg ~20", r)
+	}
+
+	// Pressed, both overhanging capsule ends must paint past the Scroll clip.
+	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Advance(250 * time.Millisecond)
+	pressedImg := tt.Image()
+	leftR := pressedImg.RGBAAt(leftX, midY).R
+	rightR := pressedImg.RGBAAt(rightX, midY).R
+	if leftR <= 60 {
+		t.Errorf("pressed left overhang pixel at x=%d is %d; want > 60 (clipped by Scroll)", leftX, leftR)
+	}
+	if rightR <= 60 {
+		t.Errorf("pressed right overhang pixel at x=%d is %d; want > 60 (clipped by Scroll)", rightX, rightR)
+	}
+
+	// The label stays beneath no opaque overlay and remains sharp.
+	darkest := uint8(255)
+	for y := int(item.Bounds.Y); y < int(item.Bounds.Y+item.Bounds.H); y++ {
+		for x := int(item.Bounds.X); x < int(item.Bounds.X+item.Bounds.W); x++ {
+			if r := pressedImg.RGBAAt(x, y).R; r < darkest {
+				darkest = r
+			}
+		}
+	}
+	if darkest > 60 {
+		t.Errorf("pressed label darkest pixel = %d; want <= 60 so text stays crisp", darkest)
+	}
+
+	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Advance(500 * time.Millisecond)
+}

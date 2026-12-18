@@ -281,31 +281,12 @@ func metricsFor(s Size, t theme.Theme, capsule bool) metrics {
 const (
 	transition          = 150 * time.Millisecond
 	pressScale          = 1.03
-	pressHold           = 140 * time.Millisecond
-	bloomDelay          = 40 * time.Millisecond
 	paneOverhang        = 9
-	stretchMax          = 0.38
-	stretchFactor       = 0.0007
-	leadFactor          = 0.008
-	leadMax             = 6
 	breathPeriod        = 1400 * time.Millisecond
 	rejectShakeDuration = 220 * time.Millisecond
 	rejectFlashDuration = 340 * time.Millisecond
 	rejectShakeAmp      = 5.0
 )
-
-var (
-	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	barSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond}}
-	barBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
-	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-)
-
-func slideSpring(distance float32) ui.Animation {
-	ms := 220 + 0.5*clamp(distance, 0, 320)
-	return ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(ms * float32(time.Millisecond))}}
-}
 
 // New builds a controlled segmented control from items, where selected is the
 // committed active index passed by value. Use c.Key(id) before construction
@@ -535,8 +516,9 @@ func materials(t theme.Theme, cfg config, tint ui.Color) (ui.Material, ui.Materi
 }
 
 type state struct {
-	ready    bool
-	started  bool
+	builtOnce bool
+	ready     bool
+	started   bool
 	x, y     float32
 	w, h     float32
 	rects    []ui.Rect
@@ -579,13 +561,19 @@ func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, ele
 	list := b.Element
 
 	rects := make([]ui.Rect, len(elems))
-	ready := len(elems) > 0
-	for i := range elems {
-		r, ok := localBounds(elems[i], list)
-		if !ok {
-			ready = false
+	ready := s.builtOnce && len(elems) > 0
+	if !s.builtOnce {
+		s.builtOnce = true
+		c.AnimationFrame()
+	}
+	if ready {
+		for i := range elems {
+			r, ok := localBounds(elems[i], list)
+			if !ok {
+				ready = false
+			}
+			rects[i] = r
 		}
-		rects[i] = r
 	}
 
 	if ready {
@@ -602,22 +590,10 @@ func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, ele
 		}
 		s.bloom = 0
 	} else {
-		target := float32(1)
-		scaleAnim := barBackSpring
-		if s.press >= 0 || s.dragging || now.Before(s.pressUntil) {
-			target = pressScale
-			scaleAnim = barSpring
-		}
-		s.scale = list.AnimateTo("gg:seg-scale", target, scaleAnim)
+		s.scale = motion.BarScale(list, "gg:seg-scale", s.press >= 0 || s.dragging || now.Before(s.pressUntil), pressScale)
 		list.Scale(s.scale, s.scale)
 
-		bloom := float32(0)
-		bloomAnim := bloomBackSpring
-		if s.press >= 0 && !now.Before(s.bloomAt) {
-			bloom = 1
-			bloomAnim = bloomSpring
-		}
-		s.bloom = clamp(list.AnimateTo("gg:seg-bloom", bloom, bloomAnim), -0.25, 1.15)
+		s.bloom = motion.PressBloom(list, "gg:seg-bloom", s.press >= 0 && !now.Before(s.bloomAt))
 	}
 
 	// Horizontal shake + destructive red edge flash on rejection.
@@ -678,9 +654,9 @@ func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, ele
 func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) (dragChosen int, dragFired bool) {
 	dragChosen = -1
 	pulse := func() {
-		if until := now.Add(pressHold); s.pressUntil.Before(until) {
+		if until := now.Add(motion.PressHold); s.pressUntil.Before(until) {
 			s.pressUntil = until
-			c.After(pressHold)
+			c.After(motion.PressHold)
 		}
 	}
 
@@ -700,7 +676,7 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 		if pressed >= 0 {
 			s.press = pressed
 			pulse()
-			s.bloomAt = now.Add(bloomDelay)
+			s.bloomAt = now.Add(motion.BloomDelay)
 			px, _, _ := elems[pressed].PointerPosition()
 			s.startX = rects[pressed].X + px
 			s.pointerX = s.startX
@@ -746,11 +722,26 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 	if s.press >= 0 && !s.dragging {
 		if !s.started {
 			s.x = b.Element.Jump("gg:seg-x", rects[i].X)
+			s.y = b.Element.Jump("gg:seg-y", rects[i].Y)
 			s.w = b.Element.Jump("gg:seg-w", rects[i].W)
+			s.h = b.Element.Jump("gg:seg-h", rects[i].H)
+			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
+	if !s.started {
+		s.x = b.Element.Jump("gg:seg-x", target.X)
+		s.y = b.Element.Jump("gg:seg-y", target.Y)
+		s.w = b.Element.Jump("gg:seg-w", target.W)
+		s.h = b.Element.Jump("gg:seg-h", target.H)
+		s.stretch, s.lead = 0, 0
+		s.started = true
+		if !s.targetKnown {
+			s.lastTarget, s.targetKnown = activeIdx, true
+		}
+		return dragChosen, dragFired
+	}
 	if s.dragging {
 		if n, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
 			target = rects[n]
@@ -762,11 +753,11 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 			target.X = center - target.W/2
 		}
 		s.slideSet = false
-		spring = trackSpring
+		spring = motion.Track
 	} else {
 		if !s.slideSet || target.X != s.slideX || target.W != s.slideW {
 			distance := max(abs((target.X+target.W/2)-(s.x+s.w/2)), abs(target.W-s.w))
-			s.slide = slideSpring(distance)
+			s.slide = motion.SlideSpring(distance)
 			s.slideX, s.slideW = target.X, target.W
 			s.slideSet = true
 		}
@@ -780,8 +771,7 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 
 	s.started = true
 	velocity := b.Element.Velocity("gg:seg-x") + b.Element.Velocity("gg:seg-w")/2
-	s.stretch = min(stretchMax, abs(velocity)*stretchFactor)
-	s.lead = clamp(velocity*leadFactor, -leadMax, leadMax)
+	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
 	if !s.targetKnown {
 		s.lastTarget, s.targetKnown = activeIdx, true
 	} else if activeIdx != s.lastTarget {
@@ -792,10 +782,8 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 }
 
 func paneBox(r ui.Rect, s *state) ui.Rect {
-	stretch := 1 + s.stretch
 	grow := 2 * paneOverhang * s.bloom
-	w := (s.w + grow) * stretch
-	h := (s.h + grow) / (1 + 0.65*s.stretch)
+	w, h := motion.StretchSize(s.w+grow, s.h+grow, s.stretch)
 	center := s.x + s.w/2
 	if n := len(s.rects); n > 0 {
 		first, last := s.rects[0], s.rects[n-1]

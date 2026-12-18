@@ -14,16 +14,18 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/internal/motion"
 )
 
 // Options tune the follow of one component.
 type Options struct {
 	// Max is the farthest, in DIPs, the component may move from its place. A
-	// zero picks a distance from its size: 4 to 14 DIPs for a control, at
-	// most 10 for a card.
+	// zero picks a distance from its size: 0.8 to 2 DIPs for a control, at
+	// most 1.8 for a card.
 	Max float32
 	// Deform is the most its width or height may stretch, as a fraction of
-	// it. A zero picks one from its size: 18% for a control, 10% for a pane.
+	// it. A zero picks one from its size: 11% for a control, 7% for a pane.
 	Deform float32
 	// NoGrow leaves the component's size to its own press feedback, for a
 	// control that shrinks as it is pressed.
@@ -35,12 +37,12 @@ type Options struct {
 
 // The springs of a follow: one while the pointer moves, one as it settles.
 var (
-	trackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}}
+	trackSpring = motion.Follow
 	backSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.38}}
 	// growAnimation lifts the whole component, content included, under a
 	// press; growBackSpring lets it settle back with a slight bounce.
 	growAnimation  = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
-	growBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	growBackSpring = motion.BarLiftBack
 )
 
 // state is what a component remembers between frames: whether a press is
@@ -110,34 +112,39 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		limit := o.Max
 		if limit <= 0 {
 			if size <= 72 {
-				limit = min(14, 4+0.15*size)
+				limit = min(2.0, 0.8+0.02*size)
 			} else {
-				limit = min(10, 3+0.04*size)
+				limit = min(1.8, 0.6+0.006*size)
 			}
 		}
 		if limit <= 0 {
-			limit = 8
+			limit = 1.5
 		}
 		deform := o.Deform
 		if deform <= 0 {
 			if size <= 72 {
-				deform = 0.18
+				deform = 0.11
 			} else {
-				deform = 0.10
+				deform = 0.07
 			}
 		}
 
+		// Both displacement and soft-body deformation are driven by the same
+		// normalized pull curve u = Soft(d, pullScale) / pullScale so they
+		// progress and saturate in lockstep across a long drag without hitting
+		// a sudden wall.
+		pullScale := min(float32(100), max(float32(48), 0.65*size))
 		spring := backSpring
 		targetX, targetY := float32(0), float32(0)
 		if s.held {
 			spring = trackSpring
-			targetX = soft(s.dx, limit)
-			targetY = soft(s.dy, limit)
+			targetX = limit * (motion.Soft(s.dx, pullScale) / pullScale)
+			targetY = limit * (motion.Soft(s.dy, pullScale) / pullScale)
 		}
 		x := target.AnimateTo("gg:follow-x", targetX, spring)
 		y := target.AnimateTo("gg:follow-y", targetY, spring)
-		target.Translate(x, y)
 		if b.W <= 0 || b.H <= 0 {
+			target.Translate(x, y)
 			return
 		}
 
@@ -153,11 +160,25 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		s.lastX, s.lastY, s.lastTime = x, y, now
 
 		// Moving one way stretches that way and thins the other, as a soft body
-		// would: the whole component follows the pointer rather than sliding.
-		ox := min(deform, 0.5*abs(x)/b.W+0.0002*abs(vx))
-		oy := min(deform, 0.5*abs(y)/b.H+0.0002*abs(vy))
+		// would: derive deformation directly from the coupled pull ratio x/limit,
+		// blending the velocity kick smoothly into the remaining headroom so it
+		// never slams into a hard cap.
+		ux, uy := min(abs(x)/limit, 1), min(abs(y)/limit, 1)
+		vux := motion.Soft(0.04*abs(vx)/limit, 1)
+		vuy := motion.Soft(0.04*abs(vy)/limit, 1)
+		ox := deform * (ux + (1-ux)*vux)
+		oy := deform * (uy + (1-uy)*vuy)
 		sx = (1 + ox) / float32(math.Sqrt(float64(1+oy)))
 		sy = (1 + oy) / float32(math.Sqrt(float64(1+ox)))
+
+		// Anchor the stretch at the farthest (opposite) edge from the drag
+		// direction so the pulled edge extends toward the pointer while the
+		// opposite edge stays put (rather than expanding symmetrically both ways).
+		// Perpendicular thinning stays centered around the midline.
+		eps := 0.15 * limit
+		anchorX := (x / max(abs(x), eps)) * max(0, sx-1) * b.W * 0.5
+		anchorY := (y / max(abs(y), eps)) * max(0, sy-1) * b.H * 0.5
+		target.Translate(x+anchorX, y+anchorY)
 	}
 	if !o.NoGrow {
 		// Pressed, the component itself grows by a step that follows its
@@ -171,25 +192,11 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			growAnim = growAnimation
 		}
 		grow := target.AnimateTo("gg:follow-grow", growTarget, growAnim)
-		e := min(0.16, max(0.03, 8/size)) * grow
+		e := min(0.045, max(0.01, 2.2/size)) * grow
 		sx *= 1 + e
 		sy *= 1 + e
 	}
 	target.Scale(sx, sy)
-}
-
-// soft clamps v toward limit, easing into it as the reference's glass does: a
-// small movement follows almost one for one, and a large one approaches the
-// limit without reaching it.
-func soft(v, limit float32) float32 {
-	if v == 0 || limit <= 0 {
-		return 0
-	}
-	sign := float32(1)
-	if v < 0 {
-		sign, v = -1, -v
-	}
-	return sign * limit * (1 - 1/(v*0.55/limit+1))
 }
 
 func abs(v float32) float32 {

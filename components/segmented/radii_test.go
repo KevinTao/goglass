@@ -3,6 +3,7 @@ package segmented
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kevintao/goglass/theme"
@@ -32,5 +33,46 @@ func TestPaneRadiiScalesWithBloom(t *testing.T) {
 	gotLG := paneRadii(boxLG, barLG, mLG, sLG, false, 1)
 	if gotLG[0] <= mLG.tabRadius+4 {
 		t.Fatalf("LG bloomed corner = %v; want concentric growth past tabRadius %v", gotLG[0], mLG.tabRadius)
+	}
+}
+
+// TestFirstAppearanceIgnoresRecycledRowBounds checks that when a Segmented bar
+// mounts in a slot previously occupied by a wider ui.Row + ui.ButtonBase, it
+// skips stale LayoutBounds on its first build and jumps straight to its true
+// selected segment without shrinking from the previous view's width.
+func TestFirstAppearanceIgnoresRecycledRowBounds(t *testing.T) {
+	showSeg := false
+	var pane *state
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			if !showSeg {
+				ui.Row(c).Width(420).Height(40).Children(func() {
+					ui.ButtonBase(c).Width(260).Height(36)
+					ui.ButtonBase(c).Width(120).Height(36)
+				})
+				return
+			}
+			seg := New(c, 0, Labels("One", "Two"), Equal(true))
+			seg.Width(160)
+			pane = ui.Local(seg.Element, "gg:seg", func() state { return state{} })
+		})
+	}
+	tt := ui.NewTester(view, 500, 120)
+	tt.Advance(32 * time.Millisecond)
+
+	showSeg = true
+	tt.Frame()
+	for frame := range 10 {
+		tt.Advance(16 * time.Millisecond)
+		if pane != nil && pane.ready {
+			want := pane.rects[0]
+			if abs(pane.x-want.X) > 0.01 || abs(pane.w-want.W) > 0.01 || abs(pane.stretch) > 0.001 {
+				t.Errorf("frame %d: pane=(x=%.2f w=%.2f stretch=%.3f), want=(x=%.2f w=%.2f 0)",
+					frame, pane.x, pane.w, pane.stretch, want.X, want.W)
+			}
+		}
+	}
+	if pane == nil || !pane.started {
+		t.Fatal("segmented pane never started")
 	}
 }

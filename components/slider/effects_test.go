@@ -36,9 +36,9 @@ func TestKnobBloomsStretchesAndSettles(t *testing.T) {
 	if !st.held {
 		t.Fatal("the slider did not take the press")
 	}
-	tt.Advance(80 * time.Millisecond)
+	tt.Advance(140 * time.Millisecond)
 	if st.bloom <= 0.05 {
-		t.Errorf("the knob's bloom is %v after 80ms; want it grown", st.bloom)
+		t.Errorf("the knob's bloom is %v after 140ms; want it grown", st.bloom)
 	}
 	if st.opaque > 0.5 {
 		t.Errorf("the knob's base is %v under the press; want it clearing", st.opaque)

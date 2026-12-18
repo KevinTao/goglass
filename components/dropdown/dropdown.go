@@ -495,8 +495,8 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Dropdown {
 	// options of the popup are the popup's, not the trigger's.
 	if !cfg.disabled {
 		follow.Apply(c, el, el, follow.Options{
-			Max:    4,
-			Deform: 0.03,
+			Max:    1.2,
+			Deform: 0.035,
 			NoGrow: isInteractiveMaterial(triggerMat),
 		})
 	}

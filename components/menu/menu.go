@@ -321,7 +321,7 @@ func New(c *ui.Context, label string, items []Item, opts ...Option) Menu {
 		})
 
 		if !cfg.disabled {
-			follow.Apply(c, el, el, follow.Options{Max: 4, Deform: 0.03, NoGrow: trigMat != nil})
+			follow.Apply(c, el, el, follow.Options{Max: 1.2, Deform: 0.035, NoGrow: trigMat != nil})
 		}
 		m = Menu{Element: el, parts: parts}
 	}

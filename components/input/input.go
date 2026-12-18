@@ -446,7 +446,7 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 	// the movement is kept small so that selecting text still reads as
 	// selecting text.
 	if !cfg.disabled {
-		follow.Apply(c, el, pressSrc, follow.Options{Max: 4, Deform: 0.03})
+		follow.Apply(c, el, pressSrc, follow.Options{Max: 1.2, Deform: 0.035})
 	}
 
 	in := Input{Element: el, field: field, cleared: cleared}

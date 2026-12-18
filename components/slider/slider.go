@@ -33,6 +33,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -251,28 +252,13 @@ func metricsFor(s Size) metrics {
 // transition is how long the focus mark takes to follow its state.
 const transition = 150 * time.Millisecond
 
-// The springs of the knob: a drag follows the pointer closely, and a value
-// chosen by a click or a key settles into place after it.
-var (
-	trackSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	settleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond}}
-	// bloomSpring enlarges the knob under a press; bloomBackSpring lets it
-	// settle back with a slight bounce.
-	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
-	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-)
+// The spring of the knob when settling after a click or key press.
+var settleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond}}
 
-// The press: how long it waits before the knob blooms into an elongated glass
-// capsule, how far it expands in width/height, how far it stretches at speed,
-// and how far it leans after the pointer.
+// How far the held knob expands in width/height into an elongated glass capsule.
 const (
-	bloomDelay    = 40 * time.Millisecond
-	bloomGrowW    = 0.95 // width growth ratio when held (elongates into a horizontal capsule)
-	bloomGrowH    = 0.25 // height growth ratio when held
-	stretchMax    = 0.35
-	stretchFactor = 0.0006
-	leadFactor    = 0.006
-	leadMax       = 5
+	bloomGrowW = 0.95 // width growth ratio when held (elongates into a horizontal capsule)
+	bloomGrowH = 0.25 // height growth ratio when held
 )
 
 // New builds a slider of value between lo and hi, with opts applied in order.
@@ -403,7 +389,7 @@ func (b *Slider) paint(c *ui.Context, t theme.Theme, m metrics, s *state, fromRi
 		held = true
 	}
 	if held && !s.held {
-		s.bloomAt = now.Add(bloomDelay)
+		s.bloomAt = now.Add(motion.BloomDelay)
 	}
 	s.held = held
 
@@ -411,7 +397,7 @@ func (b *Slider) paint(c *ui.Context, t theme.Theme, m metrics, s *state, fromRi
 	// value chosen by a click or a key settles with a longer spring.
 	spring := settleSpring
 	if held {
-		spring = trackSpring
+		spring = motion.Track
 	}
 	s.frac = el.AnimateTo("gg:slider-frac", fraction(*b.value, b.lo, b.hi, fromRight), spring)
 
@@ -429,21 +415,14 @@ func (b *Slider) paint(c *ui.Context, t theme.Theme, m metrics, s *state, fromRi
 	if c.Preferences().ReduceMotion {
 		s.bloom, s.stretch, s.lead = 0, 0, 0
 	} else {
-		bloom := float32(0)
-		bloomAnim := bloomBackSpring
-		if held && !now.Before(s.bloomAt) {
-			bloom = 1
-			bloomAnim = bloomSpring
-		}
-		s.bloom = clamp(el.AnimateTo("gg:slider-bloom", bloom, bloomAnim), -0.25, 1.15)
+		s.bloom = motion.PressBloom(el, "gg:slider-bloom", held && !now.Before(s.bloomAt))
 
 		// How fast the knob is moving, across the track, adds to its
 		// stretch and its lean: a soft body dragged along, not a dot.
 		bounds := el.LayoutBounds()
 		width := max(bounds.W-2*m.pad, 0)
 		speed := el.Velocity("gg:slider-frac") * width
-		s.stretch = min(stretchMax, abs(speed)*stretchFactor)
-		s.lead = clamp(speed*leadFactor, -leadMax, leadMax)
+		s.stretch, s.lead = motion.VelocityDeform(speed, motion.KnobDeform)
 	}
 
 	s.glow, s.glowX, s.glowY = glow.Apply(el, held)

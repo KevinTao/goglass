@@ -158,7 +158,7 @@ func TestFollowsThePointer(t *testing.T) {
 	}
 	after, _ := tt.AccessByRole(ui.RoleTextField, "Email")
 	beforeCenter := before.Bounds.X + before.Bounds.W/2
-	if center := after.Bounds.X + after.Bounds.W/2; center <= beforeCenter+1 {
+	if center := after.Bounds.X + after.Bounds.W/2; center <= beforeCenter+0.05 {
 		t.Errorf("the field's middle is at %v after a 30 DIP drag from %v; want it to follow", center, beforeCenter)
 	}
 	if after.Bounds.W <= before.Bounds.W+0.2 {

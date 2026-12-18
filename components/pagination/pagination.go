@@ -10,7 +10,6 @@ package pagination
 
 import (
 	"strconv"
-	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
@@ -142,21 +141,11 @@ func (p Pagination) Changed() bool { return p.changed }
 var (
 	prevIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`))
 	nextIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
-
-	trackSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
-	bloomSpring     = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
-	bloomBackSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
-	barSpring       = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
-	barBackSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
 )
 
 const (
-	paneOverhang  float32 = 8.5 // DIPs the pressed glass lens blooms past each side
-	pressScale    float32 = 1.02
-	stretchMax    float32 = 0.16
-	stretchFactor float32 = 0.00018
-	leadMax       float32 = 10
-	leadFactor    float32 = 0.012
+	paneOverhang float32 = 8.5 // DIPs the pressed glass lens blooms past each side
+	pressScale   float32 = 1.02
 )
 
 type sliderState struct {
@@ -455,11 +444,11 @@ func updateSlider(
 				target.X = center - target.W/2
 			}
 			s.slideSet = false
-			spring = trackSpring
+			spring = motion.Track
 		} else {
 			if !s.slideSet || target.X != s.slideX || target.W != s.slideW {
 				dist := max(abs32((target.X+target.W/2)-(s.x+s.w/2)), abs32(target.W-s.w))
-				s.slide = slideSpring(dist)
+				s.slide = motion.SlideSpring(dist)
 				s.slideX, s.slideW = target.X, target.W
 				s.slideSet = true
 			}
@@ -474,8 +463,7 @@ func updateSlider(
 		s.ready = true
 
 		vel := bar.Velocity("gg:pg-x") + bar.Velocity("gg:pg-w")/2
-		s.stretch = min(stretchMax, abs32(vel)*stretchFactor)
-		s.lead = clamp32(vel*leadFactor, -leadMax, leadMax)
+		s.stretch, s.lead = motion.VelocityDeform(vel, motion.PaginationDeform)
 	}
 
 	if c.Preferences().ReduceMotion {
@@ -485,20 +473,9 @@ func updateSlider(
 			bar.Scale(1, 1)
 		}
 	} else {
-		bloomTarget := motion.Bool(s.press >= 0 || s.dragging)
-		bloomAnim := bloomBackSpring
-		if bloomTarget > 0 {
-			bloomAnim = bloomSpring
-		}
-		s.bloom = clamp32(bar.AnimateTo("gg:pg-bloom", bloomTarget, bloomAnim), -0.25, 1.15)
-
-		scaleTarget := float32(1)
-		scaleAnim := barBackSpring
-		if s.press >= 0 || s.dragging {
-			scaleTarget = pressScale
-			scaleAnim = barSpring
-		}
-		s.scale = bar.AnimateTo("gg:pg-scale", scaleTarget, scaleAnim)
+		active := s.press >= 0 || s.dragging
+		s.bloom = motion.PressBloom(bar, "gg:pg-bloom", active)
+		s.scale = motion.BarScale(bar, "gg:pg-scale", active, pressScale)
 		if s.scale != 1 {
 			bar.Scale(s.scale, s.scale)
 		}
@@ -640,10 +617,8 @@ func sliderRadius(box ui.Rect, s *sliderState, pillRadius float32, pill bool) fl
 }
 
 func sliderBox(r ui.Rect, s *sliderState) ui.Rect {
-	stretch := 1 + s.stretch
 	grow := 2 * paneOverhang * s.bloom
-	w := (s.w + grow) * stretch
-	h := (s.h + grow) / (1 + 0.65*s.stretch)
+	w, h := motion.StretchSize(s.w+grow, s.h+grow, s.stretch)
 	center := s.x + s.w/2
 	if n := len(s.rects); n > 0 {
 		first, last := s.rects[0], s.rects[n-1]
@@ -664,14 +639,6 @@ func sliderBox(r ui.Rect, s *sliderState) ui.Rect {
 		box.X = clamp32(box.X, r.X, r.X+r.W-w)
 	}
 	return box
-}
-
-func slideSpring(distance float32) ui.Animation {
-	ms := clamp32(220+distance*0.35, 220, 360)
-	return ui.Animation{Spring: ui.SpringOptions{
-		Duration: time.Duration(ms) * time.Millisecond,
-		Bounce:   0.14,
-	}}
 }
 
 func sizeMetrics(s Size) (btnH, btnW, fontSize, iconSize, pad float32) {
