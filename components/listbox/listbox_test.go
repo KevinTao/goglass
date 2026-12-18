@@ -424,3 +424,57 @@ func TestOverscanForRow(t *testing.T) {
 		t.Fatalf("tall PhotoCard rowStride=228 overscan = %d, want 1", got)
 	}
 }
+
+func TestListboxSectionHeaderOffset(t *testing.T) {
+	sel := 0
+	var sc ui.ScrollState
+	const offset float32 = 12
+	items := []Item{
+		{ID: "a1", Section: "Section A", Label: "Alpha 1"},
+		{ID: "a2", Section: "Section A", Label: "Alpha 2"},
+		{ID: "a3", Section: "Section A", Label: "Alpha 3"},
+		{ID: "a4", Section: "Section A", Label: "Alpha 4"},
+		{ID: "b1", Section: "Section B", Label: "Beta 1"},
+		{ID: "b2", Section: "Section B", Label: "Beta 2"},
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, &sel, items,
+			Frameless(true),
+			Columns(2),
+			RowHeight(100),
+			MaxHeight(220),
+			Scroll(&sc),
+			Highlight(false),
+			StickyHeaders(true),
+			SectionHeaderOffset(offset),
+		)
+	}, 460, 260)
+
+	hdrA, ok := tt.AccessByRole(ui.RoleHeading, "Section A")
+	if !ok {
+		t.Fatalf("missing Section A heading: %v", tt.Texts())
+	}
+	if hdrA.Bounds.Y < offset-1 || hdrA.Bounds.Y > offset+1 {
+		t.Fatalf("expected Section A heading at y=%.1f, got %.1f", offset, hdrA.Bounds.Y)
+	}
+
+	// Scroll down 50 DIP: Section A heading stays pinned at y=offset while
+	// Alpha 1 scrolls past the floating header above y=offset.
+	sc.Y = 50
+	tt.Frame()
+	hdrA, ok = tt.AccessByRole(ui.RoleHeading, "Section A")
+	if !ok {
+		t.Fatal("Section A heading disappeared while scrolling")
+	}
+	if hdrA.Bounds.Y < offset-1 || hdrA.Bounds.Y > offset+1 {
+		t.Fatalf("expected Section A heading pinned at y=%.1f, got %.1f", offset, hdrA.Bounds.Y)
+	}
+	alpha1, ok := tt.AccessByRole(ui.RoleOption, "Alpha 1")
+	if !ok {
+		t.Fatal("Alpha 1 missing while partially scrolled past top margin")
+	}
+	if alpha1.Bounds.Y >= hdrA.Bounds.Y {
+		t.Fatalf("expected Alpha 1 (y=%.1f) to scroll above floating header (y=%.1f)", alpha1.Bounds.Y, hdrA.Bounds.Y)
+	}
+}

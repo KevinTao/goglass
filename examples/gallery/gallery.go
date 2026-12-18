@@ -4542,6 +4542,7 @@ func (app *demo) listboxPage(c *ui.Context, t theme.Theme) {
 				listbox.Pill(true),
 				listbox.Highlight(false),
 				listbox.StickyHeaders(true),
+				listbox.SectionHeaderOffset(10),
 				listbox.MinColumnWidth(250),
 				listbox.RowHeight(224),
 				listbox.MaxHeight(480),

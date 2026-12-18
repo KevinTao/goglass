@@ -180,6 +180,18 @@ func SectionHeaderHeight(dips float32) Option {
 	})
 }
 
+// SectionHeaderOffset sets the vertical inset in DIPs from the top of the
+// scroll viewport where sticky section headers pin, and adds matching top and
+// bottom scroll content padding so items scroll cleanly behind the floating
+// header and past the top/bottom margins.
+func SectionHeaderOffset(dips float32) Option {
+	return optionFunc(func(cfg *config) {
+		if dips >= 0 {
+			cfg.sectionHeaderOffset = dips
+		}
+	})
+}
+
 // Pill draws item hover and selection highlights with full-pill end caps
 // instead of concentric squircle corners.
 func Pill(on bool) Option {
@@ -285,9 +297,10 @@ type config struct {
 	checkmark      bool
 	highlight      bool
 	stickyHeaders  bool
-	sectionHeader  func(*ui.Context, string, int)
-	sectionHeaderH float32
-	pill           bool
+	sectionHeader       func(*ui.Context, string, int)
+	sectionHeaderH      float32
+	sectionHeaderOffset float32
+	pill                bool
 	frameless bool
 	tint      ui.Color
 	animated  bool
@@ -430,8 +443,14 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 		return Listbox{Element: root}
 	}
 
+	bleedVertical := !cfg.frameless && cfg.maxHeight > 0 && cfg.sectionHeaderOffset > 0
 	if !cfg.frameless {
-		root.Radius(outerRadius).Clip().Padding(m.framePad)
+		root.Radius(outerRadius).Clip()
+		if bleedVertical {
+			root.Padding(0, m.framePad)
+		} else {
+			root.Padding(m.framePad)
+		}
 		applyFrame(c, root, cfg, t, outerRadius)
 	}
 
@@ -819,12 +838,10 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 		winTop := float32(0)
 		winBot := curY
 		if virtualize {
-			if scrollY < 0 {
-				scrollY = 0
-			}
+			contentScrollY := max(0, scrollY-cfg.sectionHeaderOffset)
 			overscanPx := float32(overscanForRow(rowStride)) * rowStride
-			winTop = max(0, scrollY-overscanPx)
-			winBot = scrollY + viewH + overscanPx
+			winTop = max(0, contentScrollY-overscanPx)
+			winBot = contentScrollY + viewH + overscanPx
 		}
 
 		var leadH float32
@@ -870,7 +887,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 						Role(ui.RoleHeading).
 						Label(sec.title)
 					if cfg.stickyHeaders {
-						hdr.Sticky().Top(0).ZIndex(4)
+						hdr.Sticky().Top(cfg.sectionHeaderOffset).ZIndex(4)
 					} else {
 						hdr.ZIndex(2)
 					}
@@ -976,7 +993,7 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 				scrollState = &st.scroll
 			}
 			viewH := cfg.maxHeight
-			if !cfg.frameless {
+			if !cfg.frameless && !bleedVertical {
 				viewH = max(m.rowH, cfg.maxHeight-2*m.framePad)
 			}
 
@@ -986,7 +1003,11 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Listbox {
 				ScrollbarAxes(false, true).
 				TrackScroll(scrollState).
 				Children(func() {
-					ui.Column(c).FillWidth().Children(func() {
+					content := ui.Column(c).FillWidth()
+					if hasSections && cfg.sectionHeaderOffset > 0 {
+						content.Padding(cfg.sectionHeaderOffset, 0)
+					}
+					content.Children(func() {
 						if hasSections {
 							buildSections(scrollState.Y, viewH, true)
 						} else {
