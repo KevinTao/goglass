@@ -32,6 +32,7 @@ import (
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/navigator"
 	"github.com/kevintao/goglass/components/pagination"
+	"github.com/kevintao/goglass/components/photocard"
 	"github.com/kevintao/goglass/components/piechart"
 	"github.com/kevintao/goglass/components/popover"
 	"github.com/kevintao/goglass/components/popup"
@@ -263,10 +264,12 @@ type demo struct {
 
 	// sideChoices are the choices of the sidebar overview & page samples.
 	sideChoices   [3]int
-	listboxSel    int
-	listboxFilter string
-	listboxSize   int
-	listboxFavs   map[string]bool
+	listboxSel      int
+	listboxPhotoSel int
+	listboxPhotos   []photoCardSample
+	listboxFilter   string
+	listboxSize     int
+	listboxFavs     map[string]bool
 	sideCollapsed int
 	sideSizes     [3]int
 	sideSubOpen   bool
@@ -495,6 +498,7 @@ func newDemo() *demo {
 		d.photoDark = photo
 	}
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
+	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
 	return d
 }
 
@@ -550,6 +554,7 @@ func (app *demo) gallery(c *ui.Context) {
 			Padding(20, 40, 30, 40).Children(func() {
 			app.sidebarRail(c)
 			ui.Scroll(c).Grow(1).FillHeight().Children(func() {
+				c.Key(app.page)
 				ui.Column(c).Gap(22).Padding(0, 0, 8, 0).Children(func() {
 					app.pageIntro(c, t)
 					app.pageContent(c, t)
@@ -4496,6 +4501,52 @@ func (app *demo) listboxPage(c *ui.Context, t theme.Theme) {
 				listbox.Name("Quick picks"),
 				listbox.OnSelect(func(i int) { app.listboxSel = i }),
 			).MaxWidth(580)
+		})
+	})
+
+	section(c, t, app.note(t), "PhotoCard grid with sticky section headers", "Frameless listbox with sticky pill headers matching the active skin, Solid scroll-safe PhotoCards, and Highlight(false).", func() {
+		photoItems := make([]listbox.Item, len(app.listboxPhotos))
+		for i := range app.listboxPhotos {
+			sample := app.listboxPhotos[i]
+			photoItems[i] = listbox.Item{
+				ID:      sample.id,
+				Section: sample.section,
+				Label:   sample.title,
+				Badge:   sample.badge,
+				Meta:    sample.meta,
+				Render: func(c *ui.Context, selected bool) {
+					photocard.New(c, sample.bmp,
+						photocard.Solid(true),
+						photocard.MD,
+						photocard.PhotoHeight(165),
+						photocard.Title(sample.title),
+						photocard.Subtitle(sample.subtitle),
+						photocard.Badge(sample.badge),
+						photocard.Meta(sample.meta),
+						photocard.Selected(selected),
+						photocard.Favorite(sample.favorite),
+					).FillWidth()
+				},
+			}
+		}
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			if app.listboxPhotoSel >= 0 && app.listboxPhotoSel < len(photoItems) {
+				cur := photoItems[app.listboxPhotoSel]
+				ui.Text(c, fmt.Sprintf("Selected photo: %s · %s (%s · %s)", cur.Section, cur.Label, cur.Badge, cur.Meta)).
+					FontSize(12).TextColor(app.note(t))
+			}
+			listbox.New(c, &app.listboxPhotoSel, photoItems,
+				faceOpt,
+				listbox.LG,
+				listbox.Frameless(true),
+				listbox.Pill(true),
+				listbox.Highlight(false),
+				listbox.StickyHeaders(true),
+				listbox.MinColumnWidth(250),
+				listbox.RowHeight(224),
+				listbox.MaxHeight(480),
+				listbox.Name("Photo library"),
+			)
 		})
 	})
 }

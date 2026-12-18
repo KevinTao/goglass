@@ -17,6 +17,7 @@ import (
 
 type photoCardSample struct {
 	id       string
+	section  string
 	title    string
 	subtitle string
 	badge    string
@@ -102,6 +103,127 @@ func makeSamplePhoto(r0, g0, b0, r1, g1, b1 uint8) *ui.Bitmap {
 		}
 	}
 	return ui.NewBitmap(img)
+}
+
+func newListboxPhotoSamples(lightPhoto, darkPhoto *ui.Bitmap) []photoCardSample {
+	return []photoCardSample{
+		// Group 1: Tokyo Dusk
+		{
+			id:       "lb-pc-1",
+			section:  "2026-12-18 · Tokyo Dusk",
+			title:    "DSC04821.ARW",
+			subtitle: "4000 × 6000 · f/1.8 · 1/250s",
+			badge:    "RAW",
+			meta:     "24 MP",
+			favorite: true,
+			bmp:      darkPhoto,
+		},
+		{
+			id:       "lb-pc-2",
+			section:  "2026-12-18 · Tokyo Dusk",
+			title:    "Mojave_Dunes.HEIC",
+			subtitle: "4032 × 3024 · ISO 64",
+			badge:    "HEIC",
+			meta:     "HDR",
+			bmp:      lightPhoto,
+		},
+		{
+			id:       "lb-pc-3",
+			section:  "2026-12-18 · Tokyo Dusk",
+			title:    "Shibuya_Rain_04.DNG",
+			subtitle: "5472 × 3648 · 35mm · f/1.4",
+			badge:    "RAW",
+			meta:     "0:18",
+			favorite: true,
+			bmp:      makeSamplePhoto(18, 36, 68, 224, 118, 82),
+		},
+		{
+			id:       "lb-pc-4",
+			section:  "2026-12-18 · Tokyo Dusk",
+			title:    "Ginza_Neon_11.JPG",
+			subtitle: "6000 × 4000 · 50mm · ISO 800",
+			badge:    "LIVE",
+			meta:     "4K",
+			bmp:      makeSamplePhoto(32, 22, 64, 214, 96, 152),
+		},
+		// Group 2: Mojave Expedition
+		{
+			id:       "lb-pc-5",
+			section:  "2026-12-12 · Mojave Expedition",
+			title:    "Red_Rock_Ridge.ARW",
+			subtitle: "6000 × 4000 · 24mm · f/8",
+			badge:    "RAW",
+			meta:     "24 MP",
+			favorite: true,
+			bmp:      makeSamplePhoto(84, 34, 24, 236, 156, 86),
+		},
+		{
+			id:       "lb-pc-6",
+			section:  "2026-12-12 · Mojave Expedition",
+			title:    "Joshua_Sunset.HEIC",
+			subtitle: "4032 × 3024 · ISO 100",
+			badge:    "HEIC",
+			meta:     "HDR",
+			bmp:      makeSamplePhoto(56, 28, 52, 242, 134, 92),
+		},
+		{
+			id:       "lb-pc-7",
+			section:  "2026-12-12 · Mojave Expedition",
+			title:    "Salt_Flats_07.DNG",
+			subtitle: "5472 × 3648 · 85mm · f/2.8",
+			badge:    "RAW",
+			meta:     "20 MP",
+			bmp:      makeSamplePhoto(38, 64, 92, 218, 198, 172),
+		},
+		{
+			id:       "lb-pc-8",
+			section:  "2026-12-12 · Mojave Expedition",
+			title:    "Desert_Stars.ARW",
+			subtitle: "6000 × 4000 · 14mm · 15s",
+			badge:    "RAW",
+			meta:     "ASTRO",
+			favorite: true,
+			bmp:      makeSamplePhoto(10, 18, 42, 62, 92, 148),
+		},
+		// Group 3: Nordic Fjords
+		{
+			id:       "lb-pc-9",
+			section:  "2026-11-28 · Nordic Fjords",
+			title:    "Nordic_Fjord.JPG",
+			subtitle: "6000 × 4000 · f/5.6",
+			badge:    "LIVE",
+			meta:     "4K",
+			bmp:      makeSamplePhoto(16, 52, 62, 130, 198, 186),
+		},
+		{
+			id:       "lb-pc-10",
+			section:  "2026-11-28 · Nordic Fjords",
+			title:    "Lofoten_Mist.ARW",
+			subtitle: "6000 × 4000 · 70mm · f/4",
+			badge:    "RAW",
+			meta:     "24 MP",
+			favorite: true,
+			bmp:      makeSamplePhoto(26, 42, 58, 162, 184, 198),
+		},
+		{
+			id:       "lb-pc-11",
+			section:  "2026-11-28 · Nordic Fjords",
+			title:    "Aurora_Arc_02.DNG",
+			subtitle: "5472 × 3648 · 20mm · 6s",
+			badge:    "RAW",
+			meta:     "HDR",
+			bmp:      makeSamplePhoto(12, 34, 44, 72, 212, 146),
+		},
+		{
+			id:       "lb-pc-12",
+			section:  "2026-11-28 · Nordic Fjords",
+			title:    "Glacier_Bay.HEIC",
+			subtitle: "4032 × 3024 · ISO 50",
+			badge:    "HEIC",
+			meta:     "12 MP",
+			bmp:      makeSamplePhoto(24, 62, 96, 186, 224, 242),
+		},
+	}
 }
 
 func (app *demo) photoCardFace() photocard.Option {

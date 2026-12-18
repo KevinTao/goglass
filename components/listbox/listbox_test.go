@@ -351,3 +351,76 @@ func TestListboxCustomSlotsAndChildButton(t *testing.T) {
 		t.Fatal("expected Render callback to receive selected=true")
 	}
 }
+
+func TestListboxStickySectionHeaders(t *testing.T) {
+	sel := 0
+	var sc ui.ScrollState
+	items := []Item{
+		{ID: "a1", Section: "Section A", Label: "Alpha 1"},
+		{ID: "a2", Section: "Section A", Label: "Alpha 2"},
+		{ID: "a3", Section: "Section A", Label: "Alpha 3"},
+		{ID: "a4", Section: "Section A", Label: "Alpha 4"},
+		{ID: "b1", Section: "Section B", Label: "Beta 1"},
+		{ID: "b2", Section: "Section B", Label: "Beta 2"},
+		{ID: "b3", Section: "Section B", Label: "Beta 3"},
+		{ID: "b4", Section: "Section B", Label: "Beta 4"},
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		New(c, &sel, items,
+			Columns(2),
+			RowHeight(100),
+			MaxHeight(220),
+			Scroll(&sc),
+			Highlight(false),
+			StickyHeaders(true),
+		)
+	}, 460, 260)
+
+	hdrA, ok := tt.AccessByRole(ui.RoleHeading, "Section A")
+	if !ok {
+		t.Fatalf("missing Section A heading: %v", tt.Texts())
+	}
+	topY := hdrA.Bounds.Y
+
+	// Scroll halfway through Section A: Section A heading must remain pinned at topY.
+	sc.Y = 70
+	tt.Frame()
+	hdrA, ok = tt.AccessByRole(ui.RoleHeading, "Section A")
+	if !ok {
+		t.Fatal("Section A heading disappeared while scrolling inside Section A")
+	}
+	if hdrA.Bounds.Y < topY-1 || hdrA.Bounds.Y > topY+1 {
+		t.Fatalf("expected Section A heading pinned near y=%.1f, got %.1f", topY, hdrA.Bounds.Y)
+	}
+
+	// Scroll well into Section B: Section B heading must now be pinned at topY.
+	sc.Y = 290
+	tt.Frame()
+	hdrB, ok := tt.AccessByRole(ui.RoleHeading, "Section B")
+	if !ok {
+		t.Fatalf("Section B heading missing after scroll: %v", tt.Texts())
+	}
+	if hdrB.Bounds.Y < topY-1 || hdrB.Bounds.Y > topY+1 {
+		t.Fatalf("expected Section B heading pinned near y=%.1f, got %.1f", topY, hdrB.Bounds.Y)
+	}
+
+	if err := tt.Click("Beta 2"); err != nil {
+		t.Fatal(err)
+	}
+	if sel != 5 {
+		t.Fatalf("expected sel=5 after clicking Beta 2, got %d", sel)
+	}
+}
+
+func TestOverscanForRow(t *testing.T) {
+	if got := overscanForRow(30); got != 3 {
+		t.Fatalf("compact SM rowStride=30 overscan = %d, want 3", got)
+	}
+	if got := overscanForRow(37); got != 3 {
+		t.Fatalf("compact MD rowStride=37 overscan = %d, want 3", got)
+	}
+	if got := overscanForRow(228); got != 1 {
+		t.Fatalf("tall PhotoCard rowStride=228 overscan = %d, want 1", got)
+	}
+}

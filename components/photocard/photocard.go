@@ -696,8 +696,11 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 	// Smooth hover, selection, and keyboard focus states (NonMotion so color
 	// feedback stays smooth under ReduceMotion).
 	hovered := interactive && el.Hovered()
-	btn, held := el.PressedButton()
-	pressed := interactive && held && btn == 0
+	var pressed bool
+	if interactive {
+		btn, held := el.PressedButton()
+		pressed = held && btn == 0
+	}
 	focused := interactive && el.FocusVisible()
 
 	var hov, sel, foc float32
@@ -778,35 +781,42 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 		el.Material(frameMat)
 	}
 
-	// Soft bottom contact shadow.
-	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 6, 16, -8, t.Shade.Alpha(0.55))
+	// Soft bottom contact shadow; reserve the wide 16px ambient blur shadow for
+	// hovered/selected cards so large scrolling photo grids stay smooth.
+	el.Shadow(0, 1, 2, 0, t.Contact)
+	if hov > 0.01 || sel > 0.01 {
+		el.Shadow(0, 6, 16, -8, t.Shade.Alpha(0.55*max(hov, sel)))
+	}
 
 	// Card body draw:
 	//   - Solid: smoked micro-glass fill + subtle vertical sheen + top 1px
 	//     specular hairline + outer hairline border + pointer micro-glow.
+	//     Uses mygo's native GPU rounded-rect primitives (Fill/FillGradient/Stroke)
+	//     to avoid per-card CPU path rasterization and offscreen clip masks.
 	//   - Liquid / Lens / Custom: material paints the optical glass backdrop;
 	//     Draw adds subtle pointer micro-glow on the frame & .photo-info strip.
 	fill, rim, edge := frameColors(c, t, hov, sel, reduceTrans)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		if cfg.skin == skinSolid {
-			insets := []face.Line{{Y: t.Hairline, C: rim}}
-			face.DrawRadii(p, r, outerRadii, 0, fill, ui.Color{}, insets, 1)
+			p.Fill(r, fill, outerRadius)
 			if !reduceTrans {
 				sheenTop := ui.RGB(255, 255, 255).Alpha(0.032 + 0.025*hov + 0.035*sel)
 				if !t.Dark {
 					sheenTop = ui.RGB(255, 255, 255).Alpha(0.24 + 0.10*hov + 0.12*sel)
 				}
-				corner.Clip(p, r, outerRadii, func() {
-					p.FillGradient(r, ui.LinearGradient{
-						Angle: 180,
-						Stops: []ui.GradientStop{
-							{Color: sheenTop, At: 0},
-							{Color: ui.Transparent, At: 0.42},
-						},
-					}, 0)
-				})
+				p.FillGradient(r, ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: sheenTop, At: 0},
+						{Color: ui.Transparent, At: 0.42},
+					},
+				}, outerRadius)
 			}
-			face.RingRadii(p, r, outerRadii, t.Hairline, edge)
+			if rim.A > 0 && r.W > outerRadius*1.5 {
+				insetX := outerRadius * 0.65
+				p.Fill(ui.Rect{X: r.X + insetX, Y: r.Y + t.Hairline, W: r.W - 2*insetX, H: t.Hairline}, rim, 0)
+			}
+			p.Stroke(r, edge, outerRadius, t.Hairline)
 		}
 
 		// Pointer-following micro-glow on frame & bottom .photo-info strip.
@@ -867,7 +877,6 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 			photoBox.AspectRatio(cfg.aspectRatio)
 		}
 
-		innerRadii := corner.Uniform(innerRadius)
 		photoBg := photoMatColor(t)
 		photoEdge := ui.RGB(255, 255, 255).Alpha(0.06)
 		if !t.Dark {
@@ -875,7 +884,7 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 		}
 
 		photoBox.Draw(func(p *ui.Painter, r ui.Rect) {
-			corner.Clip(p, r, innerRadii, func() {
+			p.Clip(r, innerRadius, func() {
 				p.Fill(r, photoBg, 0)
 				if src != nil {
 					p.Image(src, r, cfg.fit)
@@ -884,7 +893,7 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 				}
 			})
 			// Subtle inner seating hairline around the photo thumbnail.
-			corner.Stroke(p, r, innerRadii, t.Hairline, photoEdge)
+			p.Stroke(r, photoEdge, innerRadius, t.Hairline)
 		})
 
 		// Corner overlays: callers may override any of the four corners via
@@ -911,19 +920,19 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 					ui.Row(c).Absolute().Top(m.cornerInset).Right(m.cornerInset).
 						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.topRight)
 				} else if showFav {
-					favClicked = buildFavoriteBadge(c, cfg, m, hov)
+					favClicked = buildFavoriteBadge(c, t, cfg, m, hov)
 				}
 				if cfg.bottomLeft != nil {
 					ui.Row(c).Absolute().Bottom(m.cornerInset).Left(m.cornerInset).
 						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.bottomLeft)
 				} else if cfg.badge != "" {
-					buildCornerTextBadge(c, cfg, m, cfg.badge, true)
+					buildCornerTextBadge(c, t, cfg, m, cfg.badge, true)
 				}
 				if cfg.bottomRight != nil {
 					ui.Row(c).Absolute().Bottom(m.cornerInset).Right(m.cornerInset).
 						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.bottomRight)
 				} else if cfg.meta != "" {
-					buildCornerTextBadge(c, cfg, m, cfg.meta, false)
+					buildCornerTextBadge(c, t, cfg, m, cfg.meta, false)
 				}
 				if cfg.overlay != nil {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(2).Children(cfg.overlay)
@@ -1140,9 +1149,64 @@ func badgeSkinOption(cfg config) badge.Option {
 	}
 }
 
-func buildCornerTextBadge(c *ui.Context, cfg config, m metrics, label string, left bool) {
-	b := badge.New(c, label, m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)).
-		Absolute().Bottom(m.cornerInset).ZIndex(2)
+// buildSolidTextBadge draws a zero-blur GPU pill badge over the photo viewport
+// for Solid skin so large scrolling photo grids avoid per-badge Backdrop Blur passes.
+func buildSolidTextBadge(c *ui.Context, t theme.Theme, m metrics, label string) ui.Element {
+	h, padX, font := float32(20), float32(7), float32(11)
+	if m.badgeSize == badge.MD {
+		h, padX, font = 24, 9, 12
+	}
+	fill := ui.RGB(14, 16, 24).Alpha(0.72)
+	border := ui.RGB(255, 255, 255).Alpha(0.18)
+	textCol := ui.RGB(246, 248, 252)
+	el := ui.Row(c).Shrink(0).Height(h).Padding(0, padX).Radius(h / 2).
+		AlignItems(ui.Center).Justify(ui.Center)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		rad := r.H / 2
+		p.Fill(r, fill, rad)
+		p.Stroke(r, border, rad, t.Hairline)
+	})
+	el.Children(func() {
+		ui.Text(c, label).FontSize(font).FontWeight(500).TextColor(textCol).SingleLine()
+	})
+	return el
+}
+
+// buildSolidIconBadge draws a zero-blur GPU circular icon pill over the photo
+// viewport for Solid skin (check / favorite badges).
+func buildSolidIconBadge(c *ui.Context, t theme.Theme, m metrics, icon *ui.SVG, tint ui.Color) ui.Element {
+	iconSize := float32(11)
+	if m.badgeSize == badge.MD {
+		iconSize = 12
+	}
+	fill := ui.RGB(14, 16, 24).Alpha(0.68)
+	border := ui.RGB(255, 255, 255).Alpha(0.20)
+	if tint.A > 0 {
+		fill = tint.Alpha(0.90)
+		border = ui.RGB(255, 255, 255).Alpha(0.28)
+	}
+	iconCol := ui.RGB(255, 255, 255)
+	el := ui.Row(c).Shrink(0).Width(m.iconBtn).Height(m.iconBtn).Radius(m.iconBtn / 2).
+		AlignItems(ui.Center).Justify(ui.Center)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		rad := r.H / 2
+		p.Fill(r, fill, rad)
+		p.Stroke(r, border, rad, t.Hairline)
+	})
+	el.Children(func() {
+		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconCol).Shrink(0)
+	})
+	return el
+}
+
+func buildCornerTextBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, label string, left bool) {
+	var b ui.Element
+	if cfg.skin == skinSolid {
+		b = buildSolidTextBadge(c, t, m, label).Absolute().Bottom(m.cornerInset).ZIndex(2)
+	} else {
+		b = badge.New(c, label, m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)).
+			Absolute().Bottom(m.cornerInset).ZIndex(2)
+	}
 	if left {
 		b.Left(m.cornerInset)
 	} else {
@@ -1198,24 +1262,40 @@ func buildCheckBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, hov, s
 		return false
 	}
 
-	opts := []badge.Option{
-		m.badgeSize,
-		badge.Pill(true),
-		badgeSkinOption(cfg),
-	}
+	var ic *ui.SVG
+	var tint ui.Color
 	if cfg.selected {
-		ic := checkIcon
+		ic = checkIcon
 		if cfg.checkIcon != nil {
 			ic = cfg.checkIcon
 		}
-		opts = append(opts, badge.Leading(ic))
 		if cfg.tint.A > 0 {
-			opts = append(opts, badge.Tint(cfg.tint))
+			tint = cfg.tint
 		} else {
-			opts = append(opts, badge.Primary)
+			tint = t.Progress
 		}
 	} else {
-		opts = append(opts, badge.Leading(circleIcon))
+		ic = circleIcon
+	}
+
+	renderBadge := func() ui.Element {
+		if cfg.skin == skinSolid {
+			return buildSolidIconBadge(c, t, m, ic, tint)
+		}
+		opts := []badge.Option{
+			m.badgeSize,
+			badge.Pill(true),
+			badgeSkinOption(cfg),
+			badge.Leading(ic),
+		}
+		if cfg.selected {
+			if cfg.tint.A > 0 {
+				opts = append(opts, badge.Tint(cfg.tint))
+			} else {
+				opts = append(opts, badge.Primary)
+			}
+		}
+		return badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
 	}
 
 	if cfg.onSelect != nil && !cfg.disabled {
@@ -1235,21 +1315,19 @@ func buildCheckBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, hov, s
 			btn.Scale(sc, sc)
 		}
 		btn.Children(func() {
-			badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
+			renderBadge()
 		})
 		return btn.Clicked()
 	}
 
-	b := badge.New(c, "", opts...).Absolute().Top(m.cornerInset).Left(m.cornerInset).
-		Padding(0).Width(m.iconBtn).Height(m.iconBtn).ZIndex(2)
+	b := renderBadge().Absolute().Top(m.cornerInset).Left(m.cornerInset).ZIndex(2)
 	if alpha < 0.99 {
 		b.Opacity(alpha)
 	}
-	_ = t
 	return false
 }
 
-func buildFavoriteBadge(c *ui.Context, cfg config, m metrics, hov float32) bool {
+func buildFavoriteBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, hov float32) bool {
 	alpha := hov * 0.95
 	if cfg.favorite {
 		alpha = 1
@@ -1258,30 +1336,38 @@ func buildFavoriteBadge(c *ui.Context, cfg config, m metrics, hov float32) bool 
 		return false
 	}
 
-	opts := []badge.Option{
-		m.badgeSize,
-		badge.Pill(true),
-		badgeSkinOption(cfg),
-	}
+	var ic *ui.SVG
+	var tint ui.Color
 	if cfg.favorite {
-		ic := heartFilledIcon
+		ic = heartFilledIcon
 		if cfg.heartFilled != nil {
 			ic = cfg.heartFilled
 		}
-		favCol := cfg.favoriteColor
-		if favCol.A == 0 {
-			favCol = ui.Oklch(0.68, 0.21, 18)
+		tint = cfg.favoriteColor
+		if tint.A == 0 {
+			tint = ui.Oklch(0.68, 0.21, 18)
 		}
-		opts = append(opts,
-			badge.Leading(ic),
-			badge.Tint(favCol),
-		)
 	} else {
-		ic := heartOutlineIcon
+		ic = heartOutlineIcon
 		if cfg.heartOutline != nil {
 			ic = cfg.heartOutline
 		}
-		opts = append(opts, badge.Leading(ic))
+	}
+
+	renderBadge := func() ui.Element {
+		if cfg.skin == skinSolid {
+			return buildSolidIconBadge(c, t, m, ic, tint)
+		}
+		opts := []badge.Option{
+			m.badgeSize,
+			badge.Pill(true),
+			badgeSkinOption(cfg),
+			badge.Leading(ic),
+		}
+		if cfg.favorite {
+			opts = append(opts, badge.Tint(tint))
+		}
+		return badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
 	}
 
 	if cfg.onFavorite != nil && !cfg.disabled {
@@ -1301,13 +1387,12 @@ func buildFavoriteBadge(c *ui.Context, cfg config, m metrics, hov float32) bool 
 			btn.Scale(sc, sc)
 		}
 		btn.Children(func() {
-			badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
+			renderBadge()
 		})
 		return btn.Clicked()
 	}
 
-	b := badge.New(c, "", opts...).Absolute().Top(m.cornerInset).Right(m.cornerInset).
-		Padding(0).Width(m.iconBtn).Height(m.iconBtn).ZIndex(2)
+	b := renderBadge().Absolute().Top(m.cornerInset).Right(m.cornerInset).ZIndex(2)
 	if alpha < 0.99 {
 		b.Opacity(alpha)
 	}

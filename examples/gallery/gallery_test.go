@@ -1226,7 +1226,7 @@ func TestNewComponentsPages(t *testing.T) {
 			app.page = pageListbox
 			app.skin = skin
 			tt := ui.NewTester(app.view, width, height)
-			if tt.Image() == nil || !tt.HasText("Singapore 01") {
+			if tt.Image() == nil || !tt.HasText("Singapore 01") || !tt.HasText("DSC04821.ARW") || !tt.HasText("2026-12-18 · Tokyo Dusk") {
 				t.Fatalf("skin=%s listbox page missing content", skinNames[skin])
 			}
 			if skin == skinSolid {
@@ -1244,6 +1244,14 @@ func TestNewComponentsPages(t *testing.T) {
 				}
 				if app.listboxSel != 1 {
 					t.Fatalf("toggling favorite should preserve listboxSel=1, got %d", app.listboxSel)
+				}
+				tt.Scroll(width/2, height-40, 0, 400)
+				tt.Frame()
+				if err := tt.Click("Mojave_Dunes.HEIC"); err != nil {
+					t.Fatal(err)
+				}
+				if app.listboxPhotoSel != 1 {
+					t.Fatalf("expected listboxPhotoSel=1 after clicking PhotoCard item, got %d", app.listboxPhotoSel)
 				}
 			}
 		}
