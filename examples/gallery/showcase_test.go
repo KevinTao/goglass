@@ -32,9 +32,9 @@ func TestShowcasePageInteractive(t *testing.T) {
 	for _, appearance := range []int{appearanceLight, appearanceDark} {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.appearance = appearance
-			app.skin = skin
-			app.page = pageShowcase
+			app.appearance.Set(appearance)
+			app.skin.Set(skin)
+			app.page.Set(pageShowcase)
 			app.softwareLens = true
 
 			tt := ui.NewTester(app.view, width, height)
@@ -47,7 +47,7 @@ func TestShowcasePageInteractive(t *testing.T) {
 			}
 
 			// Switch to Practices tab.
-			app.showcase.tab = showcasePractices
+			app.showcase.tab.Set(showcasePractices)
 			tt.Frame()
 			tt.Advance(200 * time.Millisecond)
 			if _, ok := tt.Find("Evening Breathing Reset"); !ok {
@@ -55,7 +55,7 @@ func TestShowcasePageInteractive(t *testing.T) {
 			}
 
 			// Switch to Assistants tab.
-			app.showcase.tab = showcaseAssistants
+			app.showcase.tab.Set(showcaseAssistants)
 			tt.Frame()
 			tt.Advance(200 * time.Millisecond)
 			if _, ok := tt.Find("Mirror"); !ok {
@@ -91,17 +91,17 @@ func TestRenderShowcasePreviews(t *testing.T) {
 	}
 	for _, tc := range cases {
 		app := newDemo()
-		app.appearance = tc.appearance
-		app.skin = tc.skin
-		app.page = tc.page
-		app.showcase.tab = tc.tab
+		app.appearance.Set(tc.appearance)
+		app.skin.Set(tc.skin)
+		app.page.Set(tc.page)
+		app.showcase.tab.Set(tc.tab)
 		app.softwareLens = true
 
 		tt := ui.NewTester(app.view, width, height)
 		tt.SetScale(2)
 		tt.Advance(450 * time.Millisecond)
 		if tc.scrollY > 0 {
-			tt.Scroll(width/2+100, height/2, 0, tc.scrollY)
+			tt.Scroll(ui.Point{X: width/2 + 100, Y: height / 2}, 0, tc.scrollY)
 			tt.Frame()
 			tt.Advance(200 * time.Millisecond)
 		}

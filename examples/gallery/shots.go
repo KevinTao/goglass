@@ -91,34 +91,39 @@ func writeShots(dir string, base *demo) error {
 	}
 
 	for _, s := range shots {
-		app := *base
+		app := newDemo()
+		app.photo, app.photoDark = base.photo, base.photoDark
+		app.appearance.Set(base.appearance.Peek())
+		app.skin.Set(base.skin.Peek())
+		app.backdrop.Set(base.backdrop.Peek())
 		app.softwareLens = true
 		if s.dark {
-			app.appearance = appearanceDark
+			app.appearance.Set(appearanceDark)
 		}
 		if s.liquid {
-			app.skin = skinLiquid
+			app.skin.Set(skinLiquid)
 		}
 		if s.lens {
-			app.skin = skinLens
+			app.skin.Set(skinLens)
 		}
 		if s.glitter {
-			app.backdrop = backdropGlitter
+			app.backdrop.Set(backdropGlitter)
 		}
-		app.page = s.page
-		tt := ui.NewTester(app.view, width, height)
+		app.page.Set(s.page)
+		tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})
 		tt.SetScale(2)
 		// The colors of a button ease over 150 ms; let them arrive.
-		tt.Advance(250 * time.Millisecond)
+		tt.Advance(250*time.Millisecond - testerRefresh)
 		if s.do != nil {
 			s.do(tt)
-			tt.Advance(250 * time.Millisecond)
+			tt.Advance(250*time.Millisecond - testerRefresh)
 		}
 
 		path := filepath.Join(dir, s.name+".jpg")
 		if err := writeJPEG(path, tt); err != nil {
 			return err
 		}
+		tt.Close()
 		fmt.Println(path)
 	}
 	return nil
@@ -144,7 +149,7 @@ func writeJPEG(path string, tt *ui.Tester) error {
 
 // scrollDown scrolls the gallery to the card and the field.
 func scrollDown(tt *ui.Tester) {
-	tt.Scroll(width/2, height/2, 0, 600)
+	tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, 600)
 	tt.Frame()
 }
 
@@ -160,7 +165,7 @@ func scrollToText(tt *ui.Tester, text string) {
 		if r.Y < top+2 && r.Y > top-2 {
 			return
 		}
-		tt.Scroll(width/2, height/2, 0, r.Y-top)
+		tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, r.Y-top)
 		tt.Frame()
 	}
 }
@@ -168,14 +173,14 @@ func scrollToText(tt *ui.Tester, text string) {
 // hover moves the pointer to the middle of the element showing text.
 func hover(tt *ui.Tester, text string) {
 	if r, ok := tt.Find(text); ok {
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	}
 }
 
 // press holds the pointer down on the middle of the element showing text.
 func press(tt *ui.Tester, text string) {
 	if r, ok := tt.Find(text); ok {
-		tt.Press(r.X+r.W/2, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0)
 		tt.Frame()
 	}
 }
@@ -185,7 +190,7 @@ func press(tt *ui.Tester, text string) {
 func openRole(tt *ui.Tester, name string) {
 	if info, ok := tt.AccessByRole(ui.RolePopUpButton, name); ok {
 		r := info.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 }
@@ -195,7 +200,7 @@ func openRole(tt *ui.Tester, name string) {
 func pressSlider(tt *ui.Tester, name string) {
 	if info, ok := tt.AccessByRole(ui.RoleSlider, name); ok {
 		r := info.Bounds
-		tt.Press(r.X+r.W/2, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0)
 		tt.Frame()
 	}
 }
@@ -205,7 +210,7 @@ func pressSlider(tt *ui.Tester, name string) {
 func pressRole(tt *ui.Tester, name string) {
 	if info, ok := tt.AccessByRole(ui.RoleButton, name); ok {
 		r := info.Bounds
-		tt.Press(r.X+r.W/2, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0)
 		tt.Frame()
 	}
 }
@@ -219,17 +224,22 @@ func dragTimeBar(tt *ui.Tester) {
 	}
 	r := info.Bounds
 	x := r.X + r.W/2
-	tt.Press(x, r.Y+r.H*0.42)
+	tt.Press(ui.Point{X: x, Y: r.Y + r.H*0.42}, 0)
 	tt.Frame()
-	tt.Move(x, r.Y+r.H*0.58)
+	tt.MoveTo(ui.Point{X: x, Y: r.Y + r.H*0.58})
 	tt.Frame()
 }
 
 // settleGauge lets the needle arrive and the scale finish its sweep before a
 // snapshot shows them.
 func settleGauge(tt *ui.Tester) {
-	tt.Advance(750 * time.Millisecond)
+	tt.Advance(750*time.Millisecond - testerRefresh)
 }
+
+// Advance includes a final 16 ms tester frame. Count it in the snapshot interval.
+const testerRefresh = 16 * time.Millisecond
+
+var shotEpoch = time.Unix(1000000, 0)
 
 // centerUnknown advances the tester's clock until the bars of unknown length
 // are in the middle of their tracks, for a snapshot that shows the segment.
@@ -237,6 +247,6 @@ func settleGauge(tt *ui.Tester) {
 func centerUnknown(tt *ui.Tester) {
 	const period = 1400 * time.Millisecond // progress's own turn
 	target := period/2 - 250*time.Millisecond
-	phase := time.Duration(tt.Now().UnixNano()) % period
-	tt.Advance((target - phase + period) % period)
+	phase := time.Duration(shotEpoch.Add(250*time.Millisecond+testerRefresh).UnixNano()) % period
+	tt.Advance((target-phase+period)%period - testerRefresh)
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -33,7 +34,23 @@ var calendarCheck = calendarSymbol("M5 12l6 6L20 5")
 
 type calendarPopup struct {
 	morph.Transition
-	selected, speed, curveIdx int
+	selected, speed, curveIdx *ui.Signal[int]
+	track                     *ui.Signal[morph.Transition]
+	time                      *ui.Signal[float64]
+}
+
+func (s *calendarPopup) init() {
+	if s.track != nil {
+		return
+	}
+	s.selected, s.speed, s.curveIdx = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
+	s.track = ui.NewSignal(s.Transition)
+	s.time = ui.NewSignal(s.Time)
+}
+func (s *calendarPopup) reset() {
+	s.Transition = morph.Transition{}
+	s.track.Set(s.Transition)
+	s.time.Set(0)
 }
 
 var morphCurveItems = func() []dropdown.Item {
@@ -46,18 +63,15 @@ var morphCurveItems = func() []dropdown.Item {
 }()
 
 func (s *calendarPopup) timingCurve() ui.Easing {
-	if s.curveIdx <= 0 {
-		return nil
+	i := s.curveIdx.Get()
+	if i > 0 && i < len(curve.All) {
+		return curve.All[i].Easing()
 	}
-	if s.curveIdx < len(curve.All) {
-		return curve.All[s.curveIdx].Easing()
-	}
-	if s.curveIdx == len(curve.All) {
+	if i == len(curve.All) {
 		return curve.BackOut(2.5)
 	}
 	return nil
 }
-
 func (s *calendarPopup) duration() time.Duration {
 	if s.Returning {
 		return morph.CloseDuration
@@ -70,186 +84,192 @@ func (s *calendarPopup) duration() time.Duration {
 var calendarToolbar = morph.Endpoint{Bounds: ui.Rect{X: 223, Y: 15, W: 164, H: 44}, Radius: 22}
 var calendarMenu = morph.Endpoint{Bounds: ui.Rect{X: 139, Y: 15, W: 251, H: 146}, Radius: 34}
 
-func (app *demo) iosPopupPage(c *ui.Context, t theme.Theme) {
+func (app *demo) iosPopupPage(c *ui.Context) {
 	s := &app.iosPopup
-	s.Advance(c.Now(), s.duration()<<s.speed, c.Preferences().ReduceMotion)
-	bar := calendarToolbar.Bounds
-	surface := morph.NewSurface(app.popupSkin(), t)
-	surface.Material.SoftwareLens = app.softwareLens
-	ui.Column(c).Width(402).AlignSelf(ui.Center).Gap(16).Children(func() {
-		var panel, trigger ui.Element
-		ui.Box(c).Size(402, 202).Background(t.Popover.Alpha(1)).Radius(26).Clip().Children(func() {
-			calendarWeek(c, t)
-			trigger = ui.ButtonBase(c).Absolute().Left(bar.X).Top(bar.Y).Size(bar.W, bar.H).Radius(calendarToolbar.Radius).
-				Role(ui.RolePopUpButton).Label("Calendar view").HasPopup(ui.PopupMenu).
-				Expanded(s.Open).Cursor(ui.CursorPointer)
-			clicked := trigger.Clicked()
-			if clicked {
-				s.Play(c.Now(), !s.Open)
-			}
-			phase, returning := float32(s.Time), s.Returning
-			if s.Progress() == 0 && (trigger.Pressed() || clicked) && !c.Preferences().ReduceMotion {
-				phase = trigger.AnimateTo("lift", 1, motion.Press) * .0286
-				returning = false
-			} else {
-				trigger.Jump("lift", 0)
-			}
-			style := morph.DefaultStyle()
-			style.Curve = s.timingCurve()
-			f := style.Resolve(calendarToolbar, calendarMenu, morph.Down, phase, returning)
-			ui.Box(c).Absolute().Left(0).Top(0).Size(402, 202).PassThrough().
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					from, to := calendarToolbar, calendarMenu
-					from.Bounds.X += r.X
-					from.Bounds.Y += r.Y
-					to.Bounds.X += r.X
-					to.Bounds.Y += r.Y
-					frame := style.Resolve(from, to, morph.Down, phase, returning)
-					frame.Paint(p, t, surface, 13)
-				}).Children(func() {
-				s.toolbar(c, t, f)
-				panel = s.menu(c, t, f, trigger)
-			})
-		})
-
-		controls := ui.Column(c).Gap(12).FillWidth()
-		controls.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).FillWidth().Children(func() {
-				label, target := "Open menu", !s.Open
-				if s.Open {
-					label = "Close menu"
-				}
-				if !s.Running() && s.Time > 0 && s.Time < 1 {
-					label, target = "Resume", !s.Returning
-				}
-				if app.button(c, label, button.Primary, button.SM).Width(108).Clicked() {
-					s.Play(c.Now(), target)
-				}
-				ui.Spacer(c)
-				tabs.New(c, &s.speed, tabs.Labels("1×", "0.5×", "0.25×"), append(app.tabOptions(),
-					tabs.Name("Playback speed"), tabs.SM, tabs.Equal(true))...).Width(200)
-			})
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				label := "Opening"
-				if s.Returning {
-					label = "Closing"
-				}
-				ui.Text(c, label).FontSize(12).Width(52).TextColor(t.Foreground)
-				opts := append(app.sliderOptions(), slider.SM, slider.Label("Animation time"))
-				scrub := slider.New(c, &s.Time, 0, 1, opts...)
-				scrub.Grow(1)
-				if scrub.Changed() {
-					s.Seek(s.Time)
-					c.Invalidate()
-				}
-				ui.Text(c, fmt.Sprintf("%.0f / %d ms", s.Time*float64(s.duration().Milliseconds()), s.duration().Milliseconds())).FontSize(12).Width(90).TextAlign(ui.End).TextColor(t.Foreground)
-			})
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Curve").FontSize(12).Width(52).TextColor(t.Foreground)
-				opts := append(app.selectOptions(), dropdown.SM, dropdown.Name("Timing curve"), dropdown.MaxHeight(260))
-				dropdown.New(c, &s.curveIdx, morphCurveItems, opts...).Grow(1)
-			})
-		})
-		if s.Open && c.Shortcut(0, ui.KeyEscape) {
-			trigger.Focus()
-			s.Play(c.Now(), false)
-		} else if s.Open && !controls.PressedInside() && !trigger.PressedInside() && panel.PressedOutside() {
-			s.Play(c.Now(), false)
-		}
-	})
-	if s.Running() {
-		c.AnimationFrame()
+	s.init()
+	update := func() bool {
+		s.Advance(c.Now(), s.duration()<<s.speed.Peek(), c.Preferences().ReduceMotion)
+		s.track.Set(s.Transition)
+		s.time.Set(s.Time)
+		return s.Running()
 	}
+	loop := ui.OnFrame(func(ui.Frame) bool { return update() })
+	play := func(open bool) {
+		s.Play(c.Now(), open)
+		if update() {
+			loop.Start()
+		}
+	}
+	bar := calendarToolbar.Bounds
+	skin := app.popupSkin()
+	var trigger ui.Element
+	closeMenu := func() {
+		if s.Open {
+			trigger.Focus()
+			play(false)
+		}
+	}
+	ui.Column().Style(sty.Width(402), sty.AlignSelf(sty.Center), sty.Gap(16)).OnPressOutside(func() {
+		if s.Open {
+			play(false)
+		}
+	}).Children(func() {
+		ui.Box().Style(sty.Width(402), sty.Height(202), sty.Background(galleryPopover.Alpha(1)), sty.Radius(26), sty.Overflow(sty.Clip)).Children(func() {
+			ui.Box().Style(sty.Width(402), sty.Height(202)).OnPressInside(closeMenu).Children(func() { calendarWeek(c) })
+			held := ui.NewSignal(false)
+			trigger = ui.ButtonBase().Style(sty.Position(sty.Absolute), sty.Left(bar.X), sty.Top(bar.Y), sty.Width(bar.W), sty.Height(bar.H), sty.Radius(calendarToolbar.Radius), sty.Cursor(sty.CursorPointer)).
+				Role(ui.RolePopUpButton).Label("Calendar view").HasPopup(ui.PopupMenu).Expanded(func() bool { return s.track.Get().Open }).
+				OnPress(held.Set).OnClick(func() { play(!s.Open) })
+			lift := ui.AnimateTo(func() float32 { return motion.Bool(held.Get()) }, motion.Press)
+			resolve := func(x, y float32) morph.Frame {
+				v := s.track.Get()
+				phase, returning := float32(v.Time), v.Returning
+				if v.Progress() == 0 && held.Get() && !c.Preferences().ReduceMotion {
+					phase, returning = lift.Get()*.0286, false
+				}
+				style := morph.DefaultStyle()
+				style.Curve = s.timingCurve()
+				from, to := calendarToolbar, calendarMenu
+				from.Bounds.X += x
+				from.Bounds.Y += y
+				to.Bounds.X += x
+				to.Bounds.Y += y
+				return style.Resolve(from, to, morph.Down, phase, returning)
+			}
+			pose := ui.NewMemo(func() morph.Frame { return resolve(0, 0) })
+			canvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(402), sty.Height(202)).PassThrough(true)
+			ui.Effect(func() { pose.Get(); canvas.Repaint() })
+			canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+				v := resolve(r.X, r.Y)
+				tokens := theme.FromUI(p.Theme())
+				surface := morph.NewSurface(skin, tokens)
+				surface.Material.SoftwareLens = app.softwareLens
+				v.Paint(p, tokens, surface, 13)
+			})
+			canvas.Children(func() { s.toolbar(pose.Get); s.menu(pose.Get, trigger, closeMenu) })
+		})
+		ui.Column().Style(sty.Gap(12), sty.Width(sty.Fill)).Children(func() {
+			ui.Row().Style(sty.Align(sty.Center), sty.Width(sty.Fill)).Children(func() {
+				label := func() string {
+					v := s.track.Get()
+					if !v.Running() && v.Time > 0 && v.Time < 1 {
+						return "Resume"
+					}
+					if v.Open {
+						return "Close menu"
+					}
+					return "Open menu"
+				}
+				button.New(label, app.buttonOptions(button.Primary, button.SM)...).Style(sty.Width(108)).OnClick(func() {
+					target := !s.Open
+					if !s.Running() && s.Time > 0 && s.Time < 1 {
+						target = !s.Returning
+					}
+					play(target)
+				})
+				ui.Spacer()
+				tabs.New(s.speed, tabs.Labels("1×", "0.5×", "0.25×"), append(app.tabOptions(), tabs.Name("Playback speed"), tabs.SM, tabs.Equal(true))...).Style(sty.Width(200))
+			})
+			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Center)).Children(func() {
+				ui.Text(func() string {
+					if s.track.Get().Returning {
+						return "Closing"
+					}
+					return "Opening"
+				}).Style(sty.FontSize(12), sty.Width(52), sty.TextColor(sty.Palette.Text))
+				opts := append(app.sliderOptions(), slider.SM, slider.Label("Animation time"), slider.OnChange(func(v float64) { s.Seek(v); s.track.Set(s.Transition) }))
+				slider.New(s.time, 0, 1, opts...).Style(sty.Grow(1))
+				ui.Text(func() string {
+					v := s.track.Get()
+					ms := s.duration().Milliseconds()
+					return fmt.Sprintf("%.0f / %d ms", v.Time*float64(ms), ms)
+				}).Style(sty.FontSize(12), sty.Width(90), sty.TextAlign(sty.End), sty.TextColor(sty.Palette.Text))
+			})
+			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Center)).Children(func() {
+				ui.Text("Curve").Style(sty.FontSize(12), sty.Width(52), sty.TextColor(sty.Palette.Text))
+				opts := append(app.selectOptions(), dropdown.SM, dropdown.Name("Timing curve"), dropdown.MaxHeight(260))
+				dropdown.New(s.curveIdx, morphCurveItems, opts...).Style(sty.Grow(1))
+			})
+		})
+		ui.Shortcut(0, ui.KeyEscape, closeMenu)
+	})
 }
-
-func calendarWeek(c *ui.Context, t theme.Theme) {
-	ui.Row(c).Absolute().Left(16).Top(15).Size(100, 44).Radius(22).
-		Border(t.Hairline, t.PopoverEdge).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-		ui.Icon(c, iconChevron).Size(20, 20).Scale(-1, 1)
-		ui.Text(c, "十二月").FontSize(16).FontWeight(500)
+func calendarWeek(c *ui.Context) {
+	readTheme := theme.Track(c)
+	ui.Row().Style(sty.Position(sty.Absolute), sty.Left(16), sty.Top(15), sty.Width(100), sty.Height(44), sty.Radius(22), sty.BorderWidth(func() float32 { return readTheme().Hairline }), sty.BorderColor(galleryPopoverEdge), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(4)).Children(func() {
+		ui.Icon(iconChevron).Style(sty.Width(20), sty.Height(20), sty.ScaleX(-1), sty.ScaleY(1))
+		ui.Text("十二月").Style(sty.FontSize(16), sty.FontWeight(500))
 	})
 	for i, day := range []string{"日", "一", "二", "三", "四", "五", "六"} {
-		ink := t.Foreground
+		ink := sty.Palette.Text
 		if i == 0 || i == 6 {
-			ink = t.MutedText
+			ink = sty.Palette.TextMuted
 		}
-		ui.Column(c).Absolute().Left(float32(i) * 402 / 7).Top(70).Width(402.0 / 7).AlignItems(ui.Center).Gap(4).Children(func() {
-			ui.Text(c, day).FontSize(10).FontWeight(600).TextColor(ink)
-			date := ui.Column(c).Size(42, 42).Radius(21).AlignItems(ui.Center).Justify(ui.Center)
+		ui.Column().Style(sty.Position(sty.Absolute), sty.Left(float32(i)*402/7), sty.Top(70), sty.Width(402.0/7), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
+			ui.Text(day).Style(sty.FontSize(10), sty.FontWeight(600), sty.TextColor(ink))
+			date := ui.Column().Style(sty.Width(42), sty.Height(42), sty.Radius(21), sty.Align(sty.Center), sty.Justify(sty.Center))
 			if i == 3 {
-				date.Background(ui.RGB(255, 56, 60))
-				ink = ui.RGB(255, 255, 255)
+				date.Style(sty.Background(sty.RGB(255, 56, 60)))
+				ink = sty.RGB(255, 255, 255)
 			}
 			date.Children(func() {
-				ui.Text(c, fmt.Sprint(i+13)).FontSize(18).TextColor(ink)
-				ui.Text(c, []string{"初五", "初六", "初七", "初八", "初九", "初十", "十一"}[i]).FontSize(10).TextColor(ink)
+				ui.Text(fmt.Sprint(i+13)).Style(sty.FontSize(18), sty.TextColor(ink))
+				ui.Text([]string{"初五", "初六", "初七", "初八", "初九", "初十", "十一"}[i]).Style(sty.FontSize(10), sty.TextColor(ink))
 			})
 		})
 	}
-	ui.Box(c).Absolute().Top(136).Left(0).Right(0).Height(1).Background(t.Border)
-	ui.Column(c).Absolute().Top(136).Left(0).Right(0).
-		Padding(8, 0).AlignItems(ui.Center).Gap(4).Children(func() {
-		ui.Text(c, "2026年12月16日 – 周三").FontSize(15).FontWeight(600)
-		ui.Text(c, "丙午年冬月初八").FontSize(14).TextColor(t.MutedText)
+	ui.Box().Style(sty.Position(sty.Absolute), sty.Top(136), sty.Left(0), sty.Right(0), sty.Height(1), sty.Background(sty.Palette.Border))
+	ui.Column().Style(sty.Position(sty.Absolute), sty.Top(136), sty.Left(0), sty.Right(0), sty.Padding(8, 0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
+		ui.Text("2026年12月16日 – 周三").Style(sty.FontSize(15), sty.FontWeight(600))
+		ui.Text("丙午年冬月初八").Style(sty.FontSize(14), sty.TextColor(sty.Palette.TextMuted))
 	})
 }
 
-func (s *calendarPopup) toolbar(c *ui.Context, t theme.Theme, f morph.Frame) {
+func calendarClip(pose func() morph.Frame) sty.Attr {
+	return sty.Dynamic(func() sty.Attr {
+		f := pose()
+		return sty.ClipInset(sty.Inset{Top: f.Bounds.Y, Right: 402 - f.Bounds.X - f.Bounds.W, Bottom: 202 - f.Bounds.Y - f.Bounds.H, Left: f.Bounds.X, Radius: f.Radius})
+	})
+}
+func (s *calendarPopup) toolbar(pose func() morph.Frame) {
 	bar := calendarToolbar.Bounds
-	if f.Source <= 0 {
-		return
-	}
-	ui.Box(c).Absolute().Left(0).Top(0).Size(402, 202).IgnoreInput(true).
-		ClipInset(f.Bounds.Y, 402-f.Bounds.X-f.Bounds.W, 202-f.Bounds.Y-f.Bounds.H, f.Bounds.X, f.Radius).Children(func() {
-		ui.Row(c).Absolute().Left(bar.X).Top(bar.Y).Size(bar.W, bar.H).Opacity(f.Source).Blur(3*(1-f.Source)).
-			Scale(1+.18*(1-f.Source), 1+.3*(1-f.Source)).Translate(0, f.Bounds.Y-bar.Y).
-			AlignItems(ui.Center).Justify(ui.SpaceAround).TextColor(t.Foreground).Children(func() {
-			for _, icon := range []*ui.SVG{calendarViews[s.selected].icon, iconSearch, iconPlus} {
-				ui.Icon(c, icon).Size(24, 24)
+	ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(402), sty.Height(202), calendarClip(pose)).IgnoreInput(true).Children(func() {
+		ui.Row().Style(sty.Position(sty.Absolute), sty.Left(bar.X), sty.Top(bar.Y), sty.Width(bar.W), sty.Height(bar.H), sty.Align(sty.Center), sty.Justify(sty.SpaceAround), sty.TextColor(sty.Palette.Text), sty.Dynamic(func() sty.Attr {
+			f := pose()
+			return sty.Of(sty.Opacity(f.Source), sty.ScaleX(1+.18*(1-f.Source)), sty.ScaleY(1+.3*(1-f.Source)), sty.Translate(0, f.Bounds.Y-bar.Y))
+		})).Blur(func() float64 { return 3 * (1 - float64(pose().Source)) }).Children(func() {
+			ui.Dynamic(func() { ui.Icon(calendarViews[s.selected.Get()].icon).Style(sty.Width(24), sty.Height(24)) })
+			for _, icon := range []*ui.SVG{iconSearch, iconPlus} {
+				ui.Icon(icon).Style(sty.Width(24), sty.Height(24))
 			}
 		})
 	})
 }
-
-func (s *calendarPopup) menu(c *ui.Context, t theme.Theme, f morph.Frame, trigger ui.Element) ui.Element {
-	inert := !s.Open || f.Content < .95
-	panel := ui.Box(c).Key("calendar-menu").Absolute().Left(0).Top(0).Size(402, 202).
-		ClipInset(f.Bounds.Y, 402-f.Bounds.X-f.Bounds.W, 202-f.Bounds.Y-f.Bounds.H, f.Bounds.X, f.Radius).
-		Role(ui.RoleMenu).Label("Calendar views").FocusGroup(ui.Vertical).
-		IgnoreInput(inert).AccessHidden(inert)
-	if f.Content <= 0 {
-		return panel
-	}
+func (s *calendarPopup) menu(pose func() morph.Frame, trigger ui.Element, closeMenu func()) {
+	inert := func() bool { return !s.track.Get().Open || pose().Content < .95 }
+	panel := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(402), sty.Height(202), calendarClip(pose)).
+		Role(ui.RoleMenu).Label("Calendar views").FocusGroup(ui.Vertical).PassThrough(true).IgnoreInput(inert).AccessHidden(inert)
 	panel.Children(func() {
-		// Keep row layout fixed while the mask grows. Text first appears
-		// magnified and soft, then slides right as the check emerges.
 		menu := calendarMenu.Bounds
-		scale := 1 + .5*(1-f.Content)
-		ui.Column(c).Absolute().Left(menu.X).Top(menu.Y).Size(menu.W, menu.H).Padding(10, 8).
-			Scale(scale, scale).Translate(f.Bounds.X-menu.X+(f.Bounds.W-menu.W)/2, f.Bounds.Y-menu.Y+(f.Bounds.H-menu.H)/2).
-			Opacity(f.Content).Blur(5 * (1 - f.Content)).Children(func() {
+		ui.Column().Style(sty.Position(sty.Absolute), sty.Left(menu.X), sty.Top(menu.Y), sty.Width(menu.W), sty.Height(menu.H), sty.Padding(10, 8), sty.Dynamic(func() sty.Attr {
+			f := pose()
+			return sty.Of(sty.Scale(1+.5*(1-f.Content)), sty.Translate(f.Bounds.X-menu.X+(f.Bounds.W-menu.W)/2, f.Bounds.Y-menu.Y+(f.Bounds.H-menu.H)/2), sty.Opacity(f.Content))
+		})).Blur(func() float64 { return 5 * (1 - float64(pose().Content)) }).Children(func() {
 			for i, v := range calendarViews {
-				row := ui.ButtonBase(c).Height(42).FillWidth().Radius(21).Label(v.name).
-					Role(ui.RoleMenuItemRadio).Checked(s.selected == i).Cursor(ui.CursorPointer).
-					AlignItems(ui.Center).Justify(ui.Start).Padding(0, 12).TextColor(t.Foreground)
-				if !inert && trigger.FocusVisible() && i == s.selected {
-					row.Focus()
-				}
-				if row.Pressed() || (c.Preferences().Hover() && row.Hovered()) {
-					row.Background(t.Hover)
-				}
-				row.Children(func() {
-					ui.Icon(c, calendarCheck).Size(17, 17).Opacity(motion.Bool(i == s.selected) * motion.Clamp01((f.Content-.88)/.12))
-					ui.Icon(c, v.icon).Size(22, 22).Margin(0, 14, 0, 8)
-					ui.Text(c, v.name).FontSize(17)
+				selected := func() bool { return s.selected.Get() == i }
+				row := ui.ButtonBase().Style(sty.Height(42), sty.Width(sty.Fill), sty.Radius(21), sty.Cursor(sty.CursorPointer), sty.Align(sty.Center), sty.Justify(sty.Start), sty.Padding(0, 12), sty.TextColor(sty.Palette.Text), sty.Pressed(sty.Background(galleryHover)), sty.Hover(sty.Background(galleryHover))).Label(v.name).Role(ui.RoleMenuItemRadio).Checked(selected)
+				ui.Watch(inert, func(blocked, _ bool) {
+					if !blocked && trigger.FocusVisible() && selected() {
+						row.Focus()
+					}
 				})
-				if !inert && row.Clicked() {
-					s.selected = i
-					s.Play(c.Now(), false)
-					trigger.Focus()
-				}
+				row.Children(func() {
+					ui.Icon(calendarCheck).Style(sty.Width(17), sty.Height(17), sty.Opacity(func() float32 { return motion.Bool(selected()) * motion.Clamp01((pose().Content-.88)/.12) }))
+					ui.Icon(v.icon).Style(sty.Width(22), sty.Height(22), sty.Margin(0, 14, 0, 8))
+					ui.Text(v.name).Style(sty.FontSize(17))
+				})
+				row.OnClick(func() { s.selected.Set(i); closeMenu() })
 			}
 		})
 	})
-	return panel
 }

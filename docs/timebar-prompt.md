@@ -18,10 +18,10 @@
 |---|---|---|
 | 1 | `timebar/timebar.go` | 组件实现；包文档与全部注释用英文 |
 | 2 | `timebar/timebar_test.go` | 几何、抽稀、拖动、滚动联动、标签、动画中间帧、a11y、DST |
-| 3 | `examples/demo/gallery.go` | 新页面 "Time bar"，展示四向 Dock 与三种面 |
-| 4 | `examples/demo/shots.go` | 至少 `timebar`、`timebar-drag`、`timebar-dark` 三个快照条目 |
+| 3 | `examples/gallery/gallery.go` | 新页面 "Time bar"，展示四向 Dock 与三种面 |
+| 4 | `examples/gallery/shots.go` | 至少 `timebar`、`timebar-drag`、`timebar-dark` 三个快照条目 |
 | 5 | `README.md` + `doc.go` | 新章节、组件清单里的一行 |
-| 6 | `docs/timebar.jpg`、`docs/timebar-dark.jpg` | 由 `go run ./examples/demo -shot docs` 生成 |
+| 6 | `docs/timebar.jpg`、`docs/timebar-dark.jpg` | 由 `go run ./examples/gallery -shot docs` 生成 |
 
 ---
 
@@ -41,7 +41,7 @@
 硬约束：
 
 - Go 1.27，mygo v0.10；**不新增依赖**，不改 `vendor/`，不改 mygo。
-- 一个组件一个目录；`New(c *ui.Context, ...) T` 返回内嵌 `ui.Element` 的值；选项是 `type Option interface{ apply(*config) }`。
+- 一个组件一个目录。`New(...) T` 返回内嵌 `ui.Element` 的值；选项是 `type Option interface{ apply(*config) }`。
 - 颜色一律取自 `theme.Resolve(c)`；尺寸取自 theme 或本包常量。
 - 代码注释、包文档、README **一律英文**（仓库风格：完整句子、克制、解释"为什么"而不是"做什么"）。
 - 动画只用 `el.AnimateTo` / `el.Jump` / `el.AnimateColor` + `internal/motion`；**禁止 `time.Ticker` 驱动布局**，禁止在 `Draw` 里改状态。
@@ -90,7 +90,7 @@ type TimeBar struct {
 	// ...
 }
 
-func New(c *ui.Context, value *time.Time, r Range, opts ...Option) TimeBar
+func New(value *ui.Signal[time.Time], r Range, opts ...Option) TimeBar
 
 // 布局
 func Dock(d Dock) Option            // 默认 Right
@@ -123,22 +123,22 @@ func ShowToday(bool) Option // 今天一个小圆点，默认 true
 
 约定：
 
-- `value` 必须非 nil（与 `slider.New` 一致）。取用时归一化到**本地零点**，并把归一化后的值写回 `*value`。
+- `value` 必须非 nil（与 `slider.New` 一致）。取用时归一化到**本地零点**，并把归一化后的值通过 `value.Set(day)` 写回。
 - `Range.Start/End` 也归一化到本地零点；`End` 早于 `Start` 时交换，并写一条 `// the range is read as written` 注释。
 - `AxisAuto`：`Left/Right → AxisY`，`Top/Bottom → AxisX`。README 必须给出"顶部横条 + 纵向长页面"的写法：显式 `timebar.Axis(timebar.AxisY)`。
-- `TimeBar` 的 `Width` / `Height` / `Grow` 等 mygo API 仍然可用；短轴方向必须 `Shrink(0)`，不允许被父布局压缩。
+- `TimeBar` 通过 `Element.Style` 设置尺寸。短轴方向必须 `style.Shrink(0)`，不允许被父布局压缩。
 
 接入示例（README 与 gallery 都要有这一形态）：
 
 ```go
 // 一年之期，一条尺子贴在右侧，拖动它，正文滚到那一天。
-ui.Row(c).Fill().Children(func() {
-	ui.Scroll(c).Grow(1).TrackScroll(&app.timeline).Children(app.days)
-	timebar.New(c, &app.day,
+ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+	ui.ScrollView().Style(style.Grow(1)).TrackScroll(app.timeline).Children(app.days)
+	timebar.New(app.day,
 		timebar.Range{Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
 			End: time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local)},
-		timebar.Dock(timebar.Right),
-		timebar.Scroll(&app.timeline),
+		timebar.Right,
+		timebar.Scroll(app.timeline),
 		timebar.Label("Timeline"),
 	)
 })
@@ -171,7 +171,7 @@ i      = round(f)                       // 用 round，不用 floor：两端才�
 ```
 
 - **`frac` 是连续天序号**（浮点，∈ [0, N-1]），不是像素；像素位置一律用 `pos(frac)` 换算。它是视觉位置的主来源：标签位置、激活刻度、滚动目标都由它派生。唯一例外是悬停：未拖动时另有一个 `hoverFrac`（同构、连续、跟随指针），只驱动悬停预亮与悬停标签，不碰值和滚动，见 §7.4。
-- 逻辑值 `*value` 立即更新；视觉位置 `frac` 允许被弹簧追赶（见 §11）。
+- 逻辑值 `value.Get()` 立即更新；视觉位置 `frac` 允许被弹簧追赶（见 §11）。
 - 指针坐标 → `f`（上面的反函数，clamp 后即为目标 `frac`）；拖动中 `frac` 直接取它。
 - 滚动比例：`fnorm = frac / (N-1)`（`N == 1` 时为 0）。
 
@@ -261,7 +261,7 @@ if d > 4 { w = 0 }
 ### 7.5 性能
 
 - 每帧 O(可见刻度数)，只做 float 运算与 `p.Fill`。
-- 不要 `ui.Local` 存每根刻度的状态。
+- 避免给每根刻度单独分配状态。
 - 不要在 `Draw` 里分配切片；刻度矩形在循环里复用。
 
 ---
@@ -318,7 +318,7 @@ if d > 4 { w = 0 }
 |---|---|
 | 拖动中 | 每帧直接写 `s.Y = target`（不缓动；`frac` 已经平滑，内容跟条走） |
 | 点击 / 键盘 / 滚轮 | `s.ScrollTo(0, target, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})` |
-| 外部改 `*value` | 同上，240ms |
+| 外部改 `value.Get()` | 同上，240ms |
 
 > 拖动时不要用 `ScrollTo`：它会引入第二层缓动，条和内容会互相追。`frac` 的弹簧已经提供了"不跳变"，滚动本身必须 1:1 跟 `frac`。
 
@@ -335,7 +335,7 @@ if d > 4 { w = 0 }
 2. 同一帧内、或 `|read - wroteValue| < 1.5` DIP 时不反向更新；
 3. 只接受连续 2 帧都不同、且差值 > 1.5 DIP 的变化。
 
-写一个 `TestNoFeedbackLoop`：程序写 `s.Y` 后连续 `tt.Frame()` 10 次，断言 `*value` 不变、没有 `OnSeek` 回调。
+写一个 `TestNoFeedbackLoop`：程序写 `s.Y` 后连续 `tt.Frame()` 10 次，断言 `value.Get()` 不变、没有 `OnSeek` 回调。
 
 ### 9.5 边界
 
@@ -365,7 +365,7 @@ if d > 4 { w = 0 }
 ### 11.1 原则
 
 - **视觉量之间不允许不连续。** 唯一允许的"跳"是用户自己的指针移动。
-- 逻辑值（`*value`、回调、a11y）即时；视觉位置（`frac`）可以落后，但必须沿曲线追。
+- 逻辑值（`value.Get()`、回调、a11y）即时；视觉位置（`frac`）可以落后，但必须沿曲线追。
 - 拖动中 `frac` 的跟随用 **120ms 临界阻尼弹簧（`Bounce: 0`）**，每帧重定向；视觉误差目标 < 6 DIP。**不要**为了"跟手"改成每帧硬赋值——那会在按下的一瞬间从旧位置跳到按压点，违反需求 6。
 - 所有弹簧都用 `internal/motion` 的常量或本包顶部命名的常量；不要在调用处散落数字。
 
@@ -430,7 +430,7 @@ if d > 4 { w = 0 }
 7. `MaxY` 在第一帧为 0、第二帧才有值：不建立错误的 `fnorm`，不写负值。
 8. 指针拖出条外：clamp，标签继续跟随并推入窗口。
 9. 拖动中窗口 resize：`frac` 以"天"为单位保持，像素位置重算，不跳日。
-10. `value` 被外部改到 Range 外：clamp 回并写回 `*value`，`frac` 弹簧过去。
+10. `value` 被外部改到 Range 外：clamp 回并通过 `value.Set(day)` 写回，`frac` 弹簧过去。
 11. `ReduceMotion`：所有位移/缩放瞬时，颜色与透明度保留。
 12. 右到左布局（`c.Direction()`）：镜像主轴，首日在右；与 slider 的处理方式保持一致。
 
@@ -447,7 +447,7 @@ if d > 4 { w = 0 }
 | `TestDragScrolls` | 从 25% 拖到 75%，`s.Y/MaxY` 在 ±2 DIP 内等于 0.75 |
 | `TestClickFarAnimates` | 点击远端后逐帧采样 `s.Y`，至少 5 帧不同且单调，不出现单帧跳变 > 40% |
 | `TestScrollDrivesBar` | 直接设 `s.Y = MaxY/2`，两帧后 a11y `Now` 为中间日 |
-| `TestNoFeedbackLoop` | 程序写 `s.Y` 后 10 帧内 `*value` 不变 |
+| `TestNoFeedbackLoop` | 程序写 `s.Y` 后 10 帧内 `value.Get()` 不变 |
 | `TestLabel` | 按下并移动后标签文本等于格式化日期；松手 120ms 后 `AccessHidden`；`ReduceMotion` 下仍出现 |
 | `TestGradientMonotonic` | 激活周围 `d=0..3` 的像素长度严格递减 |
 | `TestNoJump` | 点击 / 键盘 / 外部改值：每帧 `frac` 位移 < 30% 总距离，且中间帧存在 |
@@ -455,7 +455,7 @@ if d > 4 { w = 0 }
 | `TestDST` | `America/New_York` 跨 3 月与 11 月，天数与位置正确 |
 | `TestAccess` | `AccessByRole(ui.RoleSlider, "Timeline")` 的 Min/Max/Now/Value |
 | `TestDisabled` | 按下不改值、无回调 |
-| `TestResize` | 改变 tester 尺寸后 `*value` 不变、`frac` 对应的像素位置按新 `L` 重算 |
+| `TestResize` | 改变 tester 尺寸后 `value.Get()` 不变、`frac` 对应的像素位置按新 `L` 重算 |
 
 动画测试一律用 `tt.Advance(16*time.Millisecond)` 逐帧采样，用 `tt.Image()` 量像素；不要 sleep。
 
@@ -475,12 +475,12 @@ if d > 4 { w = 0 }
   //   - timebar: a date scrubber along any edge, a tick a day, the first of a
   //     month longer, dragged to scroll a page to its day.
   ```
-- `examples/demo/gallery.go`：页面常量块加 `pageTimeBar`，`pageNames` 的**同一索引**补 `"Time bar"`，侧栏 `item(pageTimeBar)` 也要加；页面里放四向 Dock 的四个实例（同一 `Range`、同一 `*value`），下面一行三种面；再放一个"拖动中"的静态状态，供截图。
-- `examples/demo/shots.go`：新增
+- `examples/gallery/gallery.go`：页面常量块加 `pageTimeBar`，`pageNames` 的**同一索引**补 `"Time bar"`，侧栏 `item(pageTimeBar)` 也要加；页面里放四向 Dock 的四个实例（同一 `Range`、同一 `value.Get()`），下面一行三种面；再放一个"拖动中"的静态状态，供截图。
+- `examples/gallery/shots.go`：新增
   - `{name: "timebar", page: pageTimeBar}`；
   - `{name: "timebar-dark", dark: true, page: pageTimeBar}`；
   - `{name: "timebar-drag", page: pageTimeBar, do: func(tt *ui.Tester){ /* AccessByRole 取条，Press 在 40% 处，Move 到 55% */ }}`。
-- 生成图片：`go run ./examples/demo -shot docs`，确认新增的 jpg 被 README 引用。
+- 生成图片：`go run ./examples/gallery -shot docs`，确认新增的 jpg 被 README 引用。
 - 跑完三件事：`gofmt -l .`、`go vet ./...`、`go test ./...`。
 
 ---
@@ -507,7 +507,7 @@ if d > 4 { w = 0 }
 - 不要引入任何新依赖；不要改 `vendor/` 或 mygo。
 - 不要用 `time.Ticker`、`time.AfterFunc` 驱动动画或布局。
 - 不要在 `Draw` 回调里改状态、读指针位置或做布局。
-- 不要为每根刻度建 `ui.Local` 或动画键；梯度用 §7.4 的连续函数。
+- 不要为每根刻度创建独立信号或动画；梯度用 §7.4 的连续函数。
 - 不要硬编码颜色、圆角、字号；从 theme 与 `motion` 取。
 - 不要把滚动写成 `ScrollTo` + 拖动双缓动（条与内容会互相追）。
 - 不要在拖动结束时吸附到"最近刻度"造成二次跳变。

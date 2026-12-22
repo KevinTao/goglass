@@ -7,7 +7,7 @@
 
 **面向 [mygo](https://github.com/egoist/mygo) 原生桌面应用的 Solid Glass & Liquid Glass UI 组件库。**
 
-`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 48 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
+`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 49 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
 
 | 浅色模式 (Light) | 深色模式 (Dark) |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 核心特性
 
-- **48 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
+- **49 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
 - **统一的三套玻璃皮肤** — 所有组件均支持无缝切换：
   - **Solid（默认）**：烟熏半透明玻璃面板，带有清晰的顶部高光线、外描边与柔和景深阴影。
   - **Liquid**：基于 `mygo/plugins/glass` 的实时背景毛玻璃效果。
@@ -34,7 +34,7 @@
 
 ## 安装
 
-需要 **Go 1.24+** 与 [mygo](https://github.com/egoist/mygo)。
+需要 **Go 1.27.4+** 与 [mygo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14)。
 
 ```bash
 go get github.com/kevintao/goglass
@@ -44,10 +44,14 @@ go get github.com/kevintao/goglass
 
 ## 快速开始
 
+组件直接使用 MyGo 原生 Go DSL。把无参构建函数传给 `ui.View`，每个组件挂载时构建一次。迁移时去掉构造函数的上下文参数，把可变状态改成 `ui.Signal`，直接传给控件。用 `Element.Style` 设置布局，用事件回调更新状态。
+
 ```go
 package main
 
 import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
@@ -55,46 +59,44 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-type App struct {
-	email string
-}
-
-func (a *App) view(c *ui.Context) {
-	t := theme.Resolve(c)
-	ui.Column(c).Fill().Background(t.Background).Center().Padding(24).Children(func() {
-		card.New(c,
-			card.Title("Deploy"),
-			card.Description("Ship the build to everyone on the channel."),
+func view() {
+	email := ui.NewSignal("")
+	saved := ui.NewSignal("")
+	t := theme.Resolve(ui.Current())
+	ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.Background(t.Background), style.Padding(24),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Children(func() {
+		card.New(
+			card.Title("Contact"),
 			card.Content(func() {
-				input.New(c, &a.email,
+				input.New(email, input.Name("Email"),
 					input.Placeholder("you@example.com"),
-					input.Name("Email"),
-					input.Clearable(true),
-				).Width(260)
+					input.Clearable(true)).Style(style.Width(260))
+				ui.Text(saved)
 			}),
 			card.Footer(func() {
-				ui.Spacer(c)
-				if button.New(c, "Deploy", button.Primary, button.MD).Clicked() {
-					// 触发部署
-				}
+				ui.Spacer()
+				button.New("Save", button.Primary,
+					button.Disabled(func() bool { return email.Get() == "" }),
+				).OnClick(func() { saved.Set("Saved " + email.Get()) })
 			}),
-		).Width(320)
+		).Style(style.Width(320))
 	})
 }
 
 func main() {
-	app := &App{}
-	ui.Run(ui.WindowOptions{
-		Title:  "goglass",
-		Width:  640,
-		Height: 420,
-	}, func(c *ui.Context) {
-		t := theme.Light().UI()
-		if c.Theme().Dark {
-			t = theme.Dark().UI()
-		}
-		ui.Themed(c, t).Fill().Children(func() { app.view(c) })
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title: "goglass",
+			Width: 640, Height: 420,
+			Content: ui.View(view),
+		})
 	})
+	if err := mygo.App.Run(); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -102,7 +104,7 @@ func main() {
 
 ## 交互式 Gallery 示例
 
-仓库在 [`examples/gallery`](examples/gallery) 提供了全部 48 个组件的交互式展示画廊：
+仓库在 [`examples/gallery`](examples/gallery) 提供了全部 49 个组件的交互式展示画廊：
 
 ```bash
 go run ./examples/gallery
@@ -259,16 +261,16 @@ go run ./examples/gallery -shot ./out
 
 ```go
 // Solid（默认）
-button.New(c, "Save", button.Primary)
+button.New("Save", button.Primary)
 
 // Liquid（mygo 毛玻璃插件）
-button.New(c, "Save", button.Primary, button.Liquid(true))
+button.New("Save", button.Primary, button.Liquid(true))
 
 // Lens（goglass 液态玻璃光学折射）
-button.New(c, "Save", button.Primary, button.Lens(true))
+button.New("Save", button.Primary, button.Lens(true))
 
 // 自定义材质
-capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
+capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	return liquid.Material{
 		Style:      liquid.Clear,
 		Refraction: 16,
@@ -284,7 +286,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 48 个原生 UI 组件包
+├── components/         # 49 个原生 UI 组件包
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

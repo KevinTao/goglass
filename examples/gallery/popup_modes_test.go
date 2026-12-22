@@ -14,7 +14,7 @@ func TestPopupAnimationSwitch(t *testing.T) {
 		}
 	}
 	app := newDemo()
-	app.page = pagePopup
+	app.page.Set(pagePopup)
 	tt := ui.NewTester(app.view, minWidth, minHeight)
 	click := func(name string) {
 		t.Helper()
@@ -24,11 +24,11 @@ func TestPopupAnimationSwitch(t *testing.T) {
 		tt.Advance(50 * time.Millisecond)
 	}
 	click("Share")
-	if !app.popupShare {
+	if !app.popupShare.Peek() {
 		t.Fatal("missing default liquid popup")
 	}
 	click("Drop Morph")
-	if app.popupMode != popupDrop || app.popupShare {
+	if app.popupMode.Peek() != popupDrop || app.popupShare.Peek() {
 		t.Fatal("did not switch from Liquid to Drop")
 	}
 	click("Short")
@@ -37,7 +37,7 @@ func TestPopupAnimationSwitch(t *testing.T) {
 		t.Fatal("drop did not start")
 	}
 	click("iOS Morph")
-	if app.popupMode != popupIOS || app.cardPull.Open || app.cardPull.Running() {
+	if app.popupMode.Peek() != popupIOS || app.cardPull.Open || app.cardPull.Running() {
 		t.Fatal("left a drop in flight")
 	}
 	click("Open menu")
@@ -45,11 +45,11 @@ func TestPopupAnimationSwitch(t *testing.T) {
 		t.Fatal("missing calendar")
 	}
 	click("Liquid Morph")
-	if app.popupMode != popupLiquid || app.iosPopup.Open {
+	if app.popupMode.Peek() != popupLiquid || app.iosPopup.Open {
 		t.Fatal("left calendar open")
 	}
 	click("Drop Morph")
-	if app.cardPull.shape != pullShort || app.cardPull.Open {
+	if app.cardPull.shape.Peek() != pullShort || app.cardPull.Open {
 		t.Fatal("switching should preserve the chosen shape only")
 	}
 }

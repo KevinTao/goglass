@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/internal/corner"
-	"github.com/kevintao/goglass/theme"
 )
 
 // iconSparkle is the 4-point star icon shown in the hero 3D Glass Card.
@@ -20,31 +20,31 @@ var iconSparkle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 
 // iridescentState holds interactive tuning parameters for the 3D Glass Lab page.
 type iridescentState struct {
-	blur         float64 // backdrop blur sigma in DIPs (default 18)
-	refraction   float64 // bezel lens displacement in DIPs (default 34)
-	dispersion   float64 // RGB chromatic aberration split 0..1 (default 0.35)
-	iridescence  float64 // iridescent rim & glow intensity 0..1 (default 0.92)
-	innerGlow    float64 // inward glow intensity 0..1 (default 0.72)
-	outerGlow    float64 // outward bloom intensity 0..1 (default 0.78)
-	lightAngle   float64 // light phase angle in degrees (default -38)
-	tilt3D       bool    // apply 3D perspective tilt to hero card
-	pointerLight bool    // let mouse position drive light angle & tilt
-	pointerX     float32 // normalized -1..1
-	pointerY     float32 // normalized -1..1
-	hasPointer   bool
+	blur         *ui.Signal[float64] // backdrop blur sigma in DIPs (default 18)
+	refraction   *ui.Signal[float64] // bezel lens displacement in DIPs (default 34)
+	dispersion   *ui.Signal[float64] // RGB chromatic aberration split 0..1 (default 0.35)
+	iridescence  *ui.Signal[float64] // iridescent rim & glow intensity 0..1 (default 0.92)
+	innerGlow    *ui.Signal[float64] // inward glow intensity 0..1 (default 0.72)
+	outerGlow    *ui.Signal[float64] // outward bloom intensity 0..1 (default 0.78)
+	lightAngle   *ui.Signal[float64] // light phase angle in degrees (default -38)
+	tilt3D       *ui.Signal[bool]    // apply 3D perspective tilt to hero card
+	pointerLight *ui.Signal[bool]    // let mouse position drive light angle & tilt
+	pointerX     *ui.Signal[float32] // normalized -1..1
+	pointerY     *ui.Signal[float32] // normalized -1..1
+	hasPointer   *ui.Signal[bool]
 }
 
 func newIridescentState() iridescentState {
-	return iridescentState{
-		blur:         18,
-		refraction:   34,
-		dispersion:   0.35,
-		iridescence:  0.92,
-		innerGlow:    0.72,
-		outerGlow:    0.78,
-		lightAngle:   -38,
-		tilt3D:       true,
-		pointerLight: true,
+	return iridescentState{pointerX: ui.NewSignal(float32(0)), pointerY: ui.NewSignal(float32(0)), hasPointer: ui.NewSignal(false),
+		blur:         ui.NewSignal[float64](18),
+		refraction:   ui.NewSignal[float64](34),
+		dispersion:   ui.NewSignal[float64](0.35),
+		iridescence:  ui.NewSignal[float64](0.92),
+		innerGlow:    ui.NewSignal[float64](0.72),
+		outerGlow:    ui.NewSignal[float64](0.78),
+		lightAngle:   ui.NewSignal[float64](-38),
+		tilt3D:       ui.NewSignal[bool](true),
+		pointerLight: ui.NewSignal[bool](true),
 	}
 }
 
@@ -294,90 +294,100 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 // iridescentLab builds the experimental 3D Glass Lab page in the demo gallery.
-func (app *demo) iridescentLab(c *ui.Context, t theme.Theme) {
+func (app *demo) iridescentLab(c *ui.Context) {
 	st := &app.iridescent
 
-	var labMat iridescentMaterial
-	// Hero neon stage replicating the reference image's dark ambient lights and
-	// 3D iridescent glass cards.
-	section(c, t, app.note(t), "Iridescent Stage", "Kage shader: frost blur, RGB bezel dispersion, iridescent rim, inner glow & outer bloom. Move pointer to shift light.", func() {
-		stage := ui.Column(c).FillWidth().MinHeight(390).Radius(20).Clip().
-			Background(ui.Hex("#070811")).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				drawNeonStageBackdrop(p, r)
-			})
+	ui.Dynamic(func() {
+		var labMat iridescentMaterial
+		// Hero neon stage replicating the reference image's dark ambient lights and
+		// 3D iridescent glass cards.
+		section(c, app.note(), "Iridescent Stage", "Kage shader: frost blur, RGB bezel dispersion, iridescent rim, inner glow & outer bloom. Move pointer to shift light.", func() {
+			stage := ui.Column().Style(sty.Width(sty.Fill), sty.MinHeight(390), sty.Radius(20), sty.Overflow(sty.Clip), sty.Background(sty.Hex("#070811"))).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					drawNeonStageBackdrop(p, r)
+				})
 
-		// Track pointer position inside the stage for interactive lighting.
-		if st.pointerLight {
-			if px, py, ok := stage.PointerPosition(); ok {
-				b := stage.LayoutBounds()
-				if b.W > 0 && b.H > 0 {
-					st.pointerX = clampF32((px/b.W)*2-1, -1, 1)
-					st.pointerY = clampF32((py/b.H)*2-1, -1, 1)
-					st.hasPointer = true
-				}
+			// Track pointer position inside the stage for interactive lighting.
+			if st.pointerLight.Get() {
+				stage.OnPointerMove(func(px, py float32) {
+					b := stage.LayoutBounds()
+					if b.W > 0 && b.H > 0 {
+						st.pointerX.Set(clampF32((px/b.W)*2-1, -1, 1))
+						st.pointerY.Set(clampF32((py/b.H)*2-1, -1, 1))
+						st.hasPointer.Set(true)
+					}
+				})
 			}
-		}
 
-		angleRad := float32(st.lightAngle * math.Pi / 180)
-		if st.pointerLight && st.hasPointer {
-			angleRad = float32(math.Atan2(float64(st.pointerY), float64(st.pointerX)))
-		}
+			angleRad := float32(st.lightAngle.Get() * math.Pi / 180)
+			if st.pointerLight.Get() && st.hasPointer.Get() {
+				angleRad = float32(math.Atan2(float64(st.pointerY.Get()), float64(st.pointerX.Get())))
+			}
 
-		mat := iridescentMaterial{
-			Blur:        float32(st.blur),
-			Bezel:       24,
-			Refraction:  float32(st.refraction),
-			Dispersion:  float32(st.dispersion),
-			Iridescence: float32(st.iridescence),
-			InnerGlow:   float32(st.innerGlow),
-			OuterGlow:   float32(st.outerGlow),
-			FillAlpha:   0.075,
-			LightAngle:  angleRad,
-			Sheen:       0.85,
-			BevelDouble: 0.90,
-			Pad:         26,
-		}
-		labMat = mat
+			mat := iridescentMaterial{
+				Blur:        float32(st.blur.Get()),
+				Bezel:       24,
+				Refraction:  float32(st.refraction.Get()),
+				Dispersion:  float32(st.dispersion.Get()),
+				Iridescence: float32(st.iridescence.Get()),
+				InnerGlow:   float32(st.innerGlow.Get()),
+				OuterGlow:   float32(st.outerGlow.Get()),
+				FillAlpha:   0.075,
+				LightAngle:  angleRad,
+				Sheen:       0.85,
+				BevelDouble: 0.90,
+				Pad:         26,
+			}
+			labMat = mat
 
-		stage.Padding(34, 32).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Row(c).Wrap().Gap(36).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				// 1. Hero 3D Glass Card (matching the reference poster).
-				app.iridescentHeroCard(c, mat, st)
+			stage.Style(sty.Padding(34, 32), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				ui.Row().Style(sty.Wrap(true), sty.Gap(36), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+					// 1. Hero 3D Glass Card (matching the reference poster).
+					app.iridescentHeroCard(c, mat, st)
 
-				// 2. Flat UI card preview (like Step 5 "Highlights" in the reference)
-				// showing how the same lighting reads on a flat non-tilted card.
-				app.iridescentFlatPreview(c, mat)
+					// 2. Flat UI card preview (like Step 5 "Highlights" in the reference)
+					// showing how the same lighting reads on a flat non-tilted card.
+					app.iridescentFlatPreview(c, mat)
+				})
 			})
 		})
+
+		// Cyberpunk glass analytics dashboard with self-contained neon linechart.
+		app.cyberAnalyticsShowcase(c, labMat)
 	})
 
-	// Cyberpunk glass analytics dashboard with self-contained neon linechart.
-	app.cyberAnalyticsShowcase(c, t, labMat)
-
 	// Interactive lighting controls so every optical layer can be tuned live.
-	section(c, t, app.note(t), "Lighting Controls", "Tune each optical layer in real time or reset to the reference preset.", func() {
+	section(c, app.note(), "Lighting Controls", "Tune each optical layer in real time or reset to the reference preset.", func() {
 		app.card(c,
 			card.Title("Optical Parameters"),
 			card.Action(func() {
-				if app.button(c, "Reset Preset", button.Secondary, button.SM).Clicked() {
-					*st = newIridescentState()
-				}
+				app.button(c, "Reset Preset", button.Secondary, button.SM).OnClick(func() {
+					defaults := newIridescentState()
+					st.blur.Set(defaults.blur.Peek())
+					st.refraction.Set(defaults.refraction.Peek())
+					st.dispersion.Set(defaults.dispersion.Peek())
+					st.iridescence.Set(defaults.iridescence.Peek())
+					st.innerGlow.Set(defaults.innerGlow.Peek())
+					st.outerGlow.Set(defaults.outerGlow.Peek())
+					st.lightAngle.Set(defaults.lightAngle.Peek())
+					st.tilt3D.Set(defaults.tilt3D.Peek())
+					st.pointerLight.Set(defaults.pointerLight.Peek())
+				})
 			}),
 			card.Content(func() {
-				ui.Column(c).Gap(16).Children(func() {
-					ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
-						toggle.New(c, &st.tilt3D, toggle.Label("3D Perspective Tilt"), toggle.SM)
-						toggle.New(c, &st.pointerLight, toggle.Label("Pointer-Driven Light"), toggle.SM)
+				ui.Column().Style(sty.Gap(16)).Children(func() {
+					ui.Row().Style(sty.Wrap(true), sty.Gap(20), sty.Align(sty.Center)).Children(func() {
+						toggle.New(st.tilt3D, toggle.Label("3D Perspective Tilt"), toggle.SM)
+						toggle.New(st.pointerLight, toggle.Label("Pointer-Driven Light"), toggle.SM)
 					})
-					ui.Row(c).Wrap().Gap(20).AlignItems(ui.Start).Children(func() {
-						labSlider(c, t, app.note(t), "Background Blur", &st.blur, 0, 30, 1, fmt.Sprintf("%.0f px", st.blur))
-						labSlider(c, t, app.note(t), "Bezel Refraction", &st.refraction, 0, 56, 1, fmt.Sprintf("%.0f DIP", st.refraction))
-						labSlider(c, t, app.note(t), "RGB Dispersion", &st.dispersion, 0, 1, 0.05, fmt.Sprintf("%.0f%%", st.dispersion*100))
-						labSlider(c, t, app.note(t), "Iridescent Rim", &st.iridescence, 0, 1, 0.05, fmt.Sprintf("%.0f%%", st.iridescence*100))
-						labSlider(c, t, app.note(t), "Inner Glow", &st.innerGlow, 0, 1.4, 0.05, fmt.Sprintf("%.0f%%", st.innerGlow*100))
-						labSlider(c, t, app.note(t), "Outer Bloom", &st.outerGlow, 0, 1.4, 0.05, fmt.Sprintf("%.0f%%", st.outerGlow*100))
-						labSlider(c, t, app.note(t), "Light Angle", &st.lightAngle, -180, 180, 1, fmt.Sprintf("%.0f°", st.lightAngle))
+					ui.Row().Style(sty.Wrap(true), sty.Gap(20), sty.Align(sty.Start)).Children(func() {
+						labSlider(c, app.note(), "Background Blur", st.blur, 0, 30, 1, func() string { return fmt.Sprintf("%.0f px", st.blur.Get()) })
+						labSlider(c, app.note(), "Bezel Refraction", st.refraction, 0, 56, 1, func() string { return fmt.Sprintf("%.0f DIP", st.refraction.Get()) })
+						labSlider(c, app.note(), "RGB Dispersion", st.dispersion, 0, 1, 0.05, func() string { return fmt.Sprintf("%.0f%%", st.dispersion.Get()*100) })
+						labSlider(c, app.note(), "Iridescent Rim", st.iridescence, 0, 1, 0.05, func() string { return fmt.Sprintf("%.0f%%", st.iridescence.Get()*100) })
+						labSlider(c, app.note(), "Inner Glow", st.innerGlow, 0, 1.4, 0.05, func() string { return fmt.Sprintf("%.0f%%", st.innerGlow.Get()*100) })
+						labSlider(c, app.note(), "Outer Bloom", st.outerGlow, 0, 1.4, 0.05, func() string { return fmt.Sprintf("%.0f%%", st.outerGlow.Get()*100) })
+						labSlider(c, app.note(), "Light Angle", st.lightAngle, -180, 180, 1, func() string { return fmt.Sprintf("%.0f°", st.lightAngle.Get()) })
 					})
 				})
 			}),
@@ -386,20 +396,17 @@ func (app *demo) iridescentLab(c *ui.Context, t theme.Theme) {
 }
 
 func (app *demo) iridescentHeroCard(c *ui.Context, mat iridescentMaterial, st *iridescentState) {
-	el := ui.Column(c).Width(286).Height(296).Radius(28).
-		Material(mat).
-		Shadow(0, 22, 44, -6, ui.RGBA(0, 0, 0, 0.55)).
-		Padding(22, 24, 20, 24).
-		Justify(ui.SpaceBetween)
+	el := ui.Column().Style(sty.Width(286), sty.Height(296), sty.Radius(28)).
+		Material(mat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 22, Blur: 44, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.55)}), sty.Padding(22, 24, 20, 24), sty.Justify(sty.SpaceBetween))
 
-	if st.tilt3D {
+	if st.tilt3D.Get() {
 		rx := float32(7)
 		ry := float32(-9)
-		if st.pointerLight && st.hasPointer {
-			rx = -st.pointerY * 10
-			ry = st.pointerX * 12
+		if st.pointerLight.Get() && st.hasPointer.Get() {
+			rx = -st.pointerY.Get() * 10
+			ry = st.pointerX.Get() * 12
 		}
-		el.Perspective(900).RotateX(rx).RotateY(ry)
+		el.Style(sty.Perspective(900), sty.RotateX(rx), sty.RotateY(ry))
 	}
 
 	// Decorative translucent sine wave near the bottom of the card, like the reference.
@@ -418,12 +425,12 @@ func (app *demo) iridescentHeroCard(c *ui.Context, mat iridescentMaterial, st *i
 				wave.LineTo(x, y)
 			}
 		}
-		p.StrokePath(&wave, 1.25, ui.RGBA(255, 255, 255, 0.24))
+		p.StrokePath(&wave, 1.25, sty.RGBA(255, 255, 255, 0.24))
 	})
 
 	el.Children(func() {
 		// Top row: glowing glass icon tile + subtle three dots.
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Justify(sty.SpaceBetween)).Children(func() {
 			badgeMat := iridescentMaterial{
 				Blur:        8,
 				Bezel:       10,
@@ -438,32 +445,25 @@ func (app *demo) iridescentHeroCard(c *ui.Context, mat iridescentMaterial, st *i
 				BevelDouble: 0,
 				Pad:         10,
 			}
-			ui.Column(c).Width(56).Height(56).Radius(16).
-				Material(badgeMat).
-				AlignItems(ui.Center).Justify(ui.Center).
+			ui.Column().Style(sty.Width(56), sty.Height(56), sty.Radius(16)).
+				Material(badgeMat).Style(sty.Align(sty.Center), sty.Justify(sty.Center)).
 				Children(func() {
-					ui.Icon(c, iconSparkle).Size(28, 28).TextColor(ui.RGB(246, 250, 255))
+					ui.Icon(iconSparkle).Style(sty.Width(28), sty.Height(28), sty.TextColor(sty.RGB(246, 250, 255)))
 				})
-			ui.Text(c, "•••").FontSize(14).FontWeight(700).TextColor(ui.RGBA(255, 255, 255, 0.72))
+			ui.Text("•••").Style(sty.FontSize(14), sty.FontWeight(700), sty.TextColor(sty.RGBA(255, 255, 255, 0.72)))
 		})
 
 		// Middle: Title & subtitle.
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, "Glass Card").FontSize(26).FontWeight(700).
-				TextColor(ui.RGB(255, 255, 255)).
-				TextShadow(0, 2, 10, ui.RGBA(0, 0, 0, 0.32))
-			ui.Text(c, "A beautiful 3D glass card with iridescent edges and smooth blur.").
-				FontSize(13.5).LineHeight(1.45).
-				TextColor(ui.RGBA(232, 238, 255, 0.84))
+		ui.Column().Style(sty.Gap(8)).Children(func() {
+			ui.Text("Glass Card").Style(sty.FontSize(26), sty.FontWeight(700), sty.TextColor(sty.RGB(255, 255, 255)), ui.TextShadow(0, 2, 10, sty.RGBA(0, 0, 0, 0.32)))
+			ui.Text("A beautiful 3D glass card with iridescent edges and smooth blur.").Style(sty.FontSize(13.5), sty.LineHeight(1.45), sty.TextColor(sty.RGBA(232, 238, 255, 0.84)))
 		})
 
 		// Bottom row: subtle "3D" pill tag on the right.
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			ui.Row(c).Padding(4, 11).Radius(9).
-				Background(ui.RGBA(255, 255, 255, 0.12)).
-				BorderWidth(1).BorderColor(ui.RGBA(255, 255, 255, 0.34)).
+		ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.End)).Children(func() {
+			ui.Row().Style(sty.Padding(4, 11), sty.Radius(9), sty.Background(sty.RGBA(255, 255, 255, 0.12)), sty.BorderWidth(1), sty.BorderColor(sty.RGBA(255, 255, 255, 0.34))).
 				Children(func() {
-					ui.Text(c, "3D").FontSize(12).FontWeight(600).TextColor(ui.RGBA(255, 255, 255, 0.90))
+					ui.Text("3D").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.RGBA(255, 255, 255, 0.90)))
 				})
 		})
 	})
@@ -474,18 +474,15 @@ func (app *demo) iridescentFlatPreview(c *ui.Context, mat iridescentMaterial) {
 	flatMat.BevelDouble = 0.45
 	flatMat.Pad = 22
 
-	ui.Column(c).Gap(16).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(230).Height(132).Radius(22).
-			Material(flatMat).
-			Shadow(0, 14, 30, -6, ui.RGBA(0, 0, 0, 0.48)).
-			Padding(18, 20).Justify(ui.SpaceBetween).
+	ui.Column().Style(sty.Gap(16), sty.Align(sty.Start)).Children(func() {
+		ui.Column().Style(sty.Width(230), sty.Height(132), sty.Radius(22)).
+			Material(flatMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 14, Blur: 30, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.48)}), sty.Padding(18, 20), sty.Justify(sty.SpaceBetween)).
 			Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Highlights").FontSize(15).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
-					ui.Text(c, "Flat UI").FontSize(11).FontWeight(600).TextColor(ui.RGBA(186, 224, 255, 0.9))
+				ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Align(sty.Center)).Children(func() {
+					ui.Text("Highlights").Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255)))
+					ui.Text("Flat UI").Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(sty.RGBA(186, 224, 255, 0.9)))
 				})
-				ui.Text(c, "Inner & outer iridescent glow without 3D tilt, ready for normal cards and panels.").
-					FontSize(12).LineHeight(1.4).TextColor(ui.RGBA(225, 232, 252, 0.80))
+				ui.Text("Inner & outer iridescent glow without 3D tilt, ready for normal cards and panels.").Style(sty.FontSize(12), sty.LineHeight(1.4), sty.TextColor(sty.RGBA(225, 232, 252, 0.80)))
 			})
 
 		// Compact pill bar showing how iridescent lighting scales to small controls.
@@ -494,16 +491,14 @@ func (app *demo) iridescentFlatPreview(c *ui.Context, mat iridescentMaterial) {
 		pillMat.Refraction = min(mat.Refraction, 18)
 		pillMat.Pad = 14
 		pillMat.BevelDouble = 0
-		ui.Row(c).Width(230).Height(44).Radius(22).
-			Material(pillMat).
-			Shadow(0, 10, 22, -4, ui.RGBA(0, 0, 0, 0.45)).
-			Padding(0, 18).AlignItems(ui.Center).Justify(ui.SpaceBetween).
+		ui.Row().Style(sty.Width(230), sty.Height(44), sty.Radius(22)).
+			Material(pillMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 10, Blur: 22, Spread: -4, Color: sty.RGBA(0, 0, 0, 0.45)}), sty.Padding(0, 18), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).
 			Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconSparkle).Size(15, 15).TextColor(ui.RGB(145, 232, 255))
-					ui.Text(c, "Iridescent Pill").FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+				ui.Row().Style(sty.Gap(8), sty.Align(sty.Center)).Children(func() {
+					ui.Icon(iconSparkle).Style(sty.Width(15), sty.Height(15), sty.TextColor(sty.RGB(145, 232, 255)))
+					ui.Text("Iridescent Pill").Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255)))
 				})
-				ui.Text(c, "60fps").FontSize(11.5).TextColor(ui.RGBA(255, 212, 166, 0.92))
+				ui.Text("60fps").Style(sty.FontSize(11.5), sty.TextColor(sty.RGBA(255, 212, 166, 0.92)))
 			})
 	})
 }
@@ -514,13 +509,13 @@ func drawNeonStageBackdrop(p *ui.Painter, r ui.Rect) {
 	p.FillGradient(r, ui.LinearGradient{
 		Angle: 145,
 		Stops: []ui.GradientStop{
-			{Color: ui.Hex("#060711"), At: 0},
-			{Color: ui.Hex("#0B0C1D"), At: 0.52},
-			{Color: ui.Hex("#070812"), At: 1},
+			{Color: sty.Hex("#060711"), At: 0},
+			{Color: sty.Hex("#0B0C1D"), At: 0.52},
+			{Color: sty.Hex("#070812"), At: 1},
 		},
 	}, 0)
 
-	orb := func(c ui.Color, cx, cy, rad float32) {
+	orb := func(c sty.Color, cx, cy, rad float32) {
 		box := ui.Rect{X: r.X + cx - rad, Y: r.Y + cy - rad, W: 2 * rad, H: 2 * rad}
 		p.FillRadialGradient(box, ui.RadialGradient{
 			Center: ui.Point{X: 0.5, Y: 0.5},
@@ -529,30 +524,30 @@ func drawNeonStageBackdrop(p *ui.Painter, r ui.Rect) {
 			Stops: []ui.GradientStop{
 				{Color: c, At: 0},
 				{Color: c.Alpha(0.45), At: 0.42},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		}, 0)
 	}
 
 	// Electric cyan-blue glow on the left & top-left rim.
-	orb(ui.RGBA(48, 178, 255, 0.78), r.W*0.14, r.H*0.64, r.W*0.24)
-	orb(ui.RGBA(74, 132, 255, 0.48), r.W*0.24, r.H*0.18, r.W*0.20)
+	orb(sty.RGBA(48, 178, 255, 0.78), r.W*0.14, r.H*0.64, r.W*0.24)
+	orb(sty.RGBA(74, 132, 255, 0.48), r.W*0.24, r.H*0.18, r.W*0.20)
 	// Vivid violet/purple halo along the upper-right / bottom edge of the hero card.
-	orb(ui.RGBA(138, 64, 255, 0.64), r.W*0.44, r.H*0.66, r.W*0.24)
+	orb(sty.RGBA(138, 64, 255, 0.64), r.W*0.44, r.H*0.66, r.W*0.24)
 	// Warm coral / magenta-orange flare blooming from the lower-right of the hero card.
-	orb(ui.RGBA(255, 84, 126, 0.76), r.W*0.56, r.H*0.60, r.W*0.22)
-	orb(ui.RGBA(255, 142, 66, 0.84), r.W*0.76, r.H*0.66, r.W*0.24)
+	orb(sty.RGBA(255, 84, 126, 0.76), r.W*0.56, r.H*0.60, r.W*0.22)
+	orb(sty.RGBA(255, 142, 66, 0.84), r.W*0.76, r.H*0.66, r.W*0.24)
 	// Cool cyan accent behind the right preview cards.
-	orb(ui.RGBA(62, 198, 255, 0.62), r.W*0.86, r.H*0.22, r.W*0.21)
+	orb(sty.RGBA(62, 198, 255, 0.62), r.W*0.86, r.H*0.22, r.W*0.21)
 }
 
-func labSlider(c *ui.Context, t theme.Theme, noteColor ui.Color, label string, val *float64, lo, hi, step float64, readout string) ui.Element {
-	return ui.Column(c).Width(185).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(t.Foreground)
-			ui.Text(c, readout).FontSize(11.5).TextColor(noteColor)
+func labSlider(c *ui.Context, noteColor sty.Color, label string, val *ui.Signal[float64], lo, hi, step float64, readout func() string) ui.Element {
+	return ui.Column().Style(sty.Width(185), sty.Gap(6)).Children(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Align(sty.Center)).Children(func() {
+			ui.Text(label).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+			ui.Text(readout).Style(sty.FontSize(11.5), sty.TextColor(noteColor))
 		})
-		slider.New(c, val, lo, hi, slider.Step(step), slider.SM, slider.Label(label))
+		slider.New(val, lo, hi, slider.Step(step), slider.SM, slider.Label(label))
 	})
 }
 

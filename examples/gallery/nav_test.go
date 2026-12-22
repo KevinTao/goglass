@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/sidebar"
 	"github.com/kevintao/goglass/components/tabs"
@@ -17,20 +19,20 @@ func TestNavTimeBar(t *testing.T) {
 	tt := ui.NewTester(app.view, width, height)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
-	tt.Scroll(100, height/2, 0, 900)
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 900)
 	tt.Advance(200 * time.Millisecond)
 	if err := tt.Click("Time bar"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
-	t.Logf("page=%d timebar=%d sidebar=%d iridescent=%d", app.page, pageTimeBar, pageSidebar, pageIridescent)
+	t.Logf("page=%d timebar=%d sidebar=%d iridescent=%d", app.page.Peek(), pageTimeBar, pageSidebar, pageIridescent)
 	if _, ok := tt.Find("Four edges"); !ok {
 		t.Error("no time bar section on the page")
 	}
 }
 
 func TestNavigationLabelsWithReduceTransparency(t *testing.T) {
-	for _, role := range []ui.Role{ui.RoleTab, ui.RoleRadio, ui.RoleTreeItem} {
+	for _, role := range []ui.AccessRole{ui.RoleTab, ui.RoleRadio, ui.RoleTreeItem} {
 		for _, scale := range []float32{1, 2} {
 			for _, highContrast := range []bool{false, true} {
 				name := fmt.Sprintf("%v/%gx/high-contrast=%t", role, scale, highContrast)
@@ -48,19 +50,19 @@ func TestNavigationLabelsWithReduceTransparency(t *testing.T) {
 	}
 }
 
-func navigationLabelFrames(t *testing.T, role ui.Role, label string, scale float32, highContrast bool) []string {
+func navigationLabelFrames(t *testing.T, role ui.AccessRole, label string, scale float32, highContrast bool) []string {
 	t.Helper()
-	selected := 0
+	selected := ui.NewSignal(0)
 	prefs := ui.Preferences{ReduceTransparency: true, HighContrast: highContrast}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Background(ui.RGB(120, 120, 120)).Children(func() {
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Background(sty.RGB(120, 120, 120))).Children(func() {
 			switch role {
 			case ui.RoleTab:
-				tabs.New(c, &selected, tabs.Labels(label, "Next"), tabs.Equal(true), tabs.Lens(true)).Width(240)
+				tabs.New(selected, tabs.Labels(label, "Next"), tabs.Equal(true), tabs.Lens(true)).Style(sty.Width(240))
 			case ui.RoleRadio:
-				segmented.New(c, selected, segmented.Labels(label, "Next"), segmented.Equal(true), segmented.Lens(true), segmented.OnSelect(func(i int) { selected = i })).Width(240)
+				segmented.New(selected, segmented.Labels(label, "Next"), segmented.Equal(true), segmented.Lens(true), segmented.OnSelect(func(i int) { selected.Set(i) })).Style(sty.Width(240))
 			case ui.RoleTreeItem:
-				sidebar.New(c, &selected, sidebar.Labels(label, "Next"), sidebar.Lens(true)).Width(240)
+				sidebar.New(selected, sidebar.Labels(label, "Next"), sidebar.Lens(true)).Style(sty.Width(240))
 			}
 		})
 	}, 300, 180, ui.TesterOptions{Preferences: prefs, Dark: highContrast})
@@ -87,26 +89,26 @@ func navigationLabelFrames(t *testing.T, role ui.Role, label string, scale float
 		frames = append(frames, string(rgb))
 	}
 	save()
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(300 * time.Millisecond)
 	save()
 	if role == ui.RoleTreeItem {
-		tt.Move(r.X-8, y)
+		tt.MoveTo(ui.Point{X: r.X - 8, Y: y})
 	} else {
-		tt.Move(x, r.Y-8)
+		tt.MoveTo(ui.Point{X: x, Y: r.Y - 8})
 	}
 	tt.Advance(100 * time.Millisecond)
 	save()
 	tt.CancelPress()
 	tt.Advance(time.Second)
 	save()
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(300 * time.Millisecond)
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	save()
-	if selected != 0 {
-		t.Errorf("selected = %d after cancel and release, want 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("selected = %d after cancel and release, want 0", selected.Peek())
 	}
 	return frames
 }

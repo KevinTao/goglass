@@ -11,8 +11,8 @@ import (
 
 func TestIridescentLab(t *testing.T) {
 	app := newDemo()
-	app.appearance = appearanceDark
-	app.page = pageIridescent
+	app.appearance.Set(appearanceDark)
+	app.page.Set(pageIridescent)
 	app.softwareLens = true
 
 	tt := ui.NewTester(app.view, width, height)

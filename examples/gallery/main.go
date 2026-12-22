@@ -40,29 +40,31 @@ func main() {
 	if *page != "" {
 		switch strings.ToLower(*page) {
 		case "card pull", "liquid button":
-			*page, app.popupMode = pageNames[pagePopup], popupDrop
+			*page = pageNames[pagePopup]
+			app.popupMode.Set(popupDrop)
 		case "ios popup":
-			*page, app.popupMode = pageNames[pagePopup], popupIOS
+			*page = pageNames[pagePopup]
+			app.popupMode.Set(popupIOS)
 		}
 		p, ok := parseName(pageNames, *page)
 		if !ok {
 			log.Fatalf("unknown page %q", *page)
 		}
-		app.page = p
+		app.page.Set(p)
 	}
 	if *backdrop != "" {
 		mode, ok := parseName(backdropNames, *backdrop)
 		if !ok {
 			log.Fatalf("unknown backdrop %q: use mesh, grid, photo or glitter", *backdrop)
 		}
-		app.backdrop = mode
+		app.backdrop.Set(mode)
 	}
 	if *skin != "" {
 		s, ok := parseName(skinNames, *skin)
 		if !ok {
 			log.Fatalf("unknown skin %q: use solid, liquid or lens", *skin)
 		}
-		app.skin = s
+		app.skin.Set(s)
 	}
 	if *photo != "" {
 		data, err := os.ReadFile(*photo)

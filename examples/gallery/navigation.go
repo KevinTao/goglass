@@ -3,7 +3,9 @@ package main
 import (
 	"slices"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/kevintao/goglass/components/sidebar"
 )
 
@@ -51,7 +53,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 
 func (app *demo) sidebarRail(c *ui.Context) {
 	opts := []sidebar.Option{sidebar.SM, sidebar.Name("Components")}
-	switch app.skin {
+	switch app.skin.Peek() {
 	case skinLiquid:
 		opts = append(opts, sidebar.Liquid(true))
 	case skinLens:
@@ -59,9 +61,12 @@ func (app *demo) sidebarRail(c *ui.Context) {
 	}
 	// The sidebar selects a row in display order. The page ID is shared by
 	// the content switch, the -page flag, and gallery snapshots.
-	selected := max(0, slices.Index(gallerySidebarPages, app.page))
-	ui.Scroll(c).FillHeight().Shrink(0).ScrollbarAxes(false, true).Children(func() {
-		sidebar.NewSections(c, &selected, gallerySidebarSections, opts...).Width(196)
-		app.page = gallerySidebarPages[selected]
+	selected := ui.NewSignal(0)
+	ui.Watch(app.page.Get, func(page, _ int) { selected.Set(max(0, slices.Index(gallerySidebarPages, page))) })
+	opts = append(opts, sidebar.OnChange(func(index int) { app.page.Set(gallerySidebarPages[index]) }))
+	ui.ScrollView().Style(sty.Height(sty.Fill), sty.Shrink(0)).ScrollbarAxes(false, true).Children(func() {
+		ui.Column().Style(sty.Width(196), sty.Shrink(0)).Children(func() {
+			sidebar.NewSections(selected, gallerySidebarSections, opts...).Style(sty.Width(sty.Fill))
+		})
 	})
 }

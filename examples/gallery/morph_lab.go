@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -24,7 +25,7 @@ const (
 )
 
 func (app *demo) popupSkin() morph.Skin {
-	switch app.skin {
+	switch app.skin.Peek() {
 	case skinLiquid:
 		return morph.Liquid
 	case skinLens:
@@ -34,23 +35,27 @@ func (app *demo) popupSkin() morph.Skin {
 	}
 }
 
-func (app *demo) popupIntro(c *ui.Context, t theme.Theme) {
-	before := app.popupMode
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, pageNames[pagePopup]).FontSize(20).FontWeight(600).TextColor(t.Foreground)
-			tabs.New(c, &app.popupMode, tabs.Labels("Liquid Morph", "Drop Morph", "iOS Morph"), append(app.tabOptions(), tabs.Name("Popup animation"), tabs.SM, tabs.Equal(true))...).Absolute().Top(0).Right(12).Width(310)
+func (app *demo) popupIntro(c *ui.Context) {
+
+	ui.Column().Style(sty.Gap(4)).Children(func() {
+		ui.Row().Style(sty.Align(sty.Center)).Children(func() {
+			ui.Text(pageNames[pagePopup]).Style(sty.FontSize(20), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
+			tabs.New(app.popupMode, tabs.Labels("Liquid Morph", "Drop Morph", "iOS Morph"), append(app.tabOptions(), tabs.OnChange(func(int) { app.resetPopups() }), tabs.Name("Popup animation"), tabs.SM, tabs.Equal(true))...).Style(sty.Position(sty.Absolute), sty.Top(0), sty.Right(12), sty.Width(310))
 		})
-		ui.Text(c, pageNotes[pagePopup]).FontSize(13).TextColor(app.note(t)).SingleLine()
+		ui.Text(pageNotes[pagePopup]).Style(sty.FontSize(13), sty.TextColor(app.note()), sty.SingleLine(true))
 	})
-	if before != app.popupMode {
-		app.popupShare, app.popupRight, app.popupCircle, app.popupTinted, app.popupGroups = false, false, false, false, false
-		app.popupLast = popup.Popup{}
-		app.cardPull.Transition = morph.Transition{}
-		app.iosPopup.Transition = morph.Transition{}
-		clear(app.morphLab.open[:])
-		app.morphLab.scrub = false
+}
+func (app *demo) resetPopups() {
+	for _, open := range []*ui.Signal[bool]{app.popupShare, app.popupRight, app.popupCircle, app.popupTinted, app.popupGroups} {
+		open.Set(false)
 	}
+	app.popupLast = nil
+	app.cardPull.reset()
+	app.iosPopup.reset()
+	for _, open := range app.morphLab.open {
+		open.Set(false)
+	}
+	app.morphLab.scrub.Set(false)
 }
 
 type morphExample struct {
@@ -73,45 +78,54 @@ var morphExamples = [...]morphExample{
 }
 
 type morphLab struct {
-	scrub                                                  bool
-	preview                                                int
-	position                                               float64
-	open                                                   [len(morphExamples)]bool
-	selection                                              [len(morphExamples)]int
-	rows, contraction, tail, bounce, blur, openMS, closeMS float64
+	scrub                                                  *ui.Signal[bool]
+	preview                                                *ui.Signal[int]
+	position                                               *ui.Signal[float64]
+	open                                                   [len(morphExamples)]*ui.Signal[bool]
+	selection                                              [len(morphExamples)]*ui.Signal[int]
+	rows, contraction, tail, bounce, blur, openMS, closeMS *ui.Signal[float64]
 }
 
 func defaultMorphLab() morphLab {
 	style := morph.DefaultStyle()
-	return morphLab{rows: 3, preview: 2, position: .115, contraction: float64(style.Contraction), tail: float64(style.Tail), bounce: float64(style.Bounce),
-		blur: 13, openMS: float64(morph.OpenDuration.Milliseconds()), closeMS: float64(morph.CloseDuration.Milliseconds())}
+	lab := morphLab{scrub: ui.NewSignal(false), rows: ui.NewSignal(3.), preview: ui.NewSignal(2), position: ui.NewSignal(.115), contraction: ui.NewSignal(float64(style.Contraction)), tail: ui.NewSignal(float64(style.Tail)), bounce: ui.NewSignal(float64(style.Bounce)), blur: ui.NewSignal(13.), openMS: ui.NewSignal(float64(morph.OpenDuration.Milliseconds())), closeMS: ui.NewSignal(float64(morph.CloseDuration.Milliseconds()))}
+	for i := range lab.open {
+		lab.open[i] = ui.NewSignal(false)
+		lab.selection[i] = ui.NewSignal(0)
+	}
+	return lab
 }
-
-func (app *demo) morphExamples(c *ui.Context, t theme.Theme) {
+func (app *demo) morphExamples(c *ui.Context) {
 	lab := &app.morphLab
-	section(c, t, app.note(t), "Button morphs", "Labels show direction and menu width in DIP.", func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			toggle.New(c, &lab.scrub, append(app.switchOptions(), toggle.SM, toggle.Label("Scrub opening"))...)
-			ui.Text(c, "Scrub opening").FontSize(12).FontWeight(500).TextColor(t.Foreground)
-			if lab.scrub {
-				ui.Text(c, morphExamples[lab.preview].title).FontSize(12).TextColor(t.Foreground)
-				slider.New(c, &lab.position, 0, 1, append(app.sliderOptions(), slider.SM, slider.Step(.001), slider.Label("Morph progress"))...).Grow(1)
-				ui.Text(c, fmt.Sprintf("%.1f%%", 100*lab.position)).Width(48).FontSize(12)
-			} else {
-				ui.Text(c, "Select a button, then drag through its animation.").FontSize(12).TextColor(app.note(t))
-			}
+	section(c, app.note(), "Button morphs", "Labels show direction and menu width in DIP.", func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(12)).Children(func() {
+			toggle.New(lab.scrub, append(app.switchOptions(), toggle.SM, toggle.OnChange(func(on bool) {
+				if on {
+					for _, flag := range lab.open {
+						flag.Set(false)
+					}
+				}
+			}), toggle.Label("Scrub opening"))...)
+			ui.Text("Scrub opening").Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+			ui.Show(lab.scrub, func() {
+				ui.Text(func() string { return morphExamples[lab.preview.Get()].title }).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Text))
+				slider.New(lab.position, 0, 1, append(app.sliderOptions(), slider.SM, slider.Step(.001), slider.Label("Morph progress"))...).Style(sty.Grow(1))
+				ui.Text(func() string { return fmt.Sprintf("%.1f%%", 100*lab.position.Get()) }).Style(sty.Width(48), sty.FontSize(12))
+			}, func() {
+				ui.Text("Select a button, then drag through its animation.").Style(sty.FontSize(12), sty.TextColor(app.note()))
+			})
 		})
 		app.card(c, card.Content(func() {
-			ui.Column(c).FillWidth().Gap(22).Children(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Gap(22)).Children(func() {
 				for _, indices := range [][]int{{0, 1, 2}, {3, 4}, {5, 6, 7}} {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween)).Children(func() {
 						for _, i := range indices {
 							ex := morphExamples[i]
-							ui.Column(c).Width(132).AlignItems(ui.Center).Gap(6).Children(func() {
-								ui.Box(c).Height(44).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-									app.morphTrigger(c, t, i, ex)
+							ui.Column().Style(sty.Width(132), sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+								ui.Box().Style(sty.Height(44), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+									app.morphTrigger(c, i, ex)
 								})
-								ui.Text(c, fmt.Sprintf("%s · %.0f", ex.direction, ex.width)).FontSize(11.5).TextColor(t.MutedText)
+								ui.Text(fmt.Sprintf("%s · %.0f", ex.direction, ex.width)).Style(sty.FontSize(11.5), sty.TextColor(sty.Palette.TextMuted))
 							})
 						}
 					})
@@ -119,93 +133,96 @@ func (app *demo) morphExamples(c *ui.Context, t theme.Theme) {
 			})
 		}))
 	})
-	if app.popupMode == popupIOS {
-		app.morphTuning(c, t)
+	if app.popupMode.Peek() == popupIOS {
+		app.morphTuning(c)
 	}
 }
 
-func (app *demo) morphTrigger(c *ui.Context, t theme.Theme, i int, ex morphExample) {
+func (app *demo) morphTrigger(c *ui.Context, i int, ex morphExample) {
 	lab := &app.morphLab
-	open := &lab.open[i]
-	opts := []popup.Option{ex.placement, popup.Title(ex.title), popup.Width(ex.width),
-		popup.Padding(12), popup.Radius(23)}
-	switch app.popupMode {
-	case popupLiquid:
-		opts = append(opts, popup.LiquidMorph())
-	case popupDrop:
-		duration := morph.DropDuration << app.cardPull.speed
-		opts = append(opts, popup.DropMorph(), popup.OpenDuration(duration), popup.CloseDuration(duration))
-	case popupIOS:
-		opts = append(opts, popup.IOSMorph(), popup.MorphContraction(float32(lab.contraction)),
-			popup.MorphTail(float32(lab.tail)), popup.MorphBlur(float32(lab.blur)), popup.MorphCurve(app.iosPopup.timingCurve()),
-			popup.Bounce(lab.bounce),
-			popup.OpenDuration(time.Duration(lab.openMS)*time.Millisecond<<app.iosPopup.speed),
-			popup.CloseDuration(time.Duration(lab.closeMS)*time.Millisecond<<app.iosPopup.speed))
-	}
-	switch app.skin {
-	case skinSolid:
-		opts = append(opts, popup.Solid(true))
-	case skinLiquid:
-		opts = append(opts, popup.Liquid(true))
-	case skinLens:
-		opts = append(opts, popup.Lens(true), popup.SoftwareLens(app.softwareLens))
-	}
+	open := lab.open[i]
 	activate := func(trigger ui.Element) {
-		if trigger.Clicked() {
-			lab.preview = i
-			if !lab.scrub {
-				*open = !*open
+		trigger.OnClick(func() {
+			lab.preview.Set(i)
+			if !lab.scrub.Peek() {
+				open.Set(!open.Peek())
 			}
-			c.Invalidate()
+		})
+	}
+	options := func() []popup.Option {
+		opts := []popup.Option{ex.placement, popup.Title(ex.title), popup.Width(ex.width),
+			popup.Padding(12), popup.Radius(23)}
+		switch app.popupMode.Peek() {
+		case popupLiquid:
+			opts = append(opts, popup.LiquidMorph())
+		case popupDrop:
+			duration := morph.DropDuration << app.cardPull.speed.Get()
+			opts = append(opts, popup.DropMorph(), popup.OpenDuration(duration), popup.CloseDuration(duration))
+		case popupIOS:
+			opts = append(opts, popup.IOSMorph(), popup.MorphContraction(float32(lab.contraction.Get())),
+				popup.MorphTail(float32(lab.tail.Get())), popup.MorphBlur(float32(lab.blur.Get())), popup.MorphCurve(app.iosPopup.timingCurve()),
+				popup.Bounce(lab.bounce.Get()),
+				popup.OpenDuration(time.Duration(lab.openMS.Get())*time.Millisecond<<app.iosPopup.speed.Get()),
+				popup.CloseDuration(time.Duration(lab.closeMS.Get())*time.Millisecond<<app.iosPopup.speed.Get()))
 		}
-		if lab.scrub {
-			*open = false
-			var phase float32
-			if lab.preview == i {
-				phase = float32(lab.position)
-			}
-			opts = append(opts, popup.ManualProgress(phase))
+		switch app.skin.Peek() {
+		case skinSolid:
+			opts = append(opts, popup.Solid(true))
+		case skinLiquid:
+			opts = append(opts, popup.Liquid(true))
+		case skinLens:
+			opts = append(opts, popup.Lens(true), popup.SoftwareLens(app.softwareLens))
 		}
+		if lab.scrub.Get() {
+			opts = append(opts, popup.ManualProgress(func() float64 {
+				if lab.preview.Get() != i {
+					return 0
+				}
+				return lab.position.Get()
+			}))
+		}
+		return opts
 	}
 	content := func() {
 		choices := ex.choices
 		if ex.placement == popup.RightStart {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Visible options").FontSize(13)
-				stepper.New(c, &lab.rows, 1, float64(len(choices)), stepper.Label("Visible options"), stepper.SM, app.stepperFace())
+			ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Align(sty.Center)).Children(func() {
+				ui.Text("Visible options").Style(sty.FontSize(13))
+				stepper.New(lab.rows, 1, float64(len(choices)), stepper.Label("Visible options"), stepper.SM, app.stepperFace())
 			})
-			choices = choices[:int(lab.rows)]
+
 		}
-		for j, label := range choices {
-			row := ui.ButtonBase(c).FillWidth().Height(30).Padding(0, 10).Radius(15).Cursor(ui.CursorPointer).
-				AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(label).Role(ui.RoleMenuItemRadio).Checked(lab.selection[i] == j)
-			if row.Pressed() || (c.Preferences().Hover() && row.Hovered()) {
-				row.Background(t.Hover)
+		ui.Dynamic(func() {
+			n := len(choices)
+			if ex.placement == popup.RightStart {
+				n = int(lab.rows.Get())
 			}
-			row.Children(func() {
-				ui.Text(c, label).FontSize(13)
-				if lab.selection[i] == j {
-					ui.Icon(c, calendarCheck).Size(16, 16)
-				}
-			})
-			if row.Clicked() {
-				lab.selection[i] = j
-				*open = false
+			for j, label := range choices[:n] {
+				row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(30), sty.Padding(0, 10), sty.Radius(15), sty.Cursor(sty.CursorPointer), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Label(label).Role(ui.RoleMenuItemRadio).Checked(func() bool { return lab.selection[i].Get() == j })
+				row.Style(sty.Pressed(sty.Background(galleryHover)), sty.Hover(sty.Background(galleryHover)))
+				row.Children(func() {
+					ui.Text(label).Style(sty.FontSize(13))
+					ui.Show(func() bool { return lab.selection[i].Get() == j }, func() { ui.Icon(calendarCheck).Style(sty.Width(16), sty.Height(16)) })
+				})
+				row.OnClick(func() { lab.selection[i].Set(j); open.Set(false) })
 			}
-		}
+		})
 	}
 	if ex.button == nil {
 		// A composite toolbar is a single anchor, with no button.Button.
-		tint := t.Popover.Alpha(.84)
-		bar := ui.ButtonBase(c).Size(124, 38).Radius(19).Background(tint).Border(t.Hairline, t.Edge).
-			Label(ex.title).Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.SpaceAround)
+		readTheme := theme.Track(c)
+		tint := func() sty.Color { return readTheme().Popover.Alpha(.84) }
+		bar := ui.ButtonBase().Style(sty.Width(124), sty.Height(38), sty.Radius(19), sty.Background(tint), sty.BorderWidth(func() float32 { return readTheme().Hairline }), sty.BorderColor(galleryEdge)).
+			Label(ex.title).Style(sty.Cursor(sty.CursorPointer), sty.Align(sty.Center), sty.Justify(sty.SpaceAround))
 		bar.Children(func() {
 			for _, icon := range []*ui.SVG{iconCalendar, iconSearch, iconPlus} {
-				ui.Icon(c, icon).Size(18, 18)
+				ui.Icon(icon).Style(sty.Width(18), sty.Height(18))
 			}
 		})
 		activate(bar)
-		popup.NewAnchor(c, popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTint: tint}, open, content, opts...)
+		ui.Dynamic(func() {
+			popup.NewAnchor(popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTintFunc: tint}, open, content, options()...)
+		})
 		return
 	}
 	btn := app.button(c, ex.label, ex.button...)
@@ -213,35 +230,41 @@ func (app *demo) morphTrigger(c *ui.Context, t theme.Theme, i int, ex morphExamp
 		btn.Label(ex.title)
 	}
 	activate(btn.Element)
-	popup.New(c, btn, open, content, opts...)
+	ui.Dynamic(func() { popup.New(btn, open, content, options()...) })
 }
 
-func (app *demo) morphTuning(c *ui.Context, t theme.Theme) {
+func (app *demo) morphTuning(c *ui.Context) {
 	lab := &app.morphLab
-	section(c, t, app.note(t), "Motion settings", "Applies to the buttons above. Change height inside Layout.", func() {
+	section(c, app.note(), "Motion settings", "Applies to the buttons above. Change height inside Layout.", func() {
 		app.card(c, card.Content(func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				row := func(name string, value *float64, lo, hi, step float64, format string) {
-					app.popupSliderRow(c, t, name, value, lo, hi, step, func(v float64) string { return fmt.Sprintf(format, v) })
+			ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10)).Children(func() {
+				row := func(name string, value *ui.Signal[float64], lo, hi, step float64, format string) {
+					app.popupSliderRow(c, name, value, lo, hi, step, func(v float64) string { return fmt.Sprintf(format, v) })
 				}
-				ui.Row(c).Gap(20).Children(func() {
-					row("Open duration", &lab.openMS, 100, 1500, 10, "%.0f ms")
-					row("Close duration", &lab.closeMS, 100, 1500, 10, "%.0f ms")
+				ui.Row().Style(sty.Gap(20)).Children(func() {
+					row("Open duration", lab.openMS, 100, 1500, 10, "%.0f ms")
+					row("Close duration", lab.closeMS, 100, 1500, 10, "%.0f ms")
 				})
-				ui.Row(c).Gap(20).Children(func() {
-					row("Contraction", &lab.contraction, 0, .8, .001, "%.3f")
-					row("Tail", &lab.tail, 0, 1, .01, "%.2f")
+				ui.Row().Style(sty.Gap(20)).Children(func() {
+					row("Contraction", lab.contraction, 0, .8, .001, "%.3f")
+					row("Tail", lab.tail, 0, 1, .01, "%.2f")
 				})
-				ui.Row(c).Gap(20).Children(func() {
-					row("Bounce", &lab.bounce, 0, .4, .01, "%.2f")
-					row("Backdrop blur", &lab.blur, 0, 24, 1, "%.0f DIP")
+				ui.Row().Style(sty.Gap(20)).Children(func() {
+					row("Bounce", lab.bounce, 0, .4, .01, "%.2f")
+					row("Backdrop blur", lab.blur, 0, 24, 1, "%.0f DIP")
 				})
-				if app.button(c, "Reset motion", button.Outline, button.SM).Clicked() {
+				app.button(c, "Reset motion", button.Outline, button.SM).OnClick(func() {
 					defaults := defaultMorphLab()
-					defaults.selection, defaults.rows = lab.selection, lab.rows
-					*lab = defaults
-					app.iosPopup.curveIdx = 0
-				}
+					for _, pair := range [][2]*ui.Signal[float64]{{lab.position, defaults.position}, {lab.contraction, defaults.contraction}, {lab.blur, defaults.blur}, {lab.bounce, defaults.bounce}, {lab.tail, defaults.tail}, {lab.openMS, defaults.openMS}, {lab.closeMS, defaults.closeMS}} {
+						pair[0].Set(pair[1].Peek())
+					}
+					lab.scrub.Set(false)
+					lab.preview.Set(defaults.preview.Peek())
+					for _, open := range lab.open {
+						open.Set(false)
+					}
+					app.iosPopup.curveIdx.Set(0)
+				})
 			})
 		}))
 	})

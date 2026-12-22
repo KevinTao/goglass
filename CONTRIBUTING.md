@@ -4,7 +4,7 @@ Thank you for your interest in contributing to `goglass`! This document explains
 
 ## Development Setup
 
-1. Ensure you have **Go 1.24+** installed.
+1. Ensure you have **Go 1.27.4+** installed.
 2. Clone the repository and run the full test suite:
 
 ```bash
@@ -14,13 +14,21 @@ go test ./...
 go vet ./...
 ```
 
-3. Launch the interactive gallery to visually inspect components:
+3. To check every gallery page in light and dark mode with all three skins, run
+
+```bash
+GOGLASS_RENDER_MATRIX=1 go test -count=1 -run TestGalleryRenderMatrix ./examples/gallery
+```
+
+4. Launch the interactive gallery to visually inspect components:
 
 ```bash
 go run ./examples/gallery
 ```
 
 ## Component Conventions
+
+Use `github.com/egoist/mygo/ui` and `github.com/egoist/mygo/style` directly. Components mount once. Use signals for shared state, event callbacks for actions, and `ui.DynamicOn` for structural changes. For custom paint, read dependencies in an effect that calls `Repaint`.
 
 All UI components live in `components/<name>` and should follow these shared patterns so the library feels cohesive (for the full specification covering tokens, materials, layering, animations, memory lifecycle, and testing, see [COMPONENT_GUIDE.md](COMPONENT_GUIDE.md)):
 
@@ -31,7 +39,7 @@ All UI components live in `components/<name>` and should follow these shared pat
    - Support `Solid(bool)` (default), `Liquid(bool)`, `Lens(bool)`, and `LiquidWith(...)`.
    - Always handle `p.Preferences().ReduceTransparency` by falling back to a readable opaque/solid finish.
 3. **Element Embedding**
-   - Return a struct embedding `ui.Element` (e.g. `type Capsule struct{ ui.Element }`) so callers can chain mygo layout modifiers like `.Width(...)`, `.Grow(1)`, `.Margin(...)`.
+   - Return a struct embedding `ui.Element` (e.g. `type Capsule struct{ ui.Element }`) so callers can chain mygo layout modifiers like `.Style(style.Width(200), style.Grow(1))`.
 4. **Motion & Accessibility**
    - Reuse shared helpers in `internal/motion`, `internal/face`, `internal/corner`, `internal/follow`, and `internal/glow` rather than duplicating curves or glass rim math.
    - Respect `c.Preferences().ReduceMotion` / `p.Preferences().ReduceMotion` for all continuous or spring-driven motion.

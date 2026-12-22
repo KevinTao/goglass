@@ -19,18 +19,17 @@
 // Quick start:
 //
 //	import (
+//		"fmt"
 //		"github.com/egoist/mygo/ui"
 //		"github.com/kevintao/goglass/components/button"
-//		"github.com/kevintao/goglass/theme"
+//		"github.com/egoist/mygo/style"
 //	)
 //
-//	func view(c *ui.Context) {
-//		t := theme.Resolve(c)
-//		ui.Column(c).Fill().Background(t.Background).Padding(16).Gap(8).Children(func() {
-//			ui.Text(c, "Glass")
-//			if button.New(c, "Save", button.Primary, button.MD).Clicked() {
-//				save()
-//			}
+//	func view() {
+//		count := ui.NewSignal(0)
+//		ui.Column().Style(style.Padding(16), style.Gap(8)).Children(func() {
+//			ui.Text(func() string { return fmt.Sprintf("Saved %d times", count.Get()) })
+//			button.New("Save", button.Primary).OnClick(func() { count.Set(count.Peek()+1) })
 //		})
 //	}
 //

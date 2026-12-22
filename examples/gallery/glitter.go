@@ -43,7 +43,7 @@ const groundBlock = 4
 type glitterSheet struct {
 	// density is the share of the dust that still catches the light, in
 	// percent: what the header's slider sets.
-	density float64
+	density *ui.Signal[float64]
 
 	src    *image.RGBA // the sheet as the photograph holds it
 	ground *image.RGBA // the black sheet under the flecks
@@ -57,7 +57,7 @@ type glitterSheet struct {
 
 // newGlitterSheet returns the sheet at full density, drawn on first use.
 func newGlitterSheet() *glitterSheet {
-	return &glitterSheet{density: 100, drawn: -1}
+	return &glitterSheet{density: ui.NewSignal(100.0), drawn: -1}
 }
 
 // bitmap returns the sheet at its density, composing it again when the density
@@ -69,7 +69,7 @@ func (g *glitterSheet) bitmap() *ui.Bitmap {
 			return nil
 		}
 	}
-	density := int(math.Round(min(max(g.density, 0), 100)))
+	density := int(math.Round(min(max(g.density.Get(), 0), 100)))
 	if density != g.drawn {
 		g.draw(density)
 		g.bmp.Update(g.sheet)

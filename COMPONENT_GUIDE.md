@@ -22,15 +22,15 @@
 ### 2.1 构造函数与返回值
 - 统一入口函数签名：
   ```go
-  func New(c *ui.Context, /* 必需数据/状态指针 */, opts ...Option) <Component>
+  func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs
   ```
-- **内嵌 `ui.Element`**：返回的组件结构体必须内嵌 `ui.Element`，使调用方可直接链式调用 `mygo/ui` 的布局修饰器（`.Width(...)`、`.Grow(1)`、`.MaxWidth(...)`、`.Margin(...)`）：
+- 组件直接嵌入 MyGo 的 `ui.Element`，调用方通过 `.Style(style.Width(240), style.Grow(1))` 设置布局。
   ```go
   type Route struct {
       ui.Element
   }
   ```
-- 若组件有值变化语义（如表单、步骤条、分段选择），可提供 `Changed() bool` 方法。
+- 可变值用 `*ui.Signal[T]` 表达。组件挂载时注册事件，回调通过 `Set` 修改值。用 `ui.Watch` 观察指定值的变化，结构切换优先用 `ui.Show` 或 `ui.DynamicOn`。
 
 ### 2.2 Functional Option 模式
 ```go
@@ -148,18 +148,15 @@ const (
 弹层根据实际内容计算高度，靠近窗口边缘时可自动翻转。`TopCenter`、`BottomCenter`、`LeftCenter`、`RightCenter` 分别向上、下、左、右居中展开。用 `Width`、`Gap`、`Radius` 设置宽度、间距和圆角。按 Esc、点击外部或点击内置关闭按钮会触发 `OnDismiss`。
 
 ```go
-btn := button.New(c, "更多", button.Glass, button.Pill(true))
-if btn.Clicked() {
-    app.open = !app.open
-}
-popup.New(c, btn, &app.open, func() {
-    if ui.Button(c, "完成").Clicked() {
-        app.open = false
-    }
+open := ui.NewSignal(false)
+btn := button.New("更多", button.Glass, button.Pill(true))
+btn.OnClick(func() { open.Set(!open.Peek()) })
+popup.New(btn, open, func() {
+    button.New("完成").OnClick(func() { open.Set(false) })
 }, popup.DropMorph(), popup.BottomCenter, popup.Width(220), popup.Title("操作"))
 ```
 
-在 iOS Morph 中，`popup.New` 自动读取按钮当前底色，收缩时保留原色，展开时过渡到弹层材质。自定义工具栏可用 `popup.NewAnchor(c, popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTint: fill}, ...)`，其中 `fill` 与工具栏实际填充色一致。Drop Morph 下自定义锚点保留自己的尺寸和内容。用 `popup.Solid(true)`、`popup.Liquid(true)` 或 `popup.Lens(true)` 选择弹层材质，默认使用 Lens。
+在 iOS Morph 中，`popup.New` 自动读取按钮当前底色，收缩时保留原色，展开时过渡到弹层材质。自定义工具栏可用 `popup.NewAnchor(popup.Anchor{Element: bar, CornerRadius: 19, SurfaceTint: fill}, ...)`，其中 `fill` 与工具栏实际填充色一致。Drop Morph 下自定义锚点保留自己的尺寸和内容。用 `popup.Solid(true)`、`popup.Liquid(true)` 或 `popup.Lens(true)` 选择弹层材质，默认使用 Lens。
 
 iOS Morph 用 `MorphContraction` 调节收缩比例（0–0.8），`MorphTail` 调节液滴拖尾（0–1，设为 0 关闭拖尾），`MorphBlur` 调节背景模糊（DIP）。三种模式都支持 `OpenDuration` 和 `CloseDuration`。Liquid 和 iOS 可用 `Bounce` 调节回弹。`ManualProgress` 按展开时间比例定位，用于逐帧预览。
 
@@ -185,7 +182,7 @@ iOS Morph 用 `MorphContraction` 调节收缩比例（0–0.8），`MorphTail` �
 ### 5.4 文本截断规范
 单行可能超长的文本统一使用：
 ```go
-ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
 ```
 其父级列/行容器也必须设置 `.Shrink(1).MinWidth(0)`，否则 flex 子项不会触发截断。
 
@@ -206,13 +203,13 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 
 1. **按压指针高光（`internal/glow`）**：
    ```go
-   btn, held := el.PressedButton()
-   pressed := !disabled && held && btn == 0
-   gs, gx, gy := glow.Apply(el, pressed)
-   // 在 el.Draw 内：
-   if gs > 0.004 {
-       glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
-   }
+   sample := glow.Track(el)
+   el.Draw(func(p *ui.Painter, r ui.Rect) {
+       gs, gx, gy := sample()
+       if gs > 0.004 {
+           glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+       }
+   })
    ```
 2. **按压放大 + 拖拽软体变形（`internal/follow`）**：
    ```go
@@ -225,30 +222,25 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
    - 仅当外部使用自带按压放大的原生交互材质时，才传 `NoGrow: true` 避免双重放大。
 
 ### 6.3 连续循环动效（流光 / 呼吸 / 扫光）
-- **必须在 `Draw` 回调内驱动**，使用 `p.AnimationFrame()` + `p.Now().UnixMilli()` 计算连续相位，**不要**在视图构建阶段做高频重绘。
+- **必须在 `Draw` 回调内驱动**，使用 `p.RepaintNext()` + `p.Now().UnixMilli()` 计算连续相位，**不要**在视图构建阶段做高频重绘。
 - 多跳波浪动画建议按序号错开相位（如 `route` 每跳错开 `0.18`）。
-- 必须在 `cfg.animated && !p.Preferences().ReduceMotion` 条件下才调用 `p.AnimationFrame()`，避免静止组件空转消耗 GPU/CPU。
+- 必须在 `cfg.animated && !p.Preferences().ReduceMotion` 条件下才调用 `p.RepaintNext()`，避免静止组件空转消耗 GPU/CPU。
 - `progress.Animated` 控制确定进度的数值插值。不确定进度的滑动条表示正在工作，开启 `ReduceMotion` 时静止在轨道中央。
 - 按钮加载和分段控件 Pending 状态统一使用 `motion.BusyIndicator`。开启 `ReduceMotion` 时绘制静态圆环，控件继续通过 `Busy(true)` 暴露忙碌状态。
 
 ### 6.4 折叠 / 展开与布局过渡动画
-- 折叠状态、选中位置等布局状态在首帧通过 `el.Jump(key, initialVal)` 就位，后续状态切换调用 `el.AnimateTo(...)`。对话框、抽屉等有独立入场效果的组件可以通过 `motion.Enter` 播放入场，并由动画系统处理 `ReduceMotion`。
+- 折叠状态、选中位置等布局变化用 `ui.AnimateTo` 跟随信号。需要显式控制动画时用 `ui.NewAnimated` 创建实例，通过 `Jump`、`Set` 或 `Animate` 更新。
 - **消除抖动**：横向展开/收起（如 `route` 的 `+K` 展开）时：
-  - 使用居中对齐的 `ui.Row(c).Width(slotW).AlignItems(ui.Center).Justify(ui.Center).ClipX()` 向两侧对称展开；
+  - 通过 `ui.Row().Style(style.Width(slotW), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))` 居中展示。
   - 过渡叠加层使用 `Absolute().Top(0).Bottom(0).Left(0).Right(0)` 锁定中心，**禁止改变垂直缩放（`ScaleY == 1`）**，防止整行高度抖动。
-- 状态通过点击即时翻转时，调用 `c.AnimationFrame()` 确保弹簧动画立即在下一帧启动。
+- 自绘控件在 `ui.Effect` 中读取动画值并调用 `el.Repaint()`，在绘制回调中使用 `Peek()`。
 
 ---
 
 ## 7. 响应式与元素 Key 规范
 
-- **稳定 `Key`**：动态列表中的节点或动画承载元素优先使用业务 ID，在元素读取焦点或 `ui.Local` 状态前传入 `c.Key(id)`。`sidebar.ItemIDs` 使用深度优先顺序，`accordion.ItemIDs`、`piechart.SliceIDs` 和折线图、柱状图的 `SeriesIDs` 使用对应切片顺序。组件状态随 ID 移动，选择和回调继续使用当前索引。缺省的位置键适合顺序稳定的数据。
-- **响应式容器宽度探测**（如 `Auto` 横纵切换）：
-  1. 优先读取 `root.LayoutBounds().W`；
-  2. 其次读取 `st.lastWidth`；
-  3. 首帧兜底读取 `c.Size()`；
-  4. 在 `root.Draw` 中监听 `r.W` 变化，仅当跨越阈值且 `r.W != st.lastWidth` 时更新并 `c.Invalidate()`（严防无限重绘死循环）。
-- 依赖元素实际尺寸构建内容的组件，在首次布局得到可用尺寸时主动请求下一帧，例如 `timebar` 的刻度布局。
+- **稳定 `Key`**：动态列表中的节点或动画承载元素优先使用业务 ID，使用 `ui.For` 按业务 ID 保留节点。`sidebar.ItemIDs` 使用深度优先顺序，`accordion.ItemIDs`、`piechart.SliceIDs` 和折线图、柱状图的 `SeriesIDs` 使用对应切片顺序。组件状态随 ID 移动，选择和回调继续使用当前索引。缺省的位置键适合顺序稳定的数据。
+- 通过 `root.Size().Get()` 追踪布局尺寸，窗口大小使用 `ui.Current().Size().Get()`。用 `ui.DynamicOn` 观察断点是否变化，避免拖动窗口时重复创建控件。
 
 ---
 
@@ -257,7 +249,7 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 > [!CAUTION]
 > 桌面端 UI 组件会长期运行且数据会频繁刷新，**严禁使用无界增长的包级全局缓存**！
 
-1. **禁止全局常驻缓存**：如 SVG 解析结果、临时纹理、节点状态，必须挂在 `ui.Local(root, ...)` 的组件实例状态结构体下，随组件卸载自动 GC。
+1. **禁止全局常驻缓存**：如 SVG 解析结果、临时纹理、节点状态，由组件实例或构建函数闭包持有，随组件卸载释放。
 2. **每帧清理失效缓存（Mark-and-Sweep）**：
    - 如 `routeState.icons`：本帧用到的标记 `used = true`，帧末 `pruneIcons()` 删除未使用的 key；空集合直接置 `nil`。
 3. **动态集合裁剪与缩容**：
@@ -274,7 +266,7 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 
 - **语义角色（Role）**：
   - 导航容器：`ui.RoleNavigation` + `Label(cfg.name)`
-  - 可点击项：使用 `ui.ButtonBase(c)`（自动具备 `RoleButton`、键盘聚焦、点击事件）+ `Cursor(ui.CursorPointer)`
+  - 可点击项：使用 `ui.ButtonBase()`（自动具备 `RoleButton`、键盘聚焦、点击事件）+ `Style(style.Cursor(style.CursorPointer))`
   - 纯展示分组：`ui.RoleGroup` + `Label(...)`
   - 禁用项：`Disabled(true)` 或降级为非按钮角色 + 降低不透明度（`0.5`）
 - 键盘焦点需要有可见反馈。父容器裁剪外沿时，可用 `face.FocusInset` 在控件内侧绘制焦点环。表格应暴露表格、行、列标题和单元格角色，并通过 `Sort(...)` 和 `AccessSelected(...)` 传达排序和选择状态。
@@ -311,7 +303,7 @@ ui.Text(c, title).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 - [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `LiquidWith`，遵循 `ReduceTransparency`，并记录组件特有的默认材质和自定义接口。
 - [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
 - [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
-- [ ] 连续动画在 `Draw` 内用 `p.AnimationFrame()` 驱动，且严格遵循 `ReduceMotion`。
+- [ ] 连续动画在 `Draw` 内用 `p.RepaintNext()` 驱动，且严格遵循 `ReduceMotion`。
 - [ ] 复合元素显式划分 `ZIndex`（连线/底槽 `0` < 节点 `1` < 按压拖拽 `2`），斜线/箭头使用 `ui.Path`。
 - [ ] 无全局常驻缓存，动态状态切片/map 具备裁剪与释放逻辑，并附带 `lifecycle_test.go`。
 - [ ] 在 `examples/gallery/gallery.go` 新增展示页（同步更新 `page*` 枚举、`pageNames`、`pageNotes`、`pageIcons`、侧边栏与 `face` 辅助方法）及 `gallery_test.go` 用例。

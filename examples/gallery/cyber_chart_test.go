@@ -12,8 +12,8 @@ import (
 
 func TestCyberLineChartInGlassLab(t *testing.T) {
 	app := newDemo()
-	app.appearance = appearanceDark
-	app.page = pageIridescent
+	app.appearance.Set(appearanceDark)
+	app.page.Set(pageIridescent)
 	app.softwareLens = true
 
 	tt := ui.NewTester(app.view, width, 1280)
@@ -29,7 +29,7 @@ func TestCyberLineChartInGlassLab(t *testing.T) {
 			t.Errorf("3D Glass Lab missing text %q", text)
 		}
 	}
-	chart, ok := tt.Access("Views over time chart")
+	chart, ok := tt.AccessNamed("Views over time chart")
 	if !ok || !chart.Focusable || !strings.Contains(chart.Value, "Jul, Baseline 3M, Views 7.6M") {
 		t.Fatalf("chart does not expose its initial data point: %+v", chart)
 	}
@@ -62,22 +62,22 @@ func TestCyberLineChartInGlassLab(t *testing.T) {
 	if !tt.HasText("Sample data  ·  May–Jul") {
 		t.Fatal("3M range did not update the date shown in the header")
 	}
-	chart, _ = tt.Access("Views over time chart")
-	tt.ClickAt(chart.Bounds.X+chart.Bounds.W-12, chart.Bounds.Y+chart.Bounds.H/2)
+	chart, _ = tt.AccessNamed("Views over time chart")
+	tt.ClickAt(ui.Point{X: chart.Bounds.X + chart.Bounds.W - 12, Y: chart.Bounds.Y + chart.Bounds.H/2})
 	tt.Key(0, ui.KeyLeft)
-	chart, _ = tt.Access("Views over time chart")
+	chart, _ = tt.AccessNamed("Views over time chart")
 	if !strings.Contains(chart.Value, "Jun, Baseline 2.1M, Views 5.5M") {
 		t.Fatalf("left arrow did not inspect June in the 3M range: %q", chart.Value)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyLeft)
-	chart, _ = tt.Access("Views over time chart")
+	chart, _ = tt.AccessNamed("Views over time chart")
 	if !strings.HasPrefix(chart.Value, "May,") {
 		t.Fatalf("chart selection moved past the start of the 3M range: %q", chart.Value)
 	}
 
-	tt.SetSize(minWidth, 1550)
-	chart, _ = tt.Access("Views over time chart")
+	tt.Resize(float32(minWidth), float32(1550))
+	chart, _ = tt.AccessNamed("Views over time chart")
 	profile, ok = tt.Find("Profile summary")
 	if !ok || profile.Y <= chart.Bounds.Y+chart.Bounds.H || profile.X+profile.W > minWidth-40 {
 		t.Fatalf("profile should stack below the chart at minimum width: profile %+v, chart %+v", profile, chart.Bounds)

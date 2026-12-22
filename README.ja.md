@@ -7,7 +7,7 @@
 
 **[mygo](https://github.com/egoist/mygo) ネイティブデスクトップアプリ向けの Solid Glass & Liquid Glass UI コンポーネントライブラリ。**
 
-`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 48 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
+`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 49 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
 
 | ライト (Light) | ダーク (Dark) |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 主な特徴
 
-- **48 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
+- **49 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
 - **3 つの統一グラススタイル** — すべてのコンポーネントで切り替え可能：
   - **Solid（デフォルト）**：上端のスペキュラライン、ヘアライン枠線、柔らかな影を備えたスモークガラスパネル。
   - **Liquid**：`mygo/plugins/glass` によるリアルタイム背景すりガラス表現。
@@ -34,7 +34,7 @@
 
 ## インストール
 
-**Go 1.24+** と [mygo](https://github.com/egoist/mygo) が必要です。
+**Go 1.27.4+** と [mygo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14) が必要です。
 
 ```bash
 go get github.com/kevintao/goglass
@@ -44,10 +44,14 @@ go get github.com/kevintao/goglass
 
 ## クイックスタート
 
+MyGo のネイティブ Go DSL を使います。引数のない関数を `ui.View` に渡すと、マウント時に一度だけビューが構築されます。移行時はコンストラクターのコンテキスト引数を削除し、可変状態は `ui.Signal` で渡します。レイアウトは `Element.Style` で指定し、イベントのコールバックで状態を更新します。
+
 ```go
 package main
 
 import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
@@ -55,46 +59,44 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-type App struct {
-	email string
-}
-
-func (a *App) view(c *ui.Context) {
-	t := theme.Resolve(c)
-	ui.Column(c).Fill().Background(t.Background).Center().Padding(24).Children(func() {
-		card.New(c,
-			card.Title("Deploy"),
-			card.Description("Ship the build to everyone on the channel."),
+func view() {
+	email := ui.NewSignal("")
+	saved := ui.NewSignal("")
+	t := theme.Resolve(ui.Current())
+	ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.Background(t.Background), style.Padding(24),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Children(func() {
+		card.New(
+			card.Title("Contact"),
 			card.Content(func() {
-				input.New(c, &a.email,
+				input.New(email, input.Name("Email"),
 					input.Placeholder("you@example.com"),
-					input.Name("Email"),
-					input.Clearable(true),
-				).Width(260)
+					input.Clearable(true)).Style(style.Width(260))
+				ui.Text(saved)
 			}),
 			card.Footer(func() {
-				ui.Spacer(c)
-				if button.New(c, "Deploy", button.Primary, button.MD).Clicked() {
-					// デプロイ処理
-				}
+				ui.Spacer()
+				button.New("Save", button.Primary,
+					button.Disabled(func() bool { return email.Get() == "" }),
+				).OnClick(func() { saved.Set("Saved " + email.Get()) })
 			}),
-		).Width(320)
+		).Style(style.Width(320))
 	})
 }
 
 func main() {
-	app := &App{}
-	ui.Run(ui.WindowOptions{
-		Title:  "goglass",
-		Width:  640,
-		Height: 420,
-	}, func(c *ui.Context) {
-		t := theme.Light().UI()
-		if c.Theme().Dark {
-			t = theme.Dark().UI()
-		}
-		ui.Themed(c, t).Fill().Children(func() { app.view(c) })
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title: "goglass",
+			Width: 640, Height: 420,
+			Content: ui.View(view),
+		})
 	})
+	if err := mygo.App.Run(); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -102,7 +104,7 @@ func main() {
 
 ## インタラクティブ Gallery サンプル
 
-[`examples/gallery`](examples/gallery) に全 48 コンポーネントを一覧できるデモアプリを収録しています：
+[`examples/gallery`](examples/gallery) に全 49 コンポーネントを一覧できるデモアプリを収録しています：
 
 ```bash
 go run ./examples/gallery
@@ -257,16 +259,16 @@ go run ./examples/gallery -shot ./out
 
 ```go
 // Solid（デフォルト）
-button.New(c, "Save", button.Primary)
+button.New("Save", button.Primary)
 
 // Liquid（mygo グラスプラグイン）
-button.New(c, "Save", button.Primary, button.Liquid(true))
+button.New("Save", button.Primary, button.Liquid(true))
 
 // Lens（goglass Liquid Glass 光学屈折）
-button.New(c, "Save", button.Primary, button.Lens(true))
+button.New("Save", button.Primary, button.Lens(true))
 
 // カスタムマテリアル
-capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
+capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	return liquid.Material{
 		Style:      liquid.Clear,
 		Refraction: 16,
@@ -282,7 +284,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 48 種類のネイティブ UI コンポーネント
+├── components/         # 49 種類のネイティブ UI コンポーネント
 ├── examples/
 │   └── gallery/        # 全コンポーネント収録のインタラクティブギャラリー
 ├── theme/              # ライト & ダーク デザイントークン

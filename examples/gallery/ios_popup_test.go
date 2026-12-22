@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -9,7 +10,8 @@ import (
 
 func TestIOSPopupGallery(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupIOS
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupIOS)
 	s := &app.iosPopup
 	tt := ui.NewTester(app.view, minWidth, minHeight)
 	click := func(label string) {
@@ -20,7 +22,7 @@ func TestIOSPopupGallery(t *testing.T) {
 	}
 	openRole(tt, "Calendar view")
 	tt.Advance(100 * time.Millisecond)
-	if _, ok := tt.Access("Calendar views"); ok || !s.Open {
+	if _, ok := tt.AccessNamed("Calendar views"); ok || !s.Open {
 		t.Fatal("menu should be opening but inert")
 	}
 	tt.Advance(400 * time.Millisecond)
@@ -29,7 +31,7 @@ func TestIOSPopupGallery(t *testing.T) {
 	}
 	click("多日")
 	tt.Advance(600 * time.Millisecond)
-	if s.Open || s.selected != 1 || s.Running() {
+	if s.Open || s.selected.Peek() != 1 || s.Running() {
 		t.Fatalf("menu did not dismiss after selection: %+v", s)
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
@@ -54,7 +56,8 @@ func TestIOSPopupGallery(t *testing.T) {
 
 func TestIOSPopupPlayback(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupIOS
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupIOS)
 	s := &app.iosPopup
 	tt := ui.NewTester(app.view, width, height)
 	if err := tt.Click("0.25×"); err != nil {
@@ -63,7 +66,8 @@ func TestIOSPopupPlayback(t *testing.T) {
 	if err := tt.Click("Open menu"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(400 * time.Millisecond)
+	// Click and Advance each include a 16 ms refresh.
+	tt.Advance((400 - 2*16) * time.Millisecond)
 	if elapsed := s.Time * 420; elapsed < 95 || elapsed > 101 {
 		t.Fatalf("quarter speed at 400 ms: %f", elapsed)
 	}
@@ -75,7 +79,7 @@ func TestIOSPopupPlayback(t *testing.T) {
 	}
 	track, _ := tt.AccessByRole(ui.RoleSlider, "Animation time")
 	r := track.Bounds
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
+	tt.Release(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if err := tt.Click("Resume"); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,8 @@ func TestIOSPopupPlayback(t *testing.T) {
 
 func TestMorphExamples(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupIOS
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupIOS)
 	tt := ui.NewTesterWith(app.view, minWidth, minHeight, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	scrollToText(tt, "Button morphs")
 	tt.Advance(300 * time.Millisecond)
@@ -100,7 +105,7 @@ func TestMorphExamples(t *testing.T) {
 	for i, ex := range morphExamples {
 		click(ex.title)
 		panel, ok := tt.AccessByRole(ui.RolePopup, ex.title)
-		if !ok || panel.Bounds.W != ex.width || !app.morphLab.open[i] {
+		if !ok || math.Abs(float64(panel.Bounds.W-ex.width)) > 0.001 || !app.morphLab.open[i].Peek() {
 			t.Fatalf("%s: expected width %.0f, got %+v", ex.title, ex.width, panel.Bounds)
 		}
 		if ex.title == "Layout" {
@@ -115,26 +120,28 @@ func TestMorphExamples(t *testing.T) {
 			t.Fatalf("missing %s option in %s", ex.choices[1], ex.title)
 		}
 		r := item.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(30 * time.Millisecond)
-		if app.morphLab.open[i] || app.morphLab.selection[i] != 1 {
+		if app.morphLab.open[i].Peek() || app.morphLab.selection[i].Peek() != 1 {
 			t.Fatalf("%s did not select and dismiss", ex.title)
 		}
 	}
 	click("Scrub opening")
 	click("Filter")
-	if !app.morphLab.scrub || app.morphLab.preview != 1 {
+	if !app.morphLab.scrub.Peek() || app.morphLab.preview.Peek() != 1 {
 		t.Fatal("preview did not switch to Filter")
 	}
 	pressSlider(tt, "Morph progress")
-	if app.morphLab.position < .49 || app.morphLab.position > .51 {
-		t.Fatalf("preview time %g", app.morphLab.position)
+	if app.morphLab.position.Peek() < .49 || app.morphLab.position.Peek() > .51 {
+		t.Fatalf("preview time %g", app.morphLab.position.Peek())
 	}
 }
 
 func TestIOSPopupCalendarSkins(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode, app.appearance = pagePopup, popupIOS, appearanceLight
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupIOS)
+	app.appearance.Set(appearanceLight)
 	tt := ui.NewTesterWith(app.view, minWidth, minHeight, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, NoHover: true}})
 	// Sample the red date behind the gap between the second and third
 	// rows. The backdrop stays fixed as the gallery's skin changes.
@@ -148,7 +155,7 @@ func TestIOSPopupCalendarSkins(t *testing.T) {
 		}
 		tt.Advance(50 * time.Millisecond)
 		info, ok := tt.AccessByRole(ui.RolePopUpButton, "Calendar view")
-		if !ok || !app.iosPopup.Open || app.skin != skin {
+		if !ok || !app.iosPopup.Open || app.skin.Peek() != skin {
 			t.Fatalf("failed to open calendar with %s", skinNames[skin])
 		}
 		x := int(info.Bounds.X - calendarToolbar.Bounds.X + 201)

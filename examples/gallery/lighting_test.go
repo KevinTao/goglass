@@ -9,16 +9,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/kevintao/goglass/theme"
 )
 
 func TestLightingPage(t *testing.T) {
 	for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 		app := newDemo()
-		app.appearance = appearanceDark
-		app.skin = skin
-		app.page = pageLighting
+		app.appearance.Set(appearanceDark)
+		app.skin.Set(skin)
+		app.page.Set(pageLighting)
 
 		tt := ui.NewTester(app.view, width, height)
 		tt.Advance(200 * time.Millisecond)
@@ -70,8 +68,10 @@ func TestLightingPage(t *testing.T) {
 func TestLineLightingComparisonUpdatesBothColumnsDuringDrag(t *testing.T) {
 	app := newDemo()
 	settings := &app.lineLighting
-	tt := ui.NewTester(func(c *ui.Context) {
-		lineLightingComparison(c, theme.Dark(), settings)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		lineLightingComparison(c, settings)
 	}, 490, 280)
 	tt.SetScale(1)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -100,11 +100,11 @@ func TestLineLightingComparisonUpdatesBothColumnsDuringDrag(t *testing.T) {
 
 	for _, control := range []struct {
 		name, mode, unit string
-		value            *float64
+		value            *ui.Signal[float64]
 	}{
-		{"Glow halo", "Glow", "%", &settings.glowHalo},
-		{"Sweep halo", "Sweep", "%", &settings.sweepHalo},
-		{"Incidence angle", "Specular", "°", &settings.incidence},
+		{"Glow halo", "Glow", "%", settings.glowHalo},
+		{"Sweep halo", "Sweep", "%", settings.sweepHalo},
+		{"Incidence angle", "Specular", "°", settings.incidence},
 	} {
 		t.Run(control.name, func(t *testing.T) {
 			info, ok := tt.AccessByRole(ui.RoleSlider, control.name)
@@ -112,20 +112,20 @@ func TestLineLightingComparisonUpdatesBothColumnsDuringDrag(t *testing.T) {
 				t.Fatal("missing slider")
 			}
 			r := info.Bounds
-			old := *control.value
+			old := control.value.Peek()
 			initial := readSamples(t, control.mode)
 			const pad = 8.5 // SM slider knob radius.
 			y := r.Y + r.H/2
 			fraction := float32((old - info.Min) / (info.Max - info.Min))
-			tt.Press(r.X+pad+(r.W-2*pad)*fraction, y)
+			tt.Press(ui.Point{X: r.X + pad + (r.W-2*pad)*fraction, Y: y}, 0)
 			x := r.X + r.W - pad - 1
-			tt.Move(x, y)
+			tt.MoveTo(ui.Point{X: x, Y: y})
 			tt.Frame()
-			defer tt.Release(x, y)
-			if *control.value <= old {
-				t.Fatalf("drag to (%.1f, %.1f) in %+v left the setting at %.0f", x, y, r, *control.value)
+			defer tt.Release(ui.Point{X: x, Y: y})
+			if control.value.Peek() <= old {
+				t.Fatalf("drag to (%.1f, %.1f) in %+v left the setting at %.0f", x, y, r, control.value.Peek())
 			}
-			if _, ok := tt.Find(fmt.Sprintf("%.0f%s", *control.value, control.unit)); !ok {
+			if _, ok := tt.Find(fmt.Sprintf("%.0f%s", control.value.Peek(), control.unit)); !ok {
 				t.Error("readout did not update during the drag")
 			}
 			updated := readSamples(t, control.mode)
@@ -141,7 +141,7 @@ func TestLineLightingComparisonUpdatesBothColumnsDuringDrag(t *testing.T) {
 func TestGalleryArcGaugesShareGlowWidth(t *testing.T) {
 	for _, sample := range []struct {
 		page  int
-		role  ui.Role
+		role  ui.AccessRole
 		dials []string
 	}{
 		{pageGauge, ui.RoleProgress, []string{"Low", "Mid", "Critical"}},
@@ -149,12 +149,12 @@ func TestGalleryArcGaugesShareGlowWidth(t *testing.T) {
 	} {
 		t.Run(pageNames[sample.page], func(t *testing.T) {
 			app := newDemo()
-			app.page = sample.page
-			app.appearance = appearanceDark
+			app.page.Set(sample.page)
+			app.appearance.Set(appearanceDark)
 			tt := ui.NewTester(app.view, width, height+160)
 			tt.SetScale(1)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-			app.lineLighting.glowHalo = 50
+			app.lineLighting.glowHalo.Set(50)
 			tt.Advance(450 * time.Millisecond)
 
 			beforeFrame := tt.Image()
@@ -174,7 +174,7 @@ func TestGalleryArcGaugesShareGlowWidth(t *testing.T) {
 				draw.Draw(before[i], area[i], beforeFrame, area[i].Min, draw.Src)
 			}
 
-			app.lineLighting.glowHalo = 200
+			app.lineLighting.glowHalo.Set(200)
 			tt.Frame()
 			afterFrame := tt.Image()
 			for i, name := range sample.dials {

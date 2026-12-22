@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/avatar"
 	"github.com/kevintao/goglass/components/segmented"
-	"github.com/kevintao/goglass/theme"
+	"github.com/kevintao/goglass/internal/chart"
 )
 
 // cyberSeries describes one glowing neon curve inside a cyberLineChart.
@@ -38,18 +39,12 @@ type cyberChartConfig struct {
 	Material   ui.Material
 }
 
-type cyberHoverState struct {
-	displayHover int
-	focusedIndex int
-	entered      bool
-}
-
 var (
-	dashboardInk    = ui.Hex("#F4F7FF")
-	dashboardMuted  = ui.Hex("#B4C2DC")
-	dashboardBlue   = ui.Hex("#8BDCFF")
-	dashboardViolet = ui.Hex("#C0AEFF")
-	dashboardMint   = ui.Hex("#8EE6C6")
+	dashboardInk    = sty.Hex("#F4F7FF")
+	dashboardMuted  = sty.Hex("#B4C2DC")
+	dashboardBlue   = sty.Hex("#8BDCFF")
+	dashboardViolet = sty.Hex("#C0AEFF")
+	dashboardMint   = sty.Hex("#8EE6C6")
 
 	dashboardMonths   = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"}
 	dashboardViews    = []float64{1.5, 4.1, 3.1, 4.3, 6.0, 5.5, 7.6}
@@ -59,16 +54,16 @@ var (
 
 // cyberAnalyticsShowcase demonstrates how the lab's live optics work in a
 // dashboard, with a refractive enclosure and quieter frosted panels inside.
-func (app *demo) cyberAnalyticsShowcase(c *ui.Context, t theme.Theme, labMat iridescentMaterial) {
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, "Analytics Dashboard").FontSize(12).FontWeight(600).TextColor(t.Foreground)
+func (app *demo) cyberAnalyticsShowcase(c *ui.Context, labMat iridescentMaterial) {
+	ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10)).Children(func() {
+		ui.Text("Analytics Dashboard").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
 
 		const stageRadius = 24
-		stage := ui.Column(c).FillWidth().Radius(stageRadius).Clip().Padding(16).
+		stage := ui.Column().Style(sty.Width(sty.Fill), sty.Radius(stageRadius), sty.Overflow(sty.Clip), sty.Padding(16)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Clip(r, stageRadius, func() { drawCyberStageBackdrop(p, r) })
 			})
-		period := ui.Local(stage, "gg:dashboard-period", func() int { return 1 })
+		period := ui.NewSignal(1)
 
 		outerMat := labMat
 		outerMat.Bezel = 20
@@ -84,88 +79,85 @@ func (app *demo) cyberAnalyticsShowcase(c *ui.Context, t theme.Theme, labMat iri
 
 		frost := dashboardFrost{blur: labMat.Blur * 0.65}
 		stage.Children(func() {
-			shell := ui.Column(c).FillWidth().Radius(22).Padding(16).Gap(12)
+			shell := ui.Column().Style(sty.Width(sty.Fill), sty.Radius(22), sty.Padding(16), sty.Gap(12))
 			if c.Preferences().ReduceTransparency {
-				shell.Background(ui.Hex("#111B30")).Border(1, dashboardMuted.Alpha(0.4))
+				shell.Style(sty.Background(sty.Hex("#111B30")), sty.BorderWidth(1), sty.BorderColor(dashboardMuted.Alpha(0.4)))
 			} else {
-				shell.Material(outerMat).Shadow(0, 12, 28, -8, ui.Hex("#060C19").Alpha(0.72))
+				shell.Material(outerMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -8, Color: sty.Hex("#060C19").Alpha(0.72)}))
 			}
 			shell.Children(func() {
-				firstMonth := 0
-				if period != nil && *period == 0 {
-					firstMonth = len(dashboardMonths) - 3
-				}
-				months := dashboardMonths[firstMonth:]
-
-				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(42, 42).Radius(11).
-							Gradient(dashboardBlue.Alpha(0.22), dashboardViolet.Alpha(0.09), 145).
-							Border(1, dashboardBlue.Alpha(0.3)).
-							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Icon(c, iconChart).Size(20, 20).TextColor(dashboardBlue).AccessHidden(true)
-						})
-						ui.Column(c).Gap(3).Children(func() {
-							ui.Text(c, "Audience overview").FontSize(25).FontWeight(700).
-								LetterSpacing(-0.5).TextColor(dashboardInk)
-							ui.Textf(c, "Sample data  ·  %s–%s", months[0], months[len(months)-1]).
-								FontSize(12).TextColor(dashboardMuted)
-						})
-					})
-					if period != nil {
-						ui.Themed(c, app.dark).Background(ui.Transparent).Children(func() {
-							segmented.New(c, *period, dashboardPeriods, segmented.MD, segmented.Equal(true),
-								segmented.Solid(true), segmented.Name("Views date range in months"),
-								segmented.OnSelect(func(index int) { *period = index })).Width(106)
-						})
+				ui.DynamicOn(period.Get, func(monthRange int) {
+					firstMonth := 0
+					if monthRange == 0 {
+						firstMonth = len(dashboardMonths) - 3
 					}
-				})
+					months := dashboardMonths[firstMonth:]
 
-				latest := len(dashboardViews) - 1
-				views := dashboardViews[latest]
-				change := (views/dashboardViews[latest-1] - 1) * 100
-				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Stretch).Children(func() {
-					dashboardMetric(c, frost, "Views in July", fmt.Sprintf("%.1fM", views),
-						fmt.Sprintf("%+.0f%% vs June", change), dashboardBlue, dashboardMint)
-					dashboardMetric(c, frost, "Followers", "56K", "At end of July", dashboardViolet, dashboardMuted)
-					dashboardMetric(c, frost, "Active users", "230", "In July", dashboardMint, dashboardMuted)
-				})
+					ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(10), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
+						ui.Row().Style(sty.Gap(10), sty.Align(sty.Center)).Children(func() {
+							ui.Box().Style(sty.Width(42), sty.Height(42), sty.Radius(11), ui.GradientFill(ui.LinearGradient{From: dashboardBlue.Alpha(0.22), To: dashboardViolet.Alpha(0.09), Angle: 145}), sty.BorderWidth(1), sty.BorderColor(dashboardBlue.Alpha(0.3)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+								ui.Icon(iconChart).Style(sty.Width(20), sty.Height(20), sty.TextColor(dashboardBlue)).AccessHidden(true)
+							})
+							ui.Column().Style(sty.Gap(3)).Children(func() {
+								ui.Text("Audience overview").Style(sty.FontSize(25), sty.FontWeight(700), sty.LetterSpacing(-0.5), sty.TextColor(dashboardInk))
+								ui.Textf("Sample data  ·  %s–%s", months[0], months[len(months)-1]).Style(sty.FontSize(12), sty.TextColor(dashboardMuted))
+							})
+						})
+						{
+							ui.Themed(app.dark).Style(sty.Background(sty.Transparent)).Children(func() {
+								segmented.New(period, dashboardPeriods, segmented.MD, segmented.Equal(true),
+									segmented.Solid(true), segmented.Name("Views date range in months"),
+									segmented.OnSelect(period.Set)).Style(sty.Width(106))
+							})
+						}
+					})
 
-				ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Stretch).Children(func() {
-					cyberLineChart(c, cyberChartConfig{
-						Title: "Views over time",
-						Series: []cyberSeries{
-							{
-								Name: "Baseline",
-								Data: dashboardBaseline[firstMonth:],
-								StrokeGradient: []ui.GradientStop{
-									{Color: dashboardViolet, At: 0},
-									{Color: dashboardViolet, At: 1},
+					latest := len(dashboardViews) - 1
+					views := dashboardViews[latest]
+					change := (views/dashboardViews[latest-1] - 1) * 100
+					ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(10), sty.Align(sty.Stretch)).Children(func() {
+						dashboardMetric(c, frost, "Views in July", fmt.Sprintf("%.1fM", views),
+							fmt.Sprintf("%+.0f%% vs June", change), dashboardBlue, dashboardMint)
+						dashboardMetric(c, frost, "Followers", "56K", "At end of July", dashboardViolet, dashboardMuted)
+						dashboardMetric(c, frost, "Active users", "230", "In July", dashboardMint, dashboardMuted)
+					})
+
+					ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(10), sty.Align(sty.Stretch)).Children(func() {
+						cyberLineChart(c, cyberChartConfig{
+							Title: "Views over time",
+							Series: []cyberSeries{
+								{
+									Name: "Baseline",
+									Data: dashboardBaseline[firstMonth:],
+									StrokeGradient: []ui.GradientStop{
+										{Color: dashboardViolet, At: 0},
+										{Color: dashboardViolet, At: 1},
+									},
+									LineWidth: 1.5,
+									Dashed:    true,
 								},
-								LineWidth: 1.5,
-								Dashed:    true,
-							},
-							{
-								Name: "Views",
-								Data: dashboardViews[firstMonth:],
-								StrokeGradient: []ui.GradientStop{
-									{Color: dashboardBlue, At: 0},
-									{Color: ui.Hex("#A0BBFF"), At: 0.65},
-									{Color: dashboardViolet, At: 1},
+								{
+									Name: "Views",
+									Data: dashboardViews[firstMonth:],
+									StrokeGradient: []ui.GradientStop{
+										{Color: dashboardBlue, At: 0},
+										{Color: sty.Hex("#A0BBFF"), At: 0.65},
+										{Color: dashboardViolet, At: 1},
+									},
+									Glow:        0.53,
+									LineWidth:   2.4,
+									AreaOpacity: 0.30,
 								},
-								Glow:        0.53,
-								LineWidth:   2.4,
-								AreaOpacity: 0.30,
 							},
-						},
-						Labels:   months,
-						YMax:     8,
-						YTicks:   []float64{0, 2, 4, 6, 8},
-						FormatY:  func(v float64) string { return fmt.Sprintf("%gM", v) },
-						Height:   158,
-						Material: frost,
-					}).Basis(316).Grow(3).Shrink(1)
-					dashboardProfile(c, frost)
+							Labels:   months,
+							YMax:     8,
+							YTicks:   []float64{0, 2, 4, 6, 8},
+							FormatY:  func(v float64) string { return fmt.Sprintf("%gM", v) },
+							Height:   158,
+							Material: frost,
+						}).Style(sty.Basis(316), sty.Grow(3), sty.Shrink(1))
+						dashboardProfile(c, frost)
+					})
 				})
 			})
 		})
@@ -176,14 +168,14 @@ type dashboardFrost struct{ blur float32 }
 
 func (m dashboardFrost) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 	if p.Preferences().ReduceTransparency {
-		p.FillRadii(r, radii, ui.Hex("#1D2A43"))
+		p.FillRadii(r, radii, sty.Hex("#1D2A43"))
 		return
 	}
 	glass.Blur{Radius: m.blur}.PaintMaterial(p, r, radii)
 	p.FillGradient(r, ui.LinearGradient{
 		Angle: 155,
-		From:  ui.Hex("#C8DBFF").Alpha(0.12),
-		To:    ui.Hex("#090F26").Alpha(0.33),
+		From:  sty.Hex("#C8DBFF").Alpha(0.12),
+		To:    sty.Hex("#090F26").Alpha(0.33),
 	}, radii[0])
 }
 
@@ -193,42 +185,41 @@ func dashboardPane(c *ui.Context, material ui.Material) ui.Element {
 		From:  dashboardInk.Alpha(0.40),
 		To:    dashboardViolet.Alpha(0.12),
 	}
-	return ui.Column(c).Radius(15).Material(material).Border(1, rim.From).BorderLinearGradient(rim).Padding(13)
+	return ui.Column().Style(sty.Radius(15)).Material(material).Style(sty.BorderWidth(1), sty.BorderColor(rim.From), ui.BorderGradient(rim), sty.Padding(13))
 }
 
-func dashboardMetric(c *ui.Context, frost dashboardFrost, label, value, detail string, accent, detailColor ui.Color) {
-	dashboardPane(c, frost).Basis(116).Grow(1).Gap(5).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(dashboardMuted)
-			ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(accent)
+func dashboardMetric(c *ui.Context, frost dashboardFrost, label, value, detail string, accent, detailColor sty.Color) {
+	dashboardPane(c, frost).Style(sty.Basis(116), sty.Grow(1), sty.Gap(5)).Children(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween), sty.Gap(6)).Children(func() {
+			ui.Text(label).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(dashboardMuted))
+			ui.Box().Style(sty.Width(6), sty.Height(6), sty.Shrink(0), sty.Radius(3), sty.Background(accent))
 		})
-		ui.Text(c, value).FontSize(25).FontWeight(700).FontFeatures("tnum").
-			LetterSpacing(-0.5).TextColor(dashboardInk)
-		ui.Text(c, detail).FontSize(12).TextColor(detailColor)
+		ui.Text(value).Style(sty.FontSize(25), sty.FontWeight(700), sty.FontFeatures("tnum"), sty.LetterSpacing(-0.5), sty.TextColor(dashboardInk))
+		ui.Text(detail).Style(sty.FontSize(12), sty.TextColor(detailColor))
 	})
 }
 
 func dashboardProfile(c *ui.Context, frost dashboardFrost) {
-	dashboardPane(c, frost).Basis(154).Grow(1).Gap(12).Children(func() {
-		ui.Text(c, "Profile summary").FontSize(15).FontWeight(650).TextColor(dashboardInk)
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			avatar.New(c, "Neon Pulse", avatar.MD, avatar.Tint(dashboardViolet), avatar.Liquid(true))
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, "Neon Pulse").FontSize(12).FontWeight(600).TextColor(dashboardInk)
-				ui.Text(c, "@cyberglass").FontSize(11).TextColor(dashboardMuted)
+	dashboardPane(c, frost).Style(sty.Basis(154), sty.Grow(1), sty.Gap(12)).Children(func() {
+		ui.Text("Profile summary").Style(sty.FontSize(15), sty.FontWeight(650), sty.TextColor(dashboardInk))
+		ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
+			avatar.New("Neon Pulse", avatar.MD, avatar.Tint(dashboardViolet), avatar.Liquid(true))
+			ui.Column().Style(sty.Gap(2)).Children(func() {
+				ui.Text("Neon Pulse").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(dashboardInk))
+				ui.Text("@cyberglass").Style(sty.FontSize(11), sty.TextColor(dashboardMuted))
 			})
 		})
-		ui.Box(c).FillWidth().Height(1).Background(dashboardMuted.Alpha(0.24))
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(1), sty.Background(dashboardMuted.Alpha(0.24)))
 		for _, metric := range []struct {
 			label, value string
-			color        ui.Color
+			color        sty.Color
 		}{
 			{"Posts", "1,289", dashboardInk},
 			{"Net followers", "+250", dashboardMint},
 		} {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-				ui.Text(c, metric.label).FontSize(12).TextColor(dashboardMuted)
-				ui.Text(c, metric.value).FontSize(13).FontWeight(650).FontFeatures("tnum").TextColor(metric.color)
+			ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween), sty.Gap(6)).Children(func() {
+				ui.Text(metric.label).Style(sty.FontSize(12), sty.TextColor(dashboardMuted))
+				ui.Text(metric.value).Style(sty.FontSize(13), sty.FontWeight(650), sty.FontFeatures("tnum"), sty.TextColor(metric.color))
 			})
 		}
 	})
@@ -251,19 +242,15 @@ func cyberLineChart(c *ui.Context, cfg cyberChartConfig) ui.Element {
 		pointCount = max(pointCount, len(s.Data))
 	}
 
-	cardEl := dashboardPane(c, cfg.Material).Gap(8).Clip()
-	st := ui.Local(cardEl, "gg:cyber-chart-state", func() cyberHoverState {
-		return cyberHoverState{displayHover: -1, focusedIndex: pointCount - 1}
-	})
-
+	cardEl := dashboardPane(c, cfg.Material).Style(sty.Gap(8), sty.Overflow(sty.Clip))
 	cardEl.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, cfg.Title).FontSize(15).FontWeight(650).TextColor(dashboardInk)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween), sty.Gap(8)).Children(func() {
+			ui.Text(cfg.Title).Style(sty.FontSize(15), sty.FontWeight(650), sty.TextColor(dashboardInk))
+			ui.Row().Style(sty.Gap(10), sty.Align(sty.Center)).Children(func() {
 				for i := len(cfg.Series) - 1; i >= 0; i-- {
 					series := cfg.Series[i]
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(14, 6).Draw(func(p *ui.Painter, r ui.Rect) {
+					ui.Row().Style(sty.Gap(4), sty.Align(sty.Center)).Children(func() {
+						ui.Box().Style(sty.Width(14), sty.Height(6)).Draw(func(p *ui.Painter, r ui.Rect) {
 							var swatch ui.Path
 							y := r.Y + r.H/2
 							swatch.MoveTo(r.X, y).LineTo(r.X+r.W, y)
@@ -272,14 +259,13 @@ func cyberLineChart(c *ui.Context, cfg cyberChartConfig) ui.Element {
 							}
 							p.StrokePath(&swatch, 1.5, sampleCyberStops(series.StrokeGradient, 0))
 						})
-						ui.Text(c, series.Name).FontSize(11).TextColor(dashboardMuted)
+						ui.Text(series.Name).Style(sty.FontSize(11), sty.TextColor(dashboardMuted))
 					})
 				}
 			})
 		})
 
-		plotEl := ui.ButtonBase(c).FillWidth().Height(plotH).Radius(6).FocusRingColor(dashboardBlue).
-			Cursor(ui.CursorCrosshair).Label(cfg.Title + " chart").
+		plotEl := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(plotH), sty.Radius(6)).FocusRingColor(dashboardBlue).Style(sty.Cursor(sty.CursorCrosshair)).Label(cfg.Title + " chart").
 			Description("Use the left and right arrow keys to read each month.")
 
 		const (
@@ -289,93 +275,89 @@ func cyberLineChart(c *ui.Context, cfg cyberChartConfig) ui.Element {
 			padLeft   = float32(34)
 		)
 
-		hoveredIdx := -1
-		var hoverPY float32
-		if px, py, ok := plotEl.PointerPosition(); ok && pointCount > 0 {
-			b := plotEl.LayoutBounds()
-			if b.W > padLeft+padRight && b.H > padTop+padBottom {
-				plotW := b.W - padLeft - padRight
-				relX := px - padLeft
-				if relX >= -12 && relX <= plotW+12 && py >= 0 && py <= b.H {
-					hoverPY = py
-					if pointCount == 1 {
-						hoveredIdx = 0
-					} else {
-						idx := int(math.Round(float64(relX/plotW) * float64(pointCount-1)))
-						hoveredIdx = max(0, min(pointCount-1, idx))
+		focused := ui.NewSignal(pointCount - 1)
+		pointer := ui.NewSignal(-1)
+		yPos := ui.NewSignal(float32(0))
+		plotEl.OnPointerMove(func(px, py float32) {
+			hoveredIdx := -1
+			var hoverPY float32
+			if pointCount > 0 {
+				b := plotEl.LayoutBounds()
+				if b.W > padLeft+padRight && b.H > padTop+padBottom {
+					plotW := b.W - padLeft - padRight
+					relX := px - padLeft
+					if relX >= -12 && relX <= plotW+12 && py >= 0 && py <= b.H {
+						hoverPY = py
+						if pointCount == 1 {
+							hoveredIdx = 0
+						} else {
+							idx := int(math.Round(float64(relX/plotW) * float64(pointCount-1)))
+							hoveredIdx = max(0, min(pointCount-1, idx))
+						}
 					}
 				}
 			}
-		}
 
-		if st != nil && pointCount > 0 {
-			last := pointCount - 1
-			st.focusedIndex = max(0, min(st.focusedIndex, last))
-			plotEl.OnShortcut(0, ui.KeyLeft, func() { st.focusedIndex = max(0, st.focusedIndex-1) }).
-				OnShortcut(0, ui.KeyRight, func() { st.focusedIndex = min(last, st.focusedIndex+1) }).
+			pointer.Set(hoveredIdx)
+			yPos.Set(hoverPY)
+		}).OnHover(func(inside bool) {
+			if !inside {
+				pointer.Set(-1)
+			}
+		})
+		if pointCount > 0 {
+			plotEl.OnShortcut(0, ui.KeyLeft, func() { focused.Set(max(0, focused.Peek()-1)) }).
+				OnShortcut(0, ui.KeyRight, func() { focused.Set(min(pointCount-1, focused.Peek()+1)) }).
 				OnClick(func() {
-					if hoveredIdx >= 0 && !plotEl.FocusVisible() {
-						st.focusedIndex = hoveredIdx
+					if pointer.Peek() >= 0 && !plotEl.FocusVisible() {
+						focused.Set(pointer.Peek())
 					} else {
-						st.focusedIndex = (st.focusedIndex + 1) % pointCount
+						focused.Set((focused.Peek() + 1) % pointCount)
 					}
 				})
-			if plotEl.FocusVisible() {
-				hoveredIdx = st.focusedIndex
-				hoverPY = plotH * 0.35
-			}
-			index := st.focusedIndex
-			parts := []string{cyberPointLabel(cfg, index)}
-			for _, s := range cfg.Series {
-				if index < len(s.Data) && !math.IsNaN(s.Data[index]) && !math.IsInf(s.Data[index], 0) {
-					parts = append(parts, s.Name+" "+fmtY(s.Data[index]))
+			plotEl.Value(func() string {
+				index := focused.Get()
+				parts := []string{cyberPointLabel(cfg, index)}
+				for _, s := range cfg.Series {
+					if index < len(s.Data) && !math.IsNaN(s.Data[index]) && !math.IsInf(s.Data[index], 0) {
+						parts = append(parts, s.Name+" "+fmtY(s.Data[index]))
+					}
 				}
-			}
-			plotEl.Value(strings.Join(parts, ", "))
-		}
-
-		displayHover := hoveredIdx
-		hoverAlpha := float32(0)
-		if hoveredIdx >= 0 {
-			hoverAlpha = 1
-		}
-		glideNormX := float32(0.5)
-		glideTipY := hoverPY
-		if st != nil {
-			if hoveredIdx >= 0 {
-				st.displayHover = hoveredIdx
-			}
-			displayHover = st.displayHover
-			targetA := float32(0)
-			if hoveredIdx >= 0 {
-				targetA = 1
-			}
-			hoverAlpha = plotEl.AnimateTo("gg:cc-hov-a", targetA, ui.Animation{
-				Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true,
+				return strings.Join(parts, ", ")
 			})
-			if displayHover >= 0 && pointCount > 1 {
-				targetX := float32(displayHover) / float32(pointCount-1)
-				targetY := hoverPY
-				if targetY <= 0 {
-					targetY = plotH * 0.35
-				}
-				if hoveredIdx >= 0 && !st.entered {
-					st.entered = true
-					plotEl.Jump("gg:cc-hx", targetX)
-					plotEl.Jump("gg:cc-ty", targetY)
-				}
-				glide := ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.06}}
-				glideNormX = plotEl.AnimateTo("gg:cc-hx", targetX, glide)
-				glideTipY = plotEl.AnimateTo("gg:cc-ty", targetY, glide)
-			}
-			if hoverAlpha <= 0.01 && hoveredIdx < 0 {
-				st.entered = false
-			}
 		}
-
-		curHover, curAlpha, curGX, curGY := displayHover, hoverAlpha, glideNormX, glideTipY
+		display := -1
+		alpha := ui.NewAnimated(0, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+		glide := ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.06}}
+		x, y := ui.NewAnimated(.5, glide), ui.NewAnimated(0, glide)
+		type crosshair struct {
+			index int
+			y     float32
+		}
+		ui.Watch(func() crosshair {
+			if plotEl.FocusVisible() {
+				return crosshair{focused.Get(), plotH * .35}
+			}
+			return crosshair{pointer.Get(), yPos.Get()}
+		}, func(v, _ crosshair) {
+			if v.index < 0 {
+				alpha.Set(0)
+				return
+			}
+			display = v.index
+			tx := float32(display) / float32(max(1, pointCount-1))
+			if alpha.Peek() <= .01 {
+				x.Jump(tx)
+				y.Jump(v.y)
+			} else {
+				x.Set(tx)
+				y.Set(v.y)
+			}
+			alpha.Set(1)
+		})
+		ui.Effect(func() { alpha.Get(); x.Get(); y.Get(); plotEl.Repaint() })
 		plotEl.Draw(func(p *ui.Painter, r ui.Rect) {
-			drawCyberPlot(p, r, cfg, pointCount, padTop, padRight, padBottom, padLeft, fmtY, curHover, curAlpha, curGX, curGY)
+			drawCyberPlot(p, r, cfg, pointCount, padTop, padRight, padBottom, padLeft, fmtY, display, alpha.Peek(), x.Peek(), y.Peek())
 		})
 	})
 
@@ -442,8 +424,8 @@ func drawCyberPlot(
 
 		txt := fmtY(tv)
 		if txt != "" {
-			span := ui.Span{Text: txt, Size: axisFontSz, Color: labelCol}
-			tw, th := p.MeasureText(0, span)
+			span := ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelCol))}
+			tw, th := chart.Measure(p, 0, span)
 			p.RichText(max(r.X, plot.X-tw-8), y-th/2, 0, span)
 		}
 	}
@@ -461,9 +443,9 @@ func drawCyberPlot(
 			p.FillPath(&dot, labelCol.Alpha(0.55))
 			continue
 		}
-		tw, _ := p.MeasureText(0, ui.Span{Text: raw, Size: axisFontSz, Color: labelCol})
+		tw, _ := chart.Measure(p, 0, ui.Span{Text: raw, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelCol))})
 		lx := min(max(x-tw/2, plot.X), plot.X+plot.W-tw)
-		p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: raw, Size: axisFontSz, Color: labelCol})
+		p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: raw, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelCol))})
 	}
 
 	// Curves and luminous area fills.
@@ -506,7 +488,7 @@ func drawCyberPlot(
 			strokeCyberCurve(p, linePath, lw*3.0, s.StrokeGradient, 0.24*g)
 			strokeCyberCurve(p, linePath, lw*1.7, s.StrokeGradient, 0.46*g)
 			strokeCyberCurve(p, linePath, lw, s.StrokeGradient, 1.0)
-			p.StrokePath(linePath, max(0.75, lw*0.38), ui.RGB(255, 255, 255).Alpha(min(0.84, 0.62*g)))
+			p.StrokePath(linePath, max(0.75, lw*0.38), sty.RGB(255, 255, 255).Alpha(min(0.84, 0.62*g)))
 		} else {
 			strokeCyberCurve(p, linePath, lw, s.StrokeGradient, 1.0)
 		}
@@ -520,11 +502,11 @@ func drawCyberPlot(
 		}
 		var cross ui.Path
 		cross.MoveTo(hx, plot.Y).LineTo(hx, baseY).Dash(0, 3, 3)
-		p.StrokePath(&cross, 1, ui.RGBA(186, 224, 255, 0.35*hoverAlpha))
+		p.StrokePath(&cross, 1, sty.RGBA(186, 224, 255, 0.35*hoverAlpha))
 
 		type tipRow struct {
 			name, val string
-			col       ui.Color
+			col       sty.Color
 		}
 		var rows []tipRow
 		px := xAt(hoverIdx)
@@ -542,7 +524,7 @@ func drawCyberPlot(
 			halo.Circle(px, py, 8.5*hoverAlpha)
 			p.FillPath(&halo, col.Alpha(0.28*hoverAlpha))
 			dot.Circle(px, py, 3.6*hoverAlpha)
-			p.FillPath(&dot, ui.RGB(255, 255, 255).Alpha(hoverAlpha))
+			p.FillPath(&dot, sty.RGB(255, 255, 255).Alpha(hoverAlpha))
 			p.StrokePath(&dot, 1.8, col.Alpha(hoverAlpha))
 			rows = append(rows, tipRow{name: s.Name, val: fmtY(v), col: col})
 		}
@@ -550,11 +532,11 @@ func drawCyberPlot(
 		if len(rows) > 0 {
 			title := cyberPointLabel(cfg, hoverIdx)
 			const padX, padY, gapY, sz = float32(10), float32(7), float32(4), float32(11)
-			w, h := p.MeasureText(0, ui.Span{Text: title, Size: sz, Weight: 600})
+			w, h := chart.Measure(p, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600))})
 			contentW, contentH := w, h+gapY
 			for _, row := range rows {
-				nw, nh := p.MeasureText(0, ui.Span{Text: row.name, Size: sz})
-				vw, vh := p.MeasureText(0, ui.Span{Text: row.val, Size: sz, Weight: 600})
+				nw, nh := chart.Measure(p, 0, ui.Span{Text: row.name, Style: sty.Of(sty.FontSize(sz))})
+				vw, vh := chart.Measure(p, 0, ui.Span{Text: row.val, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600))})
 				contentW = max(contentW, 14+nw+12+vw)
 				contentH += max(nh, vh) + gapY
 			}
@@ -570,16 +552,16 @@ func drawCyberPlot(
 			}
 			ty = min(max(ty, r.Y+4), r.Y+r.H-boxH-4)
 			box := ui.Rect{X: tx, Y: ty, W: boxW, H: boxH}
-			p.Fill(box, ui.RGBA(12, 14, 30, 0.88*hoverAlpha), 10)
-			p.Stroke(box, ui.RGBA(140, 210, 255, 0.35*hoverAlpha), 1, 10)
+			p.Fill(box, sty.RGBA(12, 14, 30, 0.88*hoverAlpha), 10)
+			p.Border(box, sty.RGBA(140, 210, 255, 0.35*hoverAlpha), 10, 1)
 			cy := box.Y + padY
-			_, th := p.RichText(box.X+padX, cy, 0, ui.Span{Text: title, Size: sz, Weight: 600, Color: dashboardBlue.Alpha(hoverAlpha)})
+			_, th := p.RichText(box.X+padX, cy, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600), sty.TextColor(dashboardBlue.Alpha(hoverAlpha)))})
 			cy += th + gapY
 			for _, row := range rows {
-				vw, vh := p.MeasureText(0, ui.Span{Text: row.val, Size: sz, Weight: 600})
+				vw, vh := chart.Measure(p, 0, ui.Span{Text: row.val, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600))})
 				p.Fill(ui.Rect{X: box.X + padX, Y: cy + (vh-6)/2, W: 6, H: 6}, row.col.Alpha(hoverAlpha), 3)
-				p.RichText(box.X+padX+12, cy, 0, ui.Span{Text: row.name, Size: sz, Color: ui.RGBA(210, 222, 250, 0.82*hoverAlpha)})
-				p.RichText(box.X+box.W-padX-vw, cy, 0, ui.Span{Text: row.val, Size: sz, Weight: 600, Color: ui.RGB(255, 255, 255).Alpha(hoverAlpha)})
+				p.RichText(box.X+padX+12, cy, 0, ui.Span{Text: row.name, Style: sty.Of(sty.FontSize(sz), sty.TextColor(sty.RGBA(210, 222, 250, 0.82*hoverAlpha)))})
+				p.RichText(box.X+box.W-padX-vw, cy, 0, ui.Span{Text: row.val, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255).Alpha(hoverAlpha)))})
 				cy += vh + gapY
 			}
 		}
@@ -724,9 +706,9 @@ func drawCyberArea2D(
 	})
 }
 
-func sampleCyberStops(stops []ui.GradientStop, t float32) ui.Color {
+func sampleCyberStops(stops []ui.GradientStop, t float32) sty.Color {
 	if len(stops) == 0 {
-		return ui.RGB(255, 255, 255)
+		return sty.RGB(255, 255, 255)
 	}
 	t = max(0, min(1, t))
 	if t <= stops[0].At || len(stops) == 1 {
@@ -747,7 +729,7 @@ func sampleCyberStops(stops []ui.GradientStop, t float32) ui.Color {
 			lerp := func(x, y uint8) uint8 {
 				return uint8(math.Round(float64(x) + (float64(y)-float64(x))*u))
 			}
-			return ui.Color{
+			return sty.Color{
 				R: lerp(a.Color.R, b.Color.R),
 				G: lerp(a.Color.G, b.Color.G),
 				B: lerp(a.Color.B, b.Color.B),
@@ -761,14 +743,14 @@ func sampleCyberStops(stops []ui.GradientStop, t float32) ui.Color {
 // drawCyberStageBackdrop puts broad blue and violet light behind the glass so
 // the enclosure can pick up distinct colors along its beveled edges.
 func drawCyberStageBackdrop(p *ui.Painter, r ui.Rect) {
-	p.FillGradient(r, ui.LinearGradient{Angle: 155, From: ui.Hex("#101B31"), To: ui.Hex("#080E20")}, 0)
+	p.FillGradient(r, ui.LinearGradient{Angle: 155, From: sty.Hex("#101B31"), To: sty.Hex("#080E20")}, 0)
 
 	for _, light := range []struct {
 		x, y, radius float32
-		color        ui.Color
+		color        sty.Color
 	}{
-		{0.14, 0.12, 0.49, ui.Hex("#3B86D9").Alpha(0.58)},
-		{0.94, 0.79, 0.60, ui.Hex("#6856C6").Alpha(0.52)},
+		{0.14, 0.12, 0.49, sty.Hex("#3B86D9").Alpha(0.58)},
+		{0.94, 0.79, 0.60, sty.Hex("#6856C6").Alpha(0.52)},
 	} {
 		d := light.radius * r.W
 		box := ui.Rect{X: r.X + light.x*r.W - d, Y: r.Y + light.y*r.H - d, W: 2 * d, H: 2 * d}
@@ -778,7 +760,7 @@ func drawCyberStageBackdrop(p *ui.Painter, r ui.Rect) {
 			Stops: []ui.GradientStop{
 				{Color: light.color, At: 0},
 				{Color: light.color, At: 0.10},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		}, 0)
 	}

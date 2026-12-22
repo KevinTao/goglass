@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/theme"
@@ -13,7 +14,8 @@ import (
 
 func TestCardPullClick(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupDrop
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupDrop)
 	tt := ui.NewTester(app.view, minWidth, minHeight)
 	click := func(label string) {
 		t.Helper()
@@ -27,7 +29,7 @@ func TestCardPullClick(t *testing.T) {
 			click(name)
 			tt.Advance(300 * time.Millisecond)
 			bar, ok := tt.AccessByRole(ui.RoleButton, "Quick transfer")
-			if !ok || app.cardPull.edge != edge || app.cardPull.shape != shape {
+			if !ok || app.cardPull.edge.Peek() != edge || app.cardPull.shape.Peek() != shape {
 				t.Fatalf("missing %s %s button", name, label)
 			}
 			w, h := bar.Bounds.W, bar.Bounds.H
@@ -37,16 +39,16 @@ func TestCardPullClick(t *testing.T) {
 				t.Fatalf("%s %s trigger bounds: %+v", name, label, bar.Bounds)
 			}
 			x, y := bar.Bounds.X+bar.Bounds.W/2, bar.Bounds.Y+bar.Bounds.H/2
-			tt.ClickAt(x, y)
+			tt.ClickAt(ui.Point{X: x, Y: y})
 			tt.Advance(180 * time.Millisecond)
 			if !app.cardPull.Open || !app.cardPull.Running() {
 				t.Fatalf("%s did not start", name)
 			}
-			if _, ok := tt.Access("Close transfer"); ok {
+			if _, ok := tt.AccessNamed("Close transfer"); ok {
 				t.Fatal("panel active before separation")
 			}
 			tt.Advance(time.Second)
-			person, ok := tt.Access("Sam Ortiz")
+			person, ok := tt.AccessNamed("Sam Ortiz")
 			if !ok {
 				t.Fatalf("%s did not open", name)
 			}
@@ -55,7 +57,7 @@ func TestCardPullClick(t *testing.T) {
 				t.Fatalf("panel opened on wrong side from %s: %+v, %+v", name, bar.Bounds, rect)
 			}
 			click("Sam Ortiz")
-			if app.cardPull.recipient != 2 {
+			if app.cardPull.recipient.Peek() != 2 {
 				t.Fatal("selection failed")
 			}
 			click([]string{"Close transfer", "Done", "Quick transfer", "Close transfer"}[edge])
@@ -69,7 +71,8 @@ func TestCardPullClick(t *testing.T) {
 
 func TestCardPullReversalAndReducedMotion(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupDrop
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupDrop)
 	tt := ui.NewTester(app.view, width, height)
 	click := func(label string) {
 		t.Helper()
@@ -93,7 +96,7 @@ func TestCardPullReversalAndReducedMotion(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click("Quick transfer")
 	tt.Advance(20 * time.Millisecond)
-	if _, ok := tt.Access("Close transfer"); !ok {
+	if _, ok := tt.AccessNamed("Close transfer"); !ok {
 		t.Fatal("reduced motion should open immediately")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -106,15 +109,15 @@ func TestCardPullReversalAndReducedMotion(t *testing.T) {
 func TestCardPullSilhouette(t *testing.T) {
 	app := newDemo()
 	tokens := theme.Dark()
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c).Size(pullSize, pullSize).Background(tokens.Foreground).Children(func() {
-			app.pullScene(c, tokens)
+	tt := ui.NewTesterWith(func() {
+		ui.Box().Style(sty.Width(pullSize), sty.Height(pullSize), sty.Background(tokens.Foreground)).Children(func() {
+			app.pullScene(ui.Current())
 		})
 	}, pullSize, pullSize, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}, Dark: true})
 	tt.SetScale(1)
 	for _, shape := range []int{pullLong, pullShort, pullCircle} {
 		for _, ms := range []float32{80, 180, 280, 303, 347} {
-			app.cardPull.shape = shape
+			app.cardPull.shape.Set(shape)
 			app.cardPull.Seek(float64(ms) / float64(pullDuration.Milliseconds()))
 			pose := app.cardPull.frame()
 			tt.Frame()
@@ -147,8 +150,9 @@ func TestCardPullSilhouette(t *testing.T) {
 
 func TestCardPullFollowsGallerySkin(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupDrop
-	app.appearance = appearanceLight
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupDrop)
+	app.appearance.Set(appearanceLight)
 	tt := ui.NewTester(app.view, width, height)
 	tt.SetScale(1)
 	bar, ok := tt.Find("Quick transfer")
@@ -156,7 +160,7 @@ func TestCardPullFollowsGallerySkin(t *testing.T) {
 		t.Fatal("missing trigger")
 	}
 	x, y := int(bar.X+bar.W/2), int(bar.Y)
-	app.cardPull.recipient = 2
+	app.cardPull.recipient.Set(2)
 	// Sample the capsule, neck and body away from text, icons and avatars.
 	for _, frame := range []struct {
 		ms      int
@@ -175,7 +179,7 @@ func TestCardPullFollowsGallerySkin(t *testing.T) {
 			if err := tt.Click(name); err != nil {
 				t.Fatal(err)
 			}
-			if app.skin != skin || app.cardPull != before {
+			if app.skin.Peek() != skin || app.cardPull != before {
 				t.Fatalf("switching to %s at %dms changed the animation or selection", name, frame.ms)
 			}
 			for i, dy := range frame.offsets {
@@ -192,8 +196,9 @@ func TestCardPullFollowsGallerySkin(t *testing.T) {
 
 func TestCardPullPressAndDrag(t *testing.T) {
 	app := newDemo()
-	app.page, app.popupMode = pagePopup, popupDrop
-	app.cardPull.shape = pullShort
+	app.page.Set(pagePopup)
+	app.popupMode.Set(popupDrop)
+	app.cardPull.shape.Set(pullShort)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(300 * time.Millisecond)
 	bounds := func(label string) ui.Rect {
@@ -208,21 +213,21 @@ func TestCardPullPressAndDrag(t *testing.T) {
 		t.Helper()
 		before := bounds(label)
 		x, y := before.X+before.W/2, before.Y+yOffset
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		tt.Advance(200 * time.Millisecond)
 		pressed := bounds(label)
 		if pressed.W <= before.W+1 || pressed.H <= before.H+1 {
 			t.Fatalf("%s did not grow: %v -> %v", label, before, pressed)
 		}
 		for i := 1; i <= 6; i++ {
-			tt.Move(x+float32(i)*6, y)
+			tt.MoveTo(ui.Point{X: x + float32(i)*6, Y: y})
 			tt.Advance(16 * time.Millisecond)
 		}
 		dragged := bounds(label)
 		if dragged.X+dragged.W/2 <= x+1 || dragged.W <= pressed.W || dragged.H >= pressed.H {
 			t.Fatalf("%s did not follow and stretch: %v -> %v", label, pressed, dragged)
 		}
-		tt.Release(x+36, y)
+		tt.Release(ui.Point{X: x + 36, Y: y})
 		tt.Advance(700 * time.Millisecond)
 		got := bounds(label)
 		if math.Hypot(float64(got.X-before.X), float64(got.Y-before.Y)) > .1 ||
@@ -240,21 +245,21 @@ func TestCardPullPressAndDrag(t *testing.T) {
 	tt.Advance(700 * time.Millisecond)
 	check("Transfer panel", 35)
 	check("Transfer panel", 152)
-	if app.cardPull.recipient != 0 {
+	if app.cardPull.recipient.Peek() != 0 {
 		t.Fatal("drag selected a recipient")
 	}
-	if err := tt.Click("Sam Ortiz"); err != nil || app.cardPull.recipient != 2 {
+	if err := tt.Click("Sam Ortiz"); err != nil || app.cardPull.recipient.Peek() != 2 {
 		t.Fatalf("row click should select a contact: %v", err)
 	}
 	tt.Advance(300 * time.Millisecond)
 	pane := bounds("Transfer panel")
 	done := bounds("Done")
-	tt.Press(done.X+done.W/2, done.Y+done.H/2)
+	tt.Press(ui.Point{X: done.X + done.W/2, Y: done.Y + done.H/2}, 0)
 	tt.Advance(180 * time.Millisecond)
 	if bounds("Transfer panel") != pane {
 		t.Fatal("pressing Done should not move the panel")
 	}
-	tt.Release(0, 0)
+	tt.Release(ui.Point{X: 0, Y: 0})
 	if !app.cardPull.Open {
 		t.Fatal("drag closed the panel")
 	}
@@ -262,12 +267,12 @@ func TestCardPullPressAndDrag(t *testing.T) {
 	for _, label := range []string{"Quick transfer", "Transfer panel"} {
 		before := bounds(label)
 		x, y := before.X+before.W/2, before.Y+before.H/2
-		tt.Press(x, y)
-		tt.Move(x+25, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
+		tt.MoveTo(ui.Point{X: x + 25, Y: y})
 		tt.Advance(180 * time.Millisecond)
 		if bounds(label) != before {
 			t.Fatalf("%s moved with reduced motion", label)
 		}
-		tt.Release(x+25, y)
+		tt.Release(ui.Point{X: x + 25, Y: y})
 	}
 }

@@ -292,7 +292,7 @@ GoGlass 以 Go 和 mygo 绘制桌面 UI。组件决定内容、状态与交互�
 
 ### 5.2 业务值与镜片运动分开管理
 
-优先从 [Tabs](../../components/tabs/tabs.go) 和 [Segmented](../../components/segmented/segmented.go) 两份相近的 `paintLiftedLens` 开始，抽出窗口坐标换算、透传覆盖层、镜片绘制和阴影。保留已有 [motion](../../internal/motion/motion.go) 与 [follow](../../internal/follow/follow.go) 的弹簧和拖动能力。使用 `ui.Local` 按元素保存状态。
+优先从 [Tabs](../../components/tabs/tabs.go) 和 [Segmented](../../components/segmented/segmented.go) 两份相近的 `paintLiftedLens` 开始，抽出窗口坐标换算、透传覆盖层、镜片绘制和阴影。保留已有 [motion](../../internal/motion/motion.go) 与 [follow](../../internal/follow/follow.go) 的弹簧和拖动能力。在构建函数中创建信号，由每个组件实例持有。
 
 | 场景 | 共用的视觉响应 | 组件继续负责 |
 | --- | --- | --- |
@@ -399,9 +399,9 @@ GoGlass 以 Go 和 mygo 绘制桌面 UI。组件决定内容、状态与交互�
 
 | 包与建议入口 | 状态 | 调用方持有 | 组件临时持有 | 首版明确排除 |
 | --- | --- | --- | --- | --- |
-| `toolbar.New(c, actions, opts...)` | ✅ 已实现 | 动作 ID、名称、图标、可用状态、执行回调 | 焦点和溢出菜单 | 页面路由、可编辑输入、任意控件自动转菜单 |
-| `form.New(c, build, opts...)`、`Form.Section` 与 `Form.Field` | ✅ 已实现 | 值、错误、字段 ID、校验和提交 | 布局、字段关联、聚焦目标 | 数据绑定框架、网络请求、给每行叠加玻璃 |
-| `datepicker.New(c, &day, opts...)` | ✅ 已实现 | `time.Time`、时区、日期上下界、变更回调 | 可见月份、当前焦点日、未确认日期 | 内置区间状态机、时间和多日选择 |
+| `toolbar.New(actions, opts...)` | ✅ 已实现 | 动作 ID、名称、图标、可用状态、执行回调 | 焦点和溢出菜单 | 页面路由、可编辑输入、任意控件自动转菜单 |
+| `form.New(build, opts...)`、`Form.Section` 与 `Form.Field` | ✅ 已实现 | 值、错误、字段 ID、校验和提交 | 布局、字段关联、聚焦目标 | 数据绑定框架、网络请求、给每行叠加玻璃 |
+| `datepicker.New(day, opts...)` | ✅ 已实现 | `time.Time`、时区、日期上下界、变更回调 | 可见月份、当前焦点日、未确认日期 | 内置区间状态机、时间和多日选择 |
 | `combobox.New(c, &query, selectedID, items, opts...)` | ⬜ 规划中 | 输入文本、已选 ID、候选与选择回调 | 高亮 ID、展开和滚动位置 | 请求调度、自动把任意文本存成业务 ID |
 | `tokenfield.New(c, &draft, selected, suggestions, opts...)` | ⬜ 规划中 | 草稿、选中项、候选项、变更回调 | 标签焦点、预删除状态、候选层 | 任意富文本、拖动排序、服务端同步 |
 

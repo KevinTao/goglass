@@ -9,7 +9,8 @@ import (
 
 func TestDataBrowserWorkflow(t *testing.T) {
 	app := newDemo()
-	app.page, app.backdrop = pageDataBrowser, backdropGrid
+	app.page.Set(pageDataBrowser)
+	app.backdrop.Set(backdropGrid)
 	tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
@@ -32,21 +33,21 @@ func TestDataBrowserWorkflow(t *testing.T) {
 	const west, east = "svc-api-west", "svc-api-east"
 	click("Search services")
 	tt.Type("api-gateway")
-	tt.SetSize(minWidth, minHeight)
-	if !tt.Focused("Search services") || app.dataBrowser.query != "api-gateway" {
+	tt.Resize(float32(minWidth), float32(minHeight))
+	if !tt.Focused("Search services") || app.dataBrowser.query.Peek() != "api-gateway" {
 		t.Fatal("resizing lost the query or search focus")
 	}
 	if tt.HasText("auth-service") {
 		t.Fatal("search kept a nonmatching service")
 	}
 	click("us-west-2")
-	if app.dataBrowser.selectedID != west {
-		t.Fatalf("selected %q, want %s", app.dataBrowser.selectedID, west)
+	if app.dataBrowser.selectedID.Peek() != west {
+		t.Fatalf("selected %q, want %s", app.dataBrowser.selectedID.Peek(), west)
 	}
 	click("Sort by Region")
 	visible := app.dataBrowser.visibleServices()
-	if visible[0].region != "eu-central-1" || app.dataBrowser.selectedID != west {
-		t.Fatalf("sort lost identity: first=%s selected=%s", visible[0].id, app.dataBrowser.selectedID)
+	if visible[0].region != "eu-central-1" || app.dataBrowser.selectedID.Peek() != west {
+		t.Fatalf("sort lost identity: first=%s selected=%s", visible[0].id, app.dataBrowser.selectedID.Peek())
 	}
 	openActions("us-west-2")
 	selectMenuItem("View details")
@@ -71,12 +72,12 @@ func TestDataBrowserWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	selectMenuItem("Remove service")
-	if app.dataBrowser.removeID != east {
-		t.Fatalf("context menu targeted %s, want %s", app.dataBrowser.removeID, east)
+	if app.dataBrowser.removeID.Peek() != east {
+		t.Fatalf("context menu targeted %s, want %s", app.dataBrowser.removeID.Peek(), east)
 	}
 	click("Cancel")
 	tt.Advance(300 * time.Millisecond)
-	if serviceIndex(app.dataBrowser.services, east) < 0 {
+	if serviceIndex(app.dataBrowser.services.Peek(), east) < 0 {
 		t.Fatal("cancel removed the service")
 	}
 	if !tt.Focused("Actions for api-gateway in us-east-1") {
@@ -89,15 +90,15 @@ func TestDataBrowserWorkflow(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if app.dataBrowser.removeID != east || !tt.HasText("Remove service?") {
+	if app.dataBrowser.removeID.Peek() != east || !tt.HasText("Remove service?") {
 		t.Fatal("keyboard menu activation did not confirm the focused record")
 	}
 	click("Confirm removal")
 	tt.Advance(300 * time.Millisecond)
-	if serviceIndex(app.dataBrowser.services, east) >= 0 || serviceIndex(app.dataBrowser.services, west) < 0 {
+	if serviceIndex(app.dataBrowser.services.Peek(), east) >= 0 || serviceIndex(app.dataBrowser.services.Peek(), west) < 0 {
 		t.Fatal("confirmation removed the wrong same-name service")
 	}
-	if app.dataBrowser.selectedID != west || !tt.Focused("Actions for api-gateway in us-west-2") {
+	if app.dataBrowser.selectedID.Peek() != west || !tt.Focused("Actions for api-gateway in us-west-2") {
 		t.Fatal("confirmed removal did not select and focus the next visible record")
 	}
 	if !tt.HasText("Service removed") || app.toasts.Len() != 1 {
@@ -114,22 +115,24 @@ func TestDataBrowserWorkflow(t *testing.T) {
 
 func TestDataBrowserConfirmRemovalResolvesIDAgain(t *testing.T) {
 	b := newDataBrowserDemo()
-	target := b.services[0].id
+	target := b.services.Peek()[0].id
 	b.requestRemoval(target)
-	b.services = b.services[1:]
-	next := b.services[0].id
+	b.services.Set(b.services.Peek()[1:])
+	next := b.services.Peek()[0].id
 	if _, removed := b.confirmRemoval(target); removed {
 		t.Fatal("removed a service after the original target disappeared")
 	}
-	if b.services[0].id != next || b.confirmOpen {
+	if b.services.Peek()[0].id != next || b.confirmOpen.Peek() {
 		t.Fatal("confirmation affected the replacement record or stayed open")
 	}
 }
 
 func TestDataBrowserToolbarResizesWithSearch(t *testing.T) {
 	app := newDemo()
-	app.page, app.backdrop = pageDataBrowser, backdropGrid
-	app.dataBrowser.query, app.dataBrowser.selectedID = "api-gateway", "svc-api-west"
+	app.page.Set(pageDataBrowser)
+	app.backdrop.Set(backdropGrid)
+	app.dataBrowser.query.Set("api-gateway")
+	app.dataBrowser.selectedID.Set("svc-api-west")
 	tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
@@ -142,8 +145,8 @@ func TestDataBrowserToolbarResizesWithSearch(t *testing.T) {
 	if err := tt.Click("Search services"); err != nil {
 		t.Fatal(err)
 	}
-	tt.SetSize(minWidth, minHeight)
-	if !tt.Focused("Search services") || app.dataBrowser.query != "api-gateway" {
+	tt.Resize(float32(minWidth), float32(minHeight))
+	if !tt.Focused("Search services") || app.dataBrowser.query.Peek() != "api-gateway" {
 		t.Fatal("narrowing the toolbar lost the search focus or query")
 	}
 	if err := tt.Click("More"); err != nil {
@@ -153,11 +156,11 @@ func TestDataBrowserToolbarResizesWithSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Remove service?") || app.dataBrowser.removeID != "svc-api-west" {
+	if !tt.HasText("Remove service?") || app.dataBrowser.removeID.Peek() != "svc-api-west" {
 		t.Fatal("overflow did not use the selected record's removal action")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if app.dataBrowser.confirmOpen || app.dataBrowser.query != "api-gateway" {
+	if app.dataBrowser.confirmOpen.Peek() || app.dataBrowser.query.Peek() != "api-gateway" {
 		t.Fatal("Escape did not close confirmation before touching the query")
 	}
 	if err := tt.Click("Search services"); err != nil {
@@ -166,12 +169,12 @@ func TestDataBrowserToolbarResizesWithSearch(t *testing.T) {
 	tt.Compose("服务", 2)
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyEscape)
-	if app.dataBrowser.query != "api-gateway" {
+	if app.dataBrowser.query.Peek() != "api-gateway" {
 		t.Fatal("candidate keys changed the committed query during composition")
 	}
 	tt.Compose("", 0)
 	tt.Key(0, ui.KeyEscape)
-	if app.dataBrowser.query != "" || !tt.Focused("Search services") {
+	if app.dataBrowser.query.Peek() != "" || !tt.Focused("Search services") {
 		t.Fatal("Escape did not clear the query while keeping search focus")
 	}
 }
@@ -180,8 +183,9 @@ func TestDataBrowserScrollEdgeModes(t *testing.T) {
 	for _, reduceTransparency := range []bool{false, true} {
 		for mode, name := range scrollEdgeNames {
 			app := newDemo()
-			app.page, app.backdrop = pageDataBrowser, backdropGrid
-			app.dataBrowser.scrollEdge = mode
+			app.page.Set(pageDataBrowser)
+			app.backdrop.Set(backdropGrid)
+			app.dataBrowser.scrollEdge.Set(mode)
 			tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{
 				Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: reduceTransparency},
 			})
@@ -192,16 +196,16 @@ func TestDataBrowserScrollEdgeModes(t *testing.T) {
 			if err := tt.Click("Sort by Region"); err != nil {
 				t.Fatalf("mode=%s reduceTransparency=%v: header sort blocked: %v", name, reduceTransparency, err)
 			}
-			if app.dataBrowser.sortCol != 1 {
-				t.Fatalf("mode=%s: sortCol = %d; want 1", name, app.dataBrowser.sortCol)
+			if app.dataBrowser.sortCol.Peek() != 1 {
+				t.Fatalf("mode=%s: sortCol = %d; want 1", name, app.dataBrowser.sortCol.Peek())
 			}
 			// First visible row must remain clickable.
 			first := app.dataBrowser.visibleServices()[0]
 			if err := tt.Click(first.name); err != nil {
 				t.Fatalf("mode=%s: first row click blocked: %v", name, err)
 			}
-			if app.dataBrowser.selectedID != first.id {
-				t.Fatalf("mode=%s: selectedID = %q; want %q", name, app.dataBrowser.selectedID, first.id)
+			if app.dataBrowser.selectedID.Peek() != first.id {
+				t.Fatalf("mode=%s: selectedID = %q; want %q", name, app.dataBrowser.selectedID.Peek(), first.id)
 			}
 		}
 	}

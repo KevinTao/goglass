@@ -7,7 +7,7 @@
 
 **Solid Glass & Liquid Glass UI component library for [mygo](https://github.com/egoist/mygo) native desktop apps.**
 
-`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 48 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
+`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 49 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
 
 | Light | Dark |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 ## Features
 
-- **48 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
+- **49 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
 - **Three Unified Glass Faces** — Every component supports:
   - **Solid** (default): smoked translucent panes with crisp top rim light, outer hairline, and soft depth shadow.
   - **Liquid**: frosted backdrop glass powered by `mygo/plugins/glass`.
@@ -34,7 +34,7 @@
 
 ## Installation
 
-Requires **Go 1.24+** and [mygo](https://github.com/egoist/mygo).
+Requires **Go 1.27.4+** and [mygo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14).
 
 ```bash
 go get github.com/kevintao/goglass
@@ -44,10 +44,14 @@ go get github.com/kevintao/goglass
 
 ## Quick Start
 
+Use the native MyGo Go DSL. Pass a zero-argument view to `ui.View`. Each component mounts once. Bind values with `ui.Signal`, style elements with `Element.Style` and handle actions in callbacks. When migrating, remove the context argument from constructors and pass signals directly to interactive controls.
+
 ```go
 package main
 
 import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
@@ -55,46 +59,44 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-type App struct {
-	email string
-}
-
-func (a *App) view(c *ui.Context) {
-	t := theme.Resolve(c)
-	ui.Column(c).Fill().Background(t.Background).Center().Padding(24).Children(func() {
-		card.New(c,
-			card.Title("Deploy"),
-			card.Description("Ship the build to everyone on the channel."),
+func view() {
+	email := ui.NewSignal("")
+	saved := ui.NewSignal("")
+	t := theme.Resolve(ui.Current())
+	ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.Background(t.Background), style.Padding(24),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Children(func() {
+		card.New(
+			card.Title("Contact"),
 			card.Content(func() {
-				input.New(c, &a.email,
+				input.New(email, input.Name("Email"),
 					input.Placeholder("you@example.com"),
-					input.Name("Email"),
-					input.Clearable(true),
-				).Width(260)
+					input.Clearable(true)).Style(style.Width(260))
+				ui.Text(saved)
 			}),
 			card.Footer(func() {
-				ui.Spacer(c)
-				if button.New(c, "Deploy", button.Primary, button.MD).Clicked() {
-					// trigger deploy
-				}
+				ui.Spacer()
+				button.New("Save", button.Primary,
+					button.Disabled(func() bool { return email.Get() == "" }),
+				).OnClick(func() { saved.Set("Saved " + email.Get()) })
 			}),
-		).Width(320)
+		).Style(style.Width(320))
 	})
 }
 
 func main() {
-	app := &App{}
-	ui.Run(ui.WindowOptions{
-		Title:  "goglass",
-		Width:  640,
-		Height: 420,
-	}, func(c *ui.Context) {
-		t := theme.Light().UI()
-		if c.Theme().Dark {
-			t = theme.Dark().UI()
-		}
-		ui.Themed(c, t).Fill().Children(func() { app.view(c) })
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title: "goglass",
+			Width: 640, Height: 420,
+			Content: ui.View(view),
+		})
 	})
+	if err := mygo.App.Run(); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -102,7 +104,7 @@ func main() {
 
 ## Interactive Gallery Example
 
-The repository includes a full interactive showcase of all 48 components under [`examples/gallery`](examples/gallery):
+The repository includes a full interactive showcase of all 49 components under [`examples/gallery`](examples/gallery):
 
 ```bash
 go run ./examples/gallery
@@ -259,16 +261,16 @@ Every component defaults to **Solid** and can be switched individually or app-wi
 
 ```go
 // Solid (default)
-button.New(c, "Save", button.Primary)
+button.New("Save", button.Primary)
 
 // Liquid (mygo glass plugin)
-button.New(c, "Save", button.Primary, button.Liquid(true))
+button.New("Save", button.Primary, button.Liquid(true))
 
 // Lens (goglass Liquid Glass optics)
-button.New(c, "Save", button.Primary, button.Lens(true))
+button.New("Save", button.Primary, button.Lens(true))
 
 // Custom material
-capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
+capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	return liquid.Material{
 		Style:      liquid.Clear,
 		Refraction: 16,
@@ -284,7 +286,7 @@ capsule.New(c, 0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 
 ```text
 goglass/
-├── components/         # 48 native UI component packages
+├── components/         # 49 native UI component packages
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

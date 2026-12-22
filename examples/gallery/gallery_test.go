@@ -3,21 +3,62 @@ package main
 import (
 	"image"
 	"math"
+	"os"
 	"slices"
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/theme"
 )
+
+// TestGalleryRenderMatrix reuses each mounted gallery across page changes so
+// stale page content and writes during mounting are visible to the tester.
+func TestGalleryRenderMatrix(t *testing.T) {
+	if os.Getenv("GOGLASS_RENDER_MATRIX") != "1" {
+		t.Skip("set GOGLASS_RENDER_MATRIX=1 to render every page and skin")
+	}
+	for _, appearance := range []int{appearanceLight, appearanceDark} {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(appearanceNames[appearance]+"/"+skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.appearance.Set(appearance)
+				app.skin.Set(skin)
+				tt := ui.NewTester(app.view, width, height)
+				defer tt.Close()
+				for i, name := range pageNames {
+					app.page.Set(i)
+					tt.Frame()
+					tt.Advance(500 * time.Millisecond)
+					if img := tt.Image(); img == nil || img.Bounds().Empty() {
+						t.Fatalf("%s: empty render", name)
+					}
+					// Titles also appear in the sidebar. The note belongs only to the active page.
+					if _, ok := tt.Find(pageNotes[i]); !ok {
+						t.Fatalf("%s: missing page introduction", name)
+					}
+					tt.Scroll(ui.Point{X: width * .7, Y: height * .55}, 0, 900)
+					tt.Advance(150 * time.Millisecond)
+					if img := tt.Image(); img == nil || img.Bounds().Empty() {
+						t.Fatalf("%s: empty render after scrolling", name)
+					}
+					if writes := tt.OwnedWrites(); len(writes) > 0 {
+						t.Fatalf("%s: unexpected signal writes: %v", name, writes)
+					}
+				}
+			})
+		}
+	}
+}
 
 // TestBackdrops checks that every backdrop draws a full gallery, and that the
 // switcher chooses between them.
 func TestBackdrops(t *testing.T) {
 	for _, mode := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropGlitter} {
 		app := newDemo()
-		app.backdrop = mode
+		app.backdrop.Set(mode)
 		tt := ui.NewTester(app.view, width, height)
 		if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
 			t.Errorf("%s: no Primary button", backdropNames[mode])
@@ -34,15 +75,15 @@ func TestBackdropSwitcher(t *testing.T) {
 		t.Fatal("the sample photograph did not decode")
 	}
 	tt := ui.NewTester(app.view, width, height)
-	if app.backdrop != backdropPhoto {
-		t.Errorf("the gallery starts on %s; want Photo", backdropNames[app.backdrop])
+	if app.backdrop.Peek() != backdropPhoto {
+		t.Errorf("the gallery starts on %s; want Photo", backdropNames[app.backdrop.Peek()])
 	}
 	for _, want := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropGlitter} {
 		if err := tt.Click(backdropNames[want]); err != nil {
 			t.Fatal(err)
 		}
-		if app.backdrop != want {
-			t.Errorf("clicking %s left the backdrop on %s", backdropNames[want], backdropNames[app.backdrop])
+		if app.backdrop.Peek() != want {
+			t.Errorf("clicking %s left the backdrop on %s", backdropNames[want], backdropNames[app.backdrop.Peek()])
 		}
 	}
 }
@@ -62,10 +103,9 @@ func TestGlitterBackdrop(t *testing.T) {
 		t.Errorf("only %.0f%% of the sheet is flecked; want a dense dust", flecked*100)
 	}
 	// The gallery draws it full width, as the switcher chose it.
-	tt := ui.NewTester(func(c *ui.Context) {
-		tokens := theme.Resolve(c)
-		ui.Column(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			backdrop(p, r, tokens, backdropGlitter, nil, sheet.bitmap())
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			backdrop(p, r, theme.FromUI(p.Theme()), backdropGlitter, nil, sheet.bitmap())
 		})
 	}, width, height)
 	if tt.Image() == nil {
@@ -77,11 +117,11 @@ func TestGlitterBackdrop(t *testing.T) {
 // of its flecks catch the light, until none does.
 func TestGlitterDensity(t *testing.T) {
 	sheet := newGlitterSheet()
-	sheet.density = 100
+	sheet.density.Set(100)
 	sheet.bitmap()
 	_, dense := sheetPixels(sheet.sheet)
 
-	sheet.density = 20
+	sheet.density.Set(20)
 	sheet.bitmap()
 	_, sparse := sheetPixels(sheet.sheet)
 	if sparse >= dense*0.6 {
@@ -93,7 +133,7 @@ func TestGlitterDensity(t *testing.T) {
 	}
 
 	// Nothing of the dust survives an empty sheet: only the ground is left.
-	sheet.density = 0
+	sheet.density.Set(0)
 	sheet.bitmap()
 	avg, none := sheetPixels(sheet.sheet)
 	if none > 0.01 {
@@ -103,7 +143,7 @@ func TestGlitterDensity(t *testing.T) {
 		t.Errorf("the ground averages %v brightness; want the black sheet, not nothing", avg)
 	}
 	// A hundredth of a percent is the same whole percent as none.
-	sheet.density = 0.4
+	sheet.density.Set(0.4)
 	if sheet.bitmap(); sheet.drawn != 0 {
 		t.Errorf("the sheet redrew at %d%% for 0.4%%", sheet.drawn)
 	}
@@ -113,31 +153,31 @@ func TestGlitterDensity(t *testing.T) {
 // Glitter is chosen, it moves the sheet's density, and the sheet redraws.
 func TestGlitterDensitySlider(t *testing.T) {
 	app := newDemo()
-	app.backdrop = backdropGlitter
+	app.backdrop.Set(backdropGlitter)
 	tt := ui.NewTester(app.view, width, height)
 	info, ok := tt.AccessByRole(ui.RoleSlider, "Glitter density")
 	if !ok {
 		t.Fatal("no Glitter density slider over the glitter")
 	}
-	if app.glitter.density != 100 {
-		t.Fatalf("the sheet starts at %v%%; want 100", app.glitter.density)
+	if app.glitter.density.Peek() != 100 {
+		t.Fatalf("the sheet starts at %v%%; want 100", app.glitter.density.Peek())
 	}
 	r := info.Bounds
 	const pad = 8.5 // SM's knob is 17 DIPs wide
 	y := r.Y + r.H/2
 	x := r.X + pad + (r.W-2*pad)*0.25
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Advance(400 * time.Millisecond)
-	if math.Abs(app.glitter.density-25) > 1.5 {
-		t.Errorf("dragging the density slider to 25 left it at %v", app.glitter.density)
+	if math.Abs(app.glitter.density.Peek()-25) > 1.5 {
+		t.Errorf("dragging the density slider to 25 left it at %v", app.glitter.density.Peek())
 	}
-	if app.glitter.density != math.Round(app.glitter.density) {
-		t.Errorf("the density is %v; want a whole percent", app.glitter.density)
+	if app.glitter.density.Peek() != math.Round(app.glitter.density.Peek()) {
+		t.Errorf("the density is %v; want a whole percent", app.glitter.density.Peek())
 	}
-	if sheet := app.glitter; sheet.drawn != int(math.Round(sheet.density)) {
-		t.Errorf("the sheet shows %d%% at a density of %v", sheet.drawn, sheet.density)
+	if sheet := app.glitter; sheet.drawn != int(math.Round(sheet.density.Peek())) {
+		t.Errorf("the sheet shows %d%% at a density of %v", sheet.drawn, sheet.density.Peek())
 	}
 }
 
@@ -180,7 +220,7 @@ func sheetPixels(img *image.RGBA) (avg, flecked float64) {
 // buttons, and they still take a click.
 func TestLiquidSkin(t *testing.T) {
 	app := newDemo()
-	app.skin = skinLiquid
+	app.skin.Set(skinLiquid)
 	tt := ui.NewTester(app.view, width, height)
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
 		t.Fatal("no Primary button")
@@ -190,8 +230,8 @@ func TestLiquidSkin(t *testing.T) {
 	if err := tt.Click("Clicked 0 times"); err != nil {
 		t.Fatal(err)
 	}
-	if app.clicks != 1 {
-		t.Errorf("clicking the liquid button counted %d", app.clicks)
+	if app.clicks.Peek() != 1 {
+		t.Errorf("clicking the liquid button counted %d", app.clicks.Peek())
 	}
 }
 
@@ -199,7 +239,7 @@ func TestLiquidSkin(t *testing.T) {
 // buttons, drawn with the reference's optics, and they still take a click.
 func TestLensSkin(t *testing.T) {
 	app := newDemo()
-	app.skin = skinLens
+	app.skin.Set(skinLens)
 	tt := ui.NewTester(app.view, width, height)
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
 		t.Fatal("no Primary button")
@@ -208,8 +248,8 @@ func TestLensSkin(t *testing.T) {
 	if err := tt.Click("Clicked 0 times"); err != nil {
 		t.Fatal(err)
 	}
-	if app.clicks != 1 {
-		t.Errorf("clicking the lens button counted %d", app.clicks)
+	if app.clicks.Peek() != 1 {
+		t.Errorf("clicking the lens button counted %d", app.clicks.Peek())
 	}
 }
 
@@ -217,7 +257,7 @@ func TestLensSkin(t *testing.T) {
 // the footer are.
 func scrollToBottom(tt *ui.Tester) {
 	for range 10 {
-		tt.Scroll(width/2, height/2, 0, 800)
+		tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, 800)
 		tt.Frame()
 	}
 }
@@ -273,9 +313,9 @@ func TestOverviewComparison(t *testing.T) {
 // TestPillButtons checks the Buttons page's capsule buttons in the selected skin.
 func TestPillButtons(t *testing.T) {
 	app := newDemo()
-	tt := ui.NewTester(func(c *ui.Context) {
-		tokens := theme.Resolve(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { app.pillButtons(c, tokens) })
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() { app.pillButtons(c) })
 	}, 640, 140)
 	for _, name := range []string{"Pill primary", "Pill outline", "Pill secondary", "Pill glass", "Pill destructive", "Pill continue"} {
 		info, ok := tt.AccessByRole(ui.RoleButton, name)
@@ -292,9 +332,9 @@ func TestPillButtons(t *testing.T) {
 // TestRoundButtons checks the Buttons page's round icon buttons in the selected skin.
 func TestRoundButtons(t *testing.T) {
 	app := newDemo()
-	tt := ui.NewTester(func(c *ui.Context) {
-		tokens := theme.Resolve(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { app.roundButtons(c, tokens) })
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() { app.roundButtons(c) })
 	}, 360, 140)
 	for _, name := range []string{"Round glass", "Round primary", "Round outline", "Round destructive"} {
 		info, ok := tt.AccessByRole(ui.RoleButton, name)
@@ -317,11 +357,11 @@ func TestPressScaleExample(t *testing.T) {
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			app := newDemo()
-			tt := ui.NewTester(func(c *ui.Context) {
-				tokens := theme.Resolve(c)
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					app.variants(c, tokens)
-					app.pressExample(c, tokens)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					app.variants(c)
+					app.pressExample(c)
 				})
 			}, 760, 240)
 			info, ok := tt.AccessByRole(ui.RoleButton, tc.label)
@@ -329,7 +369,7 @@ func TestPressScaleExample(t *testing.T) {
 				t.Fatal("missing button")
 			}
 			before := info.Bounds
-			tt.Press(before.X+before.W/2, before.Y+before.H/2)
+			tt.Press(ui.Point{X: before.X + before.W/2, Y: before.Y + before.H/2}, 0)
 			tt.Advance(300 * time.Millisecond)
 			info, ok = tt.AccessByRole(ui.RoleButton, tc.label)
 			if !ok {
@@ -356,9 +396,9 @@ func TestLensSwitcherAtMinimumWindowWidth(t *testing.T) {
 		t.Fatal("Lens tab is missing")
 	}
 	r := info.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	if app.skin != skinLens || app.backdrop != backdropPhoto {
-		t.Fatalf("clicking Lens selected skin %s and backdrop %s", skinNames[app.skin], backdropNames[app.backdrop])
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	if app.skin.Peek() != skinLens || app.backdrop.Peek() != backdropPhoto {
+		t.Fatalf("clicking Lens selected skin %s and backdrop %s", skinNames[app.skin.Peek()], backdropNames[app.backdrop.Peek()])
 	}
 }
 
@@ -380,9 +420,9 @@ func TestModeBar(t *testing.T) {
 			t.Fatalf("no %s tab", skinNames[want])
 		}
 		r := info.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-		if app.skin != want {
-			t.Fatalf("clicking %s selected skin %s", skinNames[want], skinNames[app.skin])
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+		if app.skin.Peek() != want {
+			t.Fatalf("clicking %s selected skin %s", skinNames[want], skinNames[app.skin.Peek()])
 		}
 		// The bar is drawn again in the face it just chose, and still reads
 		// as the same bar.
@@ -405,8 +445,8 @@ func TestModeBar(t *testing.T) {
 func TestSidebarNavigates(t *testing.T) {
 	app := newDemo()
 	tt := ui.NewTester(app.view, width, height)
-	if app.page != pageOverview {
-		t.Fatalf("the gallery starts on page %s", pageNames[app.page])
+	if app.page.Peek() != pageOverview {
+		t.Fatalf("the gallery starts on page %s", pageNames[app.page.Peek()])
 	}
 	if a, ok := tt.AccessByRole(ui.RoleTree, "Components"); !ok {
 		t.Fatal("no navigation sidebar")
@@ -416,8 +456,8 @@ func TestSidebarNavigates(t *testing.T) {
 	if err := tt.Click("Cards"); err != nil {
 		t.Fatal(err)
 	}
-	if app.page != pageCards {
-		t.Fatalf("clicking Cards chose page %s", pageNames[app.page])
+	if app.page.Peek() != pageCards {
+		t.Fatalf("clicking Cards chose page %s", pageNames[app.page.Peek()])
 	}
 	if !tt.HasText("Deploy") {
 		t.Error("the Cards page does not show the card")
@@ -427,21 +467,22 @@ func TestSidebarNavigates(t *testing.T) {
 	}
 	// Scroll from Basics to Navigation to bring Tab bars into view.
 	const sidebarScroll = 760
-	tt.Scroll(100, height/2, 0, sidebarScroll)
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, sidebarScroll)
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
 	}
-	if app.page != pageTabBars || !tt.HasText("Showing") {
-		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page], tt.HasText("Showing"))
+	if app.page.Peek() != pageTabBars || !tt.HasText("Showing") {
+		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page.Peek()], tt.HasText("Showing"))
 	}
-	tt.Scroll(100, height/2, 0, -sidebarScroll)
+	// Leave Progress fully inside the clipped accessibility viewport.
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 120-sidebarScroll)
 	tt.Frame()
 	if err := tt.Click("Progress"); err != nil {
 		t.Fatal(err)
 	}
-	if app.page != pageProgress || !tt.HasText("Animated") {
-		t.Errorf("clicking Progress chose %s and shows %v", pageNames[app.page], tt.HasText("Animated"))
+	if app.page.Peek() != pageProgress || !tt.HasText("Animated") {
+		t.Errorf("clicking Progress chose %s and shows %v", pageNames[app.page.Peek()], tt.HasText("Animated"))
 	}
 	if tt.HasText("Showing") {
 		t.Error("the Progress page still shows the tab bars")
@@ -452,7 +493,7 @@ func TestSidebarNavigates(t *testing.T) {
 // sidebar with badges & controlled submenu, collapsed rail, and sizes.
 func TestSidebarShowcase(t *testing.T) {
 	app := newDemo()
-	app.page = pageSidebar
+	app.page.Set(pageSidebar)
 	tt := ui.NewTester(app.view, width, height)
 	for _, name := range []string{"Full sidebar", "Collapsed sidebar", "SM sidebar", "MD sidebar", "LG sidebar"} {
 		if _, ok := tt.AccessByRole(ui.RoleTree, name); !ok {
@@ -471,8 +512,8 @@ func TestSidebarShowcase(t *testing.T) {
 // groups.
 func TestSidebarGroups(t *testing.T) {
 	app := newDemo()
-	app.page = pageIridescent
-	tt := ui.NewTester(app.sidebarRail, 240, 1600)
+	app.page.Set(pageIridescent)
+	tt := ui.NewTester(func() { app.sidebarRail(ui.Current()) }, 240, 1600)
 
 	var groups []string
 	groupOf := make(map[string]string)
@@ -515,8 +556,8 @@ func TestSidebarGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyDown)
-	if app.page != pageButtons {
-		t.Errorf("Down from Daily Ritual chose %q, want Buttons", pageNames[app.page])
+	if app.page.Peek() != pageButtons {
+		t.Errorf("Down from Daily Ritual chose %q, want Buttons", pageNames[app.page.Peek()])
 	}
 }
 
@@ -524,9 +565,9 @@ func TestSidebarGroups(t *testing.T) {
 // stacked, equal-width with badges, and sizes.
 func TestTabBars(t *testing.T) {
 	app := newDemo()
-	tt := ui.NewTester(func(c *ui.Context) {
-		tokens := theme.Resolve(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { app.tabBars(c, tokens) })
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() { app.tabBars(c) })
 	}, 620, 460)
 	for _, name := range []string{
 		"Row tabs", "Stacked stacked tabs", "Equal tabs",
@@ -541,14 +582,14 @@ func TestTabBars(t *testing.T) {
 	if stackedBar.Bounds.H <= rowBar.Bounds.H {
 		t.Errorf("the stacked bar is %v tall, the row's %v; want it taller", stackedBar.Bounds.H, rowBar.Bounds.H)
 	}
-	if app.tab != 0 {
-		t.Fatalf("the bars start on tab %d", app.tab)
+	if app.tab.Peek() != 0 {
+		t.Fatalf("the bars start on tab %d", app.tab.Peek())
 	}
 	if err := tt.Click("Analytics"); err != nil {
 		t.Fatal(err)
 	}
-	if app.tab != 1 {
-		t.Errorf("clicking Analytics chose tab %d; want 1", app.tab)
+	if app.tab.Peek() != 1 {
+		t.Errorf("clicking Analytics chose tab %d; want 1", app.tab.Peek())
 	}
 	if !tt.HasText("Showing") || !tt.HasText("Analytics") {
 		t.Error("the bar does not show the tab chosen")
@@ -560,9 +601,9 @@ func TestTabBars(t *testing.T) {
 // tray's clip never cuts the last tab.
 func TestDockedTabBarsFit(t *testing.T) {
 	app := newDemo()
-	tt := ui.NewTester(func(c *ui.Context) {
-		tokens := theme.Resolve(c)
-		ui.Column(c).Fill().Padding(20).Children(func() { app.tabBars(c, tokens) })
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() { app.tabBars(c) })
 	}, 700, 1500)
 	tt.SetScale(1)
 	tt.Frame()
@@ -599,7 +640,7 @@ func TestDockedTabBarsFit(t *testing.T) {
 // states.
 func TestSelects(t *testing.T) {
 	app := newDemo()
-	app.page = pageSelects
+	app.page.Set(pageSelects)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(250 * time.Millisecond)
 	for _, name := range []string{"Clearable select", "Searchable select", "Short popup select"} {
@@ -611,16 +652,16 @@ func TestSelects(t *testing.T) {
 	if !ok {
 		t.Fatal("no Clearable select")
 	}
-	tt.ClickAt(sel.Bounds.X+20, sel.Bounds.Y+sel.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sel.Bounds.X + 20, Y: sel.Bounds.Y + sel.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
-	large, ok := tt.AccessByRole(ui.RoleOption, "Large")
+	large, ok := tt.AccessByRole(ui.RoleListItem, "Large")
 	if !ok {
 		t.Fatal("the popup shows no Large option")
 	}
-	tt.ClickAt(large.Bounds.X+large.Bounds.W/2, large.Bounds.Y+large.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: large.Bounds.X + large.Bounds.W/2, Y: large.Bounds.Y + large.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
-	if app.featureChoices[0] != 2 {
-		t.Errorf("clicking Large chose %d; want 2", app.featureChoices[0])
+	if app.featureChoices[0].Peek() != 2 {
+		t.Errorf("clicking Large chose %d; want 2", app.featureChoices[0].Peek())
 	}
 	for _, name := range []string{"SM size", "MD size", "LG size"} {
 		if _, ok := tt.AccessByRole(ui.RolePopUpButton, name); !ok {
@@ -644,7 +685,7 @@ func TestSelects(t *testing.T) {
 // reversed, tinted, unknown length and sizes.
 func TestProgressShowcase(t *testing.T) {
 	app := newDemo()
-	app.page = pageProgress
+	app.page.Set(pageProgress)
 	tt := ui.NewTester(app.view, width, height)
 	for _, name := range []string{"Animated progress", "Reversed progress", "Tinted progress"} {
 		if _, ok := tt.AccessByRole(ui.RoleProgress, name); !ok {
@@ -667,7 +708,7 @@ func TestProgressShowcase(t *testing.T) {
 // sizes, steps with ticks, disabled and tinted states.
 func TestSliders(t *testing.T) {
 	app := newDemo()
-	app.page = pageSlider
+	app.page.Set(pageSlider)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(300 * time.Millisecond)
 	for _, name := range []string{
@@ -691,12 +732,12 @@ func TestSliders(t *testing.T) {
 	r := bright.Bounds
 	const pad = 11 // MD's knob is 22 DIPs wide
 	y := r.Y + r.H/2
-	tt.Press(r.X+pad+(r.W-2*pad)*0.2, y)
+	tt.Press(ui.Point{X: r.X + pad + (r.W-2*pad)*0.2, Y: y}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Release(r.X+pad+(r.W-2*pad)*0.2, y)
+	tt.Release(ui.Point{X: r.X + pad + (r.W-2*pad)*0.2, Y: y})
 	tt.Advance(400 * time.Millisecond)
-	if math.Abs(app.sliderTipVal-20) > 1 {
-		t.Errorf("dragging the Brightness slider to 20 left it at %v", app.sliderTipVal)
+	if math.Abs(app.sliderTipVal.Peek()-20) > 1 {
+		t.Errorf("dragging the Brightness slider to 20 left it at %v", app.sliderTipVal.Peek())
 	}
 }
 
@@ -704,7 +745,7 @@ func TestSliders(t *testing.T) {
 // open showing its content, and a click opening another.
 func TestModules(t *testing.T) {
 	app := newDemo()
-	app.page = pageModules
+	app.page.Set(pageModules)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(400 * time.Millisecond)
 	open, ok := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -716,8 +757,8 @@ func TestModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if app.module != 1 {
-		t.Errorf("clicking Reports opened module %d; want 1", app.module)
+	if app.module.Peek() != 1 {
+		t.Errorf("clicking Reports opened module %d; want 1", app.module.Peek())
 	}
 	// The navigator keeps the room it had: a panel's width never widens it.
 	if after, _ := tt.AccessByRole(ui.RoleTabList, "Module navigator"); math.Abs(float64(after.Bounds.W-before.Bounds.W)) > 0.5 {
@@ -732,10 +773,15 @@ func TestModules(t *testing.T) {
 // the row holds stand in a deck, and a spine opens from its strip.
 func TestStackedModules(t *testing.T) {
 	app := newDemo()
-	app.page = pageModules
+	app.page.Set(pageModules)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(400 * time.Millisecond)
 
+	// The sample sits below the page's first two navigators: scroll it into reach.
+	for range 3 {
+		tt.Scroll(ui.Point{X: width / 2, Y: height / 2}, 0, 400)
+		tt.Frame()
+	}
 	list, ok := tt.AccessByRole(ui.RoleTabList, "Stacked modules")
 	if !ok || list.Bounds.W <= 0 {
 		t.Fatalf("no stacked navigator: %+v, %v", list.Bounds, ok)
@@ -751,16 +797,12 @@ func TestStackedModules(t *testing.T) {
 	if step, width := third.Bounds.X-second.Bounds.X, second.Bounds.W; step >= width {
 		t.Errorf("the third spine starts %v after the second; want a deck closer than %v", step, width)
 	}
-	// The sample sits below the page's first two navigators: scroll it into reach.
-	for range 3 {
-		tt.Scroll(width/2, height/2, 0, 400)
-		tt.Frame()
-	}
+
 	second, _ = tt.AccessByRole(ui.RoleTab, "报表")
-	tt.ClickAt(second.Bounds.X+20, second.Bounds.Y+second.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: second.Bounds.X + 20, Y: second.Bounds.Y + second.Bounds.H/2})
 	tt.Advance(400 * time.Millisecond)
-	if app.deck != 1 {
-		t.Errorf("the click opened module %d; want 1", app.deck)
+	if app.deck.Peek() != 1 {
+		t.Errorf("the click opened module %d; want 1", app.deck.Peek())
 	}
 }
 
@@ -768,7 +810,7 @@ func TestStackedModules(t *testing.T) {
 // settings rows.
 func TestSwitches(t *testing.T) {
 	app := newDemo()
-	app.page = pageSwitch
+	app.page.Set(pageSwitch)
 	tt := ui.NewTester(app.view, width, height)
 	tt.Advance(250 * time.Millisecond)
 	for _, name := range []string{
@@ -783,14 +825,14 @@ func TestSwitches(t *testing.T) {
 	if err := tt.Click("Off switch"); err != nil {
 		t.Fatal(err)
 	}
-	if !app.switchStates[0] {
+	if !app.switchStates[0].Peek() {
 		t.Error("clicking Off switch did not turn it on")
 	}
 }
 
 func TestSiteCheckRecheckAndDetails(t *testing.T) {
 	app := newDemo()
-	app.page = pageSiteChecks
+	app.page.Set(pageSiteChecks)
 	tt := ui.NewTester(app.view, minWidth, minHeight)
 	if recheck, ok := tt.AccessByRole(ui.RoleButton, "Recheck"); !ok || recheck.Bounds.W != recheck.Bounds.H {
 		t.Fatalf("want a named recheck icon button with equal width and height, got %+v", recheck)
@@ -857,14 +899,14 @@ func TestNewComponentsPages(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {
 				app := newDemo()
-				app.skin = skin
+				app.skin.Set(skin)
 				tt := ui.NewTester(app.view, minWidth, minHeight)
-				tt.Scroll(100, minHeight/2, 0, 640)
+				tt.Scroll(ui.Point{X: 100, Y: minHeight / 2}, 0, 640)
 				if err := tt.Click("Site Checks"); err != nil {
 					t.Fatal(err)
 				}
-				if app.page != pageSiteChecks || !tt.HasText("Network diagnostics") {
-					t.Fatalf("missing site checks card on %q", pageNames[app.page])
+				if app.page.Peek() != pageSiteChecks || !tt.HasText("Network diagnostics") {
+					t.Fatalf("missing site checks card on %q", pageNames[app.page.Peek()])
 				}
 				for _, field := range []string{"Public egress IP", "203.0.113.93", "Location", "California, US", "Checked at 14:02"} {
 					if !tt.HasText(field) {
@@ -889,7 +931,7 @@ func TestNewComponentsPages(t *testing.T) {
 				if !sameRow(tiles[0].Y, tiles[1].Y) || !sameRow(tiles[2].Y, tiles[3].Y) || tiles[0].Y+1 >= tiles[2].Y {
 					t.Errorf("want two rows of tiles at minimum window width, got %v", tiles)
 				}
-				tt.SetSize(width, height)
+				tt.Resize(float32(width), float32(height))
 				var rowY float32
 				for i, want := range sites {
 					tile, ok := tt.AccessByRole(ui.RoleGroup, want.name)
@@ -910,8 +952,8 @@ func TestNewComponentsPages(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {
 				app := newDemo()
-				app.skin = skin
-				app.page = pagePhotoCard
+				app.skin.Set(skin)
+				app.page.Set(pagePhotoCard)
 				tt := ui.NewTester(app.view, width, height)
 				if tt.Image() == nil {
 					t.Fatal("photo card page rendered nil image")
@@ -927,13 +969,13 @@ func TestNewComponentsPages(t *testing.T) {
 				if !tt.HasText("0 selected") {
 					t.Errorf("expected 0 selected after clearing, got %v", tt.Texts())
 				}
-				if !app.photoCards.lighting {
+				if !app.photoCards.lighting.Peek() {
 					t.Fatal("expected photo card lighting to default to true")
 				}
 				if err := tt.Click("Lighting"); err != nil {
 					t.Fatal(err)
 				}
-				if app.photoCards.lighting {
+				if app.photoCards.lighting.Peek() {
 					t.Error("clicking Lighting switch did not toggle lighting off")
 				}
 			})
@@ -941,7 +983,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("checkbox", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageCheckbox
+		app.page.Set(pageCheckbox)
 		tt := ui.NewTester(app.view, width, height)
 		if _, ok := tt.AccessByRole(ui.RoleCheckBox, "Email notifications"); !ok {
 			t.Fatal("missing Email notifications checkbox")
@@ -949,18 +991,18 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("radio", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageRadio
+		app.page.Set(pageRadio)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Starter"); err != nil {
 			t.Fatal(err)
 		}
-		if app.radioVert != 0 {
-			t.Errorf("clicking Starter set radioVert=%d; want 0", app.radioVert)
+		if app.radioVert.Peek() != 0 {
+			t.Errorf("clicking Starter set radioVert=%d; want 0", app.radioVert.Peek())
 		}
 	})
 	t.Run("badge", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageBadge
+		app.page.Set(pageBadge)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Online") || !tt.HasText("Go") {
 			t.Fatalf("missing badge texts: %v", tt.Texts())
@@ -968,7 +1010,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("dialog", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageDialog
+		app.page.Set(pageDialog)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Open dialog"); err != nil {
 			t.Fatal(err)
@@ -980,7 +1022,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("toast", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageToast
+		app.page.Set(pageToast)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Success toast"); err != nil {
 			t.Fatal(err)
@@ -993,8 +1035,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("gauge", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page = pageGauge
-			app.skin = skin
+			app.page.Set(pageGauge)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, width, height)
 			for _, name := range []string{"Speedometer", "Speed", "Revolutions", "Fuel"} {
 				if _, ok := tt.AccessByRole(ui.RoleProgress, name); !ok {
@@ -1003,7 +1045,7 @@ func TestNewComponentsPages(t *testing.T) {
 			}
 		}
 		app := newDemo()
-		app.page = pageGauge
+		app.page.Set(pageGauge)
 		tt := ui.NewTester(app.view, width, height)
 		scrollToText(tt, "Drag or use the keys")
 		info, ok := tt.AccessByRole(ui.RoleSlider, "Throttle")
@@ -1011,20 +1053,20 @@ func TestNewComponentsPages(t *testing.T) {
 			t.Fatal("missing interactive Throttle gauge")
 		}
 		r := info.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Key(0, ui.KeyEnd)
 		tt.Frame()
-		if app.gaugeThrottle != 100 {
-			t.Errorf("End left the throttle at %v; want 100", app.gaugeThrottle)
+		if app.gaugeThrottle.Peek() != 100 {
+			t.Errorf("End left the throttle at %v; want 100", app.gaugeThrottle.Peek())
 		}
-		if app.gaugeNote == "" {
+		if app.gaugeNote.Peek() == "" {
 			t.Error("OnChange did not run for the throttle gauge")
 		}
 	})
 	t.Run("textarea", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageTextArea
+		app.page.Set(pageTextArea)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Multiline & character counter") {
 			t.Fatalf("missing textarea section: %v", tt.Texts())
@@ -1032,7 +1074,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("menu", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageMenu
+		app.page.Set(pageMenu)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Actions"); err != nil {
 			t.Fatal(err)
@@ -1044,19 +1086,19 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("popover", func(t *testing.T) {
 		app := newDemo()
-		app.page = pagePopover
+		app.page.Set(pagePopover)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Quick filters"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Advance(150 * time.Millisecond)
-		if !app.popoverOpen || !tt.HasText("View filters") {
-			t.Fatalf("popover did not open: open=%v texts=%v", app.popoverOpen, tt.Texts())
+		if !app.popoverOpen.Peek() || !tt.HasText("View filters") {
+			t.Fatalf("popover did not open: open=%v texts=%v", app.popoverOpen.Peek(), tt.Texts())
 		}
 	})
 	t.Run("accordion", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageAccordion
+		app.page.Set(pageAccordion)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Tool calls"); err != nil {
 			t.Fatal(err)
@@ -1068,7 +1110,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("alert", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageAlert
+		app.page.Set(pageAlert)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Deployment succeeded") {
 			t.Fatalf("missing alert text: %v", tt.Texts())
@@ -1076,7 +1118,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("avatar", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageAvatar
+		app.page.Set(pageAvatar)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("AL") || !tt.HasText("+2") {
 			t.Fatalf("missing avatar initials/group: %v", tt.Texts())
@@ -1084,7 +1126,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("skeleton", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageSkeleton
+		app.page.Set(pageSkeleton)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Card skeleton") || tt.Image() == nil {
 			t.Fatalf("skeleton page failed")
@@ -1092,18 +1134,18 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("breadcrumb", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageBreadcrumb
+		app.page.Set(pageBreadcrumb)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("goglass"); err != nil {
 			t.Fatal(err)
 		}
-		if app.crumbDepth != 1 {
-			t.Errorf("clicking goglass set crumbDepth=%d; want 1", app.crumbDepth)
+		if app.crumbDepth.Peek() != 1 {
+			t.Errorf("clicking goglass set crumbDepth=%d; want 1", app.crumbDepth.Peek())
 		}
 	})
 	t.Run("separator", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageSeparator
+		app.page.Set(pageSeparator)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("OR") || tt.Image() == nil {
 			t.Fatalf("separator page failed")
@@ -1111,31 +1153,31 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("drawer", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageDrawer
+		app.page.Set(pageDrawer)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Open right drawer"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Advance(250 * time.Millisecond)
-		if !app.drawerRightOpen || !tt.HasText("Layer Inspector") {
-			t.Fatalf("drawer did not open: open=%v texts=%v", app.drawerRightOpen, tt.Texts())
+		if !app.drawerRightOpen.Peek() || !tt.HasText("Layer Inspector") {
+			t.Fatalf("drawer did not open: open=%v texts=%v", app.drawerRightOpen.Peek(), tt.Texts())
 		}
 	})
 	t.Run("command", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageCommand
+		app.page.Set(pageCommand)
 		tt := ui.NewTester(app.view, width, height)
 		if err := tt.Click("Open command palette"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Advance(250 * time.Millisecond)
-		if !app.cmdOpen || !tt.HasText("Go to Overview") {
-			t.Fatalf("command palette did not open: open=%v texts=%v", app.cmdOpen, tt.Texts())
+		if !app.cmdOpen.Peek() || !tt.HasText("Go to Overview") {
+			t.Fatalf("command palette did not open: open=%v texts=%v", app.cmdOpen.Peek(), tt.Texts())
 		}
 	})
 	t.Run("stepper", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageStepper
+		app.page.Set(pageStepper)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Zoom (step 0.25)") || !tt.HasText("100%") {
 			t.Fatalf("stepper page missing content: %v", tt.Texts())
@@ -1144,8 +1186,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("steps", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page = pageSteps
-			app.skin = skin
+			app.page.Set(pageSteps)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, width, height)
 			for _, want := range []string{"Profile Info", "Experience", "Preferences", "Finish", "Job Types", "Preferred Location"} {
 				if !tt.HasText(want) {
@@ -1157,8 +1199,8 @@ func TestNewComponentsPages(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Advance(300 * time.Millisecond)
-				if app.stepsActive != 3 || !tt.HasText("Ready to submit") {
-					t.Errorf("clicking Continue did not advance to Finish: active=%d", app.stepsActive)
+				if app.stepsActive.Peek() != 3 || !tt.HasText("Ready to submit") {
+					t.Errorf("clicking Continue did not advance to Finish: active=%d", app.stepsActive.Peek())
 				}
 			}
 		}
@@ -1166,8 +1208,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("route", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page = pageRoute
-			app.skin = skin
+			app.page.Set(pageRoute)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, width, height)
 			for _, want := range []string{"HK IPLC 01", "Tokyo Exit", "+3", "Build & Test"} {
 				if !tt.HasText(want) {
@@ -1178,15 +1220,15 @@ func TestNewComponentsPages(t *testing.T) {
 				if err := tt.Click("Tokyo Exit (48 ms)"); err != nil {
 					t.Fatal(err)
 				}
-				if app.routeSelected != 2 {
-					t.Errorf("clicking Tokyo Exit did not select hop 2: got %d", app.routeSelected)
+				if app.routeSelected.Peek() != 2 {
+					t.Errorf("clicking Tokyo Exit did not select hop 2: got %d", app.routeSelected.Peek())
 				}
 			}
 		}
 	})
 	t.Run("table", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageTable
+		app.page.Set(pageTable)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("api-gateway") || !tt.HasText("No matching clusters in this region") {
 			t.Fatalf("table page missing content: %v", tt.Texts())
@@ -1195,7 +1237,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("data browser", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page, app.skin = pageDataBrowser, skin
+			app.page.Set(pageDataBrowser)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, minWidth, minHeight)
 			if _, ok := tt.AccessByRole(ui.RoleMenuButton, "Actions for api-gateway in us-west-2"); !ok {
 				t.Errorf("skin=%s missing data browser row actions", skinNames[skin])
@@ -1213,7 +1256,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("form settings", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page, app.skin = pageSettingsForm, skin
+			app.page.Set(pageSettingsForm)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, minWidth, minHeight)
 			if _, ok := tt.AccessByRole(ui.RoleTextField, "Alert email (required)"); !ok {
 				t.Errorf("skin=%s missing labeled settings input", skinNames[skin])
@@ -1223,8 +1267,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("listbox", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page = pageListbox
-			app.skin = skin
+			app.page.Set(pageListbox)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, width, height)
 			if tt.Image() == nil || !tt.HasText("Singapore 01") || !tt.HasText("DSC04821.ARW") || !tt.HasText("2026-12-18 · Tokyo Dusk") {
 				t.Fatalf("skin=%s listbox page missing content", skinNames[skin])
@@ -1233,8 +1277,8 @@ func TestNewComponentsPages(t *testing.T) {
 				if err := tt.Click("Singapore 02"); err != nil {
 					t.Fatal(err)
 				}
-				if app.listboxSel != 1 {
-					t.Fatalf("expected listboxSel=1 after click, got %d", app.listboxSel)
+				if app.listboxSel.Peek() != 1 {
+					t.Fatalf("expected listboxSel=1 after click, got %d", app.listboxSel.Peek())
 				}
 				if err := tt.Click("Favorite Singapore 02"); err != nil {
 					t.Fatal(err)
@@ -1242,23 +1286,23 @@ func TestNewComponentsPages(t *testing.T) {
 				if !app.listboxFavs["SG-02"] {
 					t.Fatal("expected Favorite Singapore 02 to toggle SG-02 into favorites")
 				}
-				if app.listboxSel != 1 {
-					t.Fatalf("toggling favorite should preserve listboxSel=1, got %d", app.listboxSel)
+				if app.listboxSel.Peek() != 1 {
+					t.Fatalf("toggling favorite should preserve listboxSel=1, got %d", app.listboxSel.Peek())
 				}
-				tt.Scroll(width/2, height-40, 0, 400)
+				tt.Scroll(ui.Point{X: width / 2, Y: height - 40}, 0, 400)
 				tt.Frame()
 				if err := tt.Click("Mojave_Dunes.HEIC"); err != nil {
 					t.Fatal(err)
 				}
-				if app.listboxPhotoSel != 1 {
-					t.Fatalf("expected listboxPhotoSel=1 after clicking PhotoCard item, got %d", app.listboxPhotoSel)
+				if app.listboxPhotoSel.Peek() != 1 {
+					t.Fatalf("expected listboxPhotoSel=1 after clicking PhotoCard item, got %d", app.listboxPhotoSel.Peek())
 				}
 			}
 		}
 	})
 	t.Run("empty", func(t *testing.T) {
 		app := newDemo()
-		app.page = pageEmpty
+		app.page.Set(pageEmpty)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("No deployments yet") || !tt.HasText("Inbox zero") {
 			t.Fatalf("empty page missing content: %v", tt.Texts())
@@ -1266,7 +1310,7 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("pagination", func(t *testing.T) {
 		app := newDemo()
-		app.page = pagePagination
+		app.page.Set(pagePagination)
 		tt := ui.NewTester(app.view, width, height)
 		if !tt.HasText("Showing page 4 of 16") {
 			t.Fatalf("pagination page missing content: %v", tt.Texts())
@@ -1275,8 +1319,8 @@ func TestNewComponentsPages(t *testing.T) {
 	t.Run("capsule", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			app := newDemo()
-			app.page = pageCapsule
-			app.skin = skin
+			app.page.Set(pageCapsule)
+			app.skin.Set(skin)
 			tt := ui.NewTester(app.view, width, height)
 			for _, want := range []string{"Weekly activity", "89%", "67%", "83%", "Auto-tint & tints", "4.2h"} {
 				if !tt.HasText(want) {
@@ -1302,27 +1346,28 @@ func TestNewComponentsPages(t *testing.T) {
 		action string
 		check  func(*demo) bool
 	}{
-		{"linechart", pageLineChart, "Monthly Revenue vs Cost", "Toggle Revenue", "Smooth", func(app *demo) bool { return !app.lineChartSmooth }},
-		{"barchart", pageBarChart, "Active Users by Platform", "Toggle Desktop", "Stacked", func(app *demo) bool { return app.barChartMode == 1 }},
-		{"piechart", pagePieChart, "Cloud Infrastructure Spend", "Toggle Compute", "Rose", func(app *demo) bool { return app.pieChartMode == 2 }},
+		{"linechart", pageLineChart, "Monthly Revenue vs Cost", "Toggle Revenue", "Smooth", func(app *demo) bool { return !app.lineChartSmooth.Peek() }},
+		{"barchart", pageBarChart, "Active Users by Platform", "Toggle Desktop", "Stacked", func(app *demo) bool { return app.barChartMode.Peek() == 1 }},
+		{"piechart", pagePieChart, "Cloud Infrastructure Spend", "Toggle Compute", "Rose", func(app *demo) bool { return app.pieChartMode.Peek() == 2 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 				t.Run(skinNames[skin], func(t *testing.T) {
 					app := newDemo()
-					app.page, app.skin = tc.page, skin
+					app.page.Set(tc.page)
+					app.skin.Set(skin)
 					tt := ui.NewTester(app.view, width, height)
 					tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 					if tt.Image() == nil || !tt.HasText(tc.title) {
 						t.Fatalf("missing chart %q", tc.title)
 					}
-					if legend, ok := tt.Access(tc.legend); !ok || !legend.Checked {
+					if legend, ok := tt.AccessNamed(tc.legend); !ok || !legend.Checked {
 						t.Fatalf("expected %q to start visible", tc.legend)
 					}
 					if err := tt.Click(tc.legend); err != nil {
 						t.Fatal(err)
 					}
-					if legend, ok := tt.Access(tc.legend); !ok || legend.Checked {
+					if legend, ok := tt.AccessNamed(tc.legend); !ok || legend.Checked {
 						t.Fatalf("expected %q to hide its data", tc.legend)
 					}
 					if err := tt.Click(tc.action); err != nil {
@@ -1339,7 +1384,8 @@ func TestNewComponentsPages(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {
 				app := newDemo()
-				app.page, app.skin = pagePopup, skin
+				app.page.Set(pagePopup)
+				app.skin.Set(skin)
 				tt := ui.NewTester(app.view, width, height)
 				if err := tt.Click("Share"); err != nil {
 					t.Fatal(err)
@@ -1352,7 +1398,7 @@ func TestNewComponentsPages(t *testing.T) {
 					t.Fatal(err)
 				}
 				tt.Advance(600 * time.Millisecond)
-				if app.popupShare || !tt.HasText("Link copied") {
+				if app.popupShare.Peek() || !tt.HasText("Link copied") {
 					t.Fatal("Copy link should dismiss the popup and show a toast")
 				}
 				if _, visible := tt.AccessByRole(ui.RolePopup, "Share document"); visible {
@@ -1365,14 +1411,15 @@ func TestNewComponentsPages(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {
 				app := newDemo()
-				app.page, app.skin = pagePopup, skin
+				app.page.Set(pagePopup)
+				app.skin.Set(skin)
 				tt := ui.NewTester(app.view, width, height)
 				scrollToText(tt, "Groups fusion")
 				if err := tt.Click("Groups fusion"); err != nil {
 					t.Fatal(err)
 				}
 				tt.Advance(900 * time.Millisecond)
-				if !app.popupGroups {
+				if !app.popupGroups.Peek() {
 					t.Fatal("Groups fusion should open its popup state")
 				}
 				if _, ok := tt.AccessByRole(ui.RolePopup, "Groups fusion"); !ok || tt.Image() == nil {
@@ -1383,13 +1430,13 @@ func TestNewComponentsPages(t *testing.T) {
 	})
 	t.Run("popup groups toggle", func(t *testing.T) {
 		app := newDemo()
-		app.page = pagePopup
+		app.page.Set(pagePopup)
 		tt := ui.NewTester(app.view, width, height)
 		scrollToText(tt, "Liquidum Groups union")
 		if err := tt.Click("Liquidum Groups union"); err != nil {
 			t.Fatal(err)
 		}
-		if !app.popupTune.groups {
+		if !app.popupTune.groups.Peek() {
 			t.Fatal("the Liquidum Groups union toggle did not reach popupTune")
 		}
 	})

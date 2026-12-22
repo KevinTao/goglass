@@ -3,48 +3,36 @@ package main
 import (
 	"fmt"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/bubble"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/contextmenu"
-	"github.com/kevintao/goglass/theme"
 )
 
 type calloutsDemo struct {
-	// Context menu states
-	ctxZoneOpen   bool
-	ctxDockOpen   bool
-	ctxPosOpen    bool
-	ctxPosX       float32
-	ctxPosY       float32
-	ctxSide       contextmenu.Side
-	ctxActiveWin  bool
-	ctxKeepInDock bool
-	ctxLoginOpen  bool
-	ctxLastAction string
-
-	// Bubble dialog states
-	bubbleAnchoredOpen bool
-	bubbleSideOpen     [4]bool
-	bubblePinOpen      bool
-	bubblePinX         float32
-	bubblePinY         float32
+	ctxZoneOpen, ctxDockOpen, ctxPosOpen, ctxActiveWin, ctxKeepInDock, ctxLoginOpen *ui.Signal[bool]
+	ctxLastAction                                                                   *ui.Signal[string]
+	bubbleAnchoredOpen, bubblePinOpen                                               *ui.Signal[bool]
+	bubbleSideOpen                                                                  [4]*ui.Signal[bool]
+	bubblePin                                                                       *ui.Signal[ui.Point]
 }
 
 func newCalloutsDemo() calloutsDemo {
-	return calloutsDemo{
-		ctxActiveWin:  true,
-		ctxKeepInDock: true,
-		ctxSide:       contextmenu.Top,
-		ctxLastAction: "None yet",
+	s := calloutsDemo{
+		ctxZoneOpen: ui.NewSignal(false), ctxDockOpen: ui.NewSignal(false), ctxPosOpen: ui.NewSignal(false), ctxActiveWin: ui.NewSignal(true), ctxKeepInDock: ui.NewSignal(true), ctxLoginOpen: ui.NewSignal(false), ctxLastAction: ui.NewSignal("None yet"),
+		bubbleAnchoredOpen: ui.NewSignal(false), bubblePinOpen: ui.NewSignal(false), bubblePin: ui.NewSignal(ui.Point{}),
 	}
+	for i := range s.bubbleSideOpen {
+		s.bubbleSideOpen[i] = ui.NewSignal(false)
+	}
+	return s
 }
-
 func (app *demo) contextMenuOptions() []contextmenu.Option {
 	var opts []contextmenu.Option
-	switch app.skin {
+	switch app.skin.Peek() {
 	case skinSolid:
 		opts = append(opts, contextmenu.Solid(true))
 	case skinLiquid:
@@ -60,7 +48,7 @@ func (app *demo) contextMenuOptions() []contextmenu.Option {
 
 func (app *demo) bubbleOptions() []bubble.Option {
 	var opts []bubble.Option
-	switch app.skin {
+	switch app.skin.Peek() {
 	case skinSolid:
 		opts = append(opts, bubble.Solid(true))
 	case skinLiquid:
@@ -79,9 +67,9 @@ func (app *demo) contextMenuItems() []contextmenu.Item {
 	return []contextmenu.Item{
 		{
 			Label:   "哔哩哔哩 (゜-゜)つロ 干杯~-bilibili",
-			Checked: &st.ctxActiveWin,
+			Checked: st.ctxActiveWin,
 			OnSelect: func() {
-				st.ctxLastAction = "Toggled active window"
+				st.ctxLastAction.Set("Toggled active window")
 			},
 		},
 		{
@@ -90,23 +78,23 @@ func (app *demo) contextMenuItems() []contextmenu.Item {
 			Children: []contextmenu.Item{
 				{
 					Label:   "在程序坞中保留",
-					Checked: &st.ctxKeepInDock,
+					Checked: st.ctxKeepInDock,
 					OnSelect: func() {
-						st.ctxLastAction = "Toggled Keep in Dock"
+						st.ctxLastAction.Set("Toggled Keep in Dock")
 					},
 				},
 				{
 					Label:   "登录时打开",
-					Checked: &st.ctxLoginOpen,
+					Checked: st.ctxLoginOpen,
 					OnSelect: func() {
-						st.ctxLastAction = "Toggled Open at Login"
+						st.ctxLastAction.Set("Toggled Open at Login")
 					},
 				},
 				{
 					Label:   "在访达中显示",
 					Divider: true,
 					OnSelect: func() {
-						st.ctxLastAction = "Show in Finder"
+						st.ctxLastAction.Set("Show in Finder")
 					},
 				},
 			},
@@ -115,63 +103,69 @@ func (app *demo) contextMenuItems() []contextmenu.Item {
 			Label:   "显示所有窗口",
 			Divider: true,
 			OnSelect: func() {
-				st.ctxLastAction = "显示所有窗口"
+				st.ctxLastAction.Set("显示所有窗口")
 			},
 		},
 		{
 			Label: "隐藏",
 			OnSelect: func() {
-				st.ctxLastAction = "隐藏"
+				st.ctxLastAction.Set("隐藏")
 			},
 		},
 		{
 			Label:       "退出",
 			Destructive: true,
 			OnSelect: func() {
-				st.ctxLastAction = "退出"
+				st.ctxLastAction.Set("退出")
 			},
 		},
 	}
 }
 
-func (app *demo) contextMenusPage(c *ui.Context, t theme.Theme) {
+func (app *demo) contextMenusPage(c *ui.Context) {
 	st := &app.callouts
 	items := app.contextMenuItems()
 
-	section(c, t, app.note(t), "Right-click anywhere on the glass pad", "Right-click inside the pad to emerge a unified glass context menu with a pointer triangle right from the cursor.", func() {
-		ui.Column(c).Gap(10).Children(func() {
+	section(c, app.note(), "Right-click anywhere on the glass pad", "Right-click inside the pad to emerge a unified glass context menu with a pointer triangle right from the cursor.", func() {
+		ui.Column().Style(sty.Gap(10)).Children(func() {
 			pad := app.card(c, card.Content(func() {
-				ui.Column(c).FillWidth().Height(140).Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Icon(c, iconMenu).Size(22, 22).TextColor(t.MutedText)
-					ui.Text(c, "Right-click anywhere here").FontSize(14).FontWeight(500).TextColor(t.Foreground)
-					ui.Text(c, "Last action: "+st.ctxLastAction).FontSize(12).TextColor(t.MutedText)
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(140), sty.Justify(sty.Center), sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+					ui.Icon(iconMenu).Style(sty.Width(22), sty.Height(22), sty.TextColor(sty.Palette.TextMuted))
+					ui.Text("Right-click anywhere here").Style(sty.FontSize(14), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+					ui.Text(func() string { return "Last action: " + st.ctxLastAction.Get() }).Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted))
 				})
 			}))
-			pad.FillWidth()
+			pad.Style(sty.Width(sty.Fill))
 
 			opts := append(app.contextMenuOptions(),
 				contextmenu.Top,
 				contextmenu.AlignStart,
 				contextmenu.Width(276),
 			)
-			contextmenu.New(c, pad.Element, &st.ctxZoneOpen, items, opts...)
+			contextmenu.New(pad.Element, st.ctxZoneOpen, items, opts...)
 		})
 	})
 
-	section(c, t, app.note(t), "Emerge from an explicit position", "Open a Dock-style context menu anchored to a specific button or pointer position in any direction.", func() {
-		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+	section(c, app.note(), "Emerge from an explicit position", "Open a Dock-style context menu anchored to a specific button or pointer position in any direction.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
 			dockBtn := app.button(c, "Dock menu (Top)", button.Primary, button.MD, button.Leading(iconMenu))
-			if dockBtn.Clicked() {
-				st.ctxDockOpen = !st.ctxDockOpen
-			}
-			db := dockBtn.LayoutBounds()
+			dock := ui.NewSignal(ui.Point{})
+			dockBtn.OnClick(func() {
+				db := dockBtn.LayoutBounds()
+				dock.Set(ui.Point{X: db.X + db.W/2, Y: db.Y})
+				st.ctxDockOpen.Set(!st.ctxDockOpen.Peek())
+			})
 			dockOpts := append(app.contextMenuOptions(),
 				contextmenu.Top,
 				contextmenu.AlignStart,
 				contextmenu.Width(276),
 			)
-			contextmenu.NewAt(c, &st.ctxDockOpen, db.X+db.W/2, db.Y, items, dockOpts...)
-
+			ui.Dynamic(func() { p := dock.Get(); contextmenu.NewAt(st.ctxDockOpen, p.X, p.Y, items, dockOpts...) })
+			type origin struct {
+				x, y float32
+				side contextmenu.Side
+			}
+			at := ui.NewSignal(origin{side: contextmenu.Top})
 			sides := []struct {
 				label string
 				side  contextmenu.Side
@@ -183,39 +177,36 @@ func (app *demo) contextMenusPage(c *ui.Context, t theme.Theme) {
 			for _, sc := range sides {
 				sc := sc
 				b := app.button(c, "Open "+sc.label, button.Outline, button.MD)
-				if b.Clicked() {
+				b.OnClick(func() {
+					p := origin{side: sc.side}
 					rb := b.LayoutBounds()
 					switch sc.side {
 					case contextmenu.Bottom:
-						st.ctxPosX, st.ctxPosY = rb.X+rb.W/2, rb.Y+rb.H
+						p.x, p.y = rb.X+rb.W/2, rb.Y+rb.H
 					case contextmenu.Left:
-						st.ctxPosX, st.ctxPosY = rb.X, rb.Y+rb.H/2
+						p.x, p.y = rb.X, rb.Y+rb.H/2
 					case contextmenu.Right:
-						st.ctxPosX, st.ctxPosY = rb.X+rb.W, rb.Y+rb.H/2
+						p.x, p.y = rb.X+rb.W, rb.Y+rb.H/2
 					}
-					st.ctxSide = sc.side
-					st.ctxPosOpen = true
-				}
+					at.Set(p)
+					st.ctxPosOpen.Set(true)
+				})
 			}
-			posOpts := append(app.contextMenuOptions(),
-				st.ctxSide,
-				contextmenu.AlignCenter,
-				contextmenu.Width(220),
-			)
-			contextmenu.NewAt(c, &st.ctxPosOpen, st.ctxPosX, st.ctxPosY, items, posOpts...)
+			ui.Dynamic(func() {
+				p := at.Get()
+				opts := append(app.contextMenuOptions(), p.side, contextmenu.AlignCenter, contextmenu.Width(220))
+				contextmenu.NewAt(st.ctxPosOpen, p.x, p.y, items, opts...)
+			})
 		})
 	})
 }
-
-func (app *demo) bubblesPage(c *ui.Context, t theme.Theme) {
+func (app *demo) bubblesPage(c *ui.Context) {
 	st := &app.callouts
 
-	section(c, t, app.note(t), "Speech-bubble dialog with pointer triangle", "Anchored bubbles emerge elastically from their origin with a seamless glass pointer triangle.", func() {
-		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+	section(c, app.note(), "Speech-bubble dialog with pointer triangle", "Anchored bubbles emerge elastically from their origin with a seamless glass pointer triangle.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
 			btn := app.button(c, "Open bubble dialog", button.Primary, button.MD, button.Leading(iconPopover))
-			if btn.Clicked() {
-				st.bubbleAnchoredOpen = !st.bubbleAnchoredOpen
-			}
+			btn.OnClick(func() { st.bubbleAnchoredOpen.Set(!st.bubbleAnchoredOpen.Peek()) })
 			opts := append(app.bubbleOptions(),
 				bubble.Title("Route inspector"),
 				bubble.Description("Traffic is encrypted end-to-end."),
@@ -224,23 +215,18 @@ func (app *demo) bubblesPage(c *ui.Context, t theme.Theme) {
 				bubble.Closable(true),
 				bubble.Width(290),
 				bubble.Footer(func() {
-					if app.button(c, "Dismiss", button.Ghost, button.SM).Clicked() {
-						st.bubbleAnchoredOpen = false
-					}
-					if app.button(c, "Got it", button.Primary, button.SM).Clicked() {
-						st.bubbleAnchoredOpen = false
-					}
+					app.button(c, "Dismiss", button.Ghost, button.SM).OnClick(func() { st.bubbleAnchoredOpen.Set(false) })
+					app.button(c, "Got it", button.Primary, button.SM).OnClick(func() { st.bubbleAnchoredOpen.Set(false) })
 				}),
 			)
-			bubble.New(c, btn.Element, &st.bubbleAnchoredOpen, func() {
-				ui.Text(c, "The pointer triangle smoothly fuses into the liquid glass contour and grows elastically from the trigger edge.").
-					FontSize(13).LineHeight(1.45).TextColor(t.Foreground)
+			bubble.New(btn.Element, st.bubbleAnchoredOpen, func() {
+				ui.Text("The pointer triangle smoothly fuses into the liquid glass contour and grows elastically from the trigger edge.").Style(sty.FontSize(13), sty.LineHeight(1.45), sty.TextColor(sty.Palette.Text))
 			}, opts...)
 		})
 	})
 
-	section(c, t, app.note(t), "Four directions", "Top, Bottom, Left and Right pointer orientations with automatic viewport clamping.", func() {
-		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+	section(c, app.note(), "Four directions", "Top, Bottom, Left and Right pointer orientations with automatic viewport clamping.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
 			dirs := []struct {
 				label string
 				side  bubble.Side
@@ -254,9 +240,7 @@ func (app *demo) bubblesPage(c *ui.Context, t theme.Theme) {
 				idx := i
 				d := d
 				b := app.button(c, d.label, button.Outline, button.MD)
-				if b.Clicked() {
-					st.bubbleSideOpen[idx] = !st.bubbleSideOpen[idx]
-				}
+				b.OnClick(func() { st.bubbleSideOpen[idx].Set(!st.bubbleSideOpen[idx].Peek()) })
 				opts := append(app.bubbleOptions(),
 					bubble.Title(d.label),
 					d.side,
@@ -264,33 +248,30 @@ func (app *demo) bubblesPage(c *ui.Context, t theme.Theme) {
 					bubble.Closable(true),
 					bubble.Width(230),
 				)
-				bubble.New(c, b.Element, &st.bubbleSideOpen[idx], func() {
-					ui.Text(c, "Pointer triangle attaches seamlessly to the "+d.side.String()+" orientation.").
-						FontSize(12.5).LineHeight(1.4).TextColor(t.Foreground)
+				bubble.New(b.Element, st.bubbleSideOpen[idx], func() {
+					ui.Text("Pointer triangle attaches seamlessly to the "+d.side.String()+" orientation.").Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(sty.Palette.Text))
 				}, opts...)
 			}
 		})
 	})
 
-	section(c, t, app.note(t), "Click anywhere to pop a bubble", "Click any point inside the canvas below to emerge a bubble dialog directly from that coordinate.", func() {
+	section(c, app.note(), "Click anywhere to pop a bubble", "Click any point inside the canvas below to emerge a bubble dialog directly from that coordinate.", func() {
 		canvas := app.card(c, card.Content(func() {
-			ui.Column(c).FillWidth().Height(132).Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, iconSparkle).Size(20, 20).TextColor(t.MutedText)
-				ui.Text(c, "Click anywhere in this area").FontSize(14).FontWeight(500).TextColor(t.Foreground)
-				if st.bubblePinX > 0 || st.bubblePinY > 0 {
-					ui.Text(c, fmt.Sprintf("Origin: (%.0f, %.0f)", st.bubblePinX, st.bubblePinY)).
-						FontSize(12).TextColor(t.MutedText)
-				}
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(132), sty.Justify(sty.Center), sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+				ui.Icon(iconSparkle).Style(sty.Width(20), sty.Height(20), sty.TextColor(sty.Palette.TextMuted))
+				ui.Text("Click anywhere in this area").Style(sty.FontSize(14), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+				ui.Show(func() bool { return st.bubblePin.Get() != (ui.Point{}) }, func() {
+					ui.Text(func() string { p := st.bubblePin.Get(); return fmt.Sprintf("Origin: (%.0f, %.0f)", p.X, p.Y) }).Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted))
+				})
 			})
 		}))
-		canvas.FillWidth().Cursor(ui.CursorPointer)
-		if canvas.Clicked() {
-			px, py, _ := canvas.PointerPosition()
-			cb := canvas.LayoutBounds()
-			st.bubblePinX = cb.X + px
-			st.bubblePinY = cb.Y + py
-			st.bubblePinOpen = true
-		}
+		canvas.Style(sty.Width(sty.Fill), sty.Cursor(sty.CursorPointer))
+		var point ui.Point
+		canvas.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerRelease {
+				point = ev.Window
+			}
+		}).OnClick(func() { st.bubblePin.Set(point); st.bubblePinOpen.Set(true) })
 		pinOpts := append(app.bubbleOptions(),
 			bubble.Title("Pinned callout"),
 			bubble.Top,
@@ -298,9 +279,11 @@ func (app *demo) bubblesPage(c *ui.Context, t theme.Theme) {
 			bubble.Closable(true),
 			bubble.Width(240),
 		)
-		bubble.NewAt(c, &st.bubblePinOpen, st.bubblePinX, st.bubblePinY, func() {
-			ui.Text(c, fmt.Sprintf("Emerged right from (%.0f, %.0f).", st.bubblePinX, st.bubblePinY)).
-				FontSize(12.5).LineHeight(1.4).TextColor(t.Foreground)
-		}, pinOpts...)
+		ui.Dynamic(func() {
+			p := st.bubblePin.Get()
+			bubble.NewAt(st.bubblePinOpen, p.X, p.Y, func() {
+				ui.Text(fmt.Sprintf("Emerged right from (%.0f, %.0f).", p.X, p.Y)).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(sty.Palette.Text))
+			}, pinOpts...)
+		})
 	})
 }
