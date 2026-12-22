@@ -2,17 +2,18 @@
 // title, muted description, and optional action slot inside an optional glass
 // frame — for mygo's native UI.
 //
-//	empty.New(c, "No deployments yet",
+//	empty.New("No deployments yet",
 //		empty.Description("Push a commit or trigger a manual run to see activity here."),
 //		empty.Icon(rocketIcon),
 //		empty.Action(func() {
-//			if button.New(c, "Create deployment", button.Primary, button.SM).Clicked() { ... }
+//			button.New("Create deployment", button.Primary, button.SM, button.OnClick(create))
 //		}),
 //	)
 package empty
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -119,7 +120,9 @@ type Empty struct{ ui.Element }
 var defaultIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`))
 
 // New builds an empty-state placeholder with title.
-func New(c *ui.Context, title string, opts ...Option) Empty {
+func New(title string, opts ...Option) Empty {
+	c := ui.Current()
+
 	cfg := config{framed: true}
 	for _, o := range opts {
 		if o != nil {
@@ -127,8 +130,8 @@ func New(c *ui.Context, title string, opts ...Option) Empty {
 		}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius * 1.2
+	readTheme := theme.Track(c)
+	radiusFor := func(t theme.Theme) float32 { return t.Radius * 1.2 }
 	padY, padX, gap := float32(36), float32(28), float32(10)
 	badgeSize, iconSize := float32(44), float32(22)
 	titleSize, descSize := float32(15), float32(13)
@@ -138,22 +141,21 @@ func New(c *ui.Context, title string, opts ...Option) Empty {
 		titleSize, descSize = 14, 12.5
 	}
 
-	el := ui.Column(c).FillWidth().Padding(padY, padX).Gap(gap).
-		AlignItems(ui.Center).Justify(ui.Center).
-		TextColor(t.Foreground)
-	if enter := motion.Enter(el, "gg:empty-in", motion.Pop); enter < 0.999 {
-		el.Opacity(motion.Clamp01(enter)).Translate(0, (1-enter)*8)
-	}
+	el := ui.Column().Style(sty.Width(sty.Fill), sty.Padding(padY, padX), sty.Gap(gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	enter := motion.Enter(el, motion.Pop)
+	el.Style(sty.Opacity(func() float32 { return motion.Clamp01(enter.Get()) }), sty.Y(func() float32 { return (1 - enter.Get()) * 8 }))
 
 	if cfg.framed {
-		el.Radius(radius).Clip()
+		el.Style(sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip))
 		mat := materialFor(cfg)
 		if mat != nil {
 			el.Material(mat)
 		} else {
-			face.ApplyPane(c, el, t.Blur, t.Card)
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+			ui.Effect(func() { readTheme(); el.Repaint() })
 			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				face.Draw(p, r, radius, t.Hairline, ui.Color{}, t.Border, []face.Line{
+				t := ui.Untrack(readTheme)
+				face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
 					{Y: t.Hairline, C: t.Rim},
 				}, 1)
 			})
@@ -167,27 +169,24 @@ func New(c *ui.Context, title string, opts ...Option) Empty {
 
 	el.Children(func() {
 		if ic != nil {
-			badge := ui.Row(c).Size(badgeSize, badgeSize).Radius(999).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Background(t.Muted).BorderWidth(t.Hairline).BorderColor(t.Border).
-				TextColor(t.MutedText)
-			if sc := motion.Enter(badge, "gg:empty-ic", motion.Toggle); sc < 0.999 {
-				badge.Scale(0.85+0.15*sc, 0.85+0.15*sc)
-			}
+			badge := ui.Row().Style(sty.Width(badgeSize), sty.Height(badgeSize), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border), sty.TextColor(t.MutedText))
+			}))
+			sc := motion.Enter(badge, motion.Toggle)
+			badge.Style(sty.Scale(func() float32 { return .85 + .15*sc.Get() }))
 			badge.Children(func() {
-				ui.Icon(c, ic).Size(iconSize, iconSize)
+				ui.Icon(ic).Style(sty.Width(iconSize), sty.Height(iconSize))
 			})
 		}
 		if title != "" {
-			ui.Text(c, title).FontSize(titleSize).FontWeight(600).LineHeight(1.3).
-				TextAlign(ui.Center).TextColor(t.Foreground)
+			ui.Text(title).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 		}
 		if cfg.description != "" {
-			ui.Text(c, cfg.description).FontSize(descSize).LineHeight(1.45).
-				MaxWidth(360).TextAlign(ui.Center).TextColor(t.MutedText)
+			ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.LineHeight(1.45), sty.MaxWidth(360), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 		}
 		if cfg.action != nil {
-			ui.Row(c).Margin(6, 0, 0, 0).Gap(8).AlignItems(ui.Center).Justify(ui.Center).
+			ui.Row().Style(sty.Margin(6, 0, 0, 0), sty.Gap(8), sty.Align(sty.Center), sty.Justify(sty.Center)).
 				Children(cfg.action)
 		}
 	})

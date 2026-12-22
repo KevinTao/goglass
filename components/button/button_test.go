@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -14,24 +15,24 @@ import (
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 // gallery is a view with one button of each shape, for the tests to reach.
-func gallery(app *app) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				button.New(c, "Save", button.Primary, button.MD, button.OnClick(app.save))
-				button.New(c, "Later", button.Outline, button.MD, button.Disabled(true), button.OnClick(app.later))
-				button.New(c, "", button.Icon, button.Name("Delete"), button.Leading(trash))
-				button.New(c, "Glass", button.Glass, button.MD)
+func gallery(app *app) func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			ui.Row().Style(sty.Gap(8)).Children(func() {
+				button.New("Save", button.Primary, button.MD, button.OnClick(app.save))
+				button.New("Later", button.Outline, button.MD, button.Disabled(true), button.OnClick(app.later))
+				button.New("", button.Icon, button.Name("Delete"), button.Leading(trash))
+				button.New("Glass", button.Glass, button.MD)
 			})
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row().Style(sty.Gap(8)).Children(func() {
 				for _, s := range button.Sizes {
-					button.New(c, "Size", button.Outline, s)
+					button.New("Size", button.Outline, s)
 				}
 				for _, s := range button.IconSizes {
-					button.New(c, "", s, button.Name("Settings"), button.Outline, button.Leading(gear))
+					button.New("", s, button.Name("Settings"), button.Outline, button.Leading(gear))
 				}
 			})
 		})
@@ -52,7 +53,7 @@ var (
 )
 
 func newTester(app *app, w, h int) *ui.Tester {
-	return ui.NewTester(gallery(app), w, h)
+	return ui.NewTester(gallery(app), float32(w), float32(h))
 }
 
 func TestClickRunsTheAction(t *testing.T) {
@@ -164,7 +165,7 @@ func TestGlassFace(t *testing.T) {
 	}
 
 	// Under the pointer the pane becomes a 12% tint of the ink.
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Advance(250 * time.Millisecond)
 	img = tt.Image()
 	r, _, _ = pixel(img, int(b.X+b.W/2), int(b.Y+8))
@@ -218,12 +219,12 @@ func TestFocusRing(t *testing.T) {
 }
 
 func TestFocusRingBands(t *testing.T) {
-	backdrop := ui.RGB(96, 108, 120)
+	backdrop := sty.RGB(96, 108, 120)
 	for _, tokens := range []theme.Theme{theme.Light(), theme.Dark()} {
 		u := tokens.UI()
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Themed(c, u).Fill().Background(backdrop).Padding(12).Children(func() {
-				button.New(c, "Focus", button.Ghost)
+		tt := ui.NewTester(func() {
+			ui.Themed(u).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(backdrop), sty.Padding(12)).Children(func() {
+				button.New("Focus", button.Ghost)
 			})
 		}, 180, 80)
 		tt.SetScale(2)
@@ -236,7 +237,7 @@ func TestFocusRingBands(t *testing.T) {
 		x, top := int((b.Bounds.X+b.Bounds.W/2)*2), int(b.Bounds.Y*2)
 		// Sample every device pixel outward from the edge at 2x scale.
 		outer := tokens.FocusLine.Over(backdrop)
-		for i, want := range []ui.Color{tokens.Background, tokens.Background, outer, outer, outer, outer, backdrop} {
+		for i, want := range []sty.Color{tokens.Background, tokens.Background, outer, outer, outer, outer, backdrop} {
 			got := tt.Image().RGBAAt(x, top-1-i)
 			if !near(got.R, float64(want.R)) || !near(got.G, float64(want.G)) || !near(got.B, float64(want.B)) {
 				t.Errorf("dark=%v, pixel %d outside button: got %v, want %v", tokens.Dark, i+1, got, want)
@@ -287,10 +288,10 @@ func TestBorderSitsOnThePage(t *testing.T) {
 // TestEdgeQuietsTheLines checks that Edge scales the line of light, and only
 // it: the fill and the hairline stay as they are.
 func TestEdgeQuietsTheLines(t *testing.T) {
-	view := func(edge float32) func(*ui.Context) {
-		return func(c *ui.Context) {
-			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-				button.New(c, "Save", button.Primary, button.MD, button.Edge(edge))
+	view := func(edge float32) func() {
+		return func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+				button.New("Save", button.Primary, button.MD, button.Edge(edge))
 			})
 		}
 	}
@@ -328,9 +329,9 @@ func TestEdgeQuietsTheLines(t *testing.T) {
 // The default rim is flat. An explicit taper dims its ends.
 func TestEdgeEnds(t *testing.T) {
 	rim := func(opts ...button.Option) (ends, middle uint8) {
-		view := func(c *ui.Context) {
-			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-				button.New(c, "Save the document now", append([]button.Option{button.Primary, button.MD}, opts...)...)
+		view := func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+				button.New("Save the document now", append([]button.Option{button.Primary, button.MD}, opts...)...)
 			})
 		}
 		tt := ui.NewTester(view, 420, 80)
@@ -366,11 +367,11 @@ func TestEdgeEnds(t *testing.T) {
 // TestCircle checks Circle: the corners fall outside the face, so a square icon
 // button reads as a circle, while a button without it keeps its square corners.
 func TestCircle(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
-			button.New(c, "", button.IconLG, button.Primary, button.Circle(true),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			button.New("", button.IconLG, button.Primary, button.Circle(true),
 				button.Name("Round"), button.Leading(gear))
-			button.New(c, "", button.IconLG, button.Primary,
+			button.New("", button.IconLG, button.Primary,
 				button.Name("Square"), button.Leading(gear))
 		})
 	}, 120, 130)
@@ -415,12 +416,12 @@ func TestCircle(t *testing.T) {
 // and Pill(false) restores the default rounded rectangle.
 func TestPill(t *testing.T) {
 	var pillR, rectR, resetR, iconPillR float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().AlignItems(ui.Start).Background(page).Padding(10).Gap(8).Children(func() {
-			pillR = button.New(c, "Save", button.Primary, button.LG, button.Pill(true), button.Name("Capsule")).CornerRadius()
-			rectR = button.New(c, "Save", button.Primary, button.LG, button.Name("Rect")).CornerRadius()
-			resetR = button.New(c, "Save", button.Primary, button.LG, button.Pill(true), button.Pill(false), button.Name("Reset")).CornerRadius()
-			iconPillR = button.New(c, "", button.IconLG, button.Primary, button.Pill(true),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Start), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			pillR = button.New("Save", button.Primary, button.LG, button.Pill(true), button.Name("Capsule")).CornerRadius()
+			rectR = button.New("Save", button.Primary, button.LG, button.Name("Rect")).CornerRadius()
+			resetR = button.New("Save", button.Primary, button.LG, button.Pill(true), button.Pill(false), button.Name("Reset")).CornerRadius()
+			iconPillR = button.New("", button.IconLG, button.Primary, button.Pill(true),
 				button.Name("IconPill"), button.Leading(gear)).CornerRadius()
 		})
 	}, 220, 220)
@@ -480,11 +481,11 @@ func TestPill(t *testing.T) {
 	// Pill works across all sizes and skins.
 	for _, s := range button.Sizes {
 		var got float32
-		st := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Fill().Background(page).Padding(8).Gap(6).Children(func() {
-				got = button.New(c, "Go", button.Outline, s, button.Pill(true)).CornerRadius()
-				button.New(c, "Liquid", button.Primary, s, button.Pill(true), button.Liquid(true))
-				button.New(c, "Lens", button.Glass, s, button.Pill(true), button.Lens(true))
+		st := ui.NewTester(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(8), sty.Gap(6)).Children(func() {
+				got = button.New("Go", button.Outline, s, button.Pill(true)).CornerRadius()
+				button.New("Liquid", button.Primary, s, button.Pill(true), button.Liquid(true))
+				button.New("Lens", button.Glass, s, button.Pill(true), button.Lens(true))
 			})
 		}, 320, 80)
 		info, ok := st.AccessByRole(ui.RoleButton, "Go")
@@ -506,13 +507,13 @@ func TestPill(t *testing.T) {
 func TestLensGlowReachesTheGrownEdge(t *testing.T) {
 	face := func(theme.Theme, button.Variant, bool) ui.Material {
 		return liquid.Material{
-			Style: liquid.Clear, Tint: ui.RGB(0, 0, 0),
+			Style: liquid.Clear, Tint: sty.RGB(0, 0, 0),
 			Refraction: 30, Bezel: 16, Interactive: true, SoftwareLens: true,
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			button.New(c, "", button.IconLG, button.Primary, button.Circle(true),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			button.New("", button.IconLG, button.Primary, button.Circle(true),
 				button.LiquidWith(face), button.Name("Round"))
 		})
 	}, 120, 100)
@@ -524,7 +525,7 @@ func TestLensGlowReachesTheGrownEdge(t *testing.T) {
 		t.Fatal("no round button")
 	}
 	b := info.Bounds
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 	tt.Advance(400 * time.Millisecond)
 
 	img := tt.Image()
@@ -554,10 +555,10 @@ func TestLensGlowReachesTheGrownEdge(t *testing.T) {
 // material, and it takes a click.
 func TestLiquidFace(t *testing.T) {
 	app := &app{}
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
-			button.New(c, "Save", button.Primary, button.MD, button.Liquid(true), button.OnClick(app.save))
-			button.New(c, "Save", button.Primary, button.MD)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			button.New("Save", button.Primary, button.MD, button.Liquid(true), button.OnClick(app.save))
+			button.New("Save", button.Primary, button.MD)
 		})
 	}
 	tt := ui.NewTester(view, 200, 100)
@@ -606,7 +607,7 @@ func TestPressEases(t *testing.T) {
 		t.Fatal("no Save button")
 	}
 	before := info.Bounds
-	tt.Press(before.X+before.W/2, before.Y+before.H/2)
+	tt.Press(ui.Point{X: before.X + before.W/2, Y: before.Y + before.H/2}, 0)
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
 	mid, _ := tt.AccessByRole(ui.RoleButton, "Save")
@@ -635,11 +636,11 @@ func TestPressEases(t *testing.T) {
 // its opacity over the transition, as the stylesheet's does, instead of dimming
 // at once.
 func TestDisabledFades(t *testing.T) {
-	off := false
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
-			button.New(c, "Toggle", button.Outline, button.MD).OnClick(func() { off = !off })
-			button.New(c, "Target", button.Primary, button.MD, button.Disabled(off))
+	off := ui.NewSignal(false)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			button.New("Toggle", button.Outline, button.MD).OnClick(func() { off.Set(!off.Peek()) })
+			button.New("Target", button.Primary, button.MD, button.Disabled(off))
 		})
 	}
 	tt := ui.NewTester(view, 240, 120)
@@ -681,16 +682,15 @@ func TestFocusRingEases(t *testing.T) {
 		return r
 	}
 	none := ring()
-	tt.Key(0, ui.KeyTab) // the first button takes the focus
-	tt.Frame()
+	tt.Key(0, ui.KeyTab) // Key presents a frame 16 ms into the transition.
 	atOnce := ring()
 	tt.Advance(40 * time.Millisecond)
 	mid := ring()
 	tt.Advance(300 * time.Millisecond)
 	settled := ring()
 
-	if atOnce != none {
-		t.Errorf("the ring came at once: %d, was %d", atOnce, none)
+	if atOnce > none || atOnce <= mid {
+		t.Errorf("unexpected first frame of ring fade: %d, was %d, next %d", atOnce, none, mid)
 	}
 	if !(settled < mid && mid < none) {
 		t.Errorf("the ring did not fade in: %d, %d, %d", none, mid, settled)
@@ -700,9 +700,9 @@ func TestFocusRingEases(t *testing.T) {
 // TestPressScaleShrinks checks the optional shrink: pressed, the button gives up
 // the pixels at its edge, and not before.
 func TestPressScaleShrinks(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-			button.New(c, "Wide button", button.Outline, button.MD, button.PressScale(0.8))
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+			button.New("Wide button", button.Outline, button.MD, button.PressScale(0.8))
 		})
 	}
 	tt := ui.NewTester(view, 240, 80)
@@ -717,7 +717,7 @@ func TestPressScaleShrinks(t *testing.T) {
 		return r
 	}
 	rest := edge()
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 	tt.Advance(250 * time.Millisecond)
 	pressed := edge()
 
@@ -734,13 +734,13 @@ func TestPressScaleShrinks(t *testing.T) {
 func TestLiquidLinkKeepsContentOnHover(t *testing.T) {
 	for _, custom := range []bool{false, true} {
 		label := "Read more"
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Fill().Children(func() {
+		tt := ui.NewTester(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
 				opts := []button.Option{button.Link, button.Liquid(true), button.Name("link"), button.Leading(gear), button.Trailing(trash)}
 				if custom {
-					opts = append(opts, button.Content(func() { ui.Text(c, "Custom content") }))
+					opts = append(opts, button.Content(func() { ui.Text("Custom content") }))
 				}
-				button.New(c, label, opts...)
+				button.New(label, opts...)
 			})
 		}, 320, 100)
 		link, ok := tt.AccessByRole(ui.RoleButton, "link")
@@ -748,7 +748,7 @@ func TestLiquidLinkKeepsContentOnHover(t *testing.T) {
 			t.Fatal("missing link")
 		}
 		before := link.Bounds
-		tt.Move(before.X+before.W/2, before.Y+before.H/2)
+		tt.MoveTo(ui.Point{X: before.X + before.W/2, Y: before.Y + before.H/2})
 		tt.Advance(250 * time.Millisecond)
 		link, ok = tt.AccessByRole(ui.RoleButton, "link")
 		if !ok || link.Bounds != before || tt.HasText("Custom content") != custom || tt.HasText(label) == custom {
@@ -760,34 +760,40 @@ func TestLiquidLinkKeepsContentOnHover(t *testing.T) {
 func TestGrowIncludesButtonHitArea(t *testing.T) {
 	for _, liquid := range []bool{false, true} {
 		clicks := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Fill().Children(func() {
-				button.New(c, "Save", button.Liquid(liquid), button.OnClick(func() { clicks++ })).Grow(1)
+		tt := ui.NewTester(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				button.New("Save", button.Liquid(liquid), button.OnClick(func() { clicks++ })).Style(sty.Grow(1))
 			})
 		}, 320, 80)
 		b, ok := tt.AccessByRole(ui.RoleButton, "Save")
 		if !ok || b.Bounds.W != 320 {
 			t.Fatalf("liquid=%v: button bounds %v", liquid, b.Bounds)
 		}
-		tt.ClickAt(310, b.Bounds.Y+b.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: 310, Y: b.Bounds.Y + b.Bounds.H/2})
 		if clicks != 1 {
 			t.Errorf("liquid=%v: far edge received %d clicks", liquid, clicks)
 		}
 	}
 }
 
-func TestKeyedFocusSurvivesVariantSkinAndOrderChanges(t *testing.T) {
-	variant := button.Ghost
-	liquid, insert := false, false
-	clicks := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
-			if insert {
-				button.New(c.Key("other"), "Other")
-			}
-			button.New(c.Key("save"), "Save", variant, button.Liquid(liquid), button.OnClick(func() { clicks++ }))
+func TestKeyedFocusSurvivesContentSurfaceAndOrderChanges(t *testing.T) {
+	items := ui.NewSignalFunc([]string{"Save"}, nil)
+	label := ui.NewSignal("Save")
+	var save button.Button
+	builds, clicks := 0, 0
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
+			ui.For(items, func(id string) string { return id }, func(id string) {
+				if id != "Save" {
+					button.New(id)
+					return
+				}
+				builds++
+				save = button.New(label, button.Secondary, button.OnClick(func() { clicks++ }))
+			})
 		})
 	}, 320, 100)
+
 	tt.SetScale(1)
 	info, ok := tt.AccessByRole(ui.RoleButton, "Save")
 	if !ok {
@@ -802,16 +808,25 @@ func TestKeyedFocusSurvivesVariantSkinAndOrderChanges(t *testing.T) {
 	if !tt.Focused("Save") || ringPixel(info.Bounds) == idle {
 		t.Fatal("keyed button failed to show keyboard focus")
 	}
-	variant, insert = button.Secondary, true
+	items.Set([]string{"Other", "Save"})
+	label.Set("Save file")
 	tt.Frame()
-	if target, ok := tt.AccessByRole(ui.RoleButton, "Save"); !ok || !target.Focused {
-		t.Fatal("changing the variant and inserting a sibling lost focus")
+	if target, ok := tt.AccessByRole(ui.RoleButton, "Save file"); !ok || !target.Focused || target.Bounds.X <= info.Bounds.X {
+		t.Fatal("changing the label and inserting a sibling lost focus or did not move the button")
 	}
-	liquid = true
+	painted := false
+	save.ReplaceSurface(func(p *ui.Painter, r ui.Rect) { painted = true; p.Fill(r, sty.RGB(60, 70, 80), save.CornerRadius()) })
 	tt.Frame()
-	if target, ok := tt.AccessByRole(ui.RoleButton, "Save"); !ok || !target.Focused {
-		t.Fatal("changing the skin lost focus")
+	if !painted || !tt.Focused("Save file") {
+		t.Fatal("replacement surface did not draw or lost focus")
 	}
+	painted = false
+	save.ReplaceSurface(nil)
+	tt.Frame()
+	if painted || builds != 1 || !tt.Focused("Save file") {
+		t.Fatal("restoring the original skin repainted the temporary surface or replaced the button")
+	}
+
 	tt.Key(0, ui.KeyEnter)
 	if clicks != 1 {
 		t.Fatalf("keyboard activation ran %d times", clicks)
@@ -821,16 +836,16 @@ func TestKeyedFocusSurvivesVariantSkinAndOrderChanges(t *testing.T) {
 func TestCustomControlBlurReachesButton(t *testing.T) {
 	tokens := theme.Light()
 	// A sharp black/white boundary behind a clear face shows the blur directly.
-	tokens.Control = ui.Transparent
+	tokens.Control = sty.Transparent
 	render := func(blur float32) uint8 {
 		tokens.ControlBlur = blur
 		u := tokens.UI()
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Themed(c, u).Fill().Background(ui.RGB(255, 255, 255)).Padding(10).
+		tt := ui.NewTester(func() {
+			ui.Themed(u).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(255, 255, 255)), sty.Padding(10)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W / 2, H: r.H}, ui.RGB(0, 0, 0), 0)
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W / 2, H: r.H}, sty.RGB(0, 0, 0), 0)
 				}).Children(func() {
-				button.New(c, "", button.Outline, button.Name("blur"))
+				button.New("", button.Outline, button.Name("blur"))
 			})
 		}, 160, 80)
 		tt.SetScale(1)
@@ -854,10 +869,10 @@ func TestFollowsThePointer(t *testing.T) {
 	}
 	before := info.Bounds
 	x, y := before.X+before.W/2, before.Y+before.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+30*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + 30*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
@@ -868,7 +883,7 @@ func TestFollowsThePointer(t *testing.T) {
 	if info.Bounds.W <= before.W+0.3 {
 		t.Errorf("the button is %v wide after the drag; want it stretched from %v", info.Bounds.W, before.W)
 	}
-	tt.Release(x+30, y)
+	tt.Release(ui.Point{X: x + 30, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
 	if math.Abs(float64(info.Bounds.X+info.Bounds.W/2-beforeCenter)) > 0.75 {
@@ -889,10 +904,10 @@ func TestFollowStopsWithReduceMotion(t *testing.T) {
 	}
 	before := info.Bounds
 	x, y := before.X+before.W/2, before.Y+before.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+30*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + 30*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	info, _ = tt.AccessByRole(ui.RoleButton, "Save")
@@ -905,9 +920,9 @@ func TestFollowStopsWithReduceMotion(t *testing.T) {
 // the face at the pointer is brighter than at rest, on either face.
 func TestPressedButtonLightsThePointer(t *testing.T) {
 	for _, liquid := range []bool{false, true} {
-		view := func(c *ui.Context) {
-			ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-				button.New(c, "Save", button.Primary, button.MD, button.Liquid(liquid))
+		view := func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+				button.New("Save", button.Primary, button.MD, button.Liquid(liquid))
 			})
 		}
 		tt := ui.NewTester(view, 240, 100)
@@ -924,7 +939,7 @@ func TestPressedButtonLightsThePointer(t *testing.T) {
 			return img.Pix[i]
 		}
 		rest := at(b)
-		tt.Press(b.X+b.W/2, b.Y+b.H/2)
+		tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 		tt.Advance(200 * time.Millisecond)
 		pressed, _ := tt.AccessByRole(ui.RoleButton, "Save")
 		if lit := at(pressed.Bounds); lit <= rest+3 {
@@ -936,9 +951,9 @@ func TestPressedButtonLightsThePointer(t *testing.T) {
 // TestPressGrowthCarriesTheLabel checks that the press grows the whole button,
 // its label with it.
 func TestPressGrowthCarriesTheLabel(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-			button.New(c, "Wide button", button.Outline, button.MD)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+			button.New("Wide button", button.Outline, button.MD)
 		})
 	}
 	tt := ui.NewTester(view, 240, 80)
@@ -960,7 +975,7 @@ func TestPressGrowthCarriesTheLabel(t *testing.T) {
 		return x1 - x0 + 1, y1 - y0 + 1
 	}
 	w0, h0 := glyphs(b)
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	info, _ = tt.AccessByRole(ui.RoleButton, "Wide button")
 	w1, h1 := glyphs(info.Bounds)
@@ -977,9 +992,9 @@ func TestPressGrowthCarriesTheLabel(t *testing.T) {
 // pixel each at 2x, so a control reads as sharply as the pane under it rather
 // than as a band two pixels thick.
 func TestHairlinesAreOnePixel(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-			button.New(c, "Outline", button.Outline, button.MD)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+			button.New("Outline", button.Outline, button.MD)
 		})
 	}
 	tt := ui.NewTester(view, 240, 80)
@@ -1011,9 +1026,9 @@ func TestHairlinesAreOnePixel(t *testing.T) {
 // against the page: the hairline is the theme's Border, and it is firmer than
 // the stylesheet's so that a pane on a busy page still shows where it ends.
 func TestClearGlassEdge(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(10).Children(func() {
-			button.New(c, "Outline", button.Outline, button.MD)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10)).Children(func() {
+			button.New("Outline", button.Outline, button.MD)
 		})
 	}
 	tt := ui.NewTester(view, 240, 80)
@@ -1043,11 +1058,11 @@ func TestFaces(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clicks := 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Fill().Background(page).Padding(10).Gap(8).Children(func() {
+			tt := ui.NewTester(func() {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(10), sty.Gap(8)).Children(func() {
 					for _, v := range button.Variants {
 						opts := append([]button.Option{v, button.MD, button.Strong(true), button.OnClick(func() { clicks++ })}, tc.opts...)
-						button.New(c, v.String(), opts...)
+						button.New(v.String(), opts...)
 					}
 				})
 			}, 640, 80)
@@ -1069,9 +1084,9 @@ func TestFaces(t *testing.T) {
 // LoadingLabel when provided.
 func TestLoading(t *testing.T) {
 	clicks := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(10).Children(func() {
-			button.New(c, "Save", button.Loading(true), button.LoadingLabel("Saving…"),
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(10)).Children(func() {
+			button.New("Save", button.Loading(true), button.LoadingLabel("Saving…"),
 				button.OnClick(func() { clicks++ }))
 		})
 	}, 240, 80)
@@ -1080,5 +1095,69 @@ func TestLoading(t *testing.T) {
 	}
 	if err := tt.Click("Saving…"); err == nil && clicks > 0 {
 		t.Errorf("loading button ran OnClick %d times; want 0", clicks)
+	}
+}
+
+func TestThemeUpdatesInPlace(t *testing.T) {
+	builds := 0
+	var btn button.Button
+	tt := ui.NewTester(func() {
+		builds++
+		ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(128, 128, 128)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+			btn = button.New("", button.Primary, button.LG, button.Name("Save"))
+			btn.Style(sty.Width(120))
+		})
+	}, 240, 100)
+	tt.SetScale(1)
+	tt.Advance(250 * time.Millisecond)
+	b := btn.Bounds()
+	cx, cy := int(b.X+b.W/2), int(b.Y+b.H/2)
+	lightPx := tt.Image().RGBAAt(cx, cy)
+
+	tt.SetDark(true)
+	tt.Advance(250 * time.Millisecond)
+	darkPx := tt.Image().RGBAAt(cx, cy)
+
+	if builds != 1 {
+		t.Fatalf("view rebuilt on theme switch: builds = %d, want 1", builds)
+	}
+	if int(darkPx.R)-int(lightPx.R) < 100 {
+		t.Fatalf("primary button did not follow theme in place: light=%v dark=%v", lightPx, darkPx)
+	}
+}
+
+func TestScopedLightThemeInDarkWindow(t *testing.T) {
+	lightUI := theme.Light().UI()
+	show := ui.NewSignal(false)
+	var btn button.Button
+	tt := ui.NewTester(func() {
+		ui.Show(show, func() {
+			ui.Themed(lightUI).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(245, 245, 248)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				btn = button.New("Save", button.Outline, button.LG)
+			})
+		})
+	}, 240, 100)
+	tt.SetScale(1)
+	tt.SetDark(true)
+	show.Set(true)
+	tt.Advance(250 * time.Millisecond)
+
+	// Hovering triggers look()/AnimateColorTo to re-run outside construction (c.parent == 0).
+	b := btn.Bounds()
+	tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	tt.Advance(250 * time.Millisecond)
+
+	img := tt.Image()
+	minLum := uint8(255)
+	for y := int(b.Y) + 4; y < int(b.Y+b.H)-4; y++ {
+		for x := int(b.X) + 4; x < int(b.X+b.W)-4; x++ {
+			px := img.RGBAAt(x, y)
+			if px.R < minLum {
+				minLum = px.R
+			}
+		}
+	}
+	if minLum > 90 {
+		t.Fatalf("solid outline button text inside ui.Themed(Light) turned light in dark window: minR=%d, want <= 90", minLum)
 	}
 }

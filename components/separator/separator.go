@@ -1,12 +1,13 @@
 // Package separator draws Solid Glass's glass hairline divider — horizontal or
 // vertical, with an optional centered label — for mygo's native UI.
 //
-//	separator.New(c)
-//	separator.New(c, separator.Label("OR"))
-//	separator.New(c, separator.Vertical(true), separator.Length(24))
+//	separator.New()
+//	separator.New(separator.Label("OR"))
+//	separator.New(separator.Vertical(true), separator.Length(24))
 package separator
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/light"
@@ -69,12 +70,12 @@ func Light(effect LightEffect) Option {
 
 // LightColor overrides the line light tint (zero value uses theme Progress, or
 // frosted white for LightSpecular).
-func LightColor(color ui.Color) Option {
+func LightColor(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightColor = color })
 }
 
 // LightSecondary sets an optional secondary tint for dual-tone line highlights.
-func LightSecondary(color ui.Color) Option {
+func LightSecondary(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
 }
 
@@ -140,8 +141,8 @@ type config struct {
 	length          float32
 	inset           float32
 	lightEffect     LightEffect
-	lightColor      ui.Color
-	lightSecondary  ui.Color
+	lightColor      sty.Color
+	lightSecondary  sty.Color
 	lightIntensity  float32
 	lightAngle      float32
 	lightBloomWidth float32
@@ -154,7 +155,9 @@ type config struct {
 type Separator struct{ ui.Element }
 
 // New builds a glass hairline separator.
-func New(c *ui.Context, opts ...Option) Separator {
+func New(opts ...Option) Separator {
+	c := ui.Current()
+
 	cfg := config{animated: true}
 	for _, o := range opts {
 		if o != nil {
@@ -162,25 +165,29 @@ func New(c *ui.Context, opts ...Option) Separator {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	mode := lightModeFor(cfg.lightEffect)
-	lightColor := cfg.lightColor
-	if lightColor.A == 0 && mode != light.Specular {
-		lightColor = t.Progress
+	lightColorFor := func(t theme.Theme) sty.Color {
+		if cfg.lightColor.A == 0 && mode != light.Specular {
+			return t.Progress
+		}
+		return cfg.lightColor
 	}
 
 	if cfg.vertical {
-		el := ui.Box(c).Width(2 * t.Hairline).Shrink(0)
+		el := ui.Box().Style(sty.Width(func() float32 { return 2 * readTheme().Hairline }), sty.Shrink(0))
 		if cfg.length > 0 {
-			el.Height(cfg.length)
+			el.Style(sty.Height(cfg.length))
 		} else {
-			el.FillHeight()
+			el.Style(sty.Height(sty.Fill))
 		}
 		if cfg.inset > 0 {
-			el.Margin(cfg.inset, 0)
+			el.Style(sty.Margin(cfg.inset, 0))
 		}
 		ptr := light.Track(el, mode == light.Pointer)
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
 			w := max(t.Hairline, 1/p.Scale())
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, t.Border, 0)
 			p.Fill(ui.Rect{X: r.X + w, Y: r.Y, W: w, H: r.H}, t.Rim.Alpha(0.5), 0)
@@ -188,7 +195,7 @@ func New(c *ui.Context, opts ...Option) Separator {
 				x := r.X + w*0.5
 				light.DrawLine(p, x, r.Y, x, r.Y+r.H, light.Spec{
 					Mode:            mode,
-					Color:           lightColor,
+					Color:           lightColorFor(t),
 					Secondary:       cfg.lightSecondary,
 					Width:           max(1.1, w*1.5),
 					Intensity:       cfg.lightIntensity,
@@ -198,7 +205,7 @@ func New(c *ui.Context, opts ...Option) Separator {
 					Spread:          cfg.lightSpread,
 					Dark:            t.Dark,
 					Animated:        cfg.animated,
-					Pointer:         ptr,
+					Pointer:         ptr(),
 					TipFlare:        mode == light.Sweep,
 				})
 			}
@@ -207,39 +214,41 @@ func New(c *ui.Context, opts ...Option) Separator {
 	}
 
 	if cfg.label != "" {
-		row := ui.Row(c).AlignItems(ui.Center).Gap(10)
+		row := ui.Row().Style(sty.Align(sty.Center), sty.Gap(10))
 		if cfg.length > 0 {
-			row.Width(cfg.length)
+			row.Style(sty.Width(cfg.length))
 		} else {
-			row.FillWidth()
+			row.Style(sty.Width(sty.Fill))
 		}
 		if cfg.inset > 0 {
-			row.Padding(0, cfg.inset)
+			row.Style(sty.Padding(0, cfg.inset))
 		}
 		row.Children(func() {
-			drawLine(c, t, cfg, mode, lightColor, 0).Grow(1)
-			ui.Text(c, cfg.label).FontSize(11.5).FontWeight(500).TextColor(t.MutedText).SingleLine()
-			drawLine(c, t, cfg, mode, lightColor, 0.35).Grow(1)
+			drawLine(readTheme, cfg, mode, lightColorFor, 0).Style(sty.Grow(1))
+			ui.Text(cfg.label).Style(sty.FontSize(11.5), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+			drawLine(readTheme, cfg, mode, lightColorFor, 0.35).Style(sty.Grow(1))
 		})
 		return Separator{Element: row}
 	}
 
-	el := drawLine(c, t, cfg, mode, lightColor, 0)
+	el := drawLine(readTheme, cfg, mode, lightColorFor, 0)
 	if cfg.length > 0 {
-		el.Width(cfg.length)
+		el.Style(sty.Width(cfg.length))
 	} else {
-		el.FillWidth()
+		el.Style(sty.Width(sty.Fill))
 	}
 	if cfg.inset > 0 {
-		el.Margin(0, cfg.inset)
+		el.Style(sty.Margin(0, cfg.inset))
 	}
 	return Separator{Element: el}
 }
 
-func drawLine(c *ui.Context, t theme.Theme, cfg config, mode light.Mode, lightColor ui.Color, phaseOffset float32) ui.Element {
-	el := ui.Box(c).Height(2 * t.Hairline).Shrink(0)
+func drawLine(readTheme func() theme.Theme, cfg config, mode light.Mode, lightColorFor func(theme.Theme) sty.Color, phaseOffset float32) ui.Element {
+	el := ui.Box().Style(sty.Height(func() float32 { return 2 * readTheme().Hairline }), sty.Shrink(0))
 	ptr := light.Track(el, mode == light.Pointer)
+	ui.Effect(func() { readTheme(); el.Repaint() })
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
 		h := max(t.Hairline, 1/p.Scale())
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}, t.Border, 0)
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + h, W: r.W, H: h}, t.Rim.Alpha(0.5), 0)
@@ -247,7 +256,7 @@ func drawLine(c *ui.Context, t theme.Theme, cfg config, mode light.Mode, lightCo
 			y := r.Y + h*0.5
 			light.DrawLine(p, r.X, y, r.X+r.W, y, light.Spec{
 				Mode:            mode,
-				Color:           lightColor,
+				Color:           lightColorFor(t),
 				Secondary:       cfg.lightSecondary,
 				Width:           max(1.1, h*1.5),
 				Intensity:       cfg.lightIntensity,
@@ -258,7 +267,7 @@ func drawLine(c *ui.Context, t theme.Theme, cfg config, mode light.Mode, lightCo
 				Dark:            t.Dark,
 				Animated:        cfg.animated,
 				PhaseOffset:     phaseOffset,
-				Pointer:         ptr,
+				Pointer:         ptr(),
 				TipFlare:        mode == light.Sweep,
 			})
 		}

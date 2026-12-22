@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/toolbar"
@@ -19,11 +20,11 @@ func TestToolbarKeyboardAndOverflow(t *testing.T) {
 		{ID: "info", Label: "Details", Icon: dotIcon, IconOnly: true, OnClick: run("info")},
 		{ID: "remove", Label: "Remove service", Disabled: true, OnClick: run("remove")},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Button(c, "Before")
-			toolbar.New(c, actions, toolbar.Name("Service actions")).FillWidth()
-			ui.Button(c, "After")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			ui.Button("Before")
+			toolbar.New(actions, toolbar.Name("Service actions")).Style(sty.Width(sty.Fill))
+			ui.Button("After")
 		})
 	}, 420, 150)
 
@@ -53,7 +54,7 @@ func TestToolbarKeyboardAndOverflow(t *testing.T) {
 		t.Fatalf("toolbar should be one Tab stop and execute once. Commands: %v", commands)
 	}
 
-	tt.SetSize(124, 150)
+	tt.Resize(float32(124), float32(150))
 	if err := tt.Click("More"); err != nil {
 		t.Fatal(err)
 	}

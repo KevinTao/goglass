@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/breadcrumb"
@@ -11,9 +12,9 @@ import (
 
 func TestClickAndCustomSeparator(t *testing.T) {
 	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
-			breadcrumb.New(c, breadcrumb.Labels("Home", "Components", "Breadcrumb"),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
+			breadcrumb.New(breadcrumb.Labels("Home", "Components", "Breadcrumb"),
 				breadcrumb.Separator("/"),
 				breadcrumb.OnSelect(func(i int) { chosen = i }))
 		})
@@ -42,9 +43,9 @@ func TestFacesAndBare(t *testing.T) {
 		{"bare", []breadcrumb.Option{breadcrumb.Pill(false)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					breadcrumb.New(c, breadcrumb.Labels("Root", "Leaf"), tc.opts...)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					breadcrumb.New(breadcrumb.Labels("Root", "Leaf"), tc.opts...)
 				})
 			}, 300, 80)
 			tt.Advance(100 * time.Millisecond)

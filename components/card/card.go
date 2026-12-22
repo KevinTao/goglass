@@ -2,14 +2,14 @@
 // content and an optional footer — the thickness the design system gives cards,
 // panels and dialogs, a step up from the page and a step down from a popover.
 //
-//	card.New(c,
+//	card.New(
 //		card.Title("Deploy"),
 //		card.Description("Ship the build to everyone."),
-//		card.Content(func() { ui.Text(c, "…") }),
-//		card.Footer(func() { button.New(c, "Deploy", button.Primary) }),
+//		card.Content(func() { ui.Text("…") }),
+//		card.Footer(func() { button.New("Deploy", button.Primary) }),
 //	)
 //
-// A card without sections is a bare pane: card.New(c).Children(…). Liquid(true)
+// A card without sections is a bare pane: card.New().Children(…). Liquid(true)
 // draws it on mygo's glass plugin instead. Pressed on a part of its own, a card
 // grows a little, its content with it; moved, it follows the pointer and lights
 // where it is. A press on a control inside it is the control's, and leaves the
@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/light"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -49,8 +51,8 @@ func Title(title string) Option {
 }
 
 // Description is the line under the title, in the muted color.
-func Description(text string) Option {
-	return optionFunc(func(c *config) { c.description = text })
+func Description[V ui.StringValue](text V) Option {
+	return optionFunc(func(c *config) { c.description = values.String(text) })
 }
 
 // Action builds controls beside the title, at the top right.
@@ -186,13 +188,13 @@ func Light(effect LightEffect) Option {
 }
 
 // LightColor overrides the edge light tint (zero value uses theme Progress).
-func LightColor(color ui.Color) Option {
+func LightColor(color sty.Color) Option {
 	return optionFunc(func(c *config) { c.lightColor = color })
 }
 
 // LightSecondary sets an optional secondary tint for dual-tone edge highlights
 // (such as opposite-corner specular catch-lights or sweep trails).
-func LightSecondary(color ui.Color) Option {
+func LightSecondary(color sty.Color) Option {
 	return optionFunc(func(c *config) { c.lightSecondary = color })
 }
 
@@ -256,29 +258,32 @@ const (
 )
 
 type config struct {
-	title, description string
-	action, content    func()
-	footer             func()
-	small              bool
-	interactive        bool
-	onClick            func()
-	skin               skin
-	liquidWith         ui.Material
-	lightEffect        LightEffect
-	lightColor         ui.Color
-	lightSecondary     ui.Color
-	lightIntensity     float32
-	lightAngle         float32
-	lightBloomWidth    float32
-	lightIncidence     *float32
-	lightSpread        float32
-	animated           bool
-	dragFollow         bool
-	pressGrow          bool
+	title           string
+	description     func() string
+	action, content func()
+	footer          func()
+	small           bool
+	interactive     bool
+	onClick         func()
+	skin            skin
+	liquidWith      ui.Material
+	lightEffect     LightEffect
+	lightColor      sty.Color
+	lightSecondary  sty.Color
+	lightIntensity  float32
+	lightAngle      float32
+	lightBloomWidth float32
+	lightIncidence  *float32
+	lightSpread     float32
+	animated        bool
+	dragFollow      bool
+	pressGrow       bool
 }
 
 // New builds a card showing the sections its options give, in that order.
-func New(c *ui.Context, opts ...Option) Card {
+func New(opts ...Option) Card {
+	c := ui.Current()
+
 	cfg := config{animated: true, dragFollow: true, pressGrow: true}
 	for _, o := range opts {
 		if o != nil {
@@ -286,17 +291,16 @@ func New(c *ui.Context, opts ...Option) Card {
 		}
 	}
 
-	t := theme.Resolve(c)
 	spacing := float32(16)
 	if cfg.small {
 		spacing = 12
 	}
-	radius := t.Radius * 1.4 // rounded-xl
+	readTheme := theme.Track(c)
+	radius := func() float32 { return readTheme().Radius * 1.4 } // rounded-xl
 
 	var el ui.Element
 	if cfg.interactive {
-		el = ui.ButtonBase(c).Column().Shrink(0).Radius(radius).
-			AlignItems(ui.Stretch).FocusRing(false).Cursor(ui.CursorPointer)
+		el = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(radius), sty.Align(sty.Stretch)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 		if cfg.title != "" {
 			el.Label(cfg.title)
 		}
@@ -304,9 +308,9 @@ func New(c *ui.Context, opts ...Option) Card {
 			el.OnClick(cfg.onClick)
 		}
 	} else {
-		el = ui.Column(c).Shrink(0).Radius(radius)
+		el = ui.Column().Style(sty.Shrink(0), sty.Radius(radius))
 	}
-	var finish func(p *ui.Painter, r ui.Rect)
+	var drawEdge bool
 	var mat ui.Material
 	switch cfg.skin {
 	case skinLiquid:
@@ -318,81 +322,96 @@ func New(c *ui.Context, opts ...Option) Card {
 	case skinCustom:
 		if cfg.liquidWith != nil {
 			mat = cfg.liquidWith
+			if lens, ok := mat.(liquid.Material); ok && lens.Interactive {
+				mat = lens.WithInteraction()
+			}
 		} else {
 			mat = glass.Glass{}
 		}
 		el.Material(mat)
 	default:
-		face.ApplyPane(c, el, t.Blur, t.Card)
-		finish = Edge(t, radius)
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		drawEdge = true
 	}
-	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
-	sections(c, el, t, cfg, spacing)
+	ui.Effect(func() { readTheme(); el.Repaint() })
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := readTheme()
+		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade})
+	}))
+	sections(readTheme, el, cfg, spacing)
 	// A press on the card's own surface lights it where the pointer is;
 	// a press on a control inside it lights that control instead.
-	button, held := el.PressedButton()
-	gs, gx, gy := glow.Apply(el, held && button == 0)
+	glowAt := glow.Track(el)
 	var hover, focus float32
 	if cfg.interactive {
 		a := ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-		hoverTarget, focusTarget := float32(0), float32(0)
-		if el.Hovered() {
-			hoverTarget = 1
-		}
-		if el.FocusVisible() {
-			focusTarget = 1
-		}
-		hover = el.AnimateTo("gg:card-hover", hoverTarget, a)
-		focus = el.AnimateTo("gg:card-focus", focusTarget, a)
-	}
-	switch {
-	case gs > 0.004 || hover > 0.004:
-		f, grows := mat.(glowBoxer)
-		grows = grows && !c.Preferences().ReduceTransparency
-		var glowBox ui.Rect
-		var glowRadius float32
-		if grows {
-			glowBox, glowRadius = f.GlowBox(el, el.LayoutBounds(), radius)
-			grows = glowBox.W > 0 && glowBox.H > 0
-		}
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			if hover > 0.004 {
-				p.Fill(r, t.Hover.Alpha(0.5*hover), radius)
-			}
-			if finish != nil {
-				finish(p, r)
-			}
-			if gs > 0.004 {
-				if !grows {
-					glowBox, glowRadius = r, radius
-				}
-				glow.Draw(p, glowBox, glowRadius, r.X+gx, r.Y+gy, gs, t.Dark)
+		h := ui.NewAnimated(0, a)
+		el.OnHover(func(over bool) {
+			if over {
+				h.Set(1)
+			} else {
+				h.Set(0)
 			}
 		})
-	case finish != nil:
-		el.Draw(finish)
+		f := ui.AnimateTo(func() float32 {
+			if el.FocusVisible() {
+				return 1
+			}
+			return 0
+		}, a)
+		ui.Effect(func() { hover, focus = h.Get(), f.Get(); el.Repaint() })
 	}
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		rad := t.Radius * 1.4
+		if hover > .004 {
+			p.Fill(r, t.Hover.Alpha(.5*hover), rad)
+		}
+		if drawEdge {
+			Edge(t, rad)(p, r)
+		}
+		gs, gx, gy := glowAt()
+		if gs <= .004 {
+			return
+		}
+		box, glowRad := r, rad
+		if f, ok := mat.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
+			box, glowRad = f.GlowBox(p, r, rad)
+		}
+		glow.Draw(p, box, glowRad, r.X+gx, r.Y+gy, gs, t.Dark)
+	})
+
 	lightMode := lightModeFor(cfg.lightEffect)
-	var lightPtr light.PointerState
+	lightPtr := func() light.PointerState { return light.PointerState{} }
 	if lightMode == light.Pointer {
-		lightPtr = light.Track(el, true)
+		if cfg.interactive {
+			// Use the same hover animation as the face: OnHover has one listener.
+			var pos light.PointerState
+			el.OnPointerMove(func(x, y float32) { pos.X, pos.Y = x, y; el.Repaint() })
+			lightPtr = func() light.PointerState { pos.Strength = hover; return pos }
+		} else {
+			lightPtr = light.Track(el, true)
+		}
 	}
-	if lightMode != light.None || focus > 0.01 {
-		lightColor := cfg.lightColor
-		if lightColor.A == 0 && lightMode != light.Specular {
-			lightColor = t.Progress
-		}
-		th := c.Theme()
-		w := th.FocusRingWidth
-		if w <= 0 {
-			w = 2
-		}
-		offset := th.FocusRingOffset
-		outer := t.FocusLine.Alpha(focus)
-		gap := t.Background.Alpha(focus)
+	if lightMode != light.None || cfg.interactive {
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			th := p.Theme()
+			t := ui.Untrack(readTheme)
+			rad := t.Radius * 1.4
+			w := th.FocusRingWidth
+			if w <= 0 {
+				w = 2
+			}
+			offset := th.FocusRingOffset
+			lightColor := cfg.lightColor
+			if lightColor.A == 0 && lightMode != light.Specular {
+				lightColor = t.Progress
+			}
+			outer := t.FocusLine.Alpha(focus)
+			gap := t.Background.Alpha(focus)
+
 			if lightMode != light.None {
-				light.DrawRect(p, r, radius, light.Spec{
+				light.DrawRect(p, r, rad, light.Spec{
 					Mode:            lightMode,
 					Color:           lightColor,
 					Secondary:       cfg.lightSecondary,
@@ -404,14 +423,14 @@ func New(c *ui.Context, opts ...Option) Card {
 					AdaptiveRim:     lightMode == light.Specular,
 					Dark:            t.Dark,
 					Animated:        cfg.animated,
-					Pointer:         lightPtr,
+					Pointer:         lightPtr(),
 					TipFlare:        lightMode == light.Sweep,
 				})
 			}
 			if focus > 0.01 {
-				stroke := func(distance, width float32, color ui.Color) {
+				stroke := func(distance, width float32, color sty.Color) {
 					box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
-					p.Stroke(box, color, radius+distance, width)
+					p.Border(box, color, width, rad+distance)
 				}
 				stroke(offset+w, w, outer)
 				if offset > 0 {
@@ -430,16 +449,31 @@ func New(c *ui.Context, opts ...Option) Card {
 	return Card{Element: el}
 }
 
-// Pane is the card's material: the backdrop blur and the fill over it, painted
-// as one, as the design system draws a pane's body. A component that draws a
-// pane of the card's thickness takes it in place of a background and Edge for
-// the finish, so that its panes read as the card's:
+// ThemedPane is the reactive card material: it resolves the active theme's
+// backdrop blur and card fill from p.Theme() on each paint, so theme changes
+// update in place without rebuilding the element:
 //
-//	t := theme.Resolve(c)
-//	ui.Column(c).Radius(14).Material(card.Pane(t)).Draw(card.Edge(t, 14))
-//
-// It is nil when the theme disables backdrop blur, for the caller to draw a
-// flat surface that respects the desktop's transparency preference.
+//	ui.Column().Style(sty.Radius(14)).Material(card.ThemedPane()).Draw(card.ThemedEdge(nil))
+func ThemedPane() ui.Material {
+	return face.ThemedPane(func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+}
+
+// ThemedEdge returns a reactive card finish that resolves its tokens from
+// p.Theme() on each paint. If radius is nil, it uses the card's default radius
+// (t.Radius * 1.4).
+func ThemedEdge(radius func(theme.Theme) float32) func(p *ui.Painter, r ui.Rect) {
+	return func(p *ui.Painter, r ui.Rect) {
+		t := theme.FromUI(p.Theme())
+		rad := t.Radius * 1.4
+		if radius != nil {
+			rad = radius(t)
+		}
+		Edge(t, rad)(p, r)
+	}
+}
+
+// Pane is the card's material for a fixed theme snapshot. Prefer ThemedPane
+// when the element should follow theme changes in place.
 func Pane(t theme.Theme) ui.Material {
 	if t.Blur <= 0 {
 		return nil
@@ -447,14 +481,11 @@ func Pane(t theme.Theme) ui.Material {
 	return face.Pane(t.Blur, t.Card)
 }
 
-// Edge returns the card's finish for a pane of the given radius: the line of
-// light along the top, the faint ring inside, and the hairline round the
-// outside. Each is a stroke at the pane's edge rather than a shadow grown by a
-// spread, so that the renderer rounds it to one whole device pixel instead of
-// laying it across two.
+// Edge returns the card's finish for a fixed theme snapshot and radius. Prefer
+// ThemedEdge when the element should follow theme changes in place.
 func Edge(t theme.Theme, radius float32) func(p *ui.Painter, r ui.Rect) {
 	return func(p *ui.Painter, r ui.Rect) {
-		face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
+		face.Draw(p, r, radius, 0, sty.Color{}, sty.Color{}, []face.Line{
 			{Y: t.Hairline, C: t.Rim},
 			{Spread: t.Hairline, C: t.Inner},
 		}, 1)
@@ -463,60 +494,66 @@ func Edge(t theme.Theme, radius float32) func(p *ui.Painter, r ui.Rect) {
 }
 
 type glowBoxer interface {
-	GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, float32)
+	GlowBox(p *ui.Painter, box ui.Rect, radius float32) (ui.Rect, float32)
 }
 
 // sections builds the card's header, content and footer, with the padding the
 // stylesheet gives each: the card holds no horizontal padding of its own, so the
 // footer's fill and hairline run its full width.
-func sections(c *ui.Context, el ui.Element, t theme.Theme, cfg config, spacing float32) {
-	el.Gap(spacing).Clip().TextColor(t.Foreground)
-	hasHeader := cfg.title != "" || cfg.description != "" || cfg.action != nil
-	if !hasHeader && cfg.content == nil && cfg.footer == nil {
+func sections(readTheme func() theme.Theme, el ui.Element, cfg config, spacing float32) {
+	el.Style(sty.Gap(spacing), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	hasHeader := cfg.title != "" || cfg.action != nil
+	if !hasHeader && cfg.content == nil && cfg.footer == nil && cfg.description == nil {
 		return
 	}
-	if cfg.footer != nil {
-		el.Padding(spacing, 0, 0, 0)
+	if !hasHeader && cfg.content == nil && cfg.footer == nil {
+		el.Style(sty.When(func() bool { return cfg.description() != "" }, sty.Padding(spacing, 0)))
+	} else if cfg.footer != nil {
+		el.Style(sty.Padding(spacing, 0, 0, 0))
 	} else {
-		el.Padding(spacing, 0, spacing, 0)
+		el.Style(sty.Padding(spacing, 0, spacing, 0))
 	}
 	el.Children(func() {
 		if hasHeader {
-			header(c, t, cfg, spacing)
+			header(readTheme, cfg, spacing)
+		} else if cfg.description != nil {
+			ui.Show(func() bool { return cfg.description() != "" }, func() { header(readTheme, cfg, spacing) })
 		}
 		if cfg.content != nil {
-			ui.Column(c).Padding(0, spacing, 0, spacing).Children(cfg.content)
+			ui.Column().Style(sty.Padding(0, spacing, 0, spacing)).Children(cfg.content)
 		}
 		if cfg.footer != nil {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(spacing).
-				BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
-				Background(t.Muted.Alpha(0.5)).Children(cfg.footer)
+			ui.Row().Style(sty.Align(sty.Center), sty.Gap(8), sty.Padding(spacing), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(t.Border), sty.Background(t.Muted.Alpha(0.5)))
+			})).Children(cfg.footer)
 		}
 	})
 }
 
 // header builds the title and description, with the action beside them.
-func header(c *ui.Context, t theme.Theme, cfg config, spacing float32) {
+func header(readTheme func() theme.Theme, cfg config, spacing float32) {
 	size := float32(16) // text-base
 	if cfg.small {
 		size = 14
 	}
 	titles := func() {
 		if cfg.title != "" {
-			ui.Text(c, cfg.title).FontSize(size).FontWeight(500).
-				LineHeight(1.35).TextColor(t.Foreground)
+			ui.Text(cfg.title).Style(sty.FontSize(size), sty.FontWeight(500), sty.LineHeight(1.35), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 		}
-		if cfg.description != "" {
-			ui.Text(c, cfg.description).FontSize(14).LineHeight(1.4).TextColor(t.MutedText)
+		if cfg.description != nil {
+			ui.Show(func() bool { return cfg.description() != "" }, func() {
+				ui.Text(cfg.description).Style(sty.FontSize(14), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			})
 		}
 	}
-	ui.Column(c).Padding(0, spacing, 0, spacing).Gap(4).Children(func() {
+	ui.Column().Style(sty.Padding(0, spacing, 0, spacing), sty.Gap(4)).Children(func() {
 		if cfg.action == nil {
 			titles()
 			return
 		}
-		ui.Row(c).AlignItems(ui.Start).Gap(spacing).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(titles)
+		ui.Row().Style(sty.Align(sty.Start), sty.Gap(spacing)).Children(func() {
+			ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(titles)
 			cfg.action()
 		})
 	})

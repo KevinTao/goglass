@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -12,10 +13,10 @@ import (
 )
 
 func TestFieldsInCallerOrder(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Padding(8).Gap(16).Children(func() {
-			diagnostics.Location(c, "California, US")
-			diagnostics.PublicIP(c, "203.0.113.93")
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Padding(8), sty.Gap(16)).Children(func() {
+			diagnostics.Location("California, US")
+			diagnostics.PublicIP("203.0.113.93")
 		})
 	}, 360, 100)
 	for _, dark := range []bool{false, true} {
@@ -29,19 +30,19 @@ func TestFieldsInCallerOrder(t *testing.T) {
 }
 
 func TestChecksAndActionsWithoutFields(t *testing.T) {
-	var checking bool
+	checking := ui.NewSignal(false)
 	var detailClicks int
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(8).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				diagnostics.Details(c, "Inspect results", button.OnClick(func() { detailClicks++ }))
-				diagnostics.Refresh(c, button.Name("Refresh checks"), button.Loading(checking),
-					button.OnClick(func() { checking = true }))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Padding(8), sty.Gap(8)).Children(func() {
+			ui.Row().Style(sty.Gap(8)).Children(func() {
+				diagnostics.Details("Inspect results", button.OnClick(func() { detailClicks++ }))
+				diagnostics.Refresh(button.Name("Refresh checks"), button.Loading(checking),
+					button.OnClick(func() { checking.Set(true) }))
 			})
-			diagnostics.SiteChecks(c, "", "", func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "Example")
-					sitecheck.Result(c, sitecheck.Normal, 42*time.Millisecond)
+			diagnostics.SiteChecks("", "", func() {
+				ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
+					ui.Text("Example")
+					sitecheck.Result(sitecheck.Normal, 42*time.Millisecond)
 				})
 			})
 		})
@@ -70,8 +71,8 @@ func TestChecksAndActionsWithoutFields(t *testing.T) {
 }
 
 func TestCheckTimeWithoutTitleOrResults(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		diagnostics.SiteChecks(c, "", "Checked at 14:02", nil)
+	tt := ui.NewTester(func() {
+		diagnostics.SiteChecks("", "Checked at 14:02", nil)
 	}, 220, 60)
 	if _, ok := tt.AccessByRole(ui.RoleStatus, "Checked at 14:02"); !ok {
 		t.Fatalf("want the optional check time exposed as a status, got %v", tt.AccessAll())

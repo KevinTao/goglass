@@ -3,20 +3,17 @@
 // on ui.ButtonBase so the pointer, the keyboard, the focus and assistive
 // technology behave as mygo's own button does.
 //
-//	b := button.New(c, "Save", button.Primary, button.MD)
-//	if b.Clicked() {
-//		app.save()
-//	}
+//	button.New("Save", button.Primary, button.MD, button.OnClick(app.save))
 //
 // Options are given to New, before the button is built, so the look is
 // applied once and the content is laid out once. A button without a visible
 // label is an icon button; name it, for screen readers and for tooltips:
 //
-//	button.New(c, "", button.Icon, button.Name("Delete"), button.Leading(trash)).
+//	button.New("", button.Icon, button.Name("Delete"), button.Leading(trash)).
 //		Tooltip("Delete")
 //
 // The returned Button is a ui.Element, so everything mygo styles an element
-// with — Padding, Grow, OnClick, Label — still applies to it. Pressed, it grows
+// with — Style, OnClick, Label — still applies to it. Pressed, it grows
 // a little, its label and icons with it; pressed and moved, it follows the
 // pointer, leaning and stretching, and wears a soft light where the pointer is.
 // It settles when let go.
@@ -27,6 +24,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -34,6 +32,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	liquidglass "github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -146,7 +145,7 @@ type Option interface{ apply(*config) }
 // Variant and Size are options themselves, so a button reads as the design
 // system writes it:
 //
-//	button.New(c, "Save", button.Primary, button.LG)
+//	button.New("Save", button.Primary, button.LG)
 func (v Variant) apply(cfg *config) { cfg.variant = v }
 
 // apply makes a Size an Option.
@@ -158,14 +157,17 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Disabled disables the button: it takes neither clicks nor the focus, and
 // mygo draws it at half opacity, as the design system does.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.disabled = values.Bool(disabled)
+		cfg.dynamicDisabled = values.Dynamic(disabled)
+	})
 }
 
 // Loading puts the button in a busy state: it disables clicks and focus, and
 // shows a spinner before the label (or in place of the icon on an icon button).
-func Loading(loading bool) Option {
-	return optionFunc(func(cfg *config) { cfg.loading = loading })
+func Loading[V ui.BoolValue](loading V) Option {
+	return optionFunc(func(cfg *config) { cfg.loading = values.Bool(loading) })
 }
 
 // LoadingLabel replaces the button's label while Loading(true) is active.
@@ -209,7 +211,7 @@ func Content(build func()) Option {
 	return optionFunc(func(cfg *config) { cfg.content = build })
 }
 
-// OnClick runs fn after the view finishes building, as Element.OnClick does.
+// OnClick runs fn when the user activates the button.
 func OnClick(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onClick = fn })
 }
@@ -219,7 +221,7 @@ func OnClick(fn func()) Option {
 // face, to 1, the design system's. The stylesheet draws them at full strength;
 // a quieter edge suits a button on a busy backdrop.
 //
-//	button.New(c, "Save", button.Primary, button.Edge(0.75))
+//	button.New("Save", button.Primary, button.Edge(0.75))
 func Edge(strength float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edge = max(strength, 0) })
 }
@@ -265,7 +267,7 @@ func Solid(solid bool) Option {
 // light and the hairline are the plugin's then, so Edge and EdgeEnds have no
 // effect.
 //
-//	button.New(c, "Save", button.Primary, button.MD, button.Liquid(true))
+//	button.New("Save", button.Primary, button.MD, button.Liquid(true))
 func Liquid(liquid bool) Option {
 	return optionFunc(func(cfg *config) {
 		if liquid {
@@ -279,7 +281,7 @@ func Liquid(liquid bool) Option {
 // Lens draws the button's face with goglass's own Liquid Glass, the reference
 // implementation's optics: clear refracting glass tinted by the variant.
 //
-//	button.New(c, "Save", button.Primary, button.MD, button.Lens(true))
+//	button.New("Save", button.Primary, button.MD, button.Lens(true))
 func Lens(lens bool) Option {
 	return optionFunc(func(cfg *config) {
 		if lens {
@@ -299,7 +301,7 @@ func Lens(lens bool) Option {
 // Secondary, Destructive and Glass — and its material replaces the glass
 // plugin's. Ghost and Link draw no pane and are left as they are.
 //
-//	button.New(c, "Save", button.Primary, button.LiquidWith(func(t theme.Theme, v button.Variant, hovered bool) ui.Material {
+//	button.New("Save", button.Primary, button.LiquidWith(func(t theme.Theme, v button.Variant, hovered bool) ui.Material {
 //		return liquid.Material{Style: liquid.Clear, Specular: true, Interactive: true}
 //	}))
 func LiquidWith(face LiquidFace) Option {
@@ -323,7 +325,7 @@ func Strong(strong bool) Option {
 // are unchanged, and the radius follows the size. A button with a label wider
 // than it is tall takes the same radius as a pill rather than a circle.
 //
-//	button.New(c, "", button.IconLG, button.Name("Add"), button.Leading(plus), button.Circle(true))
+//	button.New("", button.IconLG, button.Name("Add"), button.Leading(plus), button.Circle(true))
 func Circle(circle bool) Option {
 	return optionFunc(func(cfg *config) { cfg.circle = circle })
 }
@@ -333,7 +335,7 @@ func Circle(circle bool) Option {
 // inside the semicircular ends. On an icon button it produces a circle, matching
 // Circle(true).
 //
-//	button.New(c, "Continue", button.Primary, button.MD, button.Pill(true))
+//	button.New("Continue", button.Primary, button.MD, button.Pill(true))
 func Pill(pill bool) Option {
 	return optionFunc(func(cfg *config) { cfg.pill = pill })
 }
@@ -348,64 +350,118 @@ const (
 )
 
 type config struct {
-	variant      Variant
-	size         Size
-	label        string
-	name         string
-	tooltip      string
-	disabled     bool
-	loading      bool
-	loadingLabel string
-	strong       bool
-	leading      *ui.SVG
-	trailing     *ui.SVG
-	iconSize     float32
-	content      func()
-	onClick      func()
-	edge         float32
-	edgeEnds     float32
-	pressScale   float32
-	circle       bool
-	pill         bool
-	skin         skin
-	liquidFace   LiquidFace
+	variant         Variant
+	size            Size
+	label           func() string
+	name            string
+	tooltip         string
+	disabled        func() bool
+	dynamicDisabled bool
+	loading         func() bool
+	loadingLabel    string
+	strong          bool
+	leading         *ui.SVG
+	trailing        *ui.SVG
+	iconSize        float32
+	content         func()
+	onClick         func()
+	edge            float32
+	edgeEnds        float32
+	pressScale      float32
+	circle          bool
+	pill            bool
+	skin            skin
+	liquidFace      LiquidFace
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
-// element's: Clicked, Hovered, Focused and the rest.
+// element's through OnClick, OnHover, Focused and other methods.
 type Button struct {
 	ui.Element
 	contentRow ui.Element
 	cfg        config
 	c          *ui.Context
 	radius     float32
-	tint       ui.Color
+	readTheme  func() theme.Theme
+	tint       func() sty.Color
+	tintTrack  func() sty.Color
+	opacity    *ui.Signal[float32]
+	surface    *surface
+}
+
+type surface struct {
+	custom  *ui.Signal[bool]
+	paint   func(*ui.Painter, ui.Rect)
+	restore ui.Material
+	draw    func(*ui.Painter, ui.Rect)
 }
 
 // CornerRadius returns the button's resolved corner radius in DIPs.
 func (b Button) CornerRadius() float32 {
+	if b.readTheme != nil {
+		return b.radiusFor(ui.Untrack(b.readTheme))
+	}
 	return b.radius
 }
 
+// TrackCornerRadius returns a reactive reader for the button's corner radius.
+func (b Button) TrackCornerRadius() func() float32 {
+	return func() float32 {
+		if b.readTheme != nil {
+			return b.radiusFor(b.readTheme())
+		}
+		return b.radius
+	}
+}
+
 // SurfaceTint returns the color of the button's current face.
-func (b Button) SurfaceTint() ui.Color {
-	return b.tint
+func (b Button) SurfaceTint() sty.Color {
+	if b.tint == nil {
+		return sty.Color{}
+	}
+	return b.tint()
+}
+
+// TrackSurfaceTint returns a reactive reader for the button's current face color.
+func (b Button) TrackSurfaceTint() func() sty.Color {
+	return func() sty.Color {
+		if b.tintTrack != nil {
+			return b.tintTrack()
+		}
+		return b.SurfaceTint()
+	}
 }
 
 // ContentOpacity fades the label, icons and custom content of a built
 // button together without changing its layout, surface or focus target.
 func (b Button) ContentOpacity(alpha float32) {
-	if b.contentRow.Valid() {
-		b.contentRow.Opacity(motion.Clamp01(alpha))
+	if b.opacity != nil {
+		b.opacity.Set(motion.Clamp01(alpha))
 	}
 }
 
-// ReplaceSurface paints a temporary face below the button's existing content.
-// It leaves the label, layout, focus and input on the original element.
+// ReplaceSurface paints a morph under the content. A nil painter restores
+// the original material and its state-dependent drawing.
 func (b Button) ReplaceSurface(paint func(*ui.Painter, ui.Rect)) {
-	if paint != nil {
-		b.Element.NoShadow().Draw(nil).Material(buttonSurface(paint))
+	if !b.Valid() {
+		return
 	}
+	s := b.surface
+	s.paint = paint
+	if paint == nil {
+		if s.custom.Peek() {
+			s.custom.Set(false)
+			b.Material(s.restore).Draw(s.draw)
+		}
+	} else if !s.custom.Peek() {
+		s.custom.Set(true)
+		b.Draw(nil).Material(buttonSurface(func(p *ui.Painter, r ui.Rect) {
+			if s.paint != nil {
+				s.paint(p, r)
+			}
+		}))
+	}
+	b.Repaint()
 }
 
 type buttonSurface func(*ui.Painter, ui.Rect)
@@ -415,10 +471,11 @@ func (s buttonSurface) PaintMaterial(p *ui.Painter, box ui.Rect, _ [4]float32) {
 }
 
 // New builds a button showing label, with opts applied in order.
-// Use c.Key(id) before construction when the button needs a stable key.
-func New(c *ui.Context, label string, opts ...Option) Button {
+func New[V ui.StringValue](label V, opts ...Option) Button {
+	c := ui.Current()
+
 	cfg := config{
-		variant: Primary, size: MD, label: label,
+		variant: Primary, size: MD, label: values.String(label), disabled: values.Bool(false), loading: values.Bool(false),
 		edge: 1, edgeEnds: 1, pressScale: 1,
 	}
 	for _, o := range opts {
@@ -427,10 +484,10 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 		}
 	}
 
-	b := Button{Element: ui.ButtonBase(c), cfg: cfg, c: c}
+	readTheme := theme.Track(c)
+	b := Button{Element: ui.ButtonBase(), cfg: cfg, c: c, readTheme: readTheme, opacity: ui.NewSignal(float32(1)), surface: &surface{custom: ui.NewSignal(false)}}
 	if b.Valid() {
-		t := theme.Resolve(c)
-		m := metricsFor(cfg.size, t.ControlRadius)
+		m := metricsFor(cfg.size, ui.Untrack(b.readTheme).ControlRadius)
 		if cfg.iconSize > 0 {
 			m.icon = cfg.iconSize
 		}
@@ -443,9 +500,17 @@ func New(c *ui.Context, label string, opts ...Option) Button {
 			m.radius = m.height / 2
 		}
 		b.radius = m.radius
-		b.build(t, m)
+		b.build(m)
 	}
 	return b
+}
+
+func (b *Button) radiusFor(t theme.Theme) float32 {
+	m := metricsFor(b.cfg.size, t.ControlRadius)
+	if b.cfg.pill || b.cfg.circle {
+		return m.height / 2
+	}
+	return m.radius
 }
 
 // blurs reports whether a variant is glass in front of what is behind it:
@@ -510,69 +575,75 @@ func boolFloat(b bool) float32 {
 // line is an outer shadow of the button.
 type line struct {
 	x, y, blur, spread float32
-	c                  ui.Color
+	c                  sty.Color
 }
 
 // style is what a button looks like in one frame: the paint of its face, its
 // border, the light and shade along its edges, and the shadow it stands on.
 type style struct {
-	fill        ui.Color
+	fill        sty.Color
 	border      float32
-	borderColor ui.Color
-	ring        ui.Color
-	text        ui.Color
+	borderColor sty.Color
+	ring        sty.Color
+	text        sty.Color
 	underline   bool
 	insets      []face.Line
 	shadows     []line
 }
 
-// glowInfo is the highlight a pressed button wears, and where it is.
-type glowInfo struct {
-	strength, x, y float32
-}
-
-// transition is how long a color of the button takes to reach its new value,
-// as the design system's transition-all.
 const transition = 150 * time.Millisecond
 
-func (b *Button) build(t theme.Theme, m metrics) {
+func shadows(lines []line) sty.Attr {
+	if len(lines) == 0 {
+		return sty.Attr{}
+	}
+	layers := make([]sty.BoxShadow, len(lines))
+	for i, l := range lines {
+		layers[i] = sty.BoxShadow{X: l.x, Y: l.y, Blur: l.blur, Spread: l.spread, Color: l.c}
+	}
+	return sty.Shadow(layers[0], layers[1:]...)
+}
+
+func (b *Button) build(m metrics) {
 	el := b.Element
-	inactive := b.cfg.disabled || b.cfg.loading
-	el.Disabled(inactive).Busy(b.cfg.loading)
-	focused := el.FocusVisible() && !inactive
-	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	focus := el.AnimateTo("gg:focus", boolFloat(focused), a)
-	on := el.AnimateTo("gg:on", boolFloat(!b.cfg.disabled), a)
-
-	el.Shrink(0).
-		Radius(m.radius).
-		FocusRing(false).
-		DimDisabled(false)
+	readTheme := b.readTheme
+	inactive := func() bool { return b.cfg.disabled() || b.cfg.loading() }
+	el.Disabled(inactive).Busy(b.cfg.loading).FocusRing(false).DimDisabled(false)
+	el.Style(sty.Shrink(0), sty.Radius(func() float32 { return b.radiusFor(readTheme()) }), sty.Height(m.height))
 	if m.square {
-		el.Size(m.height, m.height)
-	} else {
-		el.Height(m.height)
+		el.Style(sty.Width(m.height))
 	}
-
-	// The stylesheet fades a disabled button to half its opacity over the
-	// transition; mygo dims it at once, so it is dimmed here instead.
-	if on < 1 {
-		el.Opacity(0.5 + 0.5*on)
-	} else if b.cfg.loading {
-		el.Opacity(0.82)
+	focused := func() bool { return el.FocusVisible() && !inactive() }
+	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
+	focus := ui.AnimateTo(func() float32 { return boolFloat(focused()) }, a)
+	on := func() float32 { return boolFloat(!b.cfg.disabled()) }
+	if b.cfg.dynamicDisabled {
+		on = ui.AnimateTo(on, a).Get
 	}
-	b.focusRing(el, t, m, focus)
+	el.Style(sty.Opacity(func() float32 {
+		if opacity := on(); opacity < 1 {
+			return .5 + .5*opacity
+		}
+		if b.cfg.loading() {
+			return .82
+		}
+		return 1
+	}))
+	b.focusRing(el, focus)
 	if b.cfg.name != "" {
 		el.Label(b.cfg.name)
-	} else if b.cfg.loading && m.square {
-		name := b.cfg.loadingLabel
-		if name == "" {
-			name = b.cfg.label
-		}
-		if name == "" {
-			name = "Loading"
-		}
-		el.Label(name)
+	} else if m.square {
+		el.Label(func() string {
+			if b.cfg.loading() {
+				if b.cfg.loadingLabel != "" {
+					return b.cfg.loadingLabel
+				}
+				if b.cfg.label() == "" {
+					return "Loading"
+				}
+			}
+			return b.cfg.label()
+		})
 	}
 	if b.cfg.tooltip != "" {
 		el.Tooltip(b.cfg.tooltip)
@@ -580,146 +651,207 @@ func (b *Button) build(t theme.Theme, m metrics) {
 	if b.cfg.onClick != nil {
 		el.OnClick(b.cfg.onClick)
 	}
-	var g glowInfo
-	if paneVariant(b.cfg.variant) && !inactive {
-		button, held := el.PressedButton()
-		g.strength, g.x, g.y = glow.Apply(el, held && button == 0)
+	hover := ui.NewSignal(false)
+	el.OnHover(hover.Set)
+	var getGlow func() (float32, float32, float32)
+	if paneVariant(b.cfg.variant) {
+		getGlow = glow.Track(el)
 	}
-	var underline, interactiveMat bool
-	if b.cfg.skin != skinSolid {
-		underline, interactiveMat = b.paintLiquid(t, m, g)
-	} else {
-		underline = b.paintSolid(t, m, focused, a, g)
-	}
-	el.Children(func() { b.content(m, underline) })
-	// Pressed, the button grows a little, the content with it; pressed and
-	// moved, it follows the pointer too. A PressScale below 1 is the
-	// button's own press feedback instead, and an interactive glass material
-	// already grows on press, so neither is grown a second time.
 	opts := follow.Options{}
-	if (b.cfg.skin == skinSolid && b.cfg.pressScale < 1) || interactiveMat {
-		opts.NoGrow = true
+	if b.cfg.skin == skinSolid {
+		b.paintSolid(readTheme, hover, focused, a, getGlow, &opts)
+		opts.NoGrow = b.cfg.pressScale < 1
+	} else {
+		opts.NoGrow = b.paintLiquid(readTheme, hover, getGlow)
 	}
-	if !inactive {
-		follow.Apply(b.c, el, el, opts)
-	}
+	el.Children(func() { b.content(m, hover) })
+	follow.Apply(b.c, el, el, opts)
 }
 
-func (b *Button) paintSolid(t theme.Theme, m metrics, focused bool, a ui.Animation, g glowInfo) bool {
+func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) {
 	el := b.Element
-	hovered := el.Hovered()
-	pressed := el.Pressed()
-
-	// The press eases as the colors do: the button settles onto the page and
-	// gathers its shadow over the transition, rather than jumping a DIP.
-	press := el.AnimateTo("gg:press", boolFloat(pressed), a)
-	s := b.style(t, hovered, press, focused)
-	if b.cfg.edge != 1 {
-		for i := range s.insets {
-			s.insets[i].C = s.insets[i].C.Alpha(b.cfg.edge)
-		}
-	}
-
-	s.fill = el.AnimateColor("gg:fill", s.fill, a)
-	if blurs(b.cfg.variant) && t.ControlBlur <= 0 {
-		s.fill = face.FlatFill(b.c, s.fill)
-	}
-	b.tint = s.fill
-	s.borderColor = el.AnimateColor("gg:border", s.borderColor, a)
-	el.TextColor(el.AnimateColor("gg:text", s.text, a))
-
-	if blurs(b.cfg.variant) && t.ControlBlur > 0 {
-		el.Material(glass.Blur{Radius: t.ControlBlur})
-	}
-	// Pressed, the button sits down on the page: it moves a DIP, and the
-	// shadow under it gathers closer.
-	if !b.c.Preferences().ReduceMotion {
-		if press > 0 {
-			el.Translate(0, press)
-		}
-		if b.cfg.pressScale < 1 {
-			scale := motion.PressScale(el, "gg:press-scale", pressed, b.cfg.pressScale)
-			if scale != 1 {
-				el.Scale(scale, scale)
+	pressed := ui.NewSignal(false)
+	el.OnPress(pressed.Set)
+	press := ui.AnimateTo(func() float32 { return boolFloat(pressed.Get()) }, a)
+	look := func() style { return b.style(readTheme(), hover.Get(), press.Get(), focused()) }
+	fill := ui.AnimateColorTo(func() sty.Color { return look().fill }, a)
+	border := ui.AnimateColorTo(func() sty.Color { return look().borderColor }, a)
+	ink := ui.AnimateColorTo(func() sty.Color { return look().text }, a)
+	b.tint = fill.Peek
+	b.tintTrack = fill.Get
+	el.Style(sty.TextColor(ink.Get),
+		sty.Dynamic(func() sty.Attr {
+			if b.surface.custom.Get() {
+				return sty.Shadow(sty.BoxShadow{})
 			}
-		}
-	}
-
-	// A transparent border still takes its thickness: the focus ring recolors
-	// it then without moving what is inside, as the stylesheet's does.
-	if s.border > 0 {
-		el.Border(s.border, ui.Transparent)
-	}
-	for _, l := range s.shadows {
-		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
-	}
-	// The face is painted in Draw, which runs after the backdrop blur and
-	// before the content, so the fill can stop inside the border and the
-	// lines can lie over it in the order the stylesheet paints them.
-	if s.fill.A > 0 || s.ring.A > 0 || len(s.insets) > 0 || s.border > 0 || s.borderColor.A > 0 {
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, m.radius, s.border, s.fill, s.borderColor, s.insets, b.cfg.edgeEnds)
-			face.Ring(p, r, m.radius, t.Hairline, s.ring)
-			if g.strength > 0.004 {
-				inner := ui.Rect{
-					X: r.X + s.border, Y: r.Y + s.border,
-					W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0),
+			return shadows(look().shadows)
+		}))
+	if blurs(b.cfg.variant) {
+		var prevBlur float32
+		hasSetBlur := false
+		ui.Effect(func() {
+			blur := readTheme().ControlBlur
+			if hasSetBlur && blur == prevBlur {
+				return
+			}
+			prevBlur = blur
+			if blur > 0 {
+				b.surface.restore = glass.Blur{Radius: blur}
+				hasSetBlur = true
+				if !b.surface.custom.Peek() {
+					el.Material(b.surface.restore)
 				}
-				glow.Draw(p, inner, max(m.radius-s.border, 0), r.X+g.x, r.Y+g.y, g.strength, t.Dark)
+				return
 			}
+			b.surface.restore = nil
+			if hasSetBlur && !b.surface.custom.Peek() {
+				el.Material(nil)
+			}
+			hasSetBlur = true
 		})
 	}
-
-	return s.underline
+	opts.OffsetY = press.Get
+	if b.cfg.pressScale < 1 {
+		shrink := ui.AnimateTo(func() float32 {
+			if pressed.Get() {
+				return b.cfg.pressScale
+			}
+			return 1
+		}, motion.Press)
+		opts.Scale = shrink.Get
+	}
+	el.Style(sty.Dynamic(func() sty.Attr {
+		if width := b.style(readTheme(), false, 0, false).border; width > 0 {
+			return sty.Of(sty.BorderWidth(width), sty.BorderColor(sty.Transparent))
+		}
+		return sty.Attr{}
+	}))
+	ui.Effect(func() {
+		fill.Get()
+		border.Get()
+		press.Get()
+		el.Repaint()
+		if !b.surface.custom.Peek() && b.surface.restore == nil && b.contentRow.Valid() {
+			// Invalidate the group via the private row, leaving the caller's
+			// material and drawing callbacks on the button untouched.
+			b.contentRow.Draw(nil)
+		}
+	})
+	b.surface.draw = func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		rad := b.radiusFor(t)
+		s := b.style(t, hover.Peek(), press.Peek(), focused())
+		if b.cfg.edge != 1 {
+			for i := range s.insets {
+				s.insets[i].C = s.insets[i].C.Alpha(b.cfg.edge)
+			}
+		}
+		color := fill.Peek()
+		if blurs(b.cfg.variant) && t.ControlBlur <= 0 {
+			if p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				color = color.Over(bg)
+			}
+		}
+		face.Draw(p, r, rad, s.border, color, border.Peek(), s.insets, b.cfg.edgeEnds)
+		face.Ring(p, r, rad, t.Hairline, s.ring)
+		if getGlow != nil {
+			gs, gx, gy := getGlow()
+			inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
+			glow.Draw(p, inner, max(rad-s.border, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+	}
+	el.Draw(b.surface.draw)
 }
 
-func (b *Button) paintLiquid(t theme.Theme, m metrics, g glowInfo) (bool, bool) {
+func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool], getGlow func() (float32, float32, float32)) bool {
 	el := b.Element
-	look := b.liquidLook(t, el.Hovered())
-	b.tint = look.fill
-	switch mat := look.material.(type) {
-	case glass.Glass:
-		b.tint = mat.Tint
-	case *glass.Glass:
-		if mat != nil {
-			b.tint = mat.Tint
+	b.tint = func() sty.Color {
+		return b.materialTint(b.surface.restore, ui.Untrack(readTheme), hover.Peek())
+	}
+	b.tintTrack = func() sty.Color {
+		t := readTheme()
+		over := false
+		if b.cfg.skin == skinCustom {
+			over = hover.Get()
 		}
-	case liquidglass.Material:
-		b.tint = mat.Tint
-	case *liquidglass.Material:
-		if mat != nil {
-			b.tint = mat.Tint
+		if b.cfg.skin == skinLens && paneVariant(b.cfg.variant) {
+			return b.lensTint(t)
 		}
+		look := b.liquidLook(t, over)
+		return b.materialTint(look.material, t, over)
 	}
-	el.TextColor(look.text)
-	if look.material != nil {
-		el.Material(look.material)
+	var lensBase *liquidglass.Material
+	if b.cfg.skin == skinLens && paneVariant(b.cfg.variant) {
+		m := b.lensMaterial(ui.Untrack(readTheme)).WithInteraction()
+		lensBase = &m
 	}
-	if look.fill.A > 0 {
-		el.Background(look.fill)
-	}
-	for _, l := range look.shadows {
-		el.Shadow(l.x, l.y, l.blur, l.spread, l.c)
-	}
-	if g.strength > 0.004 {
-		// A pane that grows under a press reports its grown box, so the light
-		// reaches its edge. Other panes keep the light on the element's box.
-		f, grows := look.material.(glowBoxer)
-		grows = grows && !b.c.Preferences().ReduceTransparency
-		var box ui.Rect
-		var radius float32
-		if grows {
-			box, radius = f.GlowBox(el, el.LayoutBounds(), m.radius)
-			grows = box.W > 0 && box.H > 0
-		}
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			if !grows {
-				box, radius = r, m.radius
+	var lastGlass glass.Glass
+	var hasLastGlass bool
+	ui.Effect(func() {
+		t := readTheme()
+		if lensBase != nil {
+			m := *lensBase
+			m.Tint = b.lensTint(t)
+			b.surface.restore = m
+			if !b.surface.custom.Peek() {
+				el.Material(b.surface.restore)
 			}
-			glow.Draw(p, box, radius, r.X+g.x, r.Y+g.y, g.strength, t.Dark)
-		})
+			return
+		}
+		over := false
+		if b.cfg.skin == skinCustom {
+			over = hover.Get()
+		}
+		next := liquidglass.PreserveInteraction(b.liquidLook(t, over).material, b.surface.restore)
+		if g, ok := face.GlassValue(next); ok {
+			if hasLastGlass && g == lastGlass {
+				return
+			}
+			lastGlass = g
+			hasLastGlass = true
+		} else {
+			hasLastGlass = false
+		}
+		b.surface.restore = next
+		if !b.surface.custom.Peek() {
+			el.Material(b.surface.restore)
+		}
+	})
+	el.Style(
+		sty.TextColor(func() sty.Color { return b.liquidLook(readTheme(), false).text }),
+		sty.Dynamic(func() sty.Attr {
+			if b.surface.custom.Get() {
+				return sty.Shadow(sty.BoxShadow{})
+			}
+			return shadows(b.liquidLook(readTheme(), false).shadows)
+		}),
+	)
+	if b.cfg.variant == Ghost {
+		el.Style(sty.Background(func() sty.Color {
+			if hover.Get() {
+				return readTheme().Muted
+			}
+			return sty.Color{}
+		}))
 	}
-	return look.underline, isInteractiveMaterial(look.material)
+	if getGlow != nil {
+		b.surface.draw = func(p *ui.Painter, r ui.Rect) {
+			gs, gx, gy := getGlow()
+			if gs <= .004 {
+				return
+			}
+			t := ui.Untrack(readTheme)
+			box, radius := r, b.radiusFor(t)
+			if f, ok := b.surface.restore.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
+				box, radius = f.GlowBox(p, r, radius)
+			}
+			glow.Draw(p, box, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+		el.Draw(b.surface.draw)
+	}
+	return isInteractiveMaterial(b.surface.restore)
 }
 
 func isInteractiveMaterial(m ui.Material) bool {
@@ -740,15 +872,15 @@ func isInteractiveMaterial(m ui.Material) bool {
 // painted in. A button's press light follows it, so the light reaches the
 // grown pane's edge instead of stopping at the element's layout box.
 type glowBoxer interface {
-	GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, float32)
+	GlowBox(p *ui.Painter, box ui.Rect, radius float32) (ui.Rect, float32)
 }
 
 // liquid is the glass plugin's face of a variant: the glass itself, what is
 // written on it, and the shadow it stands on.
 type liquid struct {
 	material  ui.Material
-	fill      ui.Color
-	text      ui.Color
+	fill      sty.Color
+	text      sty.Color
 	underline bool
 	shadows   []line
 }
@@ -792,27 +924,7 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 	if paneVariant(b.cfg.variant) {
 		switch b.cfg.skin {
 		case skinLens:
-			m := liquidglass.Material{
-				Style:       liquidglass.Clear,
-				Refraction:  30,
-				Bezel:       16,
-				Specular:    true,
-				Interactive: true,
-			}
-			switch b.cfg.variant {
-			case Primary:
-				m.Tint = t.Primary
-			case Destructive:
-				m.Tint = t.Destructive.Alpha(0.12)
-			case Secondary:
-				m.Refraction = 24
-			case Glass:
-				m.Refraction = 20
-				if b.cfg.strong {
-					m.Tint = theme.Solid(t.Foreground, 16)
-				}
-			}
-			look.material = m
+			look.material = b.lensMaterial(t).WithInteraction()
 		case skinCustom:
 			if b.cfg.liquidFace != nil {
 				look.material = b.cfg.liquidFace(t, b.cfg.variant, hovered)
@@ -820,6 +932,38 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 		}
 	}
 	return look
+}
+
+func (b *Button) lensMaterial(t theme.Theme) liquidglass.Material {
+	m := liquidglass.Material{
+		Style:       liquidglass.Clear,
+		Refraction:  30,
+		Bezel:       16,
+		Specular:    true,
+		Interactive: true,
+		Tint:        b.lensTint(t),
+	}
+	switch b.cfg.variant {
+	case Secondary:
+		m.Refraction = 24
+	case Glass:
+		m.Refraction = 20
+	}
+	return m
+}
+
+func (b *Button) lensTint(t theme.Theme) sty.Color {
+	switch b.cfg.variant {
+	case Primary:
+		return t.Primary
+	case Destructive:
+		return t.Destructive.Alpha(0.12)
+	case Glass:
+		if b.cfg.strong {
+			return theme.Solid(t.Foreground, 16)
+		}
+	}
+	return sty.Color{}
 }
 
 // paneVariant reports whether v draws a pane of glass in the Liquid face.
@@ -834,69 +978,96 @@ func paneVariant(v Variant) bool {
 // focusRing draws the focus ring, eased from 0 to 1 as the stylesheet's
 // transition fades its box-shadow: mygo's own ring comes and goes at once, so
 // the button draws one with the theme's width and offset.
-func (b *Button) focusRing(el ui.Element, t theme.Theme, m metrics, focus float32) {
-	if focus <= 0.01 {
-		return
-	}
-	th := b.c.Theme()
-	w := th.FocusRingWidth
-	if w <= 0 {
-		w = 2
-	}
-	offset := th.FocusRingOffset
-	outer := t.FocusLine.Alpha(focus)
-	gap := t.Background.Alpha(focus)
-	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		stroke := func(distance, width float32, color ui.Color) {
-			box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
-			corner.Stroke(p, box, corner.Uniform(m.radius+distance), width, color)
+func (b *Button) materialTint(m ui.Material, t theme.Theme, hovered bool) sty.Color {
+	switch mat := m.(type) {
+	case glass.Glass:
+		return mat.Tint
+	case *glass.Glass:
+		if mat != nil {
+			return mat.Tint
 		}
-		stroke(offset+w, w, outer)
+	case liquidglass.Material:
+		return mat.Tint
+	case *liquidglass.Material:
+		if mat != nil {
+			return mat.Tint
+		}
+	}
+	return b.liquidLook(t, hovered).fill
+}
+
+func (b *Button) focusRing(el ui.Element, focus *ui.Animated) {
+	ui.Effect(func() { focus.Get(); el.Repaint() })
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		alpha := focus.Peek()
+		if alpha <= .01 {
+			return
+		}
+		th := p.Theme()
+		t := ui.Untrack(b.readTheme)
+		rad := b.radiusFor(t)
+		w := th.FocusRingWidth
+		if w <= 0 {
+			w = 2
+		}
+		offset := th.FocusRingOffset
+		stroke := func(distance, width float32, color sty.Color) {
+			box := ui.Rect{X: r.X - distance, Y: r.Y - distance, W: r.W + 2*distance, H: r.H + 2*distance}
+			corner.Stroke(p, box, corner.Uniform(rad+distance), width, color)
+		}
+		stroke(offset+w, w, t.FocusLine.Alpha(alpha))
 		if offset > 0 {
-			stroke(offset, offset, gap)
+			stroke(offset, offset, t.Background.Alpha(alpha))
 		}
 	})
 }
 
-// content builds the row inside the button: the leading icon, the label or the
-// children given with Content, and the trailing icon.
-func (b *Button) content(m metrics, underline bool) {
-	padL, padR := m.padX, m.padX
-	if b.cfg.leading != nil || b.cfg.loading {
-		padL = m.padXIcon
-	}
-	if b.cfg.trailing != nil && !b.cfg.loading {
-		padR = m.padXIcon
-	}
-
-	row := ui.Row(b.c).Gap(m.gap).AlignItems(ui.Center).Justify(ui.Center)
+func (b *Button) content(m metrics, hover *ui.Signal[bool]) {
+	row := ui.Row().Style(sty.Gap(m.gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Opacity(b.opacity.Get))
 	b.contentRow = row
 	if !m.square {
-		row = row.Padding(0, padR, 0, padL)
-	}
-	label := b.cfg.label
-	if b.cfg.loading && b.cfg.loadingLabel != "" {
-		label = b.cfg.loadingLabel
+		row.Style(sty.Dynamic(func() sty.Attr {
+			left, right := m.padX, m.padX
+			if b.cfg.leading != nil || b.cfg.loading() {
+				left = m.padXIcon
+			}
+			if b.cfg.trailing != nil && !b.cfg.loading() {
+				right = m.padXIcon
+			}
+			return sty.Padding(0, right, 0, left)
+		}))
 	}
 	row.Children(func() {
-		if b.cfg.loading {
-			motion.BusyIndicator(b.c).Size(m.icon, m.icon).AccessHidden(true)
-			if m.square {
-				return
+		ui.Show(b.cfg.loading, func() { motion.BusyIndicator(b.c).Style(sty.Width(m.icon), sty.Height(m.icon)).AccessHidden(true) }, func() {
+			if b.cfg.leading != nil {
+				ui.Icon(b.cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 			}
-		} else if b.cfg.leading != nil {
-			ui.Icon(b.c, b.cfg.leading).Size(m.icon, m.icon)
-		}
-		if b.cfg.content != nil {
-			b.cfg.content()
-		} else if label != "" {
-			text := ui.Text(b.c, label).FontSize(m.font).FontWeight(500).SingleLine()
-			if underline {
-				text.Underline().UnderlineOffset(4)
+		})
+		content := func() {
+			if b.cfg.content != nil {
+				b.cfg.content()
+			} else {
+				label := func() string {
+					if b.cfg.loading() && b.cfg.loadingLabel != "" {
+						return b.cfg.loadingLabel
+					}
+					return b.cfg.label()
+				}
+				ui.Show(func() bool { return label() != "" }, func() {
+					text := ui.Text(label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
+					if b.cfg.variant == Link {
+						text.Style(sty.Underline(hover.Get), sty.UnderlineOffset(4))
+					}
+				})
+			}
+			if b.cfg.trailing != nil {
+				ui.Show(func() bool { return !b.cfg.loading() }, func() { ui.Icon(b.cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon)) })
 			}
 		}
-		if b.cfg.trailing != nil && !b.cfg.loading {
-			ui.Icon(b.c, b.cfg.trailing).Size(m.icon, m.icon)
+		if m.square {
+			ui.Show(func() bool { return !b.cfg.loading() }, content)
+		} else {
+			content()
 		}
 	})
 }
@@ -1013,7 +1184,7 @@ func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool)
 
 // destructiveHairline mixes the failure color into the hairline, as the design
 // system does, and lets the focus ring take it over while the focus is visible.
-func destructiveHairline(t theme.Theme, focused bool) ui.Color {
+func destructiveHairline(t theme.Theme, focused bool) sty.Color {
 	if focused {
 		return theme.Solid(t.Destructive, 40)
 	}

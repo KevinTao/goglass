@@ -1,8 +1,8 @@
 // Package capsule draws a liquid-glass capsule meter for displaying remaining
 // balance or quota percentages in mygo's native UI.
 //
-//	capsule.New(c, 0.83, capsule.Caption("T"), capsule.Liquid(true))
-//	capsule.New(c, 0.18, capsule.Caption("Quota"), capsule.AutoTint(true))
+//	capsule.New(0.83, capsule.Caption("T"), capsule.Liquid(true))
+//	capsule.New(0.18, capsule.Caption("Quota"), capsule.AutoTint(true))
 //
 // Each capsule is a vertical glass vessel with a gently undulating fill and
 // a centered percentage readout. It supports Solid Glass's three faces: the
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -29,6 +30,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -151,10 +153,10 @@ func ValueText(text string) Option {
 
 // Tint sets a custom liquid color. A Transparent tint keeps the theme's
 // progress color.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.tint = color
-		cfg.hasTint = color != ui.Transparent
+		cfg.hasTint = color.A != 0
 	})
 }
 
@@ -178,8 +180,8 @@ func Animated(animated bool) Option {
 }
 
 // Tooltip sets the hover tooltip text on the capsule container.
-func Tooltip(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.tooltip = text })
+func Tooltip[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.tooltip = values.String(text) })
 }
 
 type skin int
@@ -199,12 +201,12 @@ type config struct {
 	label     string
 	valueText string
 	hasValue  bool
-	tint      ui.Color
+	tint      sty.Color
 	hasTint   bool
 	autoTint  bool
 	phase     float64
 	animated  bool
-	tooltip   string
+	tooltip   func() string
 	skin      skin
 	face      Face
 }
@@ -244,18 +246,11 @@ var (
 	}
 )
 
-// pointerState tracks pointer position and drag-induced liquid agitation across frames.
-type pointerState struct {
-	px, py float32
-	hasPos bool
-	slosh  float32
-	tilt   float32
-}
-
 // New builds a liquid-glass capsule meter filled to value (0..1), with opts
-// applied in order. Use c.Key(id) before construction when multiple capsules
-// live in the same parent and need independent level animation states.
-func New(c *ui.Context, value float64, opts ...Option) Capsule {
+// applied in order.
+func New[V ui.FloatValue](value V, opts ...Option) Capsule {
+	c := ui.Current()
+
 	cfg := config{size: MD, animated: true}
 	for _, o := range opts {
 		if o != nil {
@@ -263,31 +258,38 @@ func New(c *ui.Context, value float64, opts ...Option) Capsule {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	w, h := dimensionsFor(cfg)
 	radius := min(w, h) * 0.5
-	known, frac := normalizeFraction(value)
+	read := values.Float(value)
 
 	fontSize := max(float32(11), min(float32(18), w*0.265))
 
-	col := ui.Column(c)
+	col := ui.Column()
 	if !col.Valid() {
 		return Capsule{Element: col}
 	}
-	col.AlignItems(ui.Center).Gap(7).Shrink(0)
-	if cfg.tooltip != "" {
+	col.Style(sty.Align(sty.Center), sty.Gap(7), sty.Shrink(0))
+	if cfg.tooltip != nil {
 		col.Tooltip(cfg.tooltip)
 	}
 
-	shellMat := shellMaterial(t, cfg, radius)
+	var interactiveLens *liquid.Material
+	initialShell := shellMaterial(ui.Untrack(readTheme), cfg, radius)
+	if mat, ok := initialShell.(liquid.Material); ok && mat.Interactive {
+		m := mat.WithInteraction()
+		interactiveLens = &m
+		initialShell = m
+	}
+	shellMat := initialShell
 
 	col.Children(func() {
 		// hoverBox carries the gentle hover lift and scale so follow.Apply can
 		// independently drive press-to-grow and soft-body drag deformation on vessel.
-		hoverBox := ui.Box(c).Shrink(0)
-		var hovered bool
+		hoverBox := ui.Box().Style(sty.Shrink(0))
+		hovered := ui.NewSignal(false)
 		hoverBox.Children(func() {
-			vessel := ui.Box(c).Size(w, h).Radius(radius).Shrink(0).Role(ui.RoleProgress)
+			vessel := ui.Box().Style(sty.Width(w), sty.Height(h), sty.Radius(radius), sty.Shrink(0)).Role(ui.RoleProgress)
 			a11yLabel := cfg.label
 			if a11yLabel == "" {
 				a11yLabel = cfg.caption
@@ -295,102 +297,108 @@ func New(c *ui.Context, value float64, opts ...Option) Capsule {
 			if a11yLabel != "" {
 				vessel.Label(a11yLabel)
 			}
-			if known {
-				vessel.Range(0, 1, frac)
-			} else {
-				vessel.Range(0, 1, -1)
-			}
-			if shellMat != nil {
-				vessel.Material(shellMat)
-			}
-
-			hovered = vessel.Hovered()
-			btn, held := vessel.PressedButton()
-			held = held && btn == 0
-
-			pressGlow, gx, gy := glow.Apply(vessel, held)
-			hoverGlow := vessel.AnimateTo("gg:capsule-hover", motion.Bool(hovered), motion.Color)
-
-			ps := ui.Local(vessel, "gg:capsule-ptr", func() pointerState { return pointerState{} })
-			if ps != nil {
-				if hovered || held {
-					if px, py, ok := vessel.PointerPosition(); ok {
-						ps.px, ps.py, ps.hasPos = px, py, true
-					}
+			vessel.Range(0, 1, func() float64 {
+				known, f := normalizeFraction(read())
+				if !known {
+					return -1
 				}
-				if held {
-					if dx, dy, moved := vessel.Dragged(); moved {
-						speed := float32(math.Hypot(float64(dx), float64(dy)))
-						ps.slosh = min(float32(0.45), ps.slosh*0.85+speed*0.015)
-						ps.tilt = max(float32(-1), min(float32(1), ps.tilt*0.75+dx*0.04))
+				return f
+			})
+			ui.Effect(func() {
+				t := readTheme()
+				next := shellMaterial(t, cfg, radius)
+				if mat, ok := next.(liquid.Material); ok && mat.Interactive {
+					if interactiveLens != nil {
+						m := *interactiveLens
+						m.Tint = mat.Tint
+						next = m
 					} else {
-						ps.slosh *= 0.90
-						ps.tilt *= 0.88
-					}
-				} else {
-					ps.slosh = 0
-					ps.tilt = 0
-				}
-			}
-
-			dragSloshTarget, dragTiltTarget := float32(0), float32(0)
-			if ps != nil {
-				dragSloshTarget = ps.slosh
-				dragTiltTarget = ps.tilt
-			}
-			dragSlosh := vessel.AnimateTo("gg:capsule-drag-slosh", dragSloshTarget, sloshDecaySpring)
-			dragTilt := vessel.AnimateTo("gg:capsule-drag-tilt", dragTiltTarget, sloshDecaySpring)
-
-			displayFrac := float32(frac)
-			if cfg.animated && known {
-				displayFrac = vessel.AnimateTo("gg:capsule-level", float32(frac), levelSpring)
-				displayFrac = motion.Clamp01(displayFrac)
-			}
-			// Slosh energy spikes briefly while the spring is moving the liquid
-			// level or while the user drags the capsule, then settles smoothly.
-			levelDelta := math.Abs(float64(displayFrac) - frac)
-			slosh := levelDelta + float64(max(float32(0), dragSlosh)) + float64(hoverGlow)*0.08
-
-			tint := resolveTint(t, displayFrac, cfg)
-			fillMat := fillMaterial(shellMat, tint)
-
-			valueText := cfg.valueText
-			if !cfg.hasValue {
-				if known {
-					shown := float64(displayFrac)
-					if levelDelta < 0.005 {
-						shown = frac
-					}
-					valueText = fmt.Sprintf("%d%%", int(math.Round(shown*100)))
-				} else {
-					valueText = "—"
-				}
-			}
-
-			glowX, glowY := gx, gy
-			if !held && ps != nil && ps.hasPos {
-				glowX, glowY = ps.px, ps.py
-			}
-			glowStrength := max(pressGlow, hoverGlow*0.32)
-
-			// If a custom shell material grows itself on press (Interactive: true),
-			// expand the inner draw rect by the same margin so the liquid wave and
-			// glow hug the grown glass border with no transparent gap.
-			var growDX, growDY float32
-			if gb, ok := shellMat.(glowBoxer); ok && !c.Preferences().ReduceTransparency {
-				lb := vessel.LayoutBounds()
-				if lb.W > 0 && lb.H > 0 {
-					gbBox, _ := gb.GlowBox(vessel, lb, radius)
-					if gbBox.W > lb.W {
-						growDX = (gbBox.W - lb.W) * 0.5
-					}
-					if gbBox.H > lb.H {
-						growDY = (gbBox.H - lb.H) * 0.5
+						m := mat.WithInteraction()
+						interactiveLens = &m
+						next = m
 					}
 				}
-			}
+				shellMat = next
+				vessel.Material(shellMat)
+				vessel.Repaint()
+			})
 
+			vessel.OnHover(hovered.Set)
+			hover := ui.AnimateTo(func() float32 { return motion.Bool(hovered.Get()) }, motion.Color)
+			glowAt := glow.Track(vessel)
+			drag := ui.NewAnimated(0, sloshDecaySpring)
+			tilt := ui.NewAnimated(0, sloshDecaySpring)
+			var last ui.Point
+			var pointer ui.Point
+			var held bool
+			vessel.OnPointerMove(func(x, y float32) { pointer = ui.Point{X: x, Y: y}; vessel.Repaint() })
+			vessel.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button != 0 {
+					return
+				}
+				switch ev.Kind {
+				case ui.PointerPress:
+					held = true
+				case ui.PointerRelease, ui.PointerCancel:
+					held = false
+				case ui.PointerMove:
+					if held {
+						dx, dy := ev.Window.X-last.X, ev.Window.Y-last.Y
+						speed := float32(math.Hypot(float64(dx), float64(dy)))
+						drag.Jump(min(.45, drag.Peek()*.85+speed*.015))
+						tilt.Jump(max(-1, min(1, tilt.Peek()*.75+dx*.04)))
+						drag.Set(0)
+						tilt.Set(0)
+					}
+				}
+				last = ev.Window
+			})
+			fraction := func() float32 { _, f := normalizeFraction(read()); return float32(f) }
+			level := fraction
+			if cfg.animated && values.Dynamic(value) {
+				display := ui.AnimateTo(fraction, levelSpring)
+				level = func() float32 { return motion.Clamp01(display.Get()) }
+			}
+			ui.Effect(func() {
+				level()
+				read()
+				hover.Get()
+				drag.Get()
+				tilt.Get()
+				vessel.Repaint()
+			})
 			vessel.Draw(func(p *ui.Painter, r ui.Rect) {
+				t := ui.Untrack(readTheme)
+				_, frac := normalizeFraction(read())
+				displayFrac := level()
+				hoverGlow, dragTilt := hover.Peek(), tilt.Peek()
+				pressGlow, glowX, glowY := glowAt()
+				if !held {
+					glowX, glowY = pointer.X, pointer.Y
+				}
+				glowStrength := max(pressGlow, hoverGlow*.32)
+				slosh := math.Abs(float64(displayFrac)-frac) + float64(max(0, drag.Peek())) + float64(hoverGlow)*.08
+
+				tint := resolveTint(t, displayFrac, cfg)
+				fillMat := fillMaterial(shellMat, tint)
+
+				// If a custom shell material grows itself on press (Interactive: true),
+				// expand the inner draw rect by the same margin so the liquid wave and
+				// glow hug the grown glass border with no transparent gap.
+				var growDX, growDY float32
+				if gb, ok := shellMat.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
+					lb := r
+					if lb.W > 0 && lb.H > 0 {
+						gbBox, _ := gb.GlowBox(p, lb, radius)
+						if gbBox.W > lb.W {
+							growDX = (gbBox.W - lb.W) * 0.5
+						}
+						if gbBox.H > lb.H {
+							growDY = (gbBox.H - lb.H) * 0.5
+						}
+					}
+				}
+
 				lvl := float64(displayFrac)
 				hasSurface := lvl > 0 && lvl < 1
 				animateWave := cfg.animated && hasSurface && !p.Preferences().ReduceMotion
@@ -411,15 +419,25 @@ func New(c *ui.Context, value float64, opts ...Option) Capsule {
 					glowStrength, r.X+glowX, r.Y+glowY, tint, shellMat != nil, fillMat)
 			})
 
-			if valueText != "" {
+			if !cfg.hasValue || cfg.valueText != "" {
+				valueText := func() string {
+					if cfg.hasValue {
+						return cfg.valueText
+					}
+					known, frac := normalizeFraction(read())
+					if !known {
+						return "—"
+					}
+					shown := float64(level())
+					if math.Abs(shown-frac) < .005 {
+						shown = frac
+					}
+					return fmt.Sprintf("%d%%", int(math.Round(shown*100)))
+				}
+
 				vessel.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, valueText).
-							FontSize(fontSize).
-							FontWeight(600).
-							LetterSpacing(-0.3).
-							TextColor(t.Foreground).
-							SingleLine()
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Text(valueText).Style(sty.FontSize(fontSize), sty.FontWeight(600), sty.LetterSpacing(-0.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					})
 				})
 			}
@@ -430,23 +448,21 @@ func New(c *ui.Context, value float64, opts ...Option) Capsule {
 			follow.Apply(c, vessel, vessel, follow.Options{
 				Max:    2.0,
 				Deform: 0.09,
-				NoGrow: isInteractiveMaterial(shellMat),
+				NoGrow: isInteractiveMaterial(initialShell),
 			})
 		})
 
-		if !c.Preferences().ReduceMotion {
-			hoverLift := hoverBox.AnimateTo("gg:capsule-hover-lift", motion.Bool(hovered), hoverSpring)
-			hoverBox.Translate(0, -2.5*hoverLift)
-			s := 1 + 0.035*hoverLift
-			hoverBox.Scale(s, s)
-		}
+		lift := ui.AnimateTo(func() float32 { return motion.Bool(hovered.Get()) }, hoverSpring)
+		hoverBox.Style(sty.Dynamic(func() sty.Attr {
+			if c.Preferences().ReduceMotion {
+				return sty.Attr{}
+			}
+			v := lift.Get()
+			return sty.Of(sty.Translate(0, -2.5*v), sty.Scale(1+.035*v))
+		}))
 
 		if cfg.caption != "" {
-			ui.Text(c, cfg.caption).
-				FontSize(12).
-				FontWeight(500).
-				TextColor(t.MutedText).
-				SingleLine()
+			ui.Text(cfg.caption).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
 		}
 	})
 
@@ -466,7 +482,7 @@ func normalizeFraction(v float64) (known bool, frac float64) {
 	return true, v
 }
 
-func resolveTint(t theme.Theme, frac float32, cfg config) ui.Color {
+func resolveTint(t theme.Theme, frac float32, cfg config) sty.Color {
 	if cfg.hasTint {
 		return cfg.tint
 	}
@@ -475,7 +491,7 @@ func resolveTint(t theme.Theme, frac float32, cfg config) ui.Color {
 		case frac <= 0.05:
 			return t.Destructive
 		case frac <= 0.20:
-			return ui.Oklch(0.74, 0.16, 72)
+			return sty.Oklch(0.74, 0.16, 72)
 		}
 	}
 	return t.Progress
@@ -502,7 +518,7 @@ func shellMaterial(t theme.Theme, cfg config, radius float32) ui.Material {
 
 // Match the optics of a glass shell, including Lens's software rendering
 // option on custom shells. Other custom materials leave the wave to Solid.
-func fillMaterial(shell ui.Material, tint ui.Color) ui.Material {
+func fillMaterial(shell ui.Material, tint sty.Color) ui.Material {
 	var softwareLens bool
 	switch shell := shell.(type) {
 	case glass.Glass, *glass.Glass:
@@ -521,7 +537,7 @@ func fillMaterial(shell ui.Material, tint ui.Color) ui.Material {
 }
 
 type glowBoxer interface {
-	GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, float32)
+	GlowBox(p *ui.Painter, box ui.Rect, radius float32) (ui.Rect, float32)
 }
 
 func isInteractiveMaterial(m ui.Material) bool {
@@ -542,7 +558,7 @@ func drawCapsule(
 	p *ui.Painter, r ui.Rect, t theme.Theme,
 	level, phase, slosh, dragTilt float64, hoverGlow float32,
 	glowStrength, glowAbsX, glowAbsY float32,
-	tint ui.Color, hasMaterial bool, fillMat ui.Material,
+	tint sty.Color, hasMaterial bool, fillMat ui.Material,
 ) {
 	if r.W <= 0 || r.H <= 0 {
 		return

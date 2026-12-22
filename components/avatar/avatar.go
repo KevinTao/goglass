@@ -2,8 +2,8 @@
 // circular or rounded-square glass frames showing an image or initials with an
 // optional presence dot — for mygo's native UI.
 //
-//	avatar.New(c, "Ada Lovelace", avatar.MD, avatar.Status(avatar.Online))
-//	avatar.Group(c, []avatar.Member{{Name: "Ada"}, {Name: "Grace"}, {Name: "Linus"}}, avatar.SM)
+//	avatar.New("Ada Lovelace", avatar.MD, avatar.Status(avatar.Online))
+//	avatar.Group([]avatar.Member{{Name: "Ada"}, {Name: "Grace"}, {Name: "Linus"}}, avatar.SM)
 package avatar
 
 import (
@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -83,7 +84,7 @@ func Square(square bool) Option {
 }
 
 // Tint tints the fallback initials avatar surface.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -140,7 +141,7 @@ type config struct {
 	image  *ui.Bitmap
 	status Presence
 	square bool
-	tint   ui.Color
+	tint   sty.Color
 	skin   skin
 	face   ui.Material
 }
@@ -153,7 +154,7 @@ type Member struct {
 	Name   string
 	Image  *ui.Bitmap
 	Status Presence
-	Tint   ui.Color
+	Tint   sty.Color
 }
 
 type metrics struct {
@@ -175,7 +176,9 @@ func metricsFor(s Size) metrics {
 
 // New builds a glass avatar for name (rendering Image if provided, otherwise
 // up to two initials derived from name).
-func New(c *ui.Context, name string, opts ...Option) Avatar {
+func New(name string, opts ...Option) Avatar {
+	c := ui.Current()
+
 	cfg := config{size: MD}
 	for _, o := range opts {
 		if o != nil {
@@ -183,15 +186,14 @@ func New(c *ui.Context, name string, opts ...Option) Avatar {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := metricsFor(cfg.size)
 	radius := m.dim / 2
 	if cfg.square {
 		radius = m.dim * 0.28
 	}
 
-	el := ui.Box(c).Size(m.dim, m.dim).Shrink(0).Radius(radius).
-		AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleImage)
+	el := ui.Box().Style(sty.Width(m.dim), sty.Height(m.dim), sty.Shrink(0), sty.Radius(radius), sty.Align(sty.Center), sty.Justify(sty.Center)).Role(ui.RoleImage)
 	if !el.Valid() {
 		return Avatar{Element: el}
 	}
@@ -199,36 +201,42 @@ func New(c *ui.Context, name string, opts ...Option) Avatar {
 		el.Label(name)
 	}
 
-	textColor := t.Foreground
-	if cfg.tint.A > 0 {
-		textColor = cfg.tint
+	textColor := func() sty.Color {
+		if cfg.tint.A > 0 {
+			return cfg.tint
+		}
+		return readTheme().Foreground
 	}
 
 	mat := materialFor(cfg, m)
 	if cfg.image != nil {
 		img := cfg.image
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
 			p.Clip(r, radius, func() {
 				p.Image(img, r, ui.Cover)
 			})
-			p.Stroke(r, t.Edge, radius, t.Hairline)
+			p.Border(r, t.Edge, t.Hairline, radius)
 		})
 	} else if mat != nil {
 		el.Material(mat)
 	} else {
-		fill := t.Control
-		edge := t.Edge
-		rim := t.ControlRim
-		if cfg.tint.A > 0 {
-			pct := float32(16)
-			if t.Dark {
-				pct = 24
-			}
-			fill = theme.Solid(cfg.tint, pct)
-			edge = theme.Mix(cfg.tint, t.Border, 45)
-			rim = theme.Solid(cfg.tint, 35)
-		}
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			fill := t.Control
+			edge := t.Edge
+			rim := t.ControlRim
+			if cfg.tint.A > 0 {
+				pct := float32(16)
+				if t.Dark {
+					pct = 24
+				}
+				fill = theme.Solid(cfg.tint, pct)
+				edge = theme.Mix(cfg.tint, t.Border, 45)
+				rim = theme.Solid(cfg.tint, 35)
+			}
 			face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
 		})
 	}
@@ -236,18 +244,21 @@ func New(c *ui.Context, name string, opts ...Option) Avatar {
 	if cfg.image == nil {
 		if init := initials(name); init != "" {
 			el.Children(func() {
-				ui.Text(c, init).FontSize(m.font).FontWeight(600).TextColor(textColor).SingleLine()
+				ui.Text(init).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.TextColor(textColor), sty.SingleLine(true))
 			})
 		}
 	}
 
 	if cfg.status != None {
-		dotColor := presenceColor(t, cfg.status)
-		dotScale := motion.Enter(el, "gg:avatar-dot", motion.Toggle)
+		dot := motion.Enter(el, motion.Toggle)
+		ui.Effect(func() { readTheme(); dot.Get(); el.Repaint() })
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			dotScale := dot.Peek()
 			if dotScale <= 0.01 {
 				return
 			}
+			t := ui.Untrack(readTheme)
+			dotColor := presenceColor(t, cfg.status)
 			d := m.dot * dotScale
 			cx := r.X + r.W - m.dot/2
 			cy := r.Y + r.H - m.dot/2
@@ -262,7 +273,7 @@ func New(c *ui.Context, name string, opts ...Option) Avatar {
 
 // Group builds a horizontal overlapping stack of avatars. When maxVisible > 0
 // and len(members) > maxVisible, a "+N" overflow avatar is shown at the end.
-func Group(c *ui.Context, members []Member, maxVisible int, opts ...Option) ui.Element {
+func Group(members []Member, maxVisible int, opts ...Option) ui.Element {
 	cfg := config{size: MD}
 	for _, o := range opts {
 		if o != nil {
@@ -279,7 +290,7 @@ func Group(c *ui.Context, members []Member, maxVisible int, opts ...Option) ui.E
 		overflow = len(members) - maxVisible
 	}
 
-	row := ui.Row(c).AlignItems(ui.Center)
+	row := ui.Row().Style(sty.Align(sty.Center))
 	row.Children(func() {
 		for i, mem := range shown {
 			itemOpts := append([]Option{}, opts...)
@@ -292,15 +303,15 @@ func Group(c *ui.Context, members []Member, maxVisible int, opts ...Option) ui.E
 			if mem.Tint.A > 0 {
 				itemOpts = append(itemOpts, Tint(mem.Tint))
 			}
-			av := New(c, mem.Name, itemOpts...)
+			av := New(mem.Name, itemOpts...)
 			if i > 0 {
-				av.Margin(0, 0, 0, -overlap)
+				av.Style(sty.Margin(0, 0, 0, -overlap))
 			}
 		}
 		if overflow > 0 {
-			av := New(c, "+"+strconv.Itoa(overflow), opts...)
+			av := New("+"+strconv.Itoa(overflow), opts...)
 			if len(shown) > 0 {
-				av.Margin(0, 0, 0, -overlap)
+				av.Style(sty.Margin(0, 0, 0, -overlap))
 			}
 		}
 	})
@@ -328,12 +339,12 @@ func initials(name string) string {
 	return string([]rune{unicode.ToUpper(r1), unicode.ToUpper(r2)})
 }
 
-func presenceColor(t theme.Theme, s Presence) ui.Color {
+func presenceColor(t theme.Theme, s Presence) sty.Color {
 	switch s {
 	case Online:
-		return ui.Oklch(0.65, 0.17, 150)
+		return sty.Oklch(0.65, 0.17, 150)
 	case Away:
-		return ui.Oklch(0.74, 0.16, 78)
+		return sty.Oklch(0.74, 0.16, 78)
 	case Busy:
 		return t.Destructive
 	default: // Offline
@@ -342,7 +353,7 @@ func presenceColor(t theme.Theme, s Presence) ui.Color {
 }
 
 func materialFor(cfg config, m metrics) ui.Material {
-	var tint ui.Color
+	var tint sty.Color
 	if cfg.tint.A > 0 {
 		tint = cfg.tint.Alpha(0.18)
 	}

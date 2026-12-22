@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/toolbar"
@@ -15,8 +16,9 @@ func TestToolbarOverflowTracksActionChanges(t *testing.T) {
 		{ID: "move", Label: "Move record", Group: "organize"},
 		{ID: "copy", Label: "Copy record", Group: "organize"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		toolbar.New(c, actions).FillWidth()
+	rows := ui.NewSignalFunc(actions, nil)
+	tt := ui.NewTester(func() {
+		toolbar.New(rows).Style(sty.Width(sty.Fill))
 	}, 130, 100)
 	if err := tt.Click("More"); err != nil {
 		t.Fatal(err)
@@ -26,6 +28,7 @@ func TestToolbarOverflowTracksActionChanges(t *testing.T) {
 	}
 	tt.CloseMenu()
 	actions = []toolbar.Action{actions[0], actions[2], {ID: "archive", Label: "Archive record", Group: "organize"}}
+	rows.Set(actions)
 	tt.Frame()
 	if err := tt.Click("More"); err != nil {
 		t.Fatal(err)
@@ -35,6 +38,7 @@ func TestToolbarOverflowTracksActionChanges(t *testing.T) {
 	}
 	tt.CloseMenu()
 	actions = nil
+	rows.Set(actions)
 	tt.Frame()
 	if _, ok := tt.Find("More"); ok {
 		t.Fatal("cleared toolbar still exposes an overflow trigger")

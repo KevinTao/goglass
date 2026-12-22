@@ -5,9 +5,11 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/sitecheck"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestResults(t *testing.T) {
@@ -24,8 +26,8 @@ func TestResults(t *testing.T) {
 		{"unknown", sitecheck.Status(255), 0, "Unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				sitecheck.New(c, "Example", tc.status, tc.latency, nil).Width(124)
+			tt := ui.NewTester(func() {
+				sitecheck.New("Example", tc.status, tc.latency, nil).Style(sty.Width(124))
 			}, 200, 80)
 			if !tt.HasText(tc.result) {
 				t.Fatalf("missing %q in %v", tc.result, tt.Texts())
@@ -40,13 +42,13 @@ func TestResults(t *testing.T) {
 func TestCustomRow(t *testing.T) {
 	const latency = 1736 * time.Millisecond
 	const wantResult = "1736 ms · Slow"
-	tt := ui.NewTester(func(c *ui.Context) {
-		row := ui.Row(c).Width(232).Padding(4, 8).Gap(6).AlignItems(ui.Center)
-		sitecheck.ApplySurface(c, row, sitecheck.Slow, nil).Children(func() {
-			sitecheck.Dot(c, sitecheck.Slow)
-			ui.Text(c, "GitHub")
-			ui.Spacer(c)
-			sitecheck.Result(c, sitecheck.Slow, latency)
+	tt := ui.NewTester(func() {
+		row := ui.Row().Style(sty.Width(232), sty.Padding(4, 8), sty.Gap(6), sty.Align(sty.Center))
+		sitecheck.ApplySurface(row, sitecheck.Slow, nil).Children(func() {
+			sitecheck.Dot(sitecheck.Slow)
+			ui.Text("GitHub")
+			ui.Spacer()
+			sitecheck.Result(sitecheck.Slow, latency)
 		})
 	}, 252, 60)
 	site, hasSite := tt.Find("GitHub")
@@ -70,9 +72,9 @@ func TestFaces(t *testing.T) {
 		{"custom", []sitecheck.Option{sitecheck.LiquidWith(customFace{})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Padding(16).Children(func() {
-					sitecheck.New(c, "Example", sitecheck.Normal, 0, tc.opts...).Width(124)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Padding(16)).Children(func() {
+					sitecheck.New("Example", sitecheck.Normal, 0, tc.opts...).Style(sty.Width(124))
 				})
 			}, 200, 80)
 			for _, dark := range []bool{false, true} {
@@ -87,11 +89,11 @@ func TestFaces(t *testing.T) {
 
 func TestReduceTransparency(t *testing.T) {
 	for _, face := range []sitecheck.Option{sitecheck.Solid(true), sitecheck.Liquid(true), sitecheck.Lens(true), sitecheck.LiquidWith(customFace{})} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Fill().Children(func() {
-				for _, bg := range []ui.Color{ui.RGB(0, 0, 0), ui.RGB(255, 255, 255)} {
-					ui.Column(c).Width(156).Padding(16).Background(bg).Children(func() {
-						sitecheck.New(c, "Example", sitecheck.Timeout, 0, face).Width(124)
+		tt := ui.NewTester(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				for _, bg := range []sty.Color{sty.RGB(0, 0, 0), sty.RGB(255, 255, 255)} {
+					ui.Column().Style(sty.Width(156), sty.Padding(16), sty.Background(bg)).Children(func() {
+						sitecheck.New("Example", sitecheck.Timeout, 0, face).Style(sty.Width(124))
 					})
 				}
 			})
@@ -109,5 +111,39 @@ func TestReduceTransparency(t *testing.T) {
 type customFace struct{}
 
 func (customFace) PaintMaterial(p *ui.Painter, r ui.Rect, _ [4]float32) {
-	p.Fill(r, ui.RGB(255, 0, 0), 0)
+	p.Fill(r, sty.RGB(255, 0, 0), 0)
+}
+
+func TestApplySurfaceFirstFrameThemeSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opt  sitecheck.Option
+	}{
+		{"Solid", sitecheck.Solid(true)},
+		{"Liquid", sitecheck.Liquid(true)},
+		{"Lens", sitecheck.Lens(true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := theme.Light(), theme.Dark()
+			a.Control = sty.RGB(255, 0, 0)
+			b.Control = sty.RGB(0, 0, 255)
+			local := ui.NewSignal(a.UI())
+			tt := ui.NewTester(func() {
+				ui.Themed(local).Children(func() {
+					sitecheck.ApplySurface(ui.Box().Style(sty.Width(100), sty.Height(60)), sitecheck.Normal, tc.opt)
+				})
+			}, 130, 90)
+			defer tt.Close()
+			tt.Advance(time.Second)
+			before := tt.Image().RGBAAt(25, 25)
+			local.Set(b.UI())
+			tt.Frame()
+			first := tt.Image().RGBAAt(25, 25)
+			tt.Frame()
+			second := tt.Image().RGBAAt(25, 25)
+			if first != second || first == before {
+				t.Fatalf("%s ApplySurface painted stale color on first frame: first=%v second=%v", tc.name, first, second)
+			}
+		})
+	}
 }

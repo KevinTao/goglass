@@ -2,13 +2,14 @@
 // blocks with a soft sweeping shimmer that respects ReduceMotion — for mygo's
 // native UI.
 //
-//	skeleton.New(c, 220, 16)
-//	skeleton.New(c, 40, 40, skeleton.Circle(true))
-//	skeleton.Lines(c, 3, skeleton.Lens(true))
+//	skeleton.New(220, 16)
+//	skeleton.New(40, 40, skeleton.Circle(true))
+//	skeleton.Lines(3, skeleton.Lens(true))
 package skeleton
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -103,7 +104,9 @@ const shimmerMs = 1500
 
 // New builds a glass skeleton block of width w and height h in DIPs. Passing
 // w <= 0 lets the caller size width with FillWidth() or Grow(1).
-func New(c *ui.Context, w, h float32, opts ...Option) Skeleton {
+func New(w, h float32, opts ...Option) Skeleton {
+	c := ui.Current()
+
 	cfg := config{animated: true}
 	for _, o := range opts {
 		if o != nil {
@@ -111,43 +114,51 @@ func New(c *ui.Context, w, h float32, opts ...Option) Skeleton {
 		}
 	}
 
-	t := theme.Resolve(c)
-	radius := min(t.ControlRadius*0.7, h/2)
-	if cfg.circle {
-		radius = min(w, h) / 2
-		if w <= 0 {
-			radius = h / 2
+	readTheme := theme.Track(c)
+	radiusFor := func(t theme.Theme) float32 {
+		if cfg.radiusSet {
+			return cfg.radius
 		}
-	}
-	if cfg.radiusSet {
-		radius = cfg.radius
+		if cfg.circle {
+			if w <= 0 {
+				return h / 2
+			}
+			return min(w, h) / 2
+		}
+		return min(t.ControlRadius*0.7, h/2)
 	}
 
-	el := ui.Box(c).Height(h).Radius(radius).Shrink(0)
+	el := ui.Box().Style(sty.Height(h), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Shrink(0))
 	if w > 0 {
-		el.Width(w)
+		el.Style(sty.Width(w))
 	}
 	if !el.Valid() {
 		return Skeleton{Element: el}
 	}
 
-	mat := materialFor(t, cfg, h)
-	if mat != nil {
-		el.Material(mat)
+	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
+	if hasMat {
+		ui.Effect(func() {
+			el.Material(materialFor(readTheme(), cfg, h))
+			el.Repaint()
+		})
+	} else {
+		ui.Effect(func() { readTheme(); el.Repaint() })
 	}
 
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		rad := min(radius, min(r.W, r.H)/2)
-		if mat == nil || p.Preferences().ReduceTransparency {
+		t := ui.Untrack(readTheme)
+		rad := min(radiusFor(t), min(r.W, r.H)/2)
+		if !hasMat || p.Preferences().ReduceTransparency {
 			fill := t.Secondary
 			face.Draw(p, r, rad, t.Hairline, fill, t.Edge.Alpha(0.5),
 				[]face.Line{{Y: t.Hairline, C: t.WellShade.Alpha(0.5)}}, 1)
 		}
 		if cfg.animated && !p.Preferences().ReduceMotion {
-			p.AnimationFrame()
+			p.RepaintNext()
 			phase := float32(p.Now().UnixMilli()%shimmerMs) / shimmerMs
 			bandW := max(r.W*0.45, 48)
 			x := r.X - bandW + (r.W+2*bandW)*phase
@@ -159,9 +170,9 @@ func New(c *ui.Context, w, h float32, opts ...Option) Skeleton {
 				p.FillGradient(ui.Rect{X: x, Y: r.Y, W: bandW, H: r.H}, ui.LinearGradient{
 					Angle: 90,
 					Stops: []ui.GradientStop{
-						{Color: ui.Transparent, At: 0},
-						{Color: ui.RGB(255, 255, 255).Alpha(peak), At: 0.5},
-						{Color: ui.Transparent, At: 1},
+						{Color: sty.Transparent, At: 0},
+						{Color: sty.RGB(255, 255, 255).Alpha(peak), At: 0.5},
+						{Color: sty.Transparent, At: 1},
 					},
 				}, 0)
 			})
@@ -172,15 +183,15 @@ func New(c *ui.Context, w, h float32, opts ...Option) Skeleton {
 
 // Lines builds n stacked text-line skeletons, with the last line shortened to
 // 68% width to resemble a paragraph.
-func Lines(c *ui.Context, n int, opts ...Option) ui.Element {
-	col := ui.Column(c).Gap(8).FillWidth()
+func Lines(n int, opts ...Option) ui.Element {
+	col := ui.Column().Style(sty.Gap(8), sty.Width(sty.Fill))
 	col.Children(func() {
 		for i := range n {
-			line := New(c, 0, 12, opts...)
+			line := New(0, 12, opts...)
 			if i == n-1 && n > 1 {
-				line.WidthPercent(68)
+				line.Style(sty.Width(sty.Percent(68)))
 			} else {
-				line.FillWidth()
+				line.Style(sty.Width(sty.Fill))
 			}
 		}
 	})

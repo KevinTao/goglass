@@ -1,16 +1,18 @@
 // Package toolbar arranges GoGlass actions in a keyboard-navigable bar.
 // Actions that do not fit move to the toolbar's More menu.
 //
-//	toolbar.New(c, []toolbar.Action{
+//	toolbar.New([]toolbar.Action{
 //		{ID: "open", Label: "Open", OnClick: openSelection},
 //		{ID: "remove", Label: "Remove", OnClick: requestRemoval},
 //	}, toolbar.Name("Record actions"))
 package toolbar
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/theme"
 )
 
 // Action is a command with a stable ID and a label for assistive technology
@@ -54,7 +56,9 @@ func ButtonOptions(opts ...button.Option) Option {
 
 // New builds a toolbar that places any actions beyond its available width
 // in a native More menu. An action's callback works in either location.
-func New(c *ui.Context, actions []Action, opts ...Option) Toolbar {
+func New[V ui.ListValue[Action]](items V, opts ...Option) Toolbar {
+	c := ui.Current()
+
 	cfg := config{name: "Actions"}
 	for _, opt := range opts {
 		if opt != nil {
@@ -71,35 +75,54 @@ func New(c *ui.Context, actions []Action, opts ...Option) Toolbar {
 		buttonOpts = append(buttonOpts, cfg.buttons...)
 		buttonOpts = append(buttonOpts, button.Name(action.Label), button.Leading(action.Icon),
 			button.Disabled(action.Disabled || action.OnClick == nil), button.OnClick(action.OnClick))
-		if action.ID != "" {
-			c.Key("gg:toolbar:" + action.ID)
-		}
-		button.New(c, label, buttonOpts...)
+
+		button.New(label, buttonOpts...)
 	}
 
-	bar := ui.Toolbar(c, func() {
+	type group struct {
+		key     string
+		actions []Action
+	}
+	groups := func() []group {
+		var actions []Action
+		switch v := any(items).(type) {
+		case []Action:
+			actions = v
+		case func() []Action:
+			actions = v()
+		case ui.Reader[[]Action]:
+			actions = v.Get()
+		}
+		var result []group
 		for first := 0; first < len(actions); {
-			group := actions[first].Group
 			end := first + 1
-			if group != "" {
-				for end < len(actions) && actions[end].Group == group {
-					end++
-				}
+			name := actions[first].Group
+			for name != "" && end < len(actions) && actions[end].Group == name {
+				end++
 			}
-			if end-first == 1 {
-				addAction(actions[first])
-			} else {
-				if actions[first].ID != "" {
-					c.Key("gg:toolbar-group:" + actions[first].ID)
-				}
-				ui.Row(c).AlignItems(ui.Center).Gap(c.Theme().Space(1)).Children(func() {
-					for _, action := range actions[first:end] {
-						addAction(action)
-					}
-				})
+			key := actions[first].ID
+			if key == "" {
+				key = actions[first].Label
 			}
+			result = append(result, group{key, actions[first:end]})
 			first = end
 		}
+		return result
+	}
+	readUI := theme.TrackUI(c)
+	bar := ui.Toolbar(func() {
+		ui.For(groups, func(g group) string { return g.key }, func(g group) {
+			if len(g.actions) == 1 {
+				addAction(g.actions[0])
+				return
+			}
+			ui.Row().Style(sty.Align(sty.Center), sty.Gap(func() float32 { return readUI().Space(1) })).Children(func() {
+				for _, action := range g.actions {
+					addAction(action)
+				}
+			})
+		})
 	}).Label(cfg.name)
+
 	return Toolbar{Element: bar}
 }

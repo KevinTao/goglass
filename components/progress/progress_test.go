@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/progress"
@@ -15,11 +16,11 @@ import (
 // TestAccess checks what assistive technology reads of a bar: its role, its
 // range and value, unknown length as a value below the minimum, and its name.
 func TestAccess(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
-			progress.New(c, 0.25, progress.Label("Quarter")).Width(200)
-			progress.New(c, 1.5, progress.Label("Past full")).Width(200)
-			progress.New(c, -1, progress.Label("Connecting")).Width(200)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
+			progress.New(0.25, progress.Label("Quarter")).Style(sty.Width(200))
+			progress.New(1.5, progress.Label("Past full")).Style(sty.Width(200))
+			progress.New(-1, progress.Label("Connecting")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 300, 160)
@@ -47,11 +48,11 @@ func TestAccess(t *testing.T) {
 
 // TestSizes checks the three thicknesses, and that each bar is a pill.
 func TestSizes(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
-			progress.New(c, 0.5, progress.SM, progress.Label("Small")).Width(200)
-			progress.New(c, 0.5, progress.MD, progress.Label("Medium")).Width(200)
-			progress.New(c, 0.5, progress.LG, progress.Label("Large")).Width(200)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
+			progress.New(0.5, progress.SM, progress.Label("Small")).Style(sty.Width(200))
+			progress.New(0.5, progress.MD, progress.Label("Medium")).Style(sty.Width(200))
+			progress.New(0.5, progress.LG, progress.Label("Large")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 300, 160)
@@ -73,11 +74,11 @@ func TestSizes(t *testing.T) {
 // TestFillSides checks that the fill lies at the start of the track, and at
 // its other end when the bar is reversed.
 func TestFillSides(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Gap(12).Children(func() {
-			progress.New(c, 0.5, progress.Label("Forward")).Width(200)
-			progress.New(c, 0.5, progress.Reverse(true), progress.Label("Reversed")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20), sty.Gap(12)).Children(func() {
+			progress.New(0.5, progress.Label("Forward")).Style(sty.Width(200))
+			progress.New(0.5, progress.Reverse(true), progress.Label("Reversed")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 120)
@@ -115,9 +116,9 @@ func TestFillSides(t *testing.T) {
 // TestUnknownLengthMoves checks that a bar of unknown length paints a segment
 // moving across its track, painted again without building the view.
 func TestUnknownLengthMoves(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			progress.New(c, -1, progress.Label("Syncing")).Width(200)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			progress.New(-1, progress.Label("Syncing")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 80)
@@ -165,12 +166,12 @@ func TestUnknownLengthMoves(t *testing.T) {
 // TestFaces checks that each face paints the fill to the value, over a track
 // that is lighter, and that the faces are not the same drawing.
 func TestFaces(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Gap(12).Children(func() {
-			progress.New(c, 0.6, progress.Label("Solid")).Width(200)
-			progress.New(c, 0.6, progress.Liquid(true), progress.Label("Liquid")).Width(200)
-			progress.New(c, 0.6, progress.Lens(true), progress.Label("Lens")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20), sty.Gap(12)).Children(func() {
+			progress.New(0.6, progress.Label("Solid")).Style(sty.Width(200))
+			progress.New(0.6, progress.Liquid(true), progress.Label("Liquid")).Style(sty.Width(200))
+			progress.New(0.6, progress.Lens(true), progress.Label("Lens")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 160)
@@ -210,9 +211,9 @@ func TestCustomFace(t *testing.T) {
 	var painted int
 	mat := recorder{&painted}
 	called := false
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			progress.New(c, 0.5, progress.Label("Custom"), progress.LiquidWith(
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			progress.New(0.5, progress.Label("Custom"), progress.LiquidWith(
 				func(t theme.Theme) (ui.Material, ui.Material) {
 					called = true
 					return mat, mat
@@ -237,10 +238,10 @@ func (m recorder) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) { 
 // TestImage is a sanity check that the bars draw over a page, not into it: a
 // bar's box has pixels that are not the page's.
 func TestImage(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			progress.New(c, 0.5, progress.Label("Bar")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			progress.New(0.5, progress.Label("Bar")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 80)
@@ -265,11 +266,11 @@ func TestImage(t *testing.T) {
 // TestTint checks that a bar may fill in a color of its own, as a quota bar in
 // a product's color.
 func TestTint(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	red := ui.RGB(200, 30, 30)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			progress.New(c, 0.5, progress.Tint(red), progress.Label("Red")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	red := sty.RGB(200, 30, 30)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			progress.New(0.5, progress.Tint(red), progress.Label("Red")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 80)
@@ -289,10 +290,10 @@ func TestTint(t *testing.T) {
 // TestRightToLeft checks that a bar fills from the right in a right-to-left
 // layout, without Reverse.
 func TestRightToLeft(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Direction(ui.RightToLeft).Children(func() {
-			progress.New(c, 0.5, progress.Label("RTL")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Direction(ui.RightToLeft).Children(func() {
+			progress.New(0.5, progress.Label("RTL")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 80)
@@ -317,10 +318,10 @@ func TestRightToLeft(t *testing.T) {
 // TestReducedTransparency checks that a glass track still reads when the
 // desktop reduces transparency, where clear glass falls back to the page.
 func TestReducedTransparency(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			progress.New(c, 0.5, progress.Liquid(true), progress.Label("Liquid")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			progress.New(0.5, progress.Liquid(true), progress.Label("Liquid")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTesterWith(view, 280, 80, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
@@ -353,10 +354,10 @@ func fillPixel(px color.RGBA) bool {
 // TestNaNDrawsNoFill checks that a NaN value reports unknown length (-1) and
 // draws no fill instead of running the indeterminate sliding animation.
 func TestNaNDrawsNoFill(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			progress.New(c, math.NaN(), progress.Label("Unknown")).Width(200)
+	page := sty.RGB(200, 210, 220)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			progress.New(math.NaN(), progress.Label("Unknown")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 80)
@@ -382,9 +383,9 @@ func TestNaNDrawsNoFill(t *testing.T) {
 // TestIndeterminateReduceMotion checks that an indeterminate bar stays still
 // under ReduceMotion instead of sliding across the track.
 func TestIndeterminateReduceMotion(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			progress.New(c, -1, progress.Label("Syncing")).Width(200)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			progress.New(-1, progress.Label("Syncing")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTesterWith(view, 280, 80, ui.TesterOptions{
@@ -424,15 +425,15 @@ func TestIndeterminateReduceMotion(t *testing.T) {
 
 // TestAnimated checks that Animated(true) smoothly interpolates value changes.
 func TestAnimated(t *testing.T) {
-	v := 0.1
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			progress.New(c, v, progress.Animated(true), progress.Label("Upload")).Width(200)
+	v := ui.NewSignal(0.1)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			progress.New(v, progress.Animated(true), progress.Label("Upload")).Style(sty.Width(200))
 		})
 	}, 280, 80)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
-	v = 0.9
+	v.Set(.9)
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
 	info, _ := tt.AccessByRole(ui.RoleProgress, "Upload")

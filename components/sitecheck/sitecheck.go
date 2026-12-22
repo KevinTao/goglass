@@ -2,14 +2,14 @@
 // compact two-line tile, or compose ApplySurface, Dot, and Result in your own
 // layout.
 //
-//	sitecheck.New(c, "Google", sitecheck.Normal, 846*time.Millisecond)
-//	sitecheck.New(c, "Netflix", sitecheck.Timeout, 0)
+//	sitecheck.New("Google", sitecheck.Normal, 846*time.Millisecond)
+//	sitecheck.New("Netflix", sitecheck.Timeout, 0)
 //
-//	row := ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(6, 10)
-//	sitecheck.ApplySurface(c, row, sitecheck.Normal).Children(func() {
-//		sitecheck.Dot(c, sitecheck.Normal)
-//		ui.Text(c, "Google")
-//		sitecheck.Result(c, sitecheck.Normal, 846*time.Millisecond)
+//	row := ui.Row().Style(sty.Align(sty.Center), sty.Gap(8), sty.Padding(6, 10))
+//	sitecheck.ApplySurface(row, sitecheck.Normal).Children(func() {
+//		sitecheck.Dot(sitecheck.Normal)
+//		ui.Text("Google")
+//		sitecheck.Result(sitecheck.Normal, 846*time.Millisecond)
 //	})
 package sitecheck
 
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -111,10 +112,15 @@ func LiquidWith(material ui.Material) Option {
 
 // ApplySurface gives an unstyled element the theme's control radius and tinted
 // glass finish. The caller chooses its layout, spacing, and contents.
-func ApplySurface(c *ui.Context, el ui.Element, status Status, opts ...Option) ui.Element {
+func ApplySurface(el ui.Element, status Status, opts ...Option) ui.Element {
+	c := ui.Current()
 	if !el.Valid() {
 		return el
 	}
+	return applySurface(c, el, theme.Track(c), status, opts...)
+}
+
+func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, status Status, opts ...Option) ui.Element {
 	var cfg config
 	for _, opt := range opts {
 		if opt != nil {
@@ -122,44 +128,88 @@ func ApplySurface(c *ui.Context, el ui.Element, status Status, opts ...Option) u
 		}
 	}
 
-	t := theme.Resolve(c)
-	accent := statusColor(status, t)
-	radius := t.ControlRadius
-	el.Radius(radius)
+	el.Style(sty.Radius(func() float32 { return readTheme().ControlRadius }))
 
-	var material ui.Material
-	if !c.Preferences().ReduceTransparency {
-		tint := accent.Alpha(0.10)
-		switch cfg.skin {
-		case skinLiquid:
-			material = glass.Glass{Style: glass.Clear, Tint: tint}
-		case skinLens:
-			material = liquid.Material{
-				Style: liquid.Clear, Tint: tint, Refraction: 16, Bezel: 7, Specular: true,
-			}
-		case skinCustom:
-			material = cfg.material
+	paintSolid := func(p *ui.Painter, r ui.Rect) {
+		t := theme.FromUI(p.Theme())
+		if !c.WindowActive().Peek() {
+			t = ui.Untrack(readTheme)
 		}
-	}
-	if material != nil {
-		return el.Material(material)
-	}
-	// The translucent control surface can sit on a backdrop supplied by the caller.
-	fill := face.FlatFill(c, t.Control)
-	tint := accent.Alpha(0.08)
-	return el.Draw(func(p *ui.Painter, r ui.Rect) {
-		face.Draw(p, r, radius, t.Hairline, fill, ui.Transparent, nil, 1)
-		face.Draw(p, r, radius, t.Hairline, tint, t.Edge, []face.Line{
+		accent := statusColor(status, t)
+		fill := t.Control
+		if p.Preferences().ReduceTransparency {
+			bg := p.Theme().Background
+			bg.A = 255
+			fill = fill.Over(bg)
+		}
+		tint := accent.Alpha(0.08)
+		face.Draw(p, r, t.ControlRadius, t.Hairline, fill, sty.Transparent, nil, 1)
+		face.Draw(p, r, t.ControlRadius, t.Hairline, tint, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.ControlRim},
 		}, 1)
-	})
+	}
+
+	switch cfg.skin {
+	case skinLiquid, skinLens:
+		el.Material(themedSurfaceMaterial{
+			c:          c,
+			readTheme:  readTheme,
+			status:     status,
+			lens:       cfg.skin == skinLens,
+			paintSolid: paintSolid,
+		}).Draw(nil)
+		ui.Effect(func() { readTheme(); c.Preferences(); el.Repaint() })
+	case skinCustom:
+		ui.Effect(func() {
+			readTheme()
+			if !c.Preferences().ReduceTransparency && cfg.material != nil {
+				el.Material(cfg.material).Draw(nil)
+			} else {
+				el.Material(nil).Draw(paintSolid)
+			}
+			el.Repaint()
+		})
+	default:
+		el.Material(nil).Draw(paintSolid)
+		ui.Effect(func() { readTheme(); c.Preferences(); el.Repaint() })
+	}
+	return el
+}
+
+type themedSurfaceMaterial struct {
+	c          *ui.Context
+	readTheme  func() theme.Theme
+	status     Status
+	lens       bool
+	paintSolid func(p *ui.Painter, r ui.Rect)
+}
+
+func (m themedSurfaceMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	if p.Preferences().ReduceTransparency {
+		m.paintSolid(p, r)
+		return
+	}
+	t := theme.FromUI(p.Theme())
+	if !m.c.WindowActive().Peek() {
+		t = ui.Untrack(m.readTheme)
+	}
+	tint := statusColor(m.status, t).Alpha(0.10)
+	if m.lens {
+		liquid.Material{
+			Style: liquid.Clear, Tint: tint, Refraction: 16, Bezel: 7, Specular: true,
+		}.PaintMaterial(p, r, radii)
+		return
+	}
+	glass.Glass{Style: glass.Clear, Tint: tint}.PaintMaterial(p, r, radii)
 }
 
 // Dot draws a decorative status indicator. Pair it with visible or accessible
 // status text so the result can be understood without color.
-func Dot(c *ui.Context, status Status) ui.Element {
-	return ui.Box(c).Size(6, 6).Radius(3).Shrink(0).
-		Background(statusColor(status, theme.Resolve(c))).Role(ui.RoleNone)
+func Dot(status Status) ui.Element {
+	c := ui.Current()
+	readTheme := theme.Track(c)
+
+	return ui.Box().Style(sty.Width(6), sty.Height(6), sty.Radius(3), sty.Shrink(0), sty.Background(func() sty.Color { return statusColor(status, readTheme()) })).Role(ui.RoleNone)
 }
 
 // ResultText formats a nonnegative latency in milliseconds for Normal and Slow.
@@ -172,46 +222,49 @@ func ResultText(status Status, latency time.Duration) string {
 }
 
 // Result draws the status and optional latency as themed, single-line text.
-func Result(c *ui.Context, status Status, latency time.Duration) ui.Element {
-	t := theme.Resolve(c)
-	color := statusColor(status, t).MixOklab(t.Foreground, 0.45)
-	return ui.Text(c, ResultText(status, latency)).FontSize(12).FontWeight(500).TextColor(color).
-		SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+func Result(status Status, latency time.Duration) ui.Element {
+	c := ui.Current()
+	readTheme := theme.Track(c)
+
+	return ui.Text(ResultText(status, latency)).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(func() sty.Color {
+		t := readTheme()
+		return statusColor(status, t).MixOklab(t.Foreground, 0.45)
+	}), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
 }
 
 // New draws a two-line tile with the site name above its check result.
-func New(c *ui.Context, site string, status Status, latency time.Duration, opts ...Option) SiteCheck {
-	t := theme.Resolve(c)
+func New(site string, status Status, latency time.Duration, opts ...Option) SiteCheck {
+	c := ui.Current()
+	readTheme := theme.Track(c)
+
 	result := ResultText(status, latency)
-	el := ui.Column(c).Shrink(1).MinWidth(0).Padding(8, 10).Gap(2).
-		AlignItems(ui.Center).Role(ui.RoleGroup).Label(site).Description(result).Tooltip(site + " · " + result)
+	el := ui.Column().Style(sty.Shrink(1), sty.MinWidth(0), sty.Padding(8, 10), sty.Gap(2), sty.Align(sty.Center)).Role(ui.RoleGroup).Label(site).Tooltip(result)
 	if !el.Valid() {
 		return SiteCheck{Element: el}
 	}
-	ApplySurface(c, el, status, opts...)
+	applySurface(c, el, readTheme, status, opts...)
 	el.Children(func() {
-		ui.Text(c, site).FontSize(13).FontWeight(600).TextColor(t.Foreground).
-			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		ui.Row(c).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			Dot(c, status)
-			Result(c, status, latency)
+		ui.Text(site).Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
+		ui.Row().Style(sty.Shrink(1), sty.MinWidth(0), sty.Gap(4), sty.Align(sty.Center)).Children(func() {
+			Dot(status)
+			Result(status, latency)
 		})
 	})
 	return SiteCheck{Element: el}
 }
 
-func statusColor(status Status, t theme.Theme) ui.Color {
+func statusColor(status Status, t theme.Theme) sty.Color {
 	switch status {
 	case Normal:
 		if t.Dark {
-			return ui.Oklch(0.72, 0.16, 150)
+			return sty.Oklch(0.72, 0.16, 150)
 		}
-		return ui.Oklch(0.55, 0.16, 150)
+		return sty.Oklch(0.55, 0.16, 150)
 	case Slow, Timeout:
 		if t.Dark {
-			return ui.Oklch(0.78, 0.15, 78)
+			return sty.Oklch(0.78, 0.15, 78)
 		}
-		return ui.Oklch(0.62, 0.16, 75)
+		return sty.Oklch(0.62, 0.16, 75)
 	default:
 		return t.MutedText
 	}

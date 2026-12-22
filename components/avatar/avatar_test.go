@@ -4,20 +4,21 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/avatar"
 )
 
 func TestInitialsSizesStatusAndGroup(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(12)).Children(func() {
+			ui.Row().Style(sty.Gap(8)).Children(func() {
 				for _, sz := range avatar.Sizes {
-					avatar.New(c, "Ada Lovelace", sz, avatar.Status(avatar.Online))
+					avatar.New("Ada Lovelace", sz, avatar.Status(avatar.Online))
 				}
 			})
-			avatar.Group(c, []avatar.Member{
+			avatar.Group([]avatar.Member{
 				{Name: "Ada Lovelace"},
 				{Name: "Grace Hopper"},
 				{Name: "Linus Torvalds"},
@@ -42,9 +43,9 @@ func TestFaces(t *testing.T) {
 		{"lens", []avatar.Option{avatar.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Fill().Padding(20).Children(func() {
-					avatar.New(c, "Ada", append([]avatar.Option{avatar.Square(true)}, tc.opts...)...)
+			tt := ui.NewTester(func() {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					avatar.New("Ada", append([]avatar.Option{avatar.Square(true)}, tc.opts...)...)
 				})
 			}, 120, 100)
 			tt.Advance(150 * time.Millisecond)

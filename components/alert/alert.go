@@ -2,7 +2,7 @@
 // glass banner for page- or form-level status, warnings, errors or tips — for
 // mygo's native UI.
 //
-//	alert.New(c, "Storage almost full",
+//	alert.New("Storage almost full",
 //		alert.Description("92% of your quota is used."),
 //		alert.Warning,
 //		alert.Action("Upgrade", app.upgrade),
@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -152,7 +153,9 @@ var (
 )
 
 // New builds an inline glass alert banner.
-func New(c *ui.Context, title string, opts ...Option) Alert {
+func New(title string, opts ...Option) Alert {
+	c := ui.Current()
+
 	cfg := config{variant: Default}
 	for _, o := range opts {
 		if o != nil {
@@ -160,145 +163,164 @@ func New(c *ui.Context, title string, opts ...Option) Alert {
 		}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius
+	readTheme := theme.Track(c)
 	role := ui.RoleStatus
 	if cfg.variant == Warning || cfg.variant == Destructive {
 		role = ui.RoleAlert
 	}
 
-	el := ui.Row(c).Padding(12, 14).Gap(10).Radius(radius).AlignItems(ui.Start).
-		Role(role).TextColor(t.Foreground)
+	el := ui.Row().Style(sty.Padding(12, 14), sty.Gap(10), sty.Radius(func() float32 { return readTheme().Radius }), sty.Align(sty.Start)).
+		Role(role).Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !el.Valid() {
 		return Alert{Element: el}
 	}
 	if title != "" {
 		el.Label(title)
 	}
-	if enter := motion.Enter(el, "gg:alert-in", motion.Pop); enter < 0.999 {
-		el.Opacity(motion.Clamp01(enter)).Translate(0, (1-enter)*6)
-	}
+	enter := motion.Enter(el, motion.Pop)
+	el.Style(sty.Opacity(func() float32 { return motion.Clamp01(enter.Get()) }), sty.Y(func() float32 { return (1 - enter.Get()) * 6 }))
 
-	accent, defIcon := variantStyle(t, cfg.variant)
+	_, defIcon := variantStyle(ui.Untrack(readTheme), cfg.variant)
 	ico := defIcon
 	if cfg.customIcon {
 		ico = cfg.icon
 	}
 
-	mat := materialFor(cfg, accent)
-	if mat != nil {
-		el.Material(mat)
+	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
+	if hasMat {
+		ui.Effect(func() {
+			t := readTheme()
+			accent, _ := variantStyle(t, cfg.variant)
+			el.Material(materialFor(cfg, accent))
+		})
 	} else {
-		if t.ControlBlur > 0 {
-			el.Material(glass.Blur{Radius: t.ControlBlur})
-		}
-		el.Border(t.Hairline, ui.Transparent)
-		fill := t.Card
-		edge := t.Edge
-		rim := t.Rim
-		if accent.A > 0 {
-			pct := float32(10)
-			if t.Dark {
-				pct = 16
+		ui.Effect(func() {
+			t := readTheme()
+			if t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				el.Material(nil)
 			}
-			fill = theme.Solid(accent, pct)
-			edge = theme.Mix(accent, t.Border, 45)
-			rim = theme.Solid(accent, 30)
-		}
-		if t.ControlBlur <= 0 {
-			fill = face.FlatFill(c, fill)
-		}
+			el.Repaint()
+		})
+		el.Style(sty.Dynamic(func() sty.Attr {
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+			t := ui.Untrack(readTheme)
+			accent, _ := variantStyle(t, cfg.variant)
+			fill := t.Card
+			edge := t.Edge
+			rim := t.Rim
+			if accent.A > 0 {
+				pct := float32(10)
+				if t.Dark {
+					pct = 16
+				}
+				fill = theme.Solid(accent, pct)
+				edge = theme.Mix(accent, t.Border, 45)
+				rim = theme.Solid(accent, 30)
+			}
+			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				fill = fill.Over(bg)
+			}
+			face.Draw(p, r, t.Radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
 		})
 	}
 
 	el.Children(func() {
 		if ico != nil {
-			color := t.Foreground
-			if accent.A > 0 {
-				color = accent
-			}
-			ui.Box(c).Margin(1, 0, 0, 0).Shrink(0).Children(func() {
-				ui.Icon(c, ico).Size(16, 16).TextColor(color)
+			ui.Box().Style(sty.Margin(1, 0, 0, 0), sty.Shrink(0)).Children(func() {
+				ui.Icon(ico).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color {
+					t := readTheme()
+					accent, _ := variantStyle(t, cfg.variant)
+					if accent.A > 0 {
+						return accent
+					}
+					return t.Foreground
+				}))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+		ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
 			if title != "" {
-				titleColor := t.Foreground
-				if cfg.variant == Destructive {
-					titleColor = t.Destructive
-				}
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).LineHeight(1.3).TextColor(titleColor)
+				ui.Text(title).Style(sty.FontSize(13.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color {
+					t := readTheme()
+					if cfg.variant == Destructive {
+						return t.Destructive
+					}
+					return t.Foreground
+				}))
 			}
 			if cfg.description != "" {
-				ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.4).TextColor(t.MutedText)
+				ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 			}
 		})
 		if cfg.actionLabel != "" {
-			btn := ui.ButtonBase(c).Height(26).Padding(0, 10).Radius(7).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				TextColor(t.Foreground).FocusRing(false).Label(cfg.actionLabel)
-			hov := btn.AnimateTo("gg:alert-act-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:alert-act-press", btn.Pressed(), 0.95)
-			btn.Background(t.Secondary.MixOklab(t.Hover, hov))
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			btn := ui.ButtonBase().Style(sty.Height(26), sty.Padding(0, 10), sty.Radius(7), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground })).FocusRing(false).Label(cfg.actionLabel)
+			hover := ui.NewSignal(false)
+			btn.OnHover(hover.Set)
+			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+			sc := motion.PressScale(btn, 0.95)
+			btn.Style(sty.Scale(sc.Get), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				h := hov.Get()
+				return sty.Of(sty.Background(t.Secondary.MixOklab(t.Hover, h)))
+			}))
+
 			btn.Children(func() {
-				ui.Text(c, cfg.actionLabel).FontSize(12).FontWeight(500).SingleLine()
+				ui.Text(cfg.actionLabel).Style(sty.FontSize(12), sty.FontWeight(500), sty.SingleLine(true))
 			})
-			if btn.Clicked() && cfg.onAction != nil {
-				cfg.onAction()
+			if cfg.onAction != nil {
+				btn.OnClick(cfg.onAction)
 			}
 		}
 		if cfg.onDismiss != nil {
-			btn := ui.ButtonBase(c).Size(20, 20).Shrink(0).Radius(999).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+			btn := ui.ButtonBase().Style(sty.Width(20), sty.Height(20), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
 				FocusRing(false).Label("Dismiss")
-			hov := btn.AnimateTo("gg:alert-cls-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:alert-cls-press", btn.Pressed(), 0.88)
-			btn.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-			if hov > 0.01 {
-				btn.Background(t.Hover.Alpha(hov))
-			}
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			hover := ui.NewSignal(false)
+			btn.OnHover(hover.Set)
+			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+			sc := motion.PressScale(btn, 0.88)
+			btn.Style(sty.Scale(sc.Get), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				h := hov.Get()
+				return sty.Of(sty.TextColor(t.MutedText.MixOklab(t.Foreground, h)), sty.Background(t.Hover.Alpha(h)))
+			}))
+
 			btn.Children(func() {
-				ui.Icon(c, closeIcon).Size(12, 12)
+				ui.Icon(closeIcon).Style(sty.Width(12), sty.Height(12))
 			})
-			if btn.Clicked() {
-				cfg.onDismiss()
-			}
+			btn.OnClick(cfg.onDismiss)
 		}
 	})
 	return Alert{Element: el}
 }
 
-func variantStyle(t theme.Theme, v Variant) (ui.Color, *ui.SVG) {
+func variantStyle(t theme.Theme, v Variant) (sty.Color, *ui.SVG) {
 	switch v {
 	case Info:
 		return t.Progress, infoIcon
 	case Success:
 		if t.Dark {
-			return ui.Oklch(0.72, 0.16, 150), successIcon
+			return sty.Oklch(0.72, 0.16, 150), successIcon
 		}
-		return ui.Oklch(0.55, 0.16, 150), successIcon
+		return sty.Oklch(0.55, 0.16, 150), successIcon
 	case Warning:
 		if t.Dark {
-			return ui.Oklch(0.78, 0.15, 78), warnIcon
+			return sty.Oklch(0.78, 0.15, 78), warnIcon
 		}
-		return ui.Oklch(0.62, 0.16, 75), warnIcon
+		return sty.Oklch(0.62, 0.16, 75), warnIcon
 	case Destructive:
 		return t.Destructive, errorIcon
 	default:
-		return ui.Color{}, infoIcon
+		return sty.Color{}, infoIcon
 	}
 }
 
-func materialFor(cfg config, accent ui.Color) ui.Material {
-	var tint ui.Color
+func materialFor(cfg config, accent sty.Color) ui.Material {
+	var tint sty.Color
 	if accent.A > 0 {
 		tint = accent.Alpha(0.12)
 	}

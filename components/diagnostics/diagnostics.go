@@ -2,15 +2,16 @@
 // caller supplies the data, callbacks, and layout. Each view can stand alone
 // or be placed in a card, toolbar, or another container.
 //
-//	ui.Column(c).Gap(8).Children(func() {
-//		diagnostics.PublicIP(c, "203.0.113.93")
-//		diagnostics.SiteChecks(c, "Site checks", "Checked at 14:02", func() {
-//			sitecheck.New(c, "Google", sitecheck.Normal, 846*time.Millisecond)
+//	ui.Column().Style(sty.Gap(8)).Children(func() {
+//		diagnostics.PublicIP("203.0.113.93")
+//		diagnostics.SiteChecks("Site checks", "Checked at 14:02", func() {
+//			sitecheck.New("Google", sitecheck.Normal, 846*time.Millisecond)
 //		})
 //	})
 package diagnostics
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -18,37 +19,41 @@ import (
 )
 
 // PublicIP displays a caller-supplied public egress IP address.
-func PublicIP(c *ui.Context, ip string) ui.Element {
-	return Field(c, "Public egress IP", ip)
+func PublicIP(ip string) ui.Element {
+	return Field("Public egress IP", ip)
 }
 
 // Location displays a caller-supplied location.
-func Location(c *ui.Context, location string) ui.Element {
-	return Field(c, "Location", location)
+func Location(location string) ui.Element {
+	return Field("Location", location)
 }
 
 // Field displays a label above its value. Use it for custom field labels.
-func Field(c *ui.Context, label, value string) ui.Element {
-	t := theme.Resolve(c)
-	return ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(t.MutedText)
-		ui.Text(c, value).FontSize(17).FontWeight(600).TextColor(t.Foreground)
+func Field(label, value string) ui.Element {
+	c := ui.Current()
+	readTheme := theme.Track(c)
+
+	return ui.Column().Style(sty.Gap(2)).Children(func() {
+		ui.Text(label).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		ui.Text(value).Style(sty.FontSize(17), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	})
 }
 
 // SiteChecks displays an optional title and check time above caller-built
 // content. Pass an empty title or check time to omit that text. The callback
 // chooses how to build and arrange the results and may be nil.
-func SiteChecks(c *ui.Context, title, checked string, content func()) ui.Element {
-	t := theme.Resolve(c)
-	return ui.Column(c).Gap(8).Children(func() {
+func SiteChecks(title, checked string, content func()) ui.Element {
+	c := ui.Current()
+	readTheme := theme.Track(c)
+
+	return ui.Column().Style(sty.Gap(8)).Children(func() {
 		if title != "" || checked != "" {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.SpaceBetween), sty.Gap(8)).Children(func() {
 				if title != "" {
-					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.Foreground)
+					ui.Text(title).Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 				}
 				if checked != "" {
-					ui.Text(c, checked).Key("checked-at").FontSize(12).TextColor(t.MutedText).Role(ui.RoleStatus)
+					ui.Text(checked).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Role(ui.RoleStatus)
 				}
 			})
 		}
@@ -65,16 +70,16 @@ var (
 
 // Refresh builds a round icon button. Use button.OnClick and button.Loading
 // to wire it to the app's check action and busy state.
-func Refresh(c *ui.Context, opts ...button.Option) button.Button {
-	return button.New(c, "", append([]button.Option{
+func Refresh(opts ...button.Option) button.Button {
+	return button.New("", append([]button.Option{
 		button.Secondary, button.IconSM, button.Circle(true), button.Name("Recheck"), button.Leading(refreshIcon),
 	}, opts...)...)
 }
 
 // Details builds a labeled action with a trailing arrow. Use button.OnClick
 // to open the app's chosen detail view.
-func Details(c *ui.Context, label string, opts ...button.Option) button.Button {
-	return button.New(c, label, append([]button.Option{
+func Details(label string, opts ...button.Option) button.Button {
+	return button.New(label, append([]button.Option{
 		button.Ghost, button.SM, button.Trailing(chevronIcon),
 	}, opts...)...)
 }

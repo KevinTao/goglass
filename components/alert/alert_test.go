@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/alert"
@@ -11,12 +12,12 @@ import (
 
 func TestVariantsActionAndDismiss(t *testing.T) {
 	acted, dismissed := false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
 			for _, v := range alert.Variants {
-				alert.New(c, v.String()+" alert", v, alert.Description("Details."))
+				alert.New(v.String()+" alert", v, alert.Description("Details."))
 			}
-			alert.New(c, "Quota warning",
+			alert.New("Quota warning",
 				alert.Warning,
 				alert.Action("Upgrade", func() { acted = true }),
 				alert.OnDismiss(func() { dismissed = true }),
@@ -46,9 +47,9 @@ func TestFaces(t *testing.T) {
 		{"lens", []alert.Option{alert.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					alert.New(c, "Heads up", append([]alert.Option{alert.Info, alert.Description("Glass callout.")}, tc.opts...)...).Width(300)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					alert.New("Heads up", append([]alert.Option{alert.Info, alert.Description("Glass callout.")}, tc.opts...)...).Style(sty.Width(300))
 				})
 			}, 360, 140)
 			tt.Advance(150 * time.Millisecond)

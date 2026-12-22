@@ -1,19 +1,21 @@
 // Package badge draws Solid Glass's badge / tag — a compact glass pill or chip
 // for status, counts, or removable tags — for mygo's native UI.
 //
-//	badge.New(c, "Beta", badge.Primary, badge.SM)
-//	badge.New(c, "Online", badge.Success, badge.Dot(true))
-//	badge.New(c, "Go", badge.Outline, badge.OnDismiss(func() { removeTag("Go") }))
+//	badge.New("Beta", badge.Primary, badge.SM)
+//	badge.New("Online", badge.Success, badge.Dot(true))
+//	badge.New("Go", badge.Outline, badge.OnDismiss(func() { removeTag("Go") }))
 package badge
 
 import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -115,7 +117,7 @@ func Dot(dot bool) Option {
 }
 
 // Tint overrides the badge's accent color.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -184,7 +186,7 @@ type config struct {
 	leading   *ui.SVG
 	trailing  *ui.SVG
 	dot       bool
-	tint      ui.Color
+	tint      sty.Color
 	pill      bool
 	onDismiss func()
 	skin      skin
@@ -214,7 +216,10 @@ func metricsFor(s Size) metrics {
 var closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
 
 // New builds a badge showing label.
-func New(c *ui.Context, label string, opts ...Option) Badge {
+func New[V ui.StringValue](caption V, opts ...Option) Badge {
+	label := values.String(caption)
+	c := ui.Current()
+
 	cfg := config{variant: Default, size: MD, pill: true}
 	for _, o := range opts {
 		if o != nil {
@@ -222,84 +227,114 @@ func New(c *ui.Context, label string, opts ...Option) Badge {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := metricsFor(cfg.size)
-	radius := m.height / 2
-	if !cfg.pill {
-		radius = t.ControlRadius * 0.55
+	radiusFor := func(t theme.Theme) float32 {
+		if cfg.pill {
+			return m.height / 2
+		}
+		return t.ControlRadius * 0.55
 	}
 
-	fill, border, rim, text, accent := colorsFor(t, cfg)
-	el := ui.Row(c).Shrink(0).Height(m.height).Padding(0, m.padX).Gap(m.gap).
-		Radius(radius).AlignItems(ui.Center).Justify(ui.Center).TextColor(text)
+	el := ui.Row().Style(
+		sty.Shrink(0),
+		sty.Height(m.height),
+		sty.Padding(0, m.padX),
+		sty.Gap(m.gap),
+		sty.Radius(func() float32 { return radiusFor(readTheme()) }),
+		sty.Align(sty.Center),
+		sty.Justify(sty.Center),
+		sty.TextColor(func() sty.Color {
+			_, _, _, text, _ := colorsFor(readTheme(), cfg)
+			return text
+		}),
+	)
 	if !el.Valid() {
 		return Badge{Element: el}
 	}
 
-	mat := materialFor(t, cfg, m, accent)
-	if mat != nil {
-		el.Material(mat)
+	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
+	if hasMat {
+		ui.Effect(func() {
+			t := readTheme()
+			_, _, _, _, accent := colorsFor(t, cfg)
+			el.Material(materialFor(t, cfg, m, accent))
+		})
 	} else {
-		if cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline {
-			if t.ControlBlur > 0 {
-				el.Material(glass.Blur{Radius: t.ControlBlur})
-			} else {
-				fill = face.FlatFill(c, fill)
-			}
+		blurVariant := cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline
+		if blurVariant {
+			ui.Effect(func() {
+				t := readTheme()
+				if t.ControlBlur > 0 {
+					el.Material(glass.Blur{Radius: t.ControlBlur})
+				} else {
+					el.Material(nil)
+				}
+			})
 		}
-		el.Border(t.Hairline, ui.Transparent)
+		el.Style(sty.Dynamic(func() sty.Attr {
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			fill, border, rim, _, _ := colorsFor(t, cfg)
+			if blurVariant && t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				fill = fill.Over(bg)
+			}
 			var insets []face.Line
 			if rim.A > 0 {
 				insets = []face.Line{{Y: t.Hairline, C: rim}}
 			}
-			face.Draw(p, r, radius, t.Hairline, fill, border, insets, 1)
+			face.Draw(p, r, radiusFor(t), t.Hairline, fill, border, insets, 1)
 		})
 	}
 
 	el.Children(func() {
 		if cfg.dot {
-			dotColor := accent
-			if dotColor.A == 0 {
-				dotColor = text
-			}
-			ui.Box(c).Size(m.dot, m.dot).Shrink(0).Radius(m.dot / 2).Background(dotColor)
+			ui.Box().Style(sty.Width(m.dot), sty.Height(m.dot), sty.Shrink(0), sty.Radius(m.dot/2), sty.Background(func() sty.Color {
+				_, _, _, text, accent := colorsFor(readTheme(), cfg)
+				if accent.A == 0 {
+					return text
+				}
+				return accent
+			}))
 		}
 		if cfg.leading != nil {
-			ui.Icon(c, cfg.leading).Size(m.icon, m.icon)
+			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 		}
-		if label != "" {
-			ui.Text(c, label).FontSize(m.font).FontWeight(500).SingleLine()
-		}
+		ui.Show(func() bool { return label() != "" }, func() {
+			ui.Text(label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
+		})
 		if cfg.trailing != nil {
-			ui.Icon(c, cfg.trailing).Size(m.icon, m.icon)
+			ui.Icon(cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon))
 		}
 		if cfg.onDismiss != nil {
-			btn := ui.ButtonBase(c).Size(m.icon+2, m.icon+2).Shrink(0).Radius(999).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				FocusRing(false).Label("Dismiss " + label)
-			hov := btn.AnimateTo("gg:badge-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:badge-press", btn.Pressed(), 0.88)
-			btn.TextColor(text.Alpha(0.7 + 0.3*hov))
-			if hov > 0.01 {
-				btn.Background(text.Alpha(0.12 * hov))
-			}
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			btn := ui.ButtonBase().Style(sty.Width(m.icon+2), sty.Height(m.icon+2), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
+				FocusRing(false).Label(func() string { return "Dismiss " + label() })
+			hover := ui.NewSignal(false)
+			btn.OnHover(hover.Set)
+			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+			sc := motion.PressScale(btn, 0.88)
+			btn.Style(sty.Scale(sc.Get), sty.Dynamic(func() sty.Attr {
+				_, _, _, text, _ := colorsFor(readTheme(), cfg)
+				h := hov.Get()
+				return sty.Of(sty.TextColor(text.Alpha(.7+.3*h)), sty.Background(text.Alpha(.12*h)))
+			}))
+
 			btn.Children(func() {
-				ui.Icon(c, closeIcon).Size(m.icon-2, m.icon-2)
+				ui.Icon(closeIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2))
 			})
-			if btn.Clicked() {
-				cfg.onDismiss()
-			}
+			btn.OnClick(cfg.onDismiss)
 		}
 	})
 
 	return Badge{Element: el}
 }
 
-func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent ui.Color) {
+func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent sty.Color) {
 	if cfg.tint.A > 0 {
 		solid := float32(14)
 		if t.Dark {
@@ -323,9 +358,9 @@ func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent ui.Co
 		return theme.Solid(t.Destructive, solid), theme.Mix(t.Destructive, t.Border, 45),
 			theme.Solid(t.Destructive, 30), t.Destructive, t.Destructive
 	case Success:
-		green := ui.Oklch(0.55, 0.16, 150)
+		green := sty.Oklch(0.55, 0.16, 150)
 		if t.Dark {
-			green = ui.Oklch(0.72, 0.16, 150)
+			green = sty.Oklch(0.72, 0.16, 150)
 		}
 		solid := float32(12)
 		if t.Dark {
@@ -334,9 +369,9 @@ func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent ui.Co
 		return theme.Solid(green, solid), theme.Mix(green, t.Border, 45),
 			theme.Solid(green, 30), green, green
 	case Warning:
-		amber := ui.Oklch(0.62, 0.16, 75)
+		amber := sty.Oklch(0.62, 0.16, 75)
 		if t.Dark {
-			amber = ui.Oklch(0.78, 0.15, 78)
+			amber = sty.Oklch(0.78, 0.15, 78)
 		}
 		solid := float32(14)
 		if t.Dark {
@@ -349,8 +384,8 @@ func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent ui.Co
 	}
 }
 
-func materialFor(t theme.Theme, cfg config, m metrics, accent ui.Color) ui.Material {
-	var tint ui.Color
+func materialFor(t theme.Theme, cfg config, m metrics, accent sty.Color) ui.Material {
+	var tint sty.Color
 	switch cfg.variant {
 	case Primary:
 		tint = t.Primary

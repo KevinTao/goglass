@@ -2,7 +2,7 @@
 // clickable ancestor crumbs separated by chevrons or custom dividers, with
 // optional glass pill chrome — for mygo's native UI.
 //
-//	breadcrumb.New(c, breadcrumb.Labels("Workspace", "goglass", "Components"),
+//	breadcrumb.New(breadcrumb.Labels("Workspace", "goglass", "Components"),
 //		breadcrumb.OnSelect(func(i int) { navigate(i) }))
 package breadcrumb
 
@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -167,7 +168,8 @@ func metricsFor(s Size) metrics {
 var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
 
 // New builds a glass breadcrumb navigation trail.
-func New(c *ui.Context, items []Item, opts ...Option) Breadcrumb {
+func New(items []Item, opts ...Option) Breadcrumb {
+	c := ui.Current()
 	cfg := config{size: MD, name: "Breadcrumb", pill: true}
 	for _, o := range opts {
 		if o != nil {
@@ -175,30 +177,42 @@ func New(c *ui.Context, items []Item, opts ...Option) Breadcrumb {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := metricsFor(cfg.size)
 	radius := m.height / 2
 
-	el := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(m.gap).
+	el := ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(m.gap)).
 		Role(ui.RoleNavigation).Label(cfg.name)
 	if !el.Valid() {
 		return Breadcrumb{Element: el}
 	}
 
 	if cfg.pill {
-		el.Height(m.height).Padding(0, m.padX).Radius(radius)
+		el.Style(sty.Height(m.height), sty.Padding(0, m.padX), sty.Radius(radius))
 		mat := materialFor(cfg, m)
 		if mat != nil {
 			el.Material(mat)
 		} else {
-			fill := t.Control
-			if t.ControlBlur > 0 {
-				el.Material(glass.Blur{Radius: t.ControlBlur})
-			} else {
-				fill = face.FlatFill(c, fill)
-			}
-			el.Border(t.Hairline, ui.Transparent)
+			ui.Effect(func() {
+				t := readTheme()
+				if t.ControlBlur > 0 {
+					el.Material(glass.Blur{Radius: t.ControlBlur})
+				} else {
+					el.Material(nil)
+				}
+				el.Repaint()
+			})
+			el.Style(sty.Dynamic(func() sty.Attr {
+				return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+			}))
 			el.Draw(func(p *ui.Painter, r ui.Rect) {
+				t := ui.Untrack(readTheme)
+				fill := t.Control
+				if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+					bg := p.Theme().Background
+					bg.A = 255
+					fill = fill.Over(bg)
+				}
 				face.Draw(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
 			})
 		}
@@ -208,56 +222,63 @@ func New(c *ui.Context, items []Item, opts ...Option) Breadcrumb {
 		for i, item := range items {
 			if i > 0 {
 				if cfg.separator != "" {
-					ui.Text(c, cfg.separator).FontSize(m.font - 1).TextColor(t.MutedText).SingleLine()
+					ui.Text(cfg.separator).Style(sty.FontSize(m.font-1), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
 				} else {
-					ui.Icon(c, chevronIcon).Size(m.icon-1, m.icon-1).TextColor(t.MutedText)
+					ui.Icon(chevronIcon).Style(sty.Width(m.icon-1), sty.Height(m.icon-1), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 				}
 			}
 			isCurrent := i == len(items)-1
 			if isCurrent || item.Disabled {
-				color := t.Foreground
+				disabled := item.Disabled && !isCurrent
 				weight := 600
-				if item.Disabled && !isCurrent {
-					color = t.MutedText.Alpha(0.55)
+				if disabled {
 					weight = 500
 				}
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					if item.Leading != nil {
-						ui.Icon(c, item.Leading).Size(m.icon, m.icon).TextColor(color)
+				color := func() sty.Color {
+					t := readTheme()
+					if disabled {
+						return t.MutedText.Alpha(0.55)
 					}
-					ui.Text(c, item.Label).FontSize(m.font).FontWeight(weight).TextColor(color).SingleLine()
+					return t.Foreground
+				}
+				ui.Row().Style(sty.Gap(4), sty.Align(sty.Center)).Children(func() {
+					if item.Leading != nil {
+						ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(color))
+					}
+					ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(weight), sty.TextColor(color), sty.SingleLine(true))
 				})
 				continue
 			}
 
 			idx := i
 			it := item
-			btn := ui.ButtonBase(c).Padding(2, 5).Gap(4).Radius(6).
-				AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).FocusRing(false).Label(it.Label)
-			hov := btn.AnimateTo("gg:crumb-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:crumb-press", btn.Pressed(), 0.95)
-			btn.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-			if hov > 0.01 {
-				btn.Background(t.HoverFaint.Alpha(hov))
-			}
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			btn := ui.ButtonBase().Style(sty.Padding(2, 5), sty.Gap(4), sty.Radius(6), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false).Label(it.Label)
+			hover := ui.NewSignal(false)
+			btn.OnHover(hover.Set)
+			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+			sc := motion.PressScale(btn, .95)
+			btn.Style(
+				sty.TextColor(func() sty.Color {
+					t := readTheme()
+					return t.MutedText.MixOklab(t.Foreground, hov.Get())
+				}),
+				sty.Background(func() sty.Color { return readTheme().HoverFaint.Alpha(hov.Get()) }),
+				sty.Scale(sc.Get),
+			)
 			btn.Children(func() {
 				if it.Leading != nil {
-					ui.Icon(c, it.Leading).Size(m.icon, m.icon)
+					ui.Icon(it.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 				}
-				ui.Text(c, it.Label).FontSize(m.font).FontWeight(500).SingleLine()
+				ui.Text(it.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 			})
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				if it.OnClick != nil {
 					it.OnClick()
 				}
 				if cfg.onSelect != nil {
 					cfg.onSelect(idx)
 				}
-			}
+			})
 		}
 	})
 	return Breadcrumb{Element: el}

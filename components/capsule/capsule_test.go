@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/capsule"
@@ -30,16 +31,17 @@ func TestCapsule_RendersPercentagesCaptionsAndFaces(t *testing.T) {
 	}
 
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
 			if dark {
 				c.SetTheme(theme.Dark().UI())
 			} else {
 				c.SetTheme(theme.Light().UI())
 			}
-			ui.Row(c).Padding(16).Gap(12).Children(func() {
-				for i, item := range items {
-					c.Key(i)
-					capsule.New(c, item.frac,
+			ui.Row().Style(sty.Padding(16), sty.Gap(12)).Children(func() {
+				for _, item := range items {
+					capsule.New(item.frac,
 						capsule.Caption(item.caption),
 						capsule.Phase(item.phase),
 						capsule.Animated(false),
@@ -71,10 +73,12 @@ func TestCapsule_WaveClipsTheFillForEveryFace(t *testing.T) {
 	} {
 		t.Run(f.name, func(t *testing.T) {
 			render := func(v, phase float64) *image.RGBA {
-				return ui.NewTester(func(c *ui.Context) {
+				return ui.NewTester(func() {
+					c := ui.Current()
+
 					c.SetTheme(theme.Dark().UI())
-					ui.Box(c).Fill().Background(ui.RGBA(18, 44, 56, 1)).Center().Children(func() {
-						capsule.New(c, v, f.opt, capsule.Animated(false), capsule.ValueText(""), capsule.Phase(phase))
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGBA(18, 44, 56, 1)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						capsule.New(v, f.opt, capsule.Animated(false), capsule.ValueText(""), capsule.Phase(phase))
 					})
 				}, 120, 140).Image()
 			}
@@ -98,10 +102,12 @@ func TestCapsule_WaveClipsTheFillForEveryFace(t *testing.T) {
 }
 
 func TestCapsule_WaveAnimatesOverTime(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
 		c.SetTheme(theme.Dark().UI())
-		ui.Box(c).Fill().Background(ui.RGBA(18, 44, 56, 1)).Center().Children(func() {
-			capsule.New(c, 0.55, capsule.Animated(true), capsule.ValueText(""))
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGBA(18, 44, 56, 1)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+			capsule.New(0.55, capsule.Animated(true), capsule.ValueText(""))
 		})
 	}, 120, 140)
 
@@ -115,14 +121,14 @@ func TestCapsule_WaveAnimatesOverTime(t *testing.T) {
 }
 
 func TestCapsule_LevelSpringAnimates(t *testing.T) {
-	val := 0.20
-	tt := ui.NewTester(func(c *ui.Context) {
+	val := ui.NewSignal(0.20)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
 		c.SetTheme(theme.Dark().UI())
-		ui.Column(c).Fill().Center().Gap(8).Children(func() {
-			capsule.New(c, val, capsule.Animated(true))
-			if ui.Button(c, "Bump").Clicked() {
-				val = 0.85
-			}
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(8)).Children(func() {
+			capsule.New(val, capsule.Animated(true))
+			ui.Button("Bump").OnClick(func() { val.Set(.85) })
 		})
 	}, 160, 180)
 
@@ -144,10 +150,12 @@ func TestCapsule_LevelSpringAnimates(t *testing.T) {
 
 func TestCapsule_AutoTintDiffersByThreshold(t *testing.T) {
 	render := func(v float64) *image.RGBA {
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
 			c.SetTheme(theme.Dark().UI())
-			ui.Box(c).Fill().Background(ui.RGBA(18, 44, 56, 1)).Center().Children(func() {
-				capsule.New(c, v, capsule.AutoTint(true), capsule.Animated(false), capsule.ValueText(""))
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGBA(18, 44, 56, 1)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				capsule.New(v, capsule.AutoTint(true), capsule.Animated(false), capsule.ValueText(""))
 			})
 		}, 120, 140)
 		return cloneRGBA(tt.Image())
@@ -160,15 +168,16 @@ func TestCapsule_AutoTintDiffersByThreshold(t *testing.T) {
 }
 
 func TestCapsule_ClampsHandlesNaNAndAccess(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
 		c.SetTheme(theme.Dark().UI())
-		ui.Row(c).Gap(10).Children(func() {
-			c.Key("neg")
-			capsule.New(c, -0.5, capsule.SM, capsule.Label("Empty"), capsule.Animated(false))
-			c.Key("over")
-			capsule.New(c, 1.5, capsule.LG, capsule.Label("Full"), capsule.Animated(false))
-			c.Key("nan")
-			capsule.New(c, math.NaN(),
+		ui.Row().Style(sty.Gap(10)).Children(func() {
+			capsule.New(-0.5, capsule.SM, capsule.Label("Empty"), capsule.Animated(false))
+
+			capsule.New(1.5, capsule.LG, capsule.Label("Full"), capsule.Animated(false))
+
+			capsule.New(math.NaN(),
 				capsule.Dimensions(60, 100),
 				capsule.Caption("N/A"),
 				capsule.Label("Remaining quota"),
@@ -204,10 +213,12 @@ func TestCapsule_ClampsHandlesNaNAndAccess(t *testing.T) {
 }
 
 func TestCapsule_HoverPressAndDragDeform(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
 		c.SetTheme(theme.Dark().UI())
-		ui.Box(c).Fill().Background(ui.RGBA(18, 44, 56, 1)).Center().Children(func() {
-			capsule.New(c, 0.72, capsule.Label("Interactive"), capsule.Animated(false))
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGBA(18, 44, 56, 1)), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+			capsule.New(0.72, capsule.Label("Interactive"), capsule.Animated(false))
 		})
 	}, 180, 180)
 
@@ -221,7 +232,7 @@ func TestCapsule_HoverPressAndDragDeform(t *testing.T) {
 	rest := cloneRGBA(tt.Image())
 
 	// Hover lifts, scales slightly and lights the glass around the pointer.
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Advance(200 * time.Millisecond)
 	hovered := cloneRGBA(tt.Image())
 	if imagesEqual(rest, hovered) {
@@ -229,7 +240,7 @@ func TestCapsule_HoverPressAndDragDeform(t *testing.T) {
 	}
 
 	// Press grows the capsule and brightens the pointer glow.
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Advance(140 * time.Millisecond)
 	pressed := cloneRGBA(tt.Image())
 	if imagesEqual(hovered, pressed) {
@@ -237,7 +248,7 @@ func TestCapsule_HoverPressAndDragDeform(t *testing.T) {
 	}
 
 	// Dragging while held stretches/deforms the capsule and sloshes the liquid.
-	tt.Move(cx+26, cy+10)
+	tt.MoveTo(ui.Point{X: cx + 26, Y: cy + 10})
 	tt.Advance(120 * time.Millisecond)
 	dragged := cloneRGBA(tt.Image())
 	if imagesEqual(pressed, dragged) {
@@ -245,8 +256,8 @@ func TestCapsule_HoverPressAndDragDeform(t *testing.T) {
 	}
 
 	// Releasing springs back to rest.
-	tt.Release(cx+26, cy+10)
-	tt.Move(4, 4)
+	tt.Release(ui.Point{X: cx + 26, Y: cy + 10})
+	tt.MoveTo(ui.Point{X: 4, Y: 4})
 	tt.Advance(700 * time.Millisecond)
 	settled := tt.Image()
 	if imagesEqual(dragged, settled) {
@@ -282,4 +293,24 @@ func imagesEqual(a, b *image.RGBA) bool {
 		}
 	}
 	return true
+}
+
+func TestTooltipFollowsSignal(t *testing.T) {
+	message := ui.NewSignal("One")
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Padding(64, 50)).Children(func() {
+			capsule.New(.5, capsule.Caption("Quota"), capsule.Tooltip(func() string { return "Remaining " + message.Get() }))
+		})
+	}, 320, 260)
+	for _, s := range []string{"One", "Two"} {
+		message.Set(s)
+		tt.Frame()
+		tt.Hover("Quota")
+		tt.Advance(time.Second)
+		if !tt.HasText("Remaining " + s) {
+			t.Fatalf("tooltip for %q missing in %v", s, tt.Texts())
+		}
+		tt.MoveTo(ui.Point{})
+		tt.Advance(time.Second)
+	}
 }
