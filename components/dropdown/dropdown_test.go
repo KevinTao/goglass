@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/dropdown"
@@ -15,7 +16,7 @@ import (
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 // items are the options every test builds, one of them disabled.
 var items = []dropdown.Item{
@@ -26,16 +27,16 @@ var items = []dropdown.Item{
 }
 
 // view is a select of items inside a page, for the tests to reach.
-func view(selected *int, opts ...dropdown.Option) func(*ui.Context) {
+func view(selected *ui.Signal[int], opts ...dropdown.Option) func() {
 	return viewOn(page, selected, opts...)
 }
 
 // viewOn is view on a page of the given color, for the pixel tests.
-func viewOn(bg ui.Color, selected *int, opts ...dropdown.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
+func viewOn(bg sty.Color, selected *ui.Signal[int], opts ...dropdown.Option) func() {
+	return func() {
 		opts := append([]dropdown.Option{dropdown.Name("Size")}, opts...)
-		ui.Column(c).Fill().Background(bg).Padding(20).Children(func() {
-			dropdown.New(c, selected, items, opts...).Width(200)
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(20)).Children(func() {
+			dropdown.New(selected, items, opts...).Style(sty.Width(200))
 		})
 	}
 }
@@ -54,7 +55,7 @@ func trigger(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 func open(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 	t.Helper()
 	a := trigger(t, tt)
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
 	return trigger(t, tt)
 }
@@ -63,7 +64,7 @@ func open(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 // one.
 func option(t *testing.T, tt *ui.Tester, label string) ui.AccessInfo {
 	t.Helper()
-	a, ok := tt.AccessByRole(ui.RoleOption, label)
+	a, ok := tt.AccessByRole(ui.RoleListItem, label)
 	if !ok {
 		t.Fatalf("no option %q", label)
 	}
@@ -74,13 +75,13 @@ func option(t *testing.T, tt *ui.Tester, label string) ui.AccessInfo {
 func choose(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	a := option(t, tt, label)
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
 }
 
 func TestClickChoosesAnOption(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	if a := trigger(t, tt); a.Bounds.W != 200 {
 		t.Errorf("trigger is %v wide; want 200", a.Bounds.W)
@@ -88,7 +89,7 @@ func TestClickChoosesAnOption(t *testing.T) {
 	open(t, tt)
 	found := false
 	for _, a := range tt.AccessAll() {
-		if a.Role == ui.RoleListBox {
+		if a.Role == ui.RoleList {
 			found = true
 			break
 		}
@@ -97,15 +98,15 @@ func TestClickChoosesAnOption(t *testing.T) {
 		t.Error("no list box")
 	}
 	for _, item := range items {
-		if _, ok := tt.AccessByRole(ui.RoleOption, item.Label); !ok {
+		if _, ok := tt.AccessByRole(ui.RoleListItem, item.Label); !ok {
 			t.Errorf("no option %q", item.Label)
 		}
 	}
 	choose(t, tt, "Large")
-	if selected != 2 {
-		t.Errorf("clicking Large chose %d; want 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("clicking Large chose %d; want 2", selected.Peek())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Large"); ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Large"); ok {
 		t.Error("the popup is still open")
 	}
 	tt.Advance(200 * time.Millisecond)
@@ -115,16 +116,16 @@ func TestClickChoosesAnOption(t *testing.T) {
 }
 
 func TestPlaceholder(t *testing.T) {
-	selected := -1
-	tt := ui.NewTester(view(&selected, dropdown.Placeholder("Choose a size")), 300, 240)
+	selected := ui.NewSignal(-1)
+	tt := ui.NewTester(view(selected, dropdown.Placeholder("Choose a size")), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	if !tt.HasText("Choose a size") {
 		t.Fatal("the trigger does not show the placeholder")
 	}
 	open(t, tt)
 	choose(t, tt, "Small")
-	if selected != 0 {
-		t.Errorf("choosing Small left %d; want 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("choosing Small left %d; want 0", selected.Peek())
 	}
 	tt.Advance(200 * time.Millisecond)
 	if tt.HasText("Choose a size") {
@@ -133,8 +134,8 @@ func TestPlaceholder(t *testing.T) {
 }
 
 func TestKeyboard(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
 	if !trigger(t, tt).Focused {
@@ -148,10 +149,10 @@ func TestKeyboard(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(250 * time.Millisecond)
-	if selected != 2 {
-		t.Errorf("Down twice then Enter chose %d; want 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("Down twice then Enter chose %d; want 2", selected.Peek())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Large"); ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Large"); ok {
 		t.Error("the popup stayed open after Enter")
 	}
 	// Home and End move the highlight while the popup is open.
@@ -168,18 +169,18 @@ func TestKeyboard(t *testing.T) {
 }
 
 func TestEscapeCloses(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
 	open(t, tt)
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(200 * time.Millisecond)
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Small"); ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Small"); ok {
 		t.Error("Escape did not close the popup")
 	}
-	if selected != 0 {
-		t.Errorf("Escape chose %d; want the choice left alone", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("Escape chose %d; want the choice left alone", selected.Peek())
 	}
 	if !trigger(t, tt).Focused {
 		t.Error("Escape took the focus off the trigger")
@@ -187,19 +188,18 @@ func TestEscapeCloses(t *testing.T) {
 }
 
 func TestDisabledOption(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	open(t, tt)
 	if a := option(t, tt, "Extra large"); !a.Disabled {
 		t.Errorf("Extra large reads as %+v; want it disabled", a)
 	}
 	choose(t, tt, "Extra large")
-	if selected != 0 {
-		t.Errorf("a disabled option was chosen: %d", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a disabled option was chosen: %d", selected.Peek())
 	}
 	// The keys step over it: End lands on Large, the last enabled option.
-	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	if a := option(t, tt, "Large"); !a.Selected {
 		t.Errorf("End left the highlight on %+v; want Large, past the disabled option", a)
@@ -207,19 +207,20 @@ func TestDisabledOption(t *testing.T) {
 }
 
 func TestChangedAndOnChange(t *testing.T) {
-	selected, changes, last, reported := 0, 0, -1, false
-	view := func(c *ui.Context) {
-		s := dropdown.New(c, &selected, items,
+	selected := ui.NewSignal(0)
+	changes, last, reported := 0, -1, false
+	view := func() {
+		s := dropdown.New(selected, items,
 			dropdown.Name("Size"),
 			dropdown.OnChange(func(i int) { changes++; last = i }))
-		reported = reported || s.Changed()
+		s.OnChange(func() { reported = true })
 	}
 	tt := ui.NewTester(view, 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	open(t, tt)
 	choose(t, tt, "Medium")
-	if selected != 1 {
-		t.Fatalf("selected = %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Fatalf("selected = %d; want 1", selected.Peek())
 	}
 	if changes != 1 || last != 1 {
 		t.Errorf("OnChange ran %d times, last %d; want once with 1", changes, last)
@@ -230,10 +231,10 @@ func TestChangedAndOnChange(t *testing.T) {
 }
 
 func TestExternalChoice(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
-	selected = 2
+	selected.Set(2)
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	if !tt.HasText("Large") {
@@ -250,8 +251,8 @@ func TestSizes(t *testing.T) {
 		{dropdown.MD, 32},
 		{dropdown.LG, 36},
 	} {
-		selected := 0
-		tt := ui.NewTester(view(&selected, tc.size), 300, 260)
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(view(selected, tc.size), 300, 260)
 		tt.Advance(200 * time.Millisecond)
 		a := trigger(t, tt)
 		if math.Abs(float64(a.Bounds.H-tc.height)) > 0.01 {
@@ -278,8 +279,8 @@ func TestFaces(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dark := range []bool{false, true} {
-				selected := 0
-				tt := ui.NewTester(view(&selected, tc.opts...), 300, 240)
+				selected := ui.NewSignal(0)
+				tt := ui.NewTester(view(selected, tc.opts...), 300, 240)
 				tt.SetScale(1)
 				tt.SetDark(dark)
 				tt.Advance(250 * time.Millisecond)
@@ -288,8 +289,8 @@ func TestFaces(t *testing.T) {
 					t.Fatalf("dark=%v: nothing drawn", dark)
 				}
 				choose(t, tt, "Medium")
-				if selected != 1 {
-					t.Errorf("dark=%v: choosing Medium left %d", dark, selected)
+				if selected.Peek() != 1 {
+					t.Errorf("dark=%v: choosing Medium left %d", dark, selected.Peek())
 				}
 			}
 		})
@@ -309,8 +310,8 @@ func glassMaterial() ui.Material {
 // TestFieldFace checks the trigger's face: the field's fill over the page, in
 // a hairline, lit along its top edge.
 func TestFieldFace(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 320, 120)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 320, 120)
 	tt.SetScale(1)
 	tt.Advance(250 * time.Millisecond)
 	a := trigger(t, tt)
@@ -332,8 +333,8 @@ func TestFieldFace(t *testing.T) {
 // TestPopupFace checks the popup: nearly white glass over the page, with the
 // option highlighted lying darker on it.
 func TestPopupFace(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 320, 260)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 320, 260)
 	tt.SetScale(1)
 	tt.Advance(250 * time.Millisecond)
 	open(t, tt)
@@ -361,8 +362,8 @@ func TestPopupFace(t *testing.T) {
 // TestCheckMark checks that the option chosen keeps a check, in the column
 // every option reserves for it.
 func TestCheckMark(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 320, 260)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 320, 260)
 	tt.SetScale(1)
 	tt.Advance(250 * time.Millisecond)
 	open(t, tt)
@@ -392,8 +393,8 @@ func TestCheckMark(t *testing.T) {
 // is on it, as a field does.
 func TestFocusLine(t *testing.T) {
 	for _, liquid := range []bool{false, true} {
-		selected := 0
-		tt := ui.NewTester(view(&selected, dropdown.Liquid(liquid)), 320, 120)
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(view(selected, dropdown.Liquid(liquid)), 320, 120)
 		tt.SetScale(1)
 		a := trigger(t, tt)
 		edge := func() uint8 {
@@ -409,22 +410,22 @@ func TestFocusLine(t *testing.T) {
 }
 
 func TestDisabledTrigger(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected, dropdown.Disabled(true)), 320, 120)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected, dropdown.Disabled(true)), 320, 120)
 	tt.Advance(200 * time.Millisecond)
 	if a := trigger(t, tt); !a.Disabled {
 		t.Errorf("the trigger reads as %+v; want it disabled", a)
 	}
-	tt.ClickAt(110, 40)
+	tt.ClickAt(ui.Point{X: 110, Y: 40})
 	tt.Advance(200 * time.Millisecond)
-	if _, ok := tt.AccessByRole(ui.RoleOption, "Small"); ok {
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Small"); ok {
 		t.Error("a disabled select opened")
 	}
 }
 
 func TestInvalidTrigger(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected, dropdown.Invalid(true)), 320, 120)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected, dropdown.Invalid(true)), 320, 120)
 	tt.Advance(250 * time.Millisecond)
 	if a := trigger(t, tt); !a.Invalid {
 		t.Errorf("the trigger reads as %+v; want it invalid", a)
@@ -435,9 +436,9 @@ func TestSelected(t *testing.T) {
 	if got := (dropdown.Dropdown{}).Selected(); got >= 0 {
 		t.Errorf("a zero select reports %d; want no choice", got)
 	}
-	selected := 2
-	tt := ui.NewTester(func(c *ui.Context) {
-		s := dropdown.New(c, &selected, items, dropdown.Name("Size"))
+	selected := ui.NewSignal(2)
+	tt := ui.NewTester(func() {
+		s := dropdown.New(selected, items, dropdown.Name("Size"))
 		if s.Selected() != 2 {
 			t.Errorf("Selected = %d; want 2", s.Selected())
 		}
@@ -446,15 +447,15 @@ func TestSelected(t *testing.T) {
 }
 
 func TestAccessibleName(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 300, 240)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	a := trigger(t, tt)
 	if a.Name != "Size" {
 		t.Errorf("the trigger is named %q; want Size", a.Name)
 	}
 	open(t, tt)
-	if a, ok := tt.AccessByRole(ui.RoleOption, "Medium"); !ok || a.Name != "Medium" {
+	if a, ok := tt.AccessByRole(ui.RoleListItem, "Medium"); !ok || a.Name != "Medium" {
 		t.Errorf("the option reads as %+v, found %v; want it named Medium", a, ok)
 	}
 }
@@ -475,14 +476,14 @@ func TestLabels(t *testing.T) {
 // when one of them has an icon, so the labels share a left edge.
 func TestOptionIconsAlign(t *testing.T) {
 	icon := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/></svg>`))
-	selected := -1
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			dropdown.New(c, &selected, []dropdown.Item{
+	selected := ui.NewSignal(-1)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			dropdown.New(selected, []dropdown.Item{
 				{Label: "Inbox", Leading: icon},
 				{Label: "Archive of everything"},
 				{Label: "Go"},
-			}, dropdown.Name("Size"), dropdown.Placeholder("Choose")).Width(220)
+			}, dropdown.Name("Size"), dropdown.Placeholder("Choose")).Style(sty.Width(220))
 		})
 	}
 	tt := ui.NewTester(view, 320, 260)
@@ -508,16 +509,16 @@ func TestOptionIconsAlign(t *testing.T) {
 // TestFollowsThePointer checks that a trigger pressed and dragged follows the
 // pointer just enough to read as glass, and settles back.
 func TestFollowsThePointer(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 420, 140)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 420, 140)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
 	before := trigger(t, tt)
 	x, y := before.Bounds.X+before.Bounds.W/2, before.Bounds.Y+before.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+30*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + 30*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	after := trigger(t, tt)
@@ -528,7 +529,7 @@ func TestFollowsThePointer(t *testing.T) {
 	if after.Bounds.W <= before.Bounds.W+0.2 {
 		t.Errorf("the trigger is %v wide after the drag; want it stretched from %v", after.Bounds.W, before.Bounds.W)
 	}
-	tt.Release(x+30, y)
+	tt.Release(ui.Point{X: x + 30, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	settled := trigger(t, tt)
 	if math.Abs(float64(settled.Bounds.X+settled.Bounds.W/2-beforeCenter)) > 0.75 {
@@ -537,11 +538,11 @@ func TestFollowsThePointer(t *testing.T) {
 }
 
 func TestOpenAndSelected(t *testing.T) {
-	selected := 1
+	selected := ui.NewSignal(1)
 	opened := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		s := dropdown.New(c, &selected, items, dropdown.Name("Size"))
-		opened = s.Open()
+	tt := ui.NewTester(func() {
+		s := dropdown.New(selected, items, dropdown.Name("Size"))
+		ui.Effect(func() { opened = s.Open() })
 	}, 300, 240)
 	tt.Advance(200 * time.Millisecond)
 	if opened {
@@ -560,10 +561,10 @@ func TestLongListScrolls(t *testing.T) {
 	for i := range options {
 		options[i].Label = fmt.Sprintf("Option %02d", i)
 	}
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			dropdown.New(c, &selected, options, dropdown.Name("Long")).Width(200)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			dropdown.New(selected, options, dropdown.Name("Long")).Style(sty.Width(200))
 		})
 	}, 360, 500)
 	tt.SetScale(1)
@@ -572,9 +573,9 @@ func TestLongListScrolls(t *testing.T) {
 	if !ok {
 		t.Fatal("no trigger")
 	}
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 	tt.Advance(250 * time.Millisecond)
-	first, ok := tt.AccessByRole(ui.RoleOption, "Option 00")
+	first, ok := tt.AccessByRole(ui.RoleListItem, "Option 00")
 	if !ok {
 		t.Fatal("no first option")
 	}
@@ -585,7 +586,7 @@ func TestLongListScrolls(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Advance(300 * time.Millisecond)
-	last, ok := tt.AccessByRole(ui.RoleOption, "Option 39")
+	last, ok := tt.AccessByRole(ui.RoleListItem, "Option 39")
 	if !ok {
 		t.Fatal("no last option")
 	}
@@ -597,23 +598,23 @@ func TestLongListScrolls(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(200 * time.Millisecond)
-	if selected != 39 {
-		t.Errorf("Enter chose %d; want 39", selected)
+	if selected.Peek() != 39 {
+		t.Errorf("Enter chose %d; want 39", selected.Peek())
 	}
 }
 
 // TestPopupUnfolds checks the popup's entrance: it starts transparent and
 // grows in to the thickest pane rather than appearing whole.
 func TestPopupUnfolds(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 360, 320)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 360, 320)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
 	a := trigger(t, tt)
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 	var panel ui.Rect
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleListBox {
+		if info.Role == ui.RoleList {
 			panel = info.Bounds
 			break
 		}
@@ -640,8 +641,8 @@ func TestPopupUnfolds(t *testing.T) {
 // TestHoverSlidesTheHighlight checks that moving the pointer from one option
 // to another slides the one state there on a spring, rather than switching it.
 func TestHoverSlidesTheHighlight(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 360, 320)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 360, 320)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
 	open(t, tt)
@@ -657,7 +658,7 @@ func TestHoverSlidesTheHighlight(t *testing.T) {
 	}
 	// The pointer moves to Medium: the state starts its slide at Small, so it
 	// is still there as the frame begins.
-	tt.Move(medium.Bounds.X+medium.Bounds.W/2, medium.Bounds.Y+medium.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: medium.Bounds.X + medium.Bounds.W/2, Y: medium.Bounds.Y + medium.Bounds.H/2})
 	tt.Frame()
 	if lagging := at(small.Bounds); lagging > before+2 {
 		t.Errorf("the state reads %d at Small as the pointer moves; want its %d", lagging, before)
@@ -672,9 +673,9 @@ func TestHoverSlidesTheHighlight(t *testing.T) {
 // TestGlassHoverSlidesTheHighlight checks the same slide on a glass popup,
 // where the state is a pane of the plugin's clear glass.
 func TestGlassHoverSlidesTheHighlight(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	// A dark page, so the glass state stands out from the plain option.
-	tt := ui.NewTester(viewOn(ui.RGB(20, 22, 26), &selected, dropdown.Liquid(true)), 360, 320)
+	tt := ui.NewTester(viewOn(sty.RGB(20, 22, 26), selected, dropdown.Liquid(true)), 360, 320)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
 	open(t, tt)
@@ -687,7 +688,7 @@ func TestGlassHoverSlidesTheHighlight(t *testing.T) {
 	if smallBefore <= mediumBefore {
 		t.Fatalf("the glass state reads %d on the choice, %d on the plain option; want it lighter", smallBefore, mediumBefore)
 	}
-	tt.Move(medium.Bounds.X+medium.Bounds.W/2, medium.Bounds.Y+medium.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: medium.Bounds.X + medium.Bounds.W/2, Y: medium.Bounds.Y + medium.Bounds.H/2})
 	tt.Advance(500 * time.Millisecond)
 	smallAfter, mediumAfter := at(small.Bounds), at(medium.Bounds)
 	if mediumAfter <= smallAfter {
@@ -701,16 +702,16 @@ func TestGlassHoverSlidesTheHighlight(t *testing.T) {
 // TestClearableSearchAndGroups checks Clearable, MaxHeight, Searchable, and
 // Group/Divider options on dropdown.
 func TestClearableSearchAndGroups(t *testing.T) {
-	choice := 1
+	choice := ui.NewSignal(1)
 	last := 99
 	items := []dropdown.Item{
 		{Label: "Apple", Group: "Fruit"},
 		{Label: "Banana", Group: "Fruit"},
 		{Label: "Carrot", Group: "Vegetable", Divider: true},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			dropdown.New(c, &choice, items,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			dropdown.New(choice, items,
 				dropdown.Name("Food"),
 				dropdown.Placeholder("Pick one"),
 				dropdown.Clearable(true),
@@ -718,7 +719,7 @@ func TestClearableSearchAndGroups(t *testing.T) {
 				dropdown.SearchPlaceholder("Filter food"),
 				dropdown.MaxHeight(200),
 				dropdown.OnChange(func(i int) { last = i }),
-			).Width(220)
+			).Style(sty.Width(220))
 		})
 	}, 320, 320)
 	tt.Advance(100 * time.Millisecond)
@@ -727,8 +728,8 @@ func TestClearableSearchAndGroups(t *testing.T) {
 	if err := tt.Click("Clear"); err != nil {
 		t.Fatalf("clear button missing: %v", err)
 	}
-	if choice != -1 || last != -1 {
-		t.Errorf("after Clear choice=%d last=%d; want -1, -1", choice, last)
+	if choice.Peek() != -1 || last != -1 {
+		t.Errorf("after Clear choice=%d last=%d; want -1, -1", choice.Peek(), last)
 	}
 
 	// Open popup, verify groups render, and filter via Searchable.
@@ -753,11 +754,11 @@ func TestClearableSearchAndGroups(t *testing.T) {
 }
 
 func TestPill(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	for _, pill := range []bool{true, false} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(16).Children(func() {
-				dropdown.New(c, &selected, dropdown.Labels("Alpha", "Beta"), dropdown.Name("Pick"), dropdown.Pill(pill))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+				dropdown.New(selected, dropdown.Labels("Alpha", "Beta"), dropdown.Name("Pick"), dropdown.Pill(pill))
 			})
 		}, 320, 220)
 		tt.Advance(150 * time.Millisecond)

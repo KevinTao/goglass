@@ -2,7 +2,7 @@
 // modal with real-time search filtering, grouped commands, shortcut hints, and
 // keyboard navigation — for mygo's native UI.
 //
-//	command.New(c, &app.cmdOpen, items,
+//	command.New(app.cmdOpen, items,
 //		command.Placeholder("Type a command or search…"),
 //		command.OnSelect(func(i int) { ... }),
 //	)
@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -133,31 +134,24 @@ type config struct {
 // while closed).
 type Command struct {
 	ui.Element
-	selected  int
-	dismissed bool
+	selected *ui.Signal[int]
 }
 
-// Selected returns the original index of the item activated in this frame, or
-// -1 if none was selected.
-func (cmd Command) Selected() int { return cmd.selected }
-
-// Dismissed reports whether the palette was dismissed in this frame.
-func (cmd Command) Dismissed() bool {
-	return cmd.dismissed || cmd.Element.Dismissed()
+// Selected returns the last activated index, or -1 until the user selects
+// an item in the current session.
+func (cmd Command) Selected() int {
+	if cmd.selected == nil {
+		return -1
+	}
+	return cmd.selected.Get()
 }
 
 var searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`))
 
-type paletteState struct {
-	entered   bool
-	focused   bool
-	query     string
-	lastQuery string
-	active    int
-}
+// New shows a glass ⌘K command palette while open is true.
+func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
+	c := ui.Current()
 
-// New shows a glass ⌘K command palette while *open is true.
-func New(c *ui.Context, open *bool, items []Item, opts ...Option) Command {
 	cfg := config{
 		placeholder: "Type a command or search…",
 		emptyText:   "No matching commands",
@@ -170,78 +164,82 @@ func New(c *ui.Context, open *bool, items []Item, opts ...Option) Command {
 		}
 	}
 	if open == nil {
-		return Command{selected: -1}
+		return &Command{}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius * 1.4
-	chosen := -1
-	closed := false
-
-	panel := ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		winW, _ := c.Size()
-		w := cfg.width
-		if winW > 0 {
-			w = min(w, max(winW-40, 260))
+	readTheme := theme.Track(c)
+	radius := func() float32 { return readTheme().Radius * 1.4 }
+	view := &Command{selected: ui.NewSignal(-1)}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			view.selected.Set(-1)
 		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		view.Element = panel
+		window := c.Size()
+		width := func() float32 { return min(cfg.width, max(window.Get().Width-40, 260)) }
 
-		scrim := ui.RGB(0, 0, 0).Alpha(0.30)
-		if t.Dark {
-			scrim = ui.RGB(0, 0, 0).Alpha(0.48)
-		}
-		scrimFade := motion.Enter(backdrop, "gg:cmd-scrim", motion.FastFade)
-		backdrop.Background(scrim.Alpha(motion.Clamp01(scrimFade))).AlignItems(ui.Start).Justify(ui.Center).Padding(72, 20, 20, 20)
+		scrimFade := motion.Enter(backdrop, motion.FastFade)
+		backdrop.Style(sty.Background(func() sty.Color {
+			scrim := sty.RGB(0, 0, 0).Alpha(0.30)
+			if readTheme().Dark {
+				scrim = sty.RGB(0, 0, 0).Alpha(0.48)
+			}
+			return scrim.Alpha(motion.Clamp01(scrimFade.Get()))
+		}), sty.Align(sty.Start), sty.Justify(sty.Center), sty.Padding(72, 20, 20, 20))
 
-		panel.Width(w).Radius(radius).Clip().Role(ui.RoleDialog).Label("Command Palette").
-			TextColor(t.Foreground).
-			Shadow(0, 24, 60, -18, t.Shade).Shadow(0, 6, 16, -6, t.Lift)
+		panel.Style(sty.Width(width), sty.Radius(radius), sty.Overflow(sty.Clip)).Role(ui.RoleDialog).Label("Command Palette").Style(
+			sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+			sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
+			}),
+		)
 
 		mat := materialFor(cfg)
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			face.ApplyPane(c, panel, t.Blur, t.Popover)
+			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			ui.Effect(func() { readTheme(); panel.Repaint() })
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
-				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
+				t := ui.Untrack(readTheme)
+				rad := t.Radius * 1.4
+				face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},
 					{Y: -t.Hairline, C: t.PopoverUnder},
 				}, 1)
-				face.Ring(p, r, radius, t.Hairline, t.PopoverEdge)
+				face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
 			})
 		}
 
-		st := ui.Local(panel, "gg:cmd-state", func() paletteState { return paletteState{} })
-		if st == nil {
-			fallback := paletteState{}
-			st = &fallback
-		}
-
-		pop := motion.Enter(panel, "gg:cmd-pop", motion.Pop)
-		panel.Opacity(motion.Clamp01(pop)).Translate(0, -8*(1-pop)).Scale(0.97+0.03*pop, 0.97+0.03*pop)
-
-		// Filter matching items in original order.
-		q := strings.ToLower(strings.TrimSpace(st.query))
-		filtered := make([]int, 0, len(items))
-		for i, it := range items {
-			if q == "" || matches(it, q) {
-				filtered = append(filtered, i)
+		pop := motion.Enter(panel, motion.Pop)
+		panel.Style(sty.Dynamic(func() sty.Attr {
+			v := pop.Get()
+			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(0, -8*(1-v)), sty.Scale(.97+.03*v))
+		}))
+		query := ui.NewSignal("")
+		current := ui.NewSignal(-1)
+		var filtered []int
+		ui.Watch(query.Get, func(text, _ string) {
+			// Filter matching items in original order.
+			q := strings.ToLower(strings.TrimSpace(text))
+			filtered = make([]int, 0, len(items))
+			for i, it := range items {
+				if q == "" || matches(it, q) {
+					filtered = append(filtered, i)
+				}
 			}
-		}
 
-		if st.query != st.lastQuery {
-			st.lastQuery = st.query
-			st.active = firstEnabled(items, filtered)
-		} else if st.active < 0 || st.active >= len(filtered) || (len(filtered) > 0 && items[filtered[st.active]].Disabled) {
-			st.active = firstEnabled(items, filtered)
-		}
-
+			current.Set(firstEnabled(items, filtered))
+		})
 		activate := func(origIdx int) {
 			if origIdx < 0 || origIdx >= len(items) || items[origIdx].Disabled {
 				return
 			}
-			chosen = origIdx
-			*open = false
-			closed = true
+			view.selected.Set(origIdx)
+			open.Set(false)
 			if items[origIdx].OnSelect != nil {
 				items[origIdx].OnSelect()
 			}
@@ -252,131 +250,141 @@ func New(c *ui.Context, open *bool, items []Item, opts ...Option) Command {
 
 		panel.Children(func() {
 			// Search header
-			var field ui.Element
-			ui.Row(c).Height(48).Padding(0, 16).Gap(10).AlignItems(ui.Center).
-				BorderWidth(0, 0, t.Hairline, 0).BorderColor(t.Border).Children(func() {
-				ui.Icon(c, searchIcon).Size(16, 16).TextColor(t.MutedText).Shrink(0)
-				field = ui.TextInputBase(c, &st.query)
-				if field.Valid() {
-					field.Grow(1).FillHeight().Background(ui.Transparent).Border(0, ui.Transparent).
-						FocusRing(false).FontSize(14.5).TextColor(t.Foreground).
-						Placeholder(cfg.placeholder).PlaceholderColor(t.MutedText).
-						Label("Search commands")
-					if !st.focused {
-						st.focused = true
-						field.Focus()
+
+			ui.Row().Style(sty.Height(48), sty.Padding(0, 16), sty.Gap(10), sty.Align(sty.Center), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Of(sty.BorderWidth(0, 0, t.Hairline, 0), sty.BorderColor(t.Border))
+			})).Children(func() {
+				ui.Icon(searchIcon).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.Shrink(0))
+				field := ui.TextInputBase(query)
+				field.Placeholder(cfg.placeholder).OnSubmit(func() {
+					if i := current.Peek(); i >= 0 && i < len(filtered) {
+						activate(filtered[i])
 					}
-				}
+				})
+				field.Element.Style(
+					sty.Grow(1),
+					sty.Height(sty.Fill),
+					sty.Background(sty.Transparent),
+					sty.BorderWidth(0),
+					sty.FontSize(14.5),
+					sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+					sty.PlaceholderColor(func() sty.Color { return readTheme().MutedText }),
+				).FocusRing(false).Label("Search commands").AutoFocus()
+				field.Element.OnKey(func(k ui.KeyEvent) bool {
+					if k.Mods != 0 {
+						return false
+					}
+					switch k.Key {
+					case ui.KeyDown:
+						current.Set(stepEnabled(items, filtered, current.Peek(), 1))
+					case ui.KeyUp:
+						current.Set(stepEnabled(items, filtered, current.Peek(), -1))
+					default:
+						return false
+					}
+					return true
+				})
 				// Subtle ESC keycap hint
-				ui.Row(c).Padding(2, 6).Radius(5).Background(t.Muted).
-					BorderWidth(t.Hairline).BorderColor(t.Border).Shrink(0).Children(func() {
-					ui.Text(c, "ESC").FontSize(10.5).FontWeight(600).TextColor(t.MutedText)
+				ui.Row().Style(sty.Padding(2, 6), sty.Radius(5), sty.Shrink(0), sty.Dynamic(func() sty.Attr {
+					t := readTheme()
+					return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border))
+				})).Children(func() {
+					ui.Text("ESC").Style(sty.FontSize(10.5), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 				})
 			})
 
-			// Keyboard navigation on search field or panel
-			if field.Valid() {
-				switch {
-				case field.Shortcut(0, ui.KeyDown) || panel.Shortcut(0, ui.KeyDown):
-					st.active = stepEnabled(items, filtered, st.active, 1)
-				case field.Shortcut(0, ui.KeyUp) || panel.Shortcut(0, ui.KeyUp):
-					st.active = stepEnabled(items, filtered, st.active, -1)
-				case field.Submitted() || panel.Shortcut(0, ui.KeyEnter):
-					if st.active >= 0 && st.active < len(filtered) {
-						activate(filtered[st.active])
-					}
+			ui.Dynamic(func() {
+				query.Get()
+				// Results list
+				if len(filtered) == 0 {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Padding(32, 16), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Text(cfg.emptyText).Style(sty.FontSize(13.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					})
+					return
 				}
-			}
 
-			// Results list
-			if len(filtered) == 0 {
-				ui.Row(c).FillWidth().Padding(32, 16).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, cfg.emptyText).FontSize(13.5).TextColor(t.MutedText)
-				})
-				return
-			}
-
-			ui.Scroll(c).FillWidth().MaxHeight(cfg.maxHeight).ScrollbarAxes(false, true).Children(func() {
-				ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
-					pb := panel.LayoutBounds()
-					panelRadii := corner.Uniform(radius)
-					ownRadii := corner.Uniform(t.ControlRadius)
-					lastGroup := ""
-					for fi, origIdx := range filtered {
-						it := items[origIdx]
-						if it.Group != "" && it.Group != lastGroup {
-							lastGroup = it.Group
-							head := ui.Text(c, it.Group).FontSize(11).FontWeight(600).
-								TextColor(t.MutedText).Padding(6, 10, 2, 10)
-							if fi > 0 {
-								head.Margin(4, 0, 0, 0)
-							}
-						}
-
-						active := fi == st.active
-						row := ui.ButtonBase(c).FillWidth().MinHeight(36).Padding(6, 10).Gap(10).
-							AlignItems(ui.Center).
-							FocusRing(false).DimDisabled(false).Label(it.Label)
-						rowRadii := ownRadii
-						if rb := row.LayoutBounds(); pb.W > 0 && pb.H > 0 && rb.W > 0 && rb.H > 0 {
-							inner := ui.Rect{X: rb.X - pb.X, Y: rb.Y - pb.Y, W: rb.W, H: rb.H}
-							rowRadii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
-						}
-						row.Radius(rowRadii[:]...)
-						if it.Disabled {
-							row.Disabled(true).Opacity(0.45)
-						} else {
-							row.Cursor(ui.CursorPointer)
-							if row.Hovered() {
-								st.active = fi
-								active = true
-							}
-							hi := row.AnimateTo("gg:cmd-hi", motion.Bool(active), motion.Color)
-							if hi > 0.01 {
-								bg := t.Accent.Alpha(0.16 * hi)
-								rr := rowRadii
-								row.Draw(func(p *ui.Painter, r ui.Rect) {
-									corner.Fill(p, r, rr, bg)
-								})
-							}
-						}
-
-						row.Children(func() {
-							if it.Leading != nil {
-								icColor := t.MutedText
-								if active {
-									icColor = t.Accent
+				ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(cfg.maxHeight)).ScrollbarAxes(false, true).Children(func() {
+					ui.Column().Style(sty.Width(sty.Fill), sty.Padding(6), sty.Gap(2)).Children(func() {
+						lastGroup := ""
+						for fi, origIdx := range filtered {
+							it := items[origIdx]
+							if it.Group != "" && it.Group != lastGroup {
+								lastGroup = it.Group
+								head := ui.Text(it.Group).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.Padding(6, 10, 2, 10))
+								if fi > 0 {
+									head.Style(sty.Margin(4, 0, 0, 0))
 								}
-								ui.Icon(c, it.Leading).Size(15, 15).TextColor(icColor).Shrink(0)
 							}
-							ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
-								ui.Text(c, it.Label).FontSize(13.5).FontWeight(500).TextColor(t.Foreground)
-								if it.Description != "" {
-									ui.Text(c, it.Description).FontSize(12).TextColor(t.MutedText)
+
+							active := func() bool { return current.Get() == fi }
+							row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.MinHeight(36), sty.Padding(6, 10), sty.Gap(10), sty.Align(sty.Center)).
+								FocusRing(false).DimDisabled(false).Label(it.Label)
+							row.Style(sty.Dynamic(func() sty.Attr {
+								t := readTheme()
+								pb := panel.LayoutBounds()
+								panelRadii := corner.Uniform(t.Radius * 1.4)
+								ownRadii := corner.Uniform(t.ControlRadius)
+								rowRadii := ownRadii
+								if rb := row.LayoutBounds(); pb.W > 0 && pb.H > 0 && rb.W > 0 && rb.H > 0 {
+									inner := ui.Rect{X: rb.X - pb.X, Y: rb.Y - pb.Y, W: rb.W, H: rb.H}
+									rowRadii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
+								}
+								return sty.Radius(rowRadii[0], rowRadii[1:]...)
+							}))
+							if it.Disabled {
+								row.Disabled(true).Style(sty.Opacity(0.45))
+							} else {
+								row.Style(sty.Cursor(sty.CursorPointer))
+								row.OnHover(func(over bool) {
+									if over {
+										current.Set(fi)
+									}
+								})
+								hi := ui.AnimateTo(func() float32 { return motion.Bool(active()) }, motion.Color)
+								row.Style(sty.Background(func() sty.Color { return readTheme().Accent.Alpha(.16 * hi.Get()) })).OnClick(func() { activate(origIdx) })
+							}
+							row.Children(func() {
+								if it.Leading != nil {
+									icColor := func() sty.Color {
+										t := readTheme()
+										if active() {
+											return t.Accent
+										}
+										return t.MutedText
+									}
+									ui.Icon(it.Leading).Style(sty.Width(15), sty.Height(15), sty.TextColor(icColor), sty.Shrink(0))
+								}
+								ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(1)).Children(func() {
+									ui.Text(it.Label).Style(sty.FontSize(13.5), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+									if it.Description != "" {
+										ui.Text(it.Description).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+									}
+								})
+								if it.Shortcut != "" {
+									ui.Row().Style(sty.Padding(2, 6), sty.Radius(5), sty.Shrink(0), sty.Dynamic(func() sty.Attr {
+										t := readTheme()
+										return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border))
+									})).Children(func() {
+										ui.Text(it.Shortcut).Style(sty.FontSize(11), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+									})
 								}
 							})
-							if it.Shortcut != "" {
-								ui.Row(c).Padding(2, 6).Radius(5).Background(t.Muted).
-									BorderWidth(t.Hairline).BorderColor(t.Border).Shrink(0).Children(func() {
-									ui.Text(c, it.Shortcut).FontSize(11).FontWeight(500).TextColor(t.MutedText)
-								})
-							}
-						})
 
-						if !it.Disabled && row.Clicked() {
-							activate(origIdx)
 						}
-					}
+					})
 				})
 			})
 		})
 	})
-
-	cmd := Command{Element: panel, selected: chosen, dismissed: closed}
-	if cmd.Dismissed() && cfg.onDismiss != nil {
-		cfg.onDismiss()
+	if cfg.onDismiss != nil {
+		ui.Watch(open.Get, func(on, previous bool) {
+			if previous && !on && view.selected.Peek() < 0 {
+				cfg.onDismiss()
+			}
+		})
 	}
-	return cmd
+	return view
 }
 
 func matches(it Item, q string) bool {

@@ -4,24 +4,25 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/contextmenu"
 )
 
 func TestRightClickTriggerAndSelect(t *testing.T) {
-	open := false
-	checked := true
+	open := ui.NewSignal(false)
+	checked := ui.NewSignal(true)
 	hid := false
 	quit := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(30, 40, 50)).Padding(40).Children(func() {
-			zone := ui.Box(c).Size(320, 220).Background(ui.RGB(50, 60, 75)).Radius(12).Children(func() {
-				ui.Text(c, "Right click area")
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(30, 40, 50)), sty.Padding(40)).Children(func() {
+			zone := ui.Box().Style(sty.Width(320), sty.Height(220), sty.Background(sty.RGB(50, 60, 75)), sty.Radius(12)).Children(func() {
+				ui.Text("Right click area")
 			})
-			contextmenu.New(c, zone, &open, []contextmenu.Item{
-				{Label: "Active window", Checked: &checked},
+			contextmenu.New(zone, open, []contextmenu.Item{
+				{Label: "Active window", Checked: checked},
 				{Label: "Options", Divider: true, Children: []contextmenu.Item{
 					{Label: "Keep in Dock"},
 				}},
@@ -31,12 +32,12 @@ func TestRightClickTriggerAndSelect(t *testing.T) {
 		})
 	}, 640, 480)
 
-	if open {
+	if open.Peek() {
 		t.Fatal("menu should start closed")
 	}
-	tt.RightClickAt(180, 200)
+	tt.RightClickAt(ui.Point{X: 180, Y: 200})
 	tt.Advance(600 * time.Millisecond)
-	if !open {
+	if !open.Peek() {
 		t.Fatal("right-clicking target should open context menu")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleMenu, "Context menu"); !ok {
@@ -53,18 +54,18 @@ func TestRightClickTriggerAndSelect(t *testing.T) {
 	if !hid || quit {
 		t.Fatalf("expected Hide clicked (hid=%v quit=%v)", hid, quit)
 	}
-	if open {
+	if open.Peek() {
 		t.Fatal("selecting an item should close the menu")
 	}
 }
 
 func TestNewAtPositionAndEscapeDismiss(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	dismissed := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(20, 26, 36)).Children(func() {
-			contextmenu.NewAt(c, &open, 240, 320, []contextmenu.Item{
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(20, 26, 36))).Children(func() {
+			contextmenu.NewAt(open, 240, 320, []contextmenu.Item{
 				{Label: "Copy", Shortcut: "⌘C"},
 				{Label: "Paste", Shortcut: "⌘V", Disabled: true},
 				{Label: "Delete", Divider: true, Destructive: true},
@@ -88,7 +89,7 @@ func TestNewAtPositionAndEscapeDismiss(t *testing.T) {
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(400 * time.Millisecond)
-	if open {
+	if open.Peek() {
 		t.Fatal("Escape should close the menu")
 	}
 	if dismissed != 1 {
@@ -103,11 +104,11 @@ func TestSubmenuKeyboardAndSkins(t *testing.T) {
 		contextmenu.Lens(true),
 	}
 	for _, sk := range skins {
-		open := true
+		open := ui.NewSignal(true)
 		picked := false
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(24, 32, 44)).Children(func() {
-				contextmenu.NewAt(c, &open, 200, 260, []contextmenu.Item{
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(24, 32, 44))).Children(func() {
+				contextmenu.NewAt(open, 200, 260, []contextmenu.Item{
 					{Label: "Options", Children: []contextmenu.Item{
 						{Label: "Keep in Dock", OnSelect: func() { picked = true }},
 					}},
@@ -124,18 +125,18 @@ func TestSubmenuKeyboardAndSkins(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEnter)
 		tt.Advance(350 * time.Millisecond)
-		if !picked || open {
-			t.Fatalf("expected submenu item activated and menu closed (picked=%v open=%v)", picked, open)
+		if !picked || open.Peek() {
+			t.Fatalf("expected submenu item activated and menu closed (picked=%v open=%v)", picked, open.Peek())
 		}
 	}
 }
 
 func TestHoverHighlightFollowsPointerImmediately(t *testing.T) {
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(20, 26, 36)).Padding(40).Children(func() {
-			zone := ui.Box(c).Size(360, 260).Background(ui.RGB(35, 44, 58)).Radius(12)
-			contextmenu.New(c, zone, &open, []contextmenu.Item{
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(20, 26, 36)), sty.Padding(40)).Children(func() {
+			zone := ui.Box().Style(sty.Width(360), sty.Height(260), sty.Background(sty.RGB(35, 44, 58)), sty.Radius(12))
+			contextmenu.New(zone, open, []contextmenu.Item{
 				{Label: "First Item"},
 				{Label: "Second Item"},
 				{Label: "Third Item"},
@@ -144,9 +145,9 @@ func TestHoverHighlightFollowsPointerImmediately(t *testing.T) {
 	}, 640, 480)
 	tt.SetScale(1)
 
-	tt.RightClickAt(200, 240)
+	tt.RightClickAt(ui.Point{X: 200, Y: 240})
 	tt.Advance(600 * time.Millisecond)
-	if !open {
+	if !open.Peek() {
 		t.Fatal("menu should open on right click")
 	}
 
@@ -172,7 +173,7 @@ func TestHoverHighlightFollowsPointerImmediately(t *testing.T) {
 
 	for target := range labels {
 		r := rects[target]
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(300 * time.Millisecond)
 		targetL := rowLuma(rects[target])
 		for other := range labels {

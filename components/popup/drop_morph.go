@@ -1,6 +1,7 @@
 package popup
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/morph"
@@ -43,8 +44,6 @@ func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Ele
 	if contract && progress > 0 {
 		if f.Bar.W > 0 {
 			fadeTrigger(f.Label)
-		} else {
-			c.AnimationFrame()
 		}
 	}
 	if anchor.ReplaceSurface != nil && (f.Joined() || (contract && progress > 0 && f.Bar.W > 0)) {
@@ -77,16 +76,18 @@ func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Ele
 	ready := open && (progress >= 1 || f.Content == 1)
 	panel.IgnoreInput(!ready).AccessHidden(!ready)
 	if progress >= 1 {
-		panel.Shadow(0, 6, 18, -4, t.Lift)
+		canvas.Draw(nil)
+		panel.Style(sty.Opacity(1), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0))
+		panel.Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: t.Lift}))
 		surface.Control(c, panel, panel, radius)
 	} else {
+		panel.Draw(nil).Style(sty.Shadow(sty.BoxShadow{}))
 		if f.Scale > 0 {
 			r := f.Body
-			panel.Opacity(f.Content).Scale(f.Scale, f.Scale).
-				Translate(r.X-b.X+(r.W-b.W)/2, r.Y-b.Y+(r.H-b.H)/2)
+			panel.Style(sty.Opacity(f.Content), sty.ScaleX(f.Scale), sty.ScaleY(f.Scale), sty.Translate(r.X-b.X+(r.W-b.W)/2, r.Y-b.Y+(r.H-b.H)/2))
 		} else {
-			panel.Opacity(0)
-			c.AnimationFrame()
+			panel.Style(sty.Opacity(0))
+
 		}
 		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 			a, b := rectOf(trigger), panel.LayoutBounds()

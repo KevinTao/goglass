@@ -4,27 +4,29 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/popup"
 )
 
 func TestIOSMorphInteraction(t *testing.T) {
-	var open bool
-	var pop popup.Popup
+	open := ui.NewSignal(false)
+	var pop *popup.Popup
 	dismissed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(50).Children(func() {
-			btn := button.New(c, "Open", button.Pill(true))
-			if btn.Clicked() {
-				open = !open
-			}
-			pop = popup.New(c, btn, &open, func() { ui.Text(c, "Body") },
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(50)).Children(func() {
+			btn := button.New("Open", button.Pill(true))
+			btn.OnClick(func() {
+				open.Set(!open.Peek())
+			})
+			pop = popup.New(btn, open, func() { ui.Text("Body") },
 				popup.Title("Popup"), popup.Description("Description"), popup.Closable(true),
 				popup.Footer(func() {
-					if ui.Button(c, "Apply").Clicked() {
-						open = false
-					}
+					ui.Button("Apply").OnClick(func() {
+						open.Set(false)
+					})
 				}),
 				popup.OnDismiss(func() { dismissed++ }), popup.OpenDuration(300*time.Millisecond),
 				popup.IOSMorph(), popup.CloseDuration(450*time.Millisecond))
@@ -37,16 +39,16 @@ func TestIOSMorphInteraction(t *testing.T) {
 		}
 	}
 	click("Open")
-	tt.Advance(100 * time.Millisecond)
-	if !open || pop.Progress() < .25 || pop.Progress() > .35 {
+	tt.Advance(68 * time.Millisecond)
+	if !open.Peek() || pop.Progress() < .25 || pop.Progress() > .35 {
 		t.Fatalf("opening %g", pop.Progress())
 	}
-	if _, ok := tt.Access("Apply"); ok {
+	if _, ok := tt.AccessNamed("Apply"); ok {
 		t.Fatal("footer interactive while blurred")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(50 * time.Millisecond)
-	if open || pop.Progress() >= .33 || pop.Progress() <= 0 {
+	if open.Peek() || pop.Progress() >= .33 || pop.Progress() <= 0 {
 		t.Fatalf("did not reverse: %g", pop.Progress())
 	}
 	tt.Advance(150 * time.Millisecond)
@@ -60,7 +62,7 @@ func TestIOSMorphInteraction(t *testing.T) {
 	}
 	click("Apply")
 	tt.Advance(200 * time.Millisecond)
-	if open || pop.Progress() <= .45 || pop.Progress() >= .65 {
+	if open.Peek() || pop.Progress() <= .45 || pop.Progress() >= .65 {
 		t.Fatalf("closing %g", pop.Progress())
 	}
 	tt.Advance(300 * time.Millisecond)
@@ -77,17 +79,19 @@ func TestIOSMorphInteraction(t *testing.T) {
 }
 
 func TestIOSMorphAnchorReflow(t *testing.T) {
-	var open bool
-	rows := 1
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		el := ui.ButtonBase(c).Absolute().Right(10).Bottom(10).Size(60, 32).Label("Anchor")
-		if el.Clicked() {
-			open = !open
-		}
-		popup.NewAnchor(c, popup.Anchor{Element: el, CornerRadius: 16}, &open, func() {
-			for range rows {
-				ui.Text(c, "Dynamic row")
-			}
+	open := ui.NewSignal(false)
+	rows := ui.NewSignal(1)
+	tt := ui.NewTesterWith(func() {
+		el := ui.ButtonBase().Style(sty.Position(sty.Absolute), sty.Right(10), sty.Bottom(10), sty.Width(60), sty.Height(32)).Label("Anchor")
+		el.OnClick(func() {
+			open.Set(!open.Peek())
+		})
+		popup.NewAnchor(popup.Anchor{Element: el, CornerRadius: 16}, open, func() {
+			ui.Dynamic(func() {
+				for range rows.Get() {
+					ui.Text("Dynamic row")
+				}
+			})
 		}, popup.IOSMorph(), popup.BottomStart, popup.Width(210), popup.Title("Auto flip"))
 	}, 410, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: true}})
 	if err := tt.Click("Anchor"); err != nil {
@@ -105,15 +109,15 @@ func TestIOSMorphAnchorReflow(t *testing.T) {
 	if a.W != 210 || a.X != 190 || a.Y+a.H < 289 || a.Y+a.H > 291 {
 		t.Fatalf("not flipped and aligned: %+v", a)
 	}
-	rows = 4
-	tt.SetSize(510, 360)
+	rows.Set(4)
+	tt.Resize(float32(510), float32(360))
 	b := bounds()
 	if b.H <= a.H || b.X != 290 || b.Y+b.H < 349 || b.Y+b.H > 351 {
 		t.Fatalf("did not remeasure after resize: %+v", b)
 	}
-	tt.ClickAt(12, 12)
+	tt.ClickAt(ui.Point{X: 12, Y: 12})
 	tt.Advance(50 * time.Millisecond)
-	if open {
+	if open.Peek() {
 		t.Fatal("outside press should dismiss")
 	}
 }
@@ -131,13 +135,13 @@ func TestIOSMorphPrimaryContraction(t *testing.T) {
 		{"Lens", button.Lens(true), popup.Lens(true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var progress float32
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(ui.RGB(244, 245, 247)).Padding(40).Children(func() {
-					b := button.New(c, "", button.Primary, button.IconSM, button.Circle(true), tc.button)
+			progress := ui.NewSignal(float64(0))
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(244, 245, 247)), sty.Padding(40)).Children(func() {
+					b := button.New("", button.Primary, button.IconSM, button.Circle(true), tc.button)
 					b.Label("Create")
-					popup.New(c, b, &open, func() { ui.Box(c).Height(60) }, popup.IOSMorph(), tc.panel, popup.Width(156), popup.ManualProgress(progress))
+					popup.New(b, open, func() { ui.Box().Style(sty.Height(60)) }, popup.IOSMorph(), tc.panel, popup.Width(156), popup.ManualProgress(progress))
 				})
 			}, 260, 220)
 			tt.Frame()
@@ -149,7 +153,7 @@ func TestIOSMorphPrimaryContraction(t *testing.T) {
 			face := func() int { return int(tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+r.H/2)).R) }
 			rest := face()
 			for _, ms := range []int{16, 24, 33, 42, 54} {
-				progress = float32(ms) / 420
+				progress.Set(float64(ms) / 420)
 				tt.Frame()
 				if v := face(); v > rest+38 || v < rest-38 {
 					t.Errorf("primary changed from %d to %d during contraction at %d ms", rest, v, ms)
@@ -163,11 +167,11 @@ func TestIOSMorphPanelSkins(t *testing.T) {
 	// All three panels cover the same blue backdrop with no text. Sample
 	// inside the panel, well away from the trigger and the refracting rim.
 	render := func(option popup.Option) int {
-		open := true
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(36, 88, 144)).Padding(30).Children(func() {
-				b := button.New(c, "Open")
-				popup.New(c, b, &open, func() { ui.Box(c).Height(96) }, popup.IOSMorph(), popup.Width(180), option, popup.ManualProgress(1))
+		open := ui.NewSignal(true)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(36, 88, 144)), sty.Padding(30)).Children(func() {
+				b := button.New("Open")
+				popup.New(b, open, func() { ui.Box().Style(sty.Height(96)) }, popup.IOSMorph(), popup.Width(180), option, popup.ManualProgress(1))
 			})
 		}, 260, 220)
 		tt.Frame()

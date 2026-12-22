@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/toast"
@@ -17,9 +18,9 @@ func TestStackShowDismissAndExpire(t *testing.T) {
 		Variant:     toast.Success,
 		Duration:    500 * time.Millisecond,
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			toast.Show(c, &stack, toast.BottomRight)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			toast.Show(&stack, toast.BottomRight)
 		})
 	}, 480, 300)
 
@@ -34,9 +35,9 @@ func TestStackShowDismissAndExpire(t *testing.T) {
 
 func TestInlineNewAndAction(t *testing.T) {
 	acted, dismissed := false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
-			toast.New(c, "Build failed",
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
+			toast.New("Build failed",
 				toast.Description("Check logs."),
 				toast.Destructive,
 				toast.Action("Retry", func() { acted = true }),
@@ -58,10 +59,10 @@ func TestInlineNewAndAction(t *testing.T) {
 
 func TestPill(t *testing.T) {
 	for _, pill := range []bool{true, false} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
-				toast.New(c, "Saved changes", toast.Success, toast.Pill(pill), toast.Action("Undo", func() {}))
-				toast.New(c, "Copied link", toast.Info, toast.Pill(pill), toast.Lens(true))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(8)).Children(func() {
+				toast.New("Saved changes", toast.Success, toast.Pill(pill), toast.Action("Undo", func() {}))
+				toast.New("Copied link", toast.Info, toast.Pill(pill), toast.Lens(true))
 			})
 		}, 420, 180)
 		if tt.Image() == nil || !tt.HasText("Saved changes") {

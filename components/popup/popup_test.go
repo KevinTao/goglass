@@ -4,25 +4,27 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestOpenDismissAndRetract(t *testing.T) {
-	open := false
+	open := ui.NewSignal(false)
 	dismissedCount := 0
-	var lastPopup popup.Popup
+	var lastPopup *popup.Popup
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			btn := button.New(c, "Share", button.Glass, button.MD)
-			if btn.Clicked() {
-				open = !open
-			}
-			lastPopup = popup.New(c, btn, &open, func() {
-				ui.Text(c, "Liquid popup body")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			btn := button.New("Share", button.Glass, button.MD)
+			btn.OnClick(func() {
+				open.Set(!open.Peek())
+			})
+			lastPopup = popup.New(btn, open, func() {
+				ui.Text("Liquid popup body")
 			},
 				popup.Title("Share document"),
 				popup.Width(240),
@@ -44,7 +46,7 @@ func TestOpenDismissAndRetract(t *testing.T) {
 	// Mid-flight: should be separating (0 < progress < 1).
 	tt.Advance(90 * time.Millisecond)
 	tt.Frame()
-	if !open {
+	if !open.Peek() {
 		t.Fatal("popup should be open after clicking button")
 	}
 	if p := lastPopup.Progress(); p <= 0.05 || p >= 0.99 {
@@ -62,7 +64,7 @@ func TestOpenDismissAndRetract(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if open {
+	if open.Peek() {
 		t.Fatal("Escape did not set open=false")
 	}
 	if dismissedCount != 1 {
@@ -82,15 +84,16 @@ func TestOpenDismissAndRetract(t *testing.T) {
 }
 
 func TestPopupReversesBeforeSettling(t *testing.T) {
-	open, dismissals := false, 0
-	var pop popup.Popup
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			trigger := button.New(c, "Share", button.Glass)
-			if trigger.Clicked() {
-				open = !open
-			}
-			pop = popup.New(c, trigger, &open, func() { ui.Text(c, "Shared links") },
+	open := ui.NewSignal(false)
+	dismissals := 0
+	var pop *popup.Popup
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			trigger := button.New("Share", button.Glass)
+			trigger.OnClick(func() {
+				open.Set(!open.Peek())
+			})
+			pop = popup.New(trigger, open, func() { ui.Text("Shared links") },
 				popup.Lens(true), popup.OnDismiss(func() { dismissals++ }))
 		})
 	}, 420, 320)
@@ -103,19 +106,19 @@ func TestPopupReversesBeforeSettling(t *testing.T) {
 	click()
 	tt.Advance(180 * time.Millisecond)
 	opening := pop.Progress()
-	if !open || opening <= 0 || opening >= 1 {
-		t.Fatalf("expected partial opening, got open=%t progress=%g", open, opening)
+	if !open.Peek() || opening <= 0 || opening >= 1 {
+		t.Fatalf("expected partial opening, got open=%t progress=%g", open.Peek(), opening)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(80 * time.Millisecond)
 	closing := pop.Progress()
-	if open || closing <= 0 || closing >= opening || dismissals != 1 {
-		t.Fatalf("expected retraction after Escape, got open=%t progress=%g dismissals=%d", open, closing, dismissals)
+	if open.Peek() || closing <= 0 || closing >= opening || dismissals != 1 {
+		t.Fatalf("expected retraction after Escape, got open=%t progress=%g dismissals=%d", open.Peek(), closing, dismissals)
 	}
 	click()
 	tt.Advance(160 * time.Millisecond)
-	if !open || pop.Progress() <= closing {
-		t.Fatalf("expected opening from retraction, got open=%t progress=%g", open, pop.Progress())
+	if !open.Peek() || pop.Progress() <= closing {
+		t.Fatalf("expected opening from retraction, got open=%t progress=%g", open.Peek(), pop.Progress())
 	}
 	tt.Advance(time.Second)
 	if !tt.HasText("Shared links") {
@@ -123,28 +126,28 @@ func TestPopupReversesBeforeSettling(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	if open || pop.Valid() || dismissals != 2 || !tt.Focused("Share") {
-		t.Errorf("after second Escape: open=%t mounted=%t dismissals=%d triggerFocused=%t", open, pop.Valid(), dismissals, tt.Focused("Share"))
+	if open.Peek() || pop.Valid() || dismissals != 2 || !tt.Focused("Share") {
+		t.Errorf("after second Escape: open=%t mounted=%t dismissals=%d triggerFocused=%t", open.Peek(), pop.Valid(), dismissals, tt.Focused("Share"))
 	}
 }
 
 func TestContentAcceptsInputBeforePopupSettles(t *testing.T) {
-	var open bool
-	var pop popup.Popup
+	open := ui.NewSignal(false)
+	var pop *popup.Popup
 	accepted := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			trigger := button.New(c, "Share", button.Primary)
-			if trigger.Clicked() {
-				open = true
-			}
-			pop = popup.New(c, trigger, &open, func() {
-				ui.Text(c, "Anyone with the link can view")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			trigger := button.New("Share", button.Primary)
+			trigger.OnClick(func() {
+				open.Set(true)
+			})
+			pop = popup.New(trigger, open, func() {
+				ui.Text("Anyone with the link can view")
 			}, popup.Title("Share document"), popup.Footer(func() {
-				if button.New(c, "Copy link", button.Primary).Clicked() {
+				button.New("Copy link", button.Primary).OnClick(func() {
 					accepted = true
-					open = false
-				}
+					open.Set(false)
+				})
 			}))
 		})
 	}, 420, 320)
@@ -170,7 +173,7 @@ func TestContentAcceptsInputBeforePopupSettles(t *testing.T) {
 	if err := tt.Click("Copy link"); err != nil {
 		t.Fatal(err)
 	}
-	if !accepted || open {
+	if !accepted || open.Peek() {
 		t.Fatal("the popup action should respond to a click during opening")
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopup, "Share document"); ok {
@@ -179,16 +182,16 @@ func TestContentAcceptsInputBeforePopupSettles(t *testing.T) {
 }
 
 func TestReduceMotionDismissalUnmountsImmediately(t *testing.T) {
-	open := false
-	var pop popup.Popup
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			btn := button.New(c, "Share", button.Glass, button.MD)
-			if btn.Clicked() {
-				open = !open
-			}
-			pop = popup.New(c, btn, &open, func() {
-				ui.Text(c, "Options")
+	open := ui.NewSignal(false)
+	var pop *popup.Popup
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			btn := button.New("Share", button.Glass, button.MD)
+			btn.OnClick(func() {
+				open.Set(!open.Peek())
+			})
+			pop = popup.New(btn, open, func() {
+				ui.Text("Options")
 			})
 		})
 	}, 380, 260)
@@ -200,59 +203,63 @@ func TestReduceMotionDismissalUnmountsImmediately(t *testing.T) {
 		t.Fatalf("expected an immediately open popup, got progress %v", pop.Progress())
 	}
 	tt.Key(0, ui.KeyEscape)
-	if open || tt.HasText("Options") {
-		t.Fatalf("expected immediate dismissal, open=%v, content visible=%v", open, tt.HasText("Options"))
+	if open.Peek() || tt.HasText("Options") {
+		t.Fatalf("expected immediate dismissal, open=%v, content visible=%v", open.Peek(), tt.HasText("Options"))
 	}
 }
 
 func TestBridgeTimingIsIndependentOfPanelTravel(t *testing.T) {
-	var open bool
-	var pop popup.Popup
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			btn := button.New(c, "Share", button.Glass, button.MD)
-			pop = popup.New(c, btn, &open, func() {
-				ui.Text(c, "Options")
+	open := ui.NewSignal(false)
+	var pop *popup.Popup
+	var content ui.Element
+	rec := ui.NewRecorder(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			btn := button.New("Share", button.Glass, button.MD)
+			pop = popup.New(btn, open, func() {
+				content = ui.Text("Options")
 			}, popup.Gap(32))
 		})
-	}, 380, 260)
-	tt.Frame()
-	open = true
-	tt.Frame()
-	tt.Advance(150 * time.Millisecond)
+	}, ui.RecorderOptions{Width: 380, Height: 260})
+	defer rec.Close()
+	// Compare both sides of the reversal at the same instant.
+	var clock time.Duration
+	frame := func() { rec.Frame(clock, nil) }
+	advance := func(d time.Duration) { clock += d; frame() }
+	frame()
+	open.Set(true)
+	frame()
+	advance(150 * time.Millisecond)
 	if merge := pop.MergeRadius(); merge <= 0 {
 		t.Fatalf("expected an attached bridge during opening, got merge %v", merge)
 	}
-	tt.Advance(115 * time.Millisecond)
-	tt.Frame()
+	advance(115 * time.Millisecond)
+	frame()
 	if travel, merge := pop.Progress(), pop.MergeRadius(); travel < 0.85 || travel >= 0.99 || merge != 0 {
 		t.Fatalf("expected the bridge to finish before the panel arrives, got travel %v and merge %v", travel, merge)
 	}
-	tt.Advance(time.Second)
+	advance(time.Second)
 
-	open = false
-	tt.Frame()
-	tt.Advance(50 * time.Millisecond)
-	tt.Frame()
+	open.Set(false)
+	frame()
+	advance(50 * time.Millisecond)
 	if travel, merge := pop.Progress(), pop.MergeRadius(); travel >= 0.95 || merge != 0 {
 		t.Fatalf("expected the panel to start its return before rejoining, got travel %v and merge %v", travel, merge)
 	}
-	tt.Advance(55 * time.Millisecond)
-	tt.Frame()
+	advance(55 * time.Millisecond)
 	travel, merge := pop.Progress(), pop.MergeRadius()
 	if travel <= 0 || merge <= 0 {
 		t.Fatalf("expected the bridge to reform during the return, got travel %v and merge %v", travel, merge)
 	}
 
-	open = true
-	tt.Frame()
+	open.Set(true)
+	frame()
 	if pop.Progress() != travel || pop.MergeRadius() != merge {
 		t.Fatalf("reopening jumped from (%v, %v) to (%v, %v)", travel, merge, pop.Progress(), pop.MergeRadius())
 	}
-	tt.Advance(1500 * time.Millisecond)
-	tt.Frame()
-	if pop.Progress() != 1 || !tt.HasText("Options") {
-		t.Fatalf("reopened popup did not settle: travel %v, content visible %v", pop.Progress(), tt.HasText("Options"))
+	advance(1500 * time.Millisecond)
+	frame()
+	if pop.Progress() != 1 || !content.Valid() || content.LayoutBounds().W <= 0 {
+		t.Fatalf("reopened popup did not settle: travel %v, content visible %v", pop.Progress(), content.Valid() && content.LayoutBounds().W > 0)
 	}
 }
 
@@ -267,19 +274,18 @@ func TestAttachedSurfaceStretchesAndRestoresTrigger(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const left, top, width, height = 52, 24, 120, 32
 			const center, edge = left + width/2, top + height
-			var progress float32
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(ui.RGB(18, 18, 22)).Children(func() {
-					btn := button.New(c, "Tools", button.Primary, button.MD)
-					btn.Absolute().Left(left).Top(top).Width(width)
-					popup.New(c, btn, &open, func() { ui.Text(c, "Controls") },
+			progress := ui.NewSignal(float64(0))
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 18, 22))).Children(func() {
+					btn := button.New("Tools", button.Primary, button.MD)
+					btn.Style(sty.Position(sty.Absolute), sty.Left(left), sty.Top(top), sty.Width(width))
+					popup.New(btn, open, func() { ui.Text("Controls") },
 						popup.Width(190), popup.BottomCenter, popup.ManualProgress(progress),
-						popup.Tint(ui.RGB(40, 120, 235)), popup.SoftwareLens(tc.lens))
+						popup.Tint(sty.RGB(40, 120, 235)), popup.SoftwareLens(tc.lens))
 					// This sibling paints after the trigger. The drop still
 					// belongs to the overlay above it.
-					ui.Box(c).Absolute().Left(center-9).Top(edge+23).Size(18, 12).
-						Background(ui.RGB(240, 20, 20))
+					ui.Box().Style(sty.Position(sty.Absolute), sty.Left(center-9), sty.Top(edge+23), sty.Width(18), sty.Height(12), sty.Background(sty.RGB(240, 20, 20)))
 				})
 			}, 330, 260)
 			original := tt.Image()
@@ -287,7 +293,8 @@ func TestAttachedSurfaceStretchesAndRestoresTrigger(t *testing.T) {
 			if !ok {
 				t.Fatal("missing trigger label")
 			}
-			progress = 0.55
+			progress.Set(0.55)
+			tt.Frame() // measure the attached layer
 			tt.Frame()
 			attached := tt.Image()
 			if current, ok := tt.Find("Tools"); !ok || current != label {
@@ -303,7 +310,7 @@ func TestAttachedSurfaceStretchesAndRestoresTrigger(t *testing.T) {
 				t.Errorf("a visible band remains at the old edge: %v, %v", back, front)
 			}
 
-			progress = 1
+			progress.Set(1)
 			tt.Frame()
 			restored := tt.Image()
 			for y := top; y < edge; y++ {
@@ -327,19 +334,20 @@ func TestCircularTriggerKeepsCurvedShouldersDuringStretch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const left, top, size = 52, 24, 36
-			var progress float32
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(ui.RGB(18, 18, 22)).Children(func() {
-					btn := button.New(c, "", button.Glass, button.IconLG, button.Circle(true), button.Name("Tools"))
-					btn.Absolute().Left(left).Top(top)
-					popup.New(c, btn, &open, func() { ui.Text(c, "Controls") },
+			progress := ui.NewSignal(float64(0))
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 18, 22))).Children(func() {
+					btn := button.New("", button.Glass, button.IconLG, button.Circle(true), button.Name("Tools"))
+					btn.Style(sty.Position(sty.Absolute), sty.Left(left), sty.Top(top))
+					popup.New(btn, open, func() { ui.Text("Controls") },
 						popup.Width(190), popup.BottomCenter, popup.ManualProgress(progress),
-						popup.Tint(ui.RGB(40, 120, 235)), popup.SoftwareLens(tc.lens))
+						popup.Tint(sty.RGB(40, 120, 235)), popup.SoftwareLens(tc.lens))
 				})
 			}, 280, 240)
 			original := tt.Image()
-			progress = 0.55
+			progress.Set(0.55)
+			tt.Frame() // measure the attached layer
 			tt.Frame()
 			attached := tt.Image()
 			for _, x := range []int{left + 6, left + size - 7} {
@@ -350,7 +358,7 @@ func TestCircularTriggerKeepsCurvedShouldersDuringStretch(t *testing.T) {
 			if px := attached.RGBAAt(left+size/2, top+6); px.B <= 38 {
 				t.Errorf("the rounded anchor disappeared during the stretch: %v", px)
 			}
-			progress = 1
+			progress.Set(1)
 			tt.Frame()
 			restored := tt.Image()
 			for y := top; y < top+size; y++ {
@@ -365,23 +373,23 @@ func TestCircularTriggerKeepsCurvedShouldersDuringStretch(t *testing.T) {
 }
 
 func TestLiquidSeparationBridgeRendersMidFlight(t *testing.T) {
-	open := false
+	open := ui.NewSignal(false)
 	var btnRect ui.Rect
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(ui.RGB(18, 18, 22)).Padding(30).Children(func() {
-			btn := button.New(c, "Tools", button.Primary, button.MD)
-			btnRect = btn.Bounds()
-			if btn.Clicked() {
-				open = !open
-			}
-			popup.New(c, btn, &open, func() {
-				ui.Text(c, "Tool controls")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 18, 22)), sty.Padding(30)).Children(func() {
+			btn := button.New("Tools", button.Primary, button.MD)
+			ui.Effect(func() { btn.Size().Get(); btnRect = btn.Bounds() })
+			btn.OnClick(func() {
+				open.Set(!open.Peek())
+			})
+			popup.New(btn, open, func() {
+				ui.Text("Tool controls")
 			},
 				popup.Width(200),
 				popup.Gap(20),
 				popup.Merge(56),
-				popup.Tint(ui.RGBA(40, 140, 255, 220)),
+				popup.Tint(sty.RGBA(40, 140, 255, 220)),
 				popup.SoftwareLens(true),
 			)
 		})
@@ -420,21 +428,21 @@ func TestLiquidSeparationBridgeRendersMidFlight(t *testing.T) {
 }
 
 func TestLargeGapScalesAdhesionUntilNearTarget(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	var btnRect ui.Rect
 	renderAt := func(prog float32) (imgB uint8) {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(ui.RGB(18, 18, 22)).Padding(30).Children(func() {
-				btn := button.New(c, "WideGap", button.Primary, button.MD)
-				btnRect = btn.Bounds()
-				popup.New(c, btn, &open, func() {
-					ui.Text(c, "Far popup")
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 18, 22)), sty.Padding(30)).Children(func() {
+				btn := button.New("WideGap", button.Primary, button.MD)
+				ui.Effect(func() { btn.Size().Get(); btnRect = btn.Bounds() })
+				popup.New(btn, open, func() {
+					ui.Text("Far popup")
 				},
 					popup.Width(200),
 					popup.Gap(60),
 					popup.Merge(56),
 					popup.ManualProgress(prog),
-					popup.Tint(ui.RGBA(40, 140, 255, 220)),
+					popup.Tint(sty.RGBA(40, 140, 255, 220)),
 					popup.SoftwareLens(true),
 				)
 			})
@@ -475,19 +483,19 @@ func TestPlacementsAndSkins(t *testing.T) {
 	for _, s := range skins {
 		t.Run(s.name, func(t *testing.T) {
 			for _, pl := range placements {
-				open := true
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Fill().Center().Children(func() {
-						btn := button.New(c, "Go", button.Outline, button.Circle(true))
-						popup.New(c, btn, &open, func() {
-							ui.Text(c, "Body")
+				open := ui.NewSignal(true)
+				tt := ui.NewTester(func() {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						btn := button.New("Go", button.Outline, button.Circle(true))
+						popup.New(btn, open, func() {
+							ui.Text("Body")
 						},
 							pl, s.opt,
 							popup.Title("Title"),
 							popup.Description("Desc"),
 							popup.Closable(true),
 							popup.Footer(func() {
-								button.New(c, "OK", button.Primary, button.XS)
+								button.New("OK", button.Primary, button.XS)
 							}),
 							popup.Width(180),
 						)
@@ -499,5 +507,58 @@ func TestPlacementsAndSkins(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestManualProgressFollowsThemeChange(t *testing.T) {
+	a := theme.Light()
+	a.ControlRadius = 3
+	a.Primary = sty.RGB(255, 0, 0)
+	b := theme.Light()
+	b.ControlRadius = 6
+	b.Primary = sty.RGB(0, 0, 255)
+
+	open := ui.NewSignal(true)
+	prog := ui.NewSignal(0.45)
+	var ctx *ui.Context
+	var btn button.Button
+	var seenRadius float32
+	var seenTint sty.Color
+
+	tt := ui.NewTester(func() {
+		ctx = ui.Current()
+		ctx.SetTheme(a.UI())
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			btn = button.New("Go", button.Primary, button.Lens(true))
+			readR := btn.TrackCornerRadius()
+			readT := btn.TrackSurfaceTint()
+			popup.NewAnchor(popup.Anchor{
+				Element: btn.Element,
+				CornerRadiusFunc: func() float32 {
+					seenRadius = readR()
+					return seenRadius
+				},
+				SurfaceTintFunc: func() sty.Color {
+					seenTint = readT()
+					return seenTint
+				},
+				ReplaceSurface: btn.ReplaceSurface,
+			}, open, func() {
+				ui.Text("Body")
+			}, popup.Width(180), popup.ManualProgress(prog))
+		})
+	}, 320, 240)
+	defer tt.Close()
+	tt.Frame()
+	if seenRadius != 3 || seenTint != a.Primary {
+		t.Fatalf("initial popup anchor = (%v, %v), want (3, %v)", seenRadius, seenTint, a.Primary)
+	}
+
+	// Switch theme while manual progress remains fixed at 0.45.
+	ctx.SetTheme(b.UI())
+	tt.Frame()
+	tt.Frame()
+	if seenRadius != 6 || seenTint != b.Primary {
+		t.Fatalf("popup with fixed progress did not react to theme change: got (%v, %v), want (6, %v)", seenRadius, seenTint, b.Primary)
 	}
 }

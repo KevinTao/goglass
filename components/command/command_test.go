@@ -4,13 +4,14 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/command"
 )
 
 func TestCommandClickAndSelect(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	chosen := -1
 	called := ""
 	items := []command.Item{
@@ -19,9 +20,9 @@ func TestCommandClickAndSelect(t *testing.T) {
 		{Group: "Actions", Label: "Deploy Release", Disabled: true},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			command.New(c, &open, items, command.OnSelect(func(i int) { chosen = i }))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			command.New(open, items, command.OnSelect(func(i int) { chosen = i }))
 		})
 	}, 800, 600)
 	tt.Advance(250 * time.Millisecond)
@@ -32,7 +33,7 @@ func TestCommandClickAndSelect(t *testing.T) {
 	if err := tt.Click("Switch Theme"); err != nil {
 		t.Fatal(err)
 	}
-	if open {
+	if open.Peek() {
 		t.Fatal("expected palette closed after selecting item")
 	}
 	if chosen != 1 || called != "theme" {
@@ -50,18 +51,18 @@ func TestCommandEscapeAndSkins(t *testing.T) {
 		{"lens", command.Lens(true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			open := true
+			open := ui.NewSignal(true)
 			dismissed := 0
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() {
-					command.New(c, &open, []command.Item{{Label: "Ping"}}, tc.opt, command.OnDismiss(func() { dismissed++ }))
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+					command.New(open, []command.Item{{Label: "Ping"}}, tc.opt, command.OnDismiss(func() { dismissed++ }))
 				})
 			}, 800, 600)
 			tt.Advance(250 * time.Millisecond)
 			tt.Key(0, ui.KeyEscape)
 			tt.Advance(100 * time.Millisecond)
-			if open || dismissed != 1 {
-				t.Fatalf("expected Escape dismiss, open=%v dismissed=%d", open, dismissed)
+			if open.Peek() || dismissed != 1 {
+				t.Fatalf("expected Escape dismiss, open=%v dismissed=%d", open.Peek(), dismissed)
 			}
 		})
 	}

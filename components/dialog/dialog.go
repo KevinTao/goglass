@@ -1,12 +1,12 @@
 // Package dialog draws Solid Glass's modal dialog — a pane of the thickest
 // glass centered over a dimmed backdrop — for mygo's native UI.
 //
-//	dialog.New(c, &app.confirmOpen,
+//	dialog.New(app.confirmOpen,
 //		dialog.Title("Delete project?"),
 //		dialog.Description("This action cannot be undone."),
 //		dialog.Footer(func() {
-//			if button.New(c, "Cancel", button.Ghost, button.SM).Clicked() { app.confirmOpen = false }
-//			if button.New(c, "Delete", button.Destructive, button.SM).Clicked() { app.delete() }
+//			button.New("Cancel", button.Ghost, button.SM).OnClick(func() { app.confirmOpen.Set(false) })
+//			button.New("Delete", button.Destructive, button.SM).OnClick(app.delete)
 //		}),
 //	)
 //
@@ -16,6 +16,7 @@ package dialog
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -138,18 +139,14 @@ type config struct {
 // closed).
 type Dialog struct {
 	ui.Element
-	dismissed bool
-}
-
-// Dismissed reports whether the dialog was dismissed in this frame.
-func (d Dialog) Dismissed() bool {
-	return d.dismissed || d.Element.Dismissed()
 }
 
 var closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
 
-// New shows a glass modal dialog while *open is true.
-func New(c *ui.Context, open *bool, opts ...Option) Dialog {
+// New shows a glass modal dialog while open is true.
+func New(open *ui.Signal[bool], opts ...Option) *Dialog {
+	c := ui.Current()
+
 	cfg := config{width: 420, closable: true}
 	for _, o := range opts {
 		if o != nil {
@@ -157,33 +154,38 @@ func New(c *ui.Context, open *bool, opts ...Option) Dialog {
 		}
 	}
 	if open == nil {
-		return Dialog{}
+		return &Dialog{}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius * 1.4
-	closedByButton := false
+	readTheme := theme.Track(c)
+	radius := func() float32 { return readTheme().Radius * 1.4 }
 
-	panel := ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		winW, _ := c.Size()
-		w := cfg.width
-		if winW > 0 {
-			w = min(w, max(winW-40, 240))
-		}
+	view := &Dialog{}
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		view.Element = panel
+		window := c.Size()
+		width := func() float32 { return min(cfg.width, max(window.Get().Width-40, 240)) }
 
-		scrim := ui.RGB(0, 0, 0).Alpha(0.32)
-		if t.Dark {
-			scrim = ui.RGB(0, 0, 0).Alpha(0.50)
-		}
-		scrimFade := motion.Enter(backdrop, "gg:dialog-scrim", motion.FastFade)
-		backdrop.Background(scrim.Alpha(motion.Clamp01(scrimFade)))
+		scrimFade := motion.Enter(backdrop, motion.FastFade)
+		backdrop.Style(sty.Background(func() sty.Color {
+			scrim := sty.RGB(0, 0, 0).Alpha(0.32)
+			if readTheme().Dark {
+				scrim = sty.RGB(0, 0, 0).Alpha(0.50)
+			}
+			return scrim.Alpha(motion.Clamp01(scrimFade.Get()))
+		}))
 
 		role := ui.RoleDialog
 		if cfg.alert {
 			role = ui.RoleAlertDialog
 		}
-		panel.Width(w).Radius(radius).Clip().Role(role).TextColor(t.Foreground).
-			Shadow(0, 24, 60, -18, t.Shade).Shadow(0, 6, 16, -6, t.Lift)
+		panel.Style(sty.Width(width), sty.Radius(radius), sty.Overflow(sty.Clip)).Role(role).Style(
+			sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+			sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
+			}),
+		)
 		if cfg.title != "" {
 			panel.Label(cfg.title)
 		}
@@ -192,77 +194,88 @@ func New(c *ui.Context, open *bool, opts ...Option) Dialog {
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			face.ApplyPane(c, panel, t.Blur, t.Popover)
+			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			ui.Effect(func() { readTheme(); panel.Repaint() })
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
-				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
+				t := ui.Untrack(readTheme)
+				rad := t.Radius * 1.4
+				face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},
 					{Y: -t.Hairline, C: t.PopoverUnder},
 				}, 1)
-				face.Ring(p, r, radius, t.Hairline, t.PopoverEdge)
+				face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
 			})
 		}
 
 		// Subtle entrance scale from 96% to 100%.
-		pop := motion.Enter(panel, "gg:dialog-pop", motion.Pop)
-		panel.Opacity(motion.Clamp01(pop)).Scale(0.96+0.04*pop, 0.96+0.04*pop)
-
+		pop := motion.Enter(panel, motion.Pop)
+		panel.Style(sty.Dynamic(func() sty.Attr { v := pop.Get(); return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Scale(.96+.04*v)) }))
 		const pad = float32(20)
-		panel.Gap(14)
+		panel.Style(sty.Gap(14))
 		if cfg.footer != nil {
-			panel.Padding(pad, 0, 0, 0)
+			panel.Style(sty.Padding(pad, 0, 0, 0))
 		} else {
-			panel.Padding(pad, 0, pad, 0)
+			panel.Style(sty.Padding(pad, 0, pad, 0))
 		}
 		panel.Children(func() {
 			if cfg.title != "" || cfg.description != "" || cfg.closable {
-				ui.Row(c).Padding(0, pad, 0, pad).Gap(12).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
+				ui.Row().Style(sty.Padding(0, pad, 0, pad), sty.Gap(12), sty.Align(sty.Start)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(4)).Children(func() {
 						if cfg.title != "" {
-							ui.Text(c, cfg.title).FontSize(16).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground)
+							ui.Text(cfg.title).Style(sty.FontSize(16), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 						}
 						if cfg.description != "" {
-							ui.Text(c, cfg.description).FontSize(13.5).LineHeight(1.4).TextColor(t.MutedText)
+							ui.Text(cfg.description).Style(sty.FontSize(13.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 						}
 					})
 					if cfg.closable {
-						btn := ui.ButtonBase(c).Size(24, 24).Shrink(0).Radius(999).
-							AlignItems(ui.Center).Justify(ui.Center).
-							Cursor(ui.CursorPointer).FocusRing(false).Label("Close")
-						hov := btn.AnimateTo("gg:dlg-cls-hov", motion.Bool(btn.Hovered()), motion.Color)
-						sc := motion.PressScale(btn, "gg:dlg-cls-press", btn.Pressed(), 0.88)
-						btn.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-						if hov > 0.01 {
-							btn.Background(t.Hover.Alpha(hov))
-						}
-						if sc != 1 {
-							btn.Scale(sc, sc)
-						}
+						btn := ui.ButtonBase().Style(sty.Width(24), sty.Height(24), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false).Label("Close")
+						hovered := ui.NewSignal(false)
+						btn.OnHover(hovered.Set)
+						btn.Style(
+							sty.TextColor(func() sty.Color {
+								t := readTheme()
+								if hovered.Get() {
+									return t.Foreground
+								}
+								return t.MutedText
+							}),
+							sty.Background(func() sty.Color {
+								if hovered.Get() {
+									return readTheme().Hover
+								}
+								return sty.Transparent
+							}),
+							sty.Scale(motion.PressScale(btn, .88).Get),
+						)
+						btn.OnClick(func() { open.Set(false) })
 						btn.Children(func() {
-							ui.Icon(c, closeIcon).Size(14, 14)
+							ui.Icon(closeIcon).Style(sty.Width(14), sty.Height(14))
 						})
-						if btn.Clicked() {
-							*open = false
-							closedByButton = true
-						}
+
 					}
 				})
 			}
 			if cfg.content != nil {
-				ui.Column(c).Padding(0, pad, 0, pad).Gap(10).Children(cfg.content)
+				ui.Column().Style(sty.Padding(0, pad, 0, pad), sty.Gap(10)).Children(cfg.content)
 			}
 			if cfg.footer != nil {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(14, pad).
-					BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
-					Background(t.Muted.Alpha(0.5)).Children(cfg.footer)
+				ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.End), sty.Gap(8), sty.Padding(14, pad), sty.Dynamic(func() sty.Attr {
+					t := readTheme()
+					return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(t.Border), sty.Background(t.Muted.Alpha(0.5)))
+				})).Children(cfg.footer)
 			}
 		})
 	})
 
-	d := Dialog{Element: panel, dismissed: closedByButton}
-	if d.Dismissed() && cfg.onDismiss != nil {
-		cfg.onDismiss()
+	if cfg.onDismiss != nil {
+		ui.Watch(open.Get, func(on, previous bool) {
+			if previous && !on {
+				cfg.onDismiss()
+			}
+		})
 	}
-	return d
+	return view
 }
 
 func materialFor(cfg config) ui.Material {

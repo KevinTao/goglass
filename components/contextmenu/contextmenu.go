@@ -4,12 +4,12 @@
 //
 // Right-click trigger on any element:
 //
-//	card := card.New(c, func() { ui.Text(c, "Right-click me") })
-//	contextmenu.New(c, card.Element, &app.menuOpen, []contextmenu.Item{
-//		{Label: "Show all windows", Checked: &app.showAll},
+//	card := card.New(card.Content(func() { ui.Text("Right-click me") }))
+//	contextmenu.New(card.Element, app.menuOpen, []contextmenu.Item{
+//		{Label: "Show all windows", Checked: app.showAll},
 //		{Label: "Options", Divider: true, Children: []contextmenu.Item{
-//			{Label: "Keep in Dock", Checked: &app.keepInDock},
-//			{Label: "Open at Login", Checked: &app.openAtLogin},
+//			{Label: "Keep in Dock", Checked: app.keepInDock},
+//			{Label: "Open at Login", Checked: app.openAtLogin},
 //		}},
 //		{Label: "Hide", Divider: true, OnSelect: app.hide},
 //		{Label: "Quit", Destructive: true, OnSelect: app.quit},
@@ -17,7 +17,7 @@
 //
 // Or open from an explicit window position (x, y):
 //
-//	contextmenu.NewAt(c, &app.dockMenuOpen, anchorX, anchorY, items,
+//	contextmenu.NewAt(app.dockMenuOpen, anchorX, anchorY, items,
 //		contextmenu.Top,
 //		contextmenu.AlignStart,
 //	)
@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/callout"
@@ -141,7 +142,7 @@ type Item struct {
 	Disabled    bool
 	// Checked binds this item as a checkable toggle item showing a checkmark in
 	// the leading gutter when true.
-	Checked *bool
+	Checked *ui.Signal[bool]
 	// Children turns this item into a submenu parent with a trailing chevron.
 	Children []Item
 	OnSelect func()
@@ -203,7 +204,7 @@ func Radius(dips float32) Option {
 }
 
 // Tint colors the menu's glass surface.
-func Tint(c ui.Color) Option {
+func Tint(c sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = c })
 }
 
@@ -306,7 +307,7 @@ type config struct {
 	hasArrow      bool
 	radius        float32
 	hasRadius     bool
-	tint          ui.Color
+	tint          sty.Color
 	name          string
 	openDuration  time.Duration
 	closeDuration time.Duration
@@ -322,15 +323,11 @@ type config struct {
 // ui.Element (invalid while fully closed).
 type ContextMenu struct {
 	ui.Element
-	dismissed bool
-	progress  float32
+	anim *callout.Animation
 }
 
-// Dismissed reports whether the menu was dismissed during this frame.
-func (m ContextMenu) Dismissed() bool { return m.dismissed }
-
-// Progress returns the current spring travel progress (0 = closed, 1 = open).
-func (m ContextMenu) Progress() float32 { return m.progress }
+// Progress returns the current spring travel (0 closed, 1 open).
+func (b *ContextMenu) Progress() float32 { return b.anim.Progress() }
 
 type metrics struct {
 	itemH, padX, padY, gap, font, icon, gutter, radius float32
@@ -352,34 +349,13 @@ var (
 	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
 )
 
-type highlightState struct {
-	started bool
-	x, y    float32
-	w, h    float32
-}
-
-type menuState struct {
-	originX    float32
-	originY    float32
-	hasOrigin  bool
-	lastTarget ui.Rect
-	activeIdx  int
-	keyNav     bool
-	subIdx     int
-	subActive  int
-	subKeyNav  bool
-	subBounds  ui.Rect
-	openedNow  bool
-	lastOpen   bool
-	mainHi     highlightState
-	subHi      highlightState
-}
-
 // New attaches a context menu to target. Right-clicking target captures the
-// pointer coordinate, sets *open = true, and emerges the menu from that point.
-func New(c *ui.Context, target ui.Element, open *bool, items []Item, opts ...Option) ContextMenu {
+// pointer coordinate, sets open = true, and emerges the menu from that point.
+func New(target ui.Element, open *ui.Signal[bool], items []Item, opts ...Option) *ContextMenu {
+	c := ui.Current()
+
 	if open == nil || !target.Valid() {
-		return ContextMenu{}
+		return &ContextMenu{}
 	}
 	cfg := defaultConfig()
 	for _, o := range opts {
@@ -387,48 +363,33 @@ func New(c *ui.Context, target ui.Element, open *bool, items []Item, opts ...Opt
 			o.apply(&cfg)
 		}
 	}
-	st := ui.Local(target, "gg:ctxmenu-state", func() menuState {
-		return menuState{activeIdx: -1, subIdx: -1, subActive: -1}
+	origin := ui.NewSignal(ui.Rect{})
+	target.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerRelease && ev.Button == 1 {
+			origin.Set(ui.Rect{X: ev.Window.X, Y: ev.Window.Y})
+			open.Set(true)
+		}
 	})
-	if st == nil {
-		return ContextMenu{}
-	}
-
-	if target.RightClicked() {
-		px, py, _ := target.PointerPosition()
-		tb := target.LayoutBounds()
-		st.originX = tb.X + px
-		st.originY = tb.Y + py
-		st.hasOrigin = true
-		st.activeIdx = -1
-		st.keyNav = false
-		st.subIdx = -1
-		st.subActive = -1
-		st.subKeyNav = false
-		st.mainHi.started = false
-		st.subHi.started = false
-		st.openedNow = true
-		*open = true
-	}
-
-	anchorX, anchorY := st.originX, st.originY
-	if cfg.hasAt {
-		anchorX, anchorY = cfg.atX, cfg.atY
-		st.hasOrigin = true
-	} else if !st.hasOrigin {
-		tb := target.LayoutBounds()
-		anchorX = tb.X + tb.W/2
-		anchorY = tb.Y + tb.H/2
-	}
-
-	return buildMenu(c, target, st, open, anchorX, anchorY, items, cfg)
+	return buildMenu(c, open, func() ui.Rect {
+		if cfg.hasAt {
+			return ui.Rect{X: cfg.atX, Y: cfg.atY}
+		}
+		if pos := origin.Get(); pos != (ui.Rect{}) {
+			return pos
+		}
+		target.Size().Get()
+		r := target.LayoutBounds()
+		return ui.Rect{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	}, items, cfg)
 }
 
 // NewAt shows a context menu emerging from an explicit window coordinate (x, y)
-// while *open is true.
-func NewAt(c *ui.Context, open *bool, x, y float32, items []Item, opts ...Option) ContextMenu {
+// while open is true.
+func NewAt(open *ui.Signal[bool], x, y float32, items []Item, opts ...Option) *ContextMenu {
+	c := ui.Current()
+
 	if open == nil {
-		return ContextMenu{}
+		return &ContextMenu{}
 	}
 	cfg := defaultConfig()
 	for _, o := range opts {
@@ -439,30 +400,8 @@ func NewAt(c *ui.Context, open *bool, x, y float32, items []Item, opts ...Option
 	if cfg.hasAt {
 		x, y = cfg.atX, cfg.atY
 	}
-	host := ui.Box(c).Size(0, 0).Shrink(0).IgnoreInput(true).AccessHidden(true)
-	if !host.Valid() {
-		return ContextMenu{}
-	}
-	st := ui.Local(host, "gg:ctxmenu-state", func() menuState {
-		return menuState{activeIdx: -1, subIdx: -1, subActive: -1}
-	})
-	if st == nil {
-		return ContextMenu{}
-	}
-	if *open && !st.lastOpen {
-		st.openedNow = true
-		st.activeIdx = -1
-		st.keyNav = false
-		st.subIdx = -1
-		st.subActive = -1
-		st.subKeyNav = false
-		st.mainHi.started = false
-		st.subHi.started = false
-	}
-	st.originX, st.originY, st.hasOrigin = x, y, true
-	return buildMenu(c, host, st, open, x, y, items, cfg)
+	return buildMenu(c, open, func() ui.Rect { return ui.Rect{X: x, Y: y} }, items, cfg)
 }
-
 func defaultConfig() config {
 	return config{
 		size:          MD,
@@ -480,32 +419,14 @@ func defaultConfig() config {
 	}
 }
 
-func buildMenu(c *ui.Context, host ui.Element, st *menuState, open *bool, anchorX, anchorY float32, items []Item, cfg config) ContextMenu {
-	if *open && !st.lastOpen {
-		st.openedNow = true
-		st.activeIdx = -1
-		st.keyNav = false
-		st.subIdx = -1
-		st.subActive = -1
-		st.subKeyNav = false
-		st.mainHi.started = false
-		st.subHi.started = false
-	}
-	st.lastOpen = *open
-
-	m, _ := callout.Animate(host, "gg:ctxmenu", *open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
-	if !*open && m.Travel <= 0.008 && m.Size <= 0.008 {
-		st.subIdx = -1
-		st.subActive = -1
-		st.openedNow = false
-		return ContextMenu{progress: 0}
-	}
-
-	t := theme.Resolve(c)
-	mt := metricsFor(cfg.size, t)
-	targetRadius := mt.radius
-	if cfg.hasRadius {
-		targetRadius = cfg.radius
+func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, items []Item, cfg config) *ContextMenu {
+	readTheme := theme.Track(c)
+	mt := metricsFor(cfg.size, ui.Untrack(readTheme))
+	targetRadiusFor := func(t theme.Theme) float32 {
+		if cfg.hasRadius {
+			return cfg.radius
+		}
+		return metricsFor(cfg.size, t).radius
 	}
 	arrowW, arrowH := cfg.arrowW, cfg.arrowH
 	if !cfg.hasArrow {
@@ -513,417 +434,297 @@ func buildMenu(c *ui.Context, host ui.Element, st *menuState, open *bool, anchor
 	}
 
 	hasGutter := itemsHaveGutter(items)
-	winW, winH := c.Size()
-
-	// Estimate panel dimensions on first frame before layout measures exact bounds.
-	estW := cfg.width
-	estH := estimateMenuHeight(items, mt)
-	if st.lastTarget.W > 0 && st.lastTarget.H > 0 {
-		estW, estH = st.lastTarget.W, st.lastTarget.H
+	anim := callout.Animate(open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
+	out := &ContextMenu{anim: anim}
+	dismiss := func() {
+		if open.Peek() {
+			open.Set(false)
+			if cfg.onDismiss != nil {
+				cfg.onDismiss()
+			}
+		}
 	}
+	ui.Show(anim.Visible, func() {
+		ui.Overlay(func() {
+			root := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).PassThrough(true)
+			root.Children(func() {
+				canvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
 
-	pl := callout.ResolvePlacement(
-		ui.Rect{X: anchorX, Y: anchorY},
-		estW, estH,
-		winW, winH,
-		cfg.side.toCallout(), callout.SideTop,
-		cfg.align.toCallout(),
-		cfg.gap, arrowW, arrowH, targetRadius, callout.DefaultWindowMargin,
-	)
+				panel := ui.Column().Style(sty.Position(sty.Absolute)).
+					Style(sty.MinWidth(cfg.width), sty.Padding(mt.padY), sty.Gap(2), sty.Radius(func() float32 { return targetRadiusFor(readTheme()) }), sty.TextColor(func() sty.Color { return readTheme().Foreground })).
+					FocusRing(false).
+					Role(ui.RoleMenu).
+					Label(cfg.name)
 
-	var panel ui.Element
-	var subPanel ui.Element
-	dismissed := false
-	openBefore := *open
-
-	ui.Overlay(c, func() {
-		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-
-		panel = ui.Column(c).
-			Absolute().
-			Left(pl.Body.X).
-			Top(pl.Body.Y).
-			MinWidth(cfg.width).
-			Padding(mt.padY).
-			Gap(2).
-			Radius(targetRadius).
-			TextColor(t.Foreground).
-			FocusRing(false).
-			Role(ui.RoleMenu).
-			Label(cfg.name)
-
-		measured := panel.LayoutBounds()
-		if measured.W > 0 && measured.H > 0 {
-			st.lastTarget = measured
-			pl = callout.ResolvePlacement(
-				ui.Rect{X: anchorX, Y: anchorY},
-				measured.W, measured.H,
-				winW, winH,
-				cfg.side.toCallout(), callout.SideTop,
-				cfg.align.toCallout(),
-				cfg.gap, arrowW, arrowH, targetRadius, callout.DefaultWindowMargin,
-			)
-			panel.Left(pl.Body.X).Top(pl.Body.Y)
-		}
-
-		fr := callout.MorphFrame(pl, targetRadius, m)
-		dx := (fr.Body.X + fr.Body.W/2) - (pl.Body.X + pl.Body.W/2)
-		dy := (fr.Body.Y + fr.Body.H/2) - (pl.Body.Y + pl.Body.H/2)
-		panel.Translate(dx, dy)
-		if fr.Body != pl.Body {
-			insetX := max(0, (pl.Body.W-fr.Body.W)/2)
-			insetY := max(0, (pl.Body.H-fr.Body.H)/2)
-			panel.ClipInset(insetY, insetX, insetY, insetX, fr.Radius)
-		}
-
-		inert := !*open || m.ContentAlpha < 0.45
-		panel.Opacity(m.ContentAlpha).IgnoreInput(inert).AccessHidden(inert)
-
-		// Paint the unified liquid-glass menu body + pointer triangle behind the items.
-		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-			callout.Paint(p, t, pl.Side, fr, callout.SurfaceOptions{
-				Skin:         cfg.skin,
-				CustomMat:    cfg.customMat,
-				HasCustomMat: cfg.hasCustomMat,
-				Tint:         cfg.tint,
-				SoftwareLens: cfg.softwareLens,
-				ShadowAlpha:  m.ShadowAlpha,
-				Opacity:      1,
-			})
-		})
-
-		panelRadii := corner.Uniform(targetRadius)
-		ownRadii := corner.Uniform(max(6, t.ControlRadius*0.85))
-		var activeSubRow ui.Rect
-		mainRows := make([]ui.Element, len(items))
-		hoveredIdx := -1
-
-		panel.Children(func() {
-			lastGroup := ""
-			for i, item := range items {
-				idx := i
-				if item.Divider && idx > 0 {
-					ui.Box(c).FillWidth().Height(t.Hairline).
-						Background(theme.Solid(t.Foreground, 14)).
-						Margin(4, mt.padX, 4, mt.padX).
-						AccessHidden(true)
+				out.Element = panel
+				ui.OnCleanup(func() { out.Element = ui.Element{} })
+				surface := callout.SurfaceOptions{Skin: cfg.skin, CustomMat: cfg.customMat, HasCustomMat: cfg.hasCustomMat, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
+				bindCallout(c, readTheme, anim, open, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, surface)
+				active, sub, child := ui.NewSignal(-1), ui.NewSignal(-1), ui.NewSignal(-1)
+				mainRows := make([]ui.Element, len(items))
+				expand := func(idx int, keyboard bool) {
+					if idx < 0 || idx >= len(items) || len(items[idx].Children) == 0 {
+						idx = -1
+					}
+					sub.Set(idx)
+					child.Set(-1)
+					if keyboard && idx >= 0 {
+						child.Set(firstEnabled(items[idx].Children))
+					}
 				}
-				if item.Group != "" && item.Group != lastGroup {
-					lastGroup = item.Group
-					ui.Text(c, item.Group).
-						FontSize(max(mt.font-2.5, 10)).
-						FontWeight(600).
-						LetterSpacing(0.4).
-						TextColor(theme.Solid(t.Foreground, 46)).
-						Padding(4, mt.padX, 2, mt.padX).
-						SingleLine().
-						Role(ui.RoleHeading).
-						Level(2)
-				}
-
-				row, hovered := renderMenuItem(c, t, mt, item, hasGutter)
-				mainRows[idx] = row
-				if hovered {
-					hoveredIdx = idx
-					st.keyNav = false
-					st.activeIdx = idx
-					if len(item.Children) > 0 {
-						if st.subIdx != idx {
-							st.subIdx = idx
-							st.subActive = -1
-							st.subKeyNav = false
-							st.subHi.started = false
+				panel.Children(func() {
+					lastGroup := ""
+					for i, item := range items {
+						idx := i
+						if item.Divider && idx > 0 {
+							ui.Box().Style(sty.Width(sty.Fill), sty.Margin(4, mt.padX, 4, mt.padX), sty.Dynamic(func() sty.Attr {
+								t := readTheme()
+								return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 14)))
+							})).
+								AccessHidden(true)
 						}
-					} else if st.subIdx >= 0 {
-						st.subIdx = -1
-						st.subActive = -1
-						st.subKeyNav = false
-						st.subHi.started = false
-					}
-				}
-				if idx == st.subIdx {
-					activeSubRow = row.LayoutBounds()
-					if activeSubRow.W > 0 {
-						st.subBounds = activeSubRow
-					}
-				}
-				if !item.Disabled && row.Clicked() {
-					if len(item.Children) > 0 {
-						if st.subIdx == idx {
-							st.subIdx = -1
-						} else {
-							st.subIdx = idx
-							st.subActive = firstEnabled(item.Children)
-							st.subHi.started = false
+						if item.Group != "" && item.Group != lastGroup {
+							lastGroup = item.Group
+							ui.Text(item.Group).Style(sty.FontSize(max(mt.font-2.5, 10)), sty.FontWeight(600), sty.LetterSpacing(0.4), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 46) }), sty.Padding(4, mt.padX, 2, mt.padX), sty.SingleLine(true)).
+								Role(ui.RoleHeading).
+								Level(2)
 						}
-					} else {
-						activateItem(item, open)
+
+						row := renderMenuItem(readTheme, mt, item, hasGutter)
+						mainRows[idx] = row
+						if !item.Disabled {
+							row.OnHover(func(in bool) {
+								if in {
+									active.Set(idx)
+									expand(idx, false)
+								} else if sub.Peek() < 0 && active.Peek() == idx {
+									active.Set(-1)
+								}
+							})
+							row.OnClick(func() {
+								if len(item.Children) > 0 {
+									active.Set(idx)
+									expand(idx, true)
+								} else {
+									activateItem(item, open)
+								}
+							})
+						}
 					}
-				}
-			}
-		})
-
-		mainHiIdx := hoveredIdx
-		if mainHiIdx < 0 {
-			switch {
-			case st.keyNav && st.activeIdx >= 0 && st.activeIdx < len(items) && !items[st.activeIdx].Disabled:
-				mainHiIdx = st.activeIdx
-			case st.subIdx >= 0 && st.subIdx < len(items) && !items[st.subIdx].Disabled:
-				mainHiIdx = st.subIdx
-			}
-		}
-		paintSlidingHighlight(panel, "gg:ctx-hi", &st.mainHi, mainRows, items, mainHiIdx, t, panelRadii, ownRadii)
-
-		// Optional submenu flyout when an item with Children is expanded.
-		if *open && st.subIdx >= 0 && st.subIdx < len(items) && len(items[st.subIdx].Children) > 0 && m.ContentAlpha > 0.7 {
-			subItems := items[st.subIdx].Children
-			subGutter := itemsHaveGutter(subItems)
-			rowB := activeSubRow
-			if rowB.W <= 0 {
-				rowB = st.subBounds
-			}
-			if rowB.W <= 0 {
-				rowB = ui.Rect{X: pl.Body.X, Y: pl.Body.Y + mt.padY, W: pl.Body.W, H: mt.itemH}
-			}
-			subW := max(180, cfg.width-20)
-			subH := estimateMenuHeight(subItems, mt)
-			subX := pl.Body.X + pl.Body.W + 4
-			if winW > 0 && subX+subW > winW-callout.DefaultWindowMargin {
-				subX = pl.Body.X - subW - 4
-			}
-			subY := rowB.Y - mt.padY
-			if winH > 0 && subY+subH > winH-callout.DefaultWindowMargin {
-				subY = max(callout.DefaultWindowMargin, winH-callout.DefaultWindowMargin-subH)
-			}
-
-			subCanvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-			subPanel = ui.Column(c).
-				Absolute().
-				Left(subX).
-				Top(subY).
-				MinWidth(subW).
-				Padding(mt.padY).
-				Gap(2).
-				Radius(targetRadius).
-				TextColor(t.Foreground).
-				FocusRing(false).
-				Role(ui.RoleMenu).
-				Label(items[st.subIdx].Label)
-
-			subMeasured := subPanel.LayoutBounds()
-			subRect := ui.Rect{X: subX, Y: subY, W: subW, H: subH}
-			if subMeasured.W > 0 && subMeasured.H > 0 {
-				subRect = subMeasured
-			}
-			subCanvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-				callout.Paint(p, t, callout.SideAuto, callout.Frame{
-					Body:       subRect,
-					Radius:     targetRadius,
-					OuterAlpha: m.ContentAlpha,
-				}, callout.SurfaceOptions{
-					Skin:         cfg.skin,
-					CustomMat:    cfg.customMat,
-					HasCustomMat: cfg.hasCustomMat,
-					Tint:         cfg.tint,
-					SoftwareLens: cfg.softwareLens,
-					ShadowAlpha:  m.ShadowAlpha * 0.85,
-					Opacity:      1,
 				})
-			})
+				paintSlidingHighlight(panel, mainRows, items, active, readTheme, targetRadiusFor)
+				ui.Dynamic(func() {
+					idx := sub.Get()
+					if !open.Get() || idx < 0 {
+						return
+					}
+					subItems := items[idx].Children
+					subGutter := itemsHaveGutter(subItems)
+					subW := max(180, cfg.width-20)
+					subCanvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
+					subPanel := ui.Column().Style(sty.Position(sty.Absolute), sty.MinWidth(subW), sty.Padding(mt.padY), sty.Gap(2), sty.Radius(func() float32 { return targetRadiusFor(readTheme()) }), sty.TextColor(func() sty.Color { return readTheme().Foreground })).
+						FocusRing(false).
+						Role(ui.RoleMenu).
+						Label(items[idx].Label)
 
-			subRows := make([]ui.Element, len(subItems))
-			subHoveredIdx := -1
-			subPanel.Children(func() {
-				for si, sItem := range subItems {
-					sIdx := si
-					if sItem.Divider && sIdx > 0 {
-						ui.Box(c).FillWidth().Height(t.Hairline).
-							Background(theme.Solid(t.Foreground, 14)).
-							Margin(4, mt.padX, 4, mt.padX).
-							AccessHidden(true)
-					}
-					sRow, sHovered := renderMenuItem(c, t, mt, sItem, subGutter)
-					subRows[sIdx] = sRow
-					if sHovered {
-						subHoveredIdx = sIdx
-						st.subKeyNav = false
-						st.subActive = sIdx
-					}
-					if !sItem.Disabled && sRow.Clicked() {
-						activateItem(sItem, open)
-					}
-				}
-			})
-			subHiIdx := subHoveredIdx
-			if subHiIdx < 0 && st.subKeyNav && st.subActive >= 0 && st.subActive < len(subItems) && !subItems[st.subActive].Disabled {
-				subHiIdx = st.subActive
-			}
-			paintSlidingHighlight(subPanel, "gg:ctx-subhi", &st.subHi, subRows, subItems, subHiIdx, t, panelRadii, ownRadii)
-		}
-
-		// Keyboard navigation & dismissal.
-		if *open && !inert {
-			switch {
-			case panel.OverlayShortcut(0, ui.KeyEscape):
-				if st.subIdx >= 0 {
-					st.subIdx = -1
-					st.subActive = -1
-				} else {
-					*open = false
-					dismissed = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyDown):
-				if st.subIdx >= 0 && st.subIdx < len(items) && len(items[st.subIdx].Children) > 0 {
-					st.subActive = stepEnabled(items[st.subIdx].Children, st.subActive, 1)
-					st.subKeyNav = true
-				} else {
-					st.activeIdx = stepEnabled(items, st.activeIdx, 1)
-					st.keyNav = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyUp):
-				if st.subIdx >= 0 && st.subIdx < len(items) && len(items[st.subIdx].Children) > 0 {
-					st.subActive = stepEnabled(items[st.subIdx].Children, st.subActive, -1)
-					st.subKeyNav = true
-				} else {
-					st.activeIdx = stepEnabled(items, st.activeIdx, -1)
-					st.keyNav = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyHome):
-				if st.subIdx >= 0 && st.subIdx < len(items) {
-					st.subActive = firstEnabled(items[st.subIdx].Children)
-					st.subKeyNav = true
-				} else {
-					st.activeIdx = firstEnabled(items)
-					st.keyNav = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyEnd):
-				if st.subIdx >= 0 && st.subIdx < len(items) {
-					st.subActive = lastEnabled(items[st.subIdx].Children)
-					st.subKeyNav = true
-				} else {
-					st.activeIdx = lastEnabled(items)
-					st.keyNav = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyRight):
-				if st.activeIdx >= 0 && st.activeIdx < len(items) && len(items[st.activeIdx].Children) > 0 {
-					st.subIdx = st.activeIdx
-					st.subActive = firstEnabled(items[st.activeIdx].Children)
-					st.subKeyNav = true
-				}
-			case panel.OverlayShortcut(0, ui.KeyLeft):
-				if st.subIdx >= 0 {
-					st.subIdx = -1
-					st.subActive = -1
-					st.subKeyNav = false
-				}
-			case panel.OverlayShortcut(0, ui.KeyEnter), panel.OverlayShortcut(0, ui.KeySpace):
-				if st.subIdx >= 0 && st.subIdx < len(items) {
-					sub := items[st.subIdx].Children
-					if st.subActive >= 0 && st.subActive < len(sub) {
-						activateItem(sub[st.subActive], open)
-					}
-				} else if st.activeIdx >= 0 && st.activeIdx < len(items) {
-					it := items[st.activeIdx]
-					if len(it.Children) > 0 {
-						st.subIdx = st.activeIdx
-						st.subActive = firstEnabled(it.Children)
+					subPanel.Style(sty.Dynamic(func() sty.Attr {
+						win, sz := c.Size().Get(), subPanel.Size().Get()
+						panel.Size().Get()
+						parent, row := panel.LayoutBounds(), mainRows[idx].LayoutBounds()
+						x, y := parent.X+parent.W+4, row.Y-mt.padY
+						if x+sz.Width > win.Width-callout.DefaultWindowMargin {
+							x = parent.X - sz.Width - 4
+						}
+						y = max(callout.DefaultWindowMargin, min(y, win.Height-callout.DefaultWindowMargin-sz.Height))
+						return sty.Of(sty.Left(x), sty.Top(y))
+					}))
+					ui.Effect(func() { subPanel.Size().Get(); anim.Motion(); readTheme(); subCanvas.Repaint() })
+					subCanvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+						t := ui.Untrack(readTheme)
+						m := anim.Motion()
+						material := surface
+						material.ShadowAlpha = m.ShadowAlpha * .85
+						callout.Paint(p, t, callout.SideAuto, callout.Frame{Body: subPanel.LayoutBounds(), Radius: targetRadiusFor(t), OuterAlpha: m.ContentAlpha}, material)
+					})
+					subRows := make([]ui.Element, len(subItems))
+					subPanel.Children(func() {
+						for i, item := range subItems {
+							row := renderMenuItem(readTheme, mt, item, subGutter)
+							subRows[i] = row
+							if !item.Disabled {
+								row.OnHover(func(in bool) {
+									if in {
+										child.Set(i)
+									} else if child.Peek() == i {
+										child.Set(-1)
+									}
+								}).OnClick(func() { activateItem(item, open) })
+							}
+						}
+					})
+					paintSlidingHighlight(subPanel, subRows, subItems, child, readTheme, targetRadiusFor)
+				})
+				panel.OverlayShortcut(0, ui.KeyEscape, func() {
+					if sub.Peek() >= 0 {
+						expand(-1, false)
 					} else {
-						activateItem(it, open)
+						dismiss()
 					}
+				})
+				panel.OverlayShortcut(0, ui.KeyLeft, func() { expand(-1, false) })
+				panel.OverlayShortcut(0, ui.KeyRight, func() { expand(active.Peek(), true) })
+				for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeySpace, ui.KeyEnter} {
+					panel.OverlayShortcut(0, key, func() {
+						list, pos := items, active
+						if idx := sub.Peek(); idx >= 0 {
+							list, pos = items[idx].Children, child
+						}
+						i := pos.Peek()
+						switch key {
+						case ui.KeyHome:
+							pos.Set(firstEnabled(list))
+						case ui.KeyEnd:
+							pos.Set(lastEnabled(list))
+						case ui.KeyUp:
+							pos.Set(stepEnabled(list, i, -1))
+						case ui.KeyDown:
+							pos.Set(stepEnabled(list, i, 1))
+						default:
+							if i >= 0 && i < len(list) {
+								if pos == active && len(list[i].Children) > 0 {
+									expand(i, true)
+								} else {
+									activateItem(list[i], open)
+								}
+							}
+						}
+					})
 				}
-			}
-
-			// Outside click closes unless the pointer pressed inside the submenu or
-			// on the same frame the menu was opened.
-			if !st.openedNow && panel.PressedOutside() {
-				insideSub := subPanel.Valid() && !subPanel.PressedOutside()
-				if !insideSub {
-					*open = false
-					dismissed = true
-				}
-			}
-		}
+				root.OnPressOutside(dismiss)
+			})
+		})
 	})
+	return out
+}
 
-	st.openedNow = false
-	if openBefore && !*open && dismissed && cfg.onDismiss != nil {
-		cfg.onDismiss()
+func bindCallout(
+	c *ui.Context,
+	readTheme func() theme.Theme,
+	anim *callout.Animation,
+	open *ui.Signal[bool],
+	panel, canvas ui.Element,
+	anchor func() ui.Rect,
+	side callout.Side,
+	align callout.Align,
+	gap, arrowW, arrowH float32,
+	targetRadiusFor func(theme.Theme) float32,
+	opts callout.SurfaceOptions,
+) {
+	type pose struct {
+		placement callout.Placement
+		frame     callout.Frame
+		motion    callout.Motion
 	}
-
-	return ContextMenu{
-		Element:   panel,
-		dismissed: dismissed,
-		progress:  m.Travel,
-	}
+	state := ui.NewMemo(func() pose {
+		win, box := c.Size().Get(), panel.Size().Get()
+		rad := targetRadiusFor(readTheme())
+		p := callout.ResolvePlacement(anchor(), box.Width, box.Height, win.Width, win.Height, side, callout.SideTop, align, gap, arrowW, arrowH, rad, callout.DefaultWindowMargin)
+		m := anim.Motion()
+		return pose{p, callout.MorphFrame(p, rad, m), m}
+	})
+	panel.Style(sty.Dynamic(func() sty.Attr {
+		v := state.Get()
+		box, fr := v.placement.Body, v.frame
+		dx := (fr.Body.X + fr.Body.W/2) - (box.X + box.W/2)
+		dy := (fr.Body.Y + fr.Body.H/2) - (box.Y + box.H/2)
+		insetX, insetY := max(0, (box.W-fr.Body.W)/2), max(0, (box.H-fr.Body.H)/2)
+		base := sty.Of(sty.Left(box.X), sty.Top(box.Y), sty.Translate(dx, dy), sty.Opacity(v.motion.ContentAlpha))
+		if fr.Body == box {
+			return base
+		}
+		return sty.Of(base, sty.ClipInset(sty.Inset{Top: insetY, Right: insetX, Bottom: insetY, Left: insetX, Radius: fr.Radius}))
+	}))
+	inert := func() bool { return !open.Get() || state.Get().motion.ContentAlpha < .45 }
+	panel.IgnoreInput(inert).AccessHidden(inert)
+	ui.Effect(func() { state.Get(); readTheme(); canvas.Repaint() })
+	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+		t := ui.Untrack(readTheme)
+		v := ui.Untrack(state.Get)
+		material := opts
+		material.ShadowAlpha = v.motion.ShadowAlpha
+		callout.Paint(p, t, v.placement.Side, v.frame, material)
+	})
 }
 
 func paintSlidingHighlight(
 	panel ui.Element,
-	prefix string,
-	hs *highlightState,
 	rows []ui.Element,
 	items []Item,
-	hiIdx int,
-	t theme.Theme,
-	panelRadii, ownRadii [4]float32,
+	hi *ui.Signal[int],
+	readTheme func() theme.Theme,
+	targetRadiusFor func(theme.Theme) float32,
 ) {
-	targetShow := float32(0)
-	var target ui.Rect
-	ready := false
-	destructive := false
-	if hiIdx >= 0 && hiIdx < len(rows) && hiIdx < len(items) && !items[hiIdx].Disabled {
-		targetShow = 1
-		destructive = items[hiIdx].Destructive
-		pb := panel.LayoutBounds()
-		rb := rows[hiIdx].LayoutBounds()
-		if pb.W > 0 && pb.H > 0 && rb.W > 0 && rb.H > 0 {
-			target = ui.Rect{X: rb.X - pb.X, Y: rb.Y - pb.Y, W: rb.W, H: rb.H}
-			ready = true
+	xA, yA, wA, hA := ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{})
+	alpha := ui.NewAnimated(0, ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+	color := ui.AnimateColorTo(func() sty.Color {
+		t := readTheme()
+		if idx := hi.Get(); idx >= 0 && items[idx].Destructive {
+			return t.Destructive.Alpha(.18)
 		}
-	}
-
-	var targetColor ui.Color
-	switch {
-	case destructive:
-		targetColor = t.Destructive.Alpha(0.18)
-	case t.Dark:
-		targetColor = ui.RGB(255, 255, 255).Alpha(0.14)
-	default:
-		targetColor = ui.RGB(0, 0, 0).Alpha(0.08)
-	}
-
-	if !hs.started {
-		if !ready {
+		if t.Dark {
+			return sty.RGB(255, 255, 255).Alpha(.14)
+		}
+		return sty.RGB(0, 0, 0).Alpha(.08)
+	}, motion.Color)
+	started := false
+	ui.Effect(func() {
+		idx := hi.Get()
+		if idx < 0 || idx >= len(rows) || items[idx].Disabled {
+			alpha.Set(0)
 			return
 		}
-		hs.x = panel.Jump(prefix+":x", target.X)
-		hs.y = panel.Jump(prefix+":y", target.Y)
-		hs.w = panel.Jump(prefix+":w", target.W)
-		hs.h = panel.Jump(prefix+":h", target.H)
-		panel.Jump(prefix+":show", 0)
-		hs.started = true
-	} else if ready {
-		dist := callout.Abs(target.Y - hs.y)
-		ms := 150 + 0.35*min(dist, 180)
-		spring := ui.Animation{Spring: ui.SpringOptions{
-			Duration: time.Duration(ms) * time.Millisecond,
-			Bounce:   0.14,
-		}}
-		hs.x = panel.AnimateTo(prefix+":x", target.X, spring)
-		hs.y = panel.AnimateTo(prefix+":y", target.Y, spring)
-		hs.w = panel.AnimateTo(prefix+":w", target.W, spring)
-		hs.h = panel.AnimateTo(prefix+":h", target.H, spring)
-	}
-
-	showAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	show := panel.AnimateTo(prefix+":show", targetShow, showAnim)
-	col := panel.AnimateColor(prefix+":col", targetColor, motion.Color)
-
-	x, y, w, h := hs.x, hs.y, hs.w, hs.h
+		panel.Size().Get()
+		rows[idx].Size().Get()
+		pb, rb := panel.LayoutBounds(), rows[idx].LayoutBounds()
+		if pb.W <= 0 || rb.W <= 0 {
+			return
+		}
+		x, y := rb.X-pb.X, rb.Y-pb.Y
+		if !started {
+			xA.Jump(x)
+			yA.Jump(y)
+			wA.Jump(rb.W)
+			hA.Jump(rb.H)
+			started = true
+		} else {
+			ms := 150 + .35*min(callout.Abs(y-yA.Peek()), 180)
+			spring := ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(ms) * time.Millisecond, Bounce: .14}}
+			xA.Animate(x, spring)
+			yA.Animate(y, spring)
+			wA.Animate(rb.W, spring)
+			hA.Animate(rb.H, spring)
+		}
+		alpha.Set(1)
+	})
+	ui.Effect(func() {
+		xA.Get()
+		yA.Get()
+		wA.Get()
+		hA.Get()
+		alpha.Get()
+		color.Get()
+		readTheme()
+		panel.Repaint()
+	})
 	panel.Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y, w, h := xA.Peek(), yA.Peek(), wA.Peek(), hA.Peek()
+		show, col := alpha.Peek(), color.Peek()
 		if show <= 0.004 || w <= 0 || h <= 0 {
 			return
 		}
+		t := ui.Untrack(readTheme)
+		panelRadii := corner.Uniform(targetRadiusFor(t))
+		ownRadii := corner.Uniform(max(6, t.ControlRadius*0.85))
 		// Subtle scale bloom when fading in/out so the pill breathes smoothly.
 		k := 0.96 + 0.04*motion.Clamp01(show)
 		sw, sh := w*k, h*k
@@ -945,24 +746,17 @@ func paintSlidingHighlight(
 }
 
 func renderMenuItem(
-	c *ui.Context,
-	t theme.Theme,
+	readTheme func() theme.Theme,
 	mt metrics,
 	item Item,
 	hasGutter bool,
-) (ui.Element, bool) {
-	row := ui.ButtonBase(c).
-		FillWidth().
-		Height(mt.itemH).
-		Padding(0, mt.padX).
-		Gap(mt.gap).
-		AlignItems(ui.Center).
-		FocusRing(false).
-		Cursor(ui.CursorPointer).
+) ui.Element {
+	row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(mt.itemH), sty.Padding(0, mt.padX), sty.Gap(mt.gap), sty.Align(sty.Center)).
+		FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).
 		Label(item.Label)
 
 	if item.Checked != nil {
-		row.Role(ui.RoleMenuItemCheckBox).Checked(*item.Checked)
+		row.Role(ui.RoleMenuItemCheckBox).Checked(item.Checked)
 	} else {
 		row.Role(ui.RoleMenuItem)
 	}
@@ -970,50 +764,52 @@ func renderMenuItem(
 		row.Disabled(true)
 	}
 
-	hovered := !item.Disabled && row.Hovered()
-
-	textColor := t.Foreground
-	if item.Destructive {
-		textColor = t.Destructive
-	} else if item.Disabled {
-		textColor = t.MutedText
-	}
-	row.TextColor(textColor)
+	row.Style(sty.TextColor(func() sty.Color {
+		t := readTheme()
+		if item.Destructive {
+			return t.Destructive
+		}
+		if item.Disabled {
+			return t.MutedText
+		}
+		return t.Foreground
+	}))
 
 	row.Children(func() {
 		if hasGutter {
-			ui.Box(c).Size(mt.gutter, mt.gutter).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				switch {
-				case item.Checked != nil && *item.Checked:
-					ui.Icon(c, checkIcon).Size(mt.icon-1, mt.icon-1)
-				case item.Leading != nil:
-					ui.Icon(c, item.Leading).Size(mt.icon, mt.icon)
-				}
+			ui.Box().Style(sty.Width(mt.gutter), sty.Height(mt.gutter), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				ui.Dynamic(func() {
+					switch {
+					case item.Checked != nil && item.Checked.Get():
+						ui.Icon(checkIcon).Style(sty.Width(mt.icon-1), sty.Height(mt.icon-1))
+					case item.Leading != nil:
+						ui.Icon(item.Leading).Style(sty.Width(mt.icon), sty.Height(mt.icon))
+					}
+				})
 			})
 		}
-		ui.Text(c, item.Label).FontSize(mt.font).FontWeight(500).Grow(1).SingleLine()
+		ui.Text(item.Label).Style(sty.FontSize(mt.font), sty.FontWeight(500), sty.Grow(1), sty.SingleLine(true))
 		if item.Shortcut != "" {
-			ui.Text(c, item.Shortcut).FontSize(mt.font - 2).TextColor(t.MutedText).SingleLine()
+			ui.Text(item.Shortcut).Style(sty.FontSize(mt.font-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
 		}
 		if len(item.Children) > 0 {
-			ui.Icon(c, chevronRightIcon).Size(mt.icon-1, mt.icon-1).TextColor(theme.Solid(t.Foreground, 65))
+			ui.Icon(chevronRightIcon).Style(sty.Width(mt.icon-1), sty.Height(mt.icon-1), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 65) }))
 		}
 	})
-	return row, hovered
+	return row
 }
 
-func activateItem(item Item, open *bool) {
+func activateItem(item Item, open *ui.Signal[bool]) {
 	if item.Disabled {
 		return
 	}
 	if item.Checked != nil {
-		*item.Checked = !*item.Checked
+		item.Checked.Set(!item.Checked.Peek())
 	}
 	if item.OnSelect != nil {
 		item.OnSelect()
 	}
-	*open = false
+	open.Set(false)
 }
 
 func itemsHaveGutter(items []Item) bool {

@@ -2,14 +2,15 @@
 // sections that expand and collapse with spring-rotated chevrons — for mygo's
 // native UI.
 //
-//	accordion.New(c, []accordion.Item{
-//		{Title: "Reasoning", DefaultOpen: true, Body: func() { ui.Text(c, "…") }},
-//		{Title: "Tool calls", Badge: "3", Body: func() { ui.Text(c, "…") }},
+//	accordion.New([]accordion.Item{
+//		{Title: "Reasoning", DefaultOpen: true, Body: func() { ui.Text("…") }},
+//		{Title: "Tool calls", Badge: "3", Body: func() { ui.Text("…") }},
 //	})
 package accordion
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
@@ -29,7 +30,7 @@ type Item struct {
 	Body        func()
 	DefaultOpen bool
 	// Open optionally controls this item's expanded state externally.
-	Open     *bool
+	Open     *ui.Signal[bool]
 	Disabled bool
 }
 
@@ -121,12 +122,43 @@ type config struct {
 }
 
 // Accordion is a built accordion element.
-type Accordion struct{ ui.Element }
+type Accordion struct {
+	ui.Element
+	content *ui.Signal[*content]
+}
+type content struct {
+	items  []Item
+	states []itemstate.Flag
+}
+
+// SetItems replaces the section list and preserves open state by ID.
+// A removed item starts from DefaultOpen if it is later inserted again.
+func (a Accordion) SetItems(items []Item, ids []string) {
+	a.content.Set(newContent(items, ids, a.content.Peek()))
+}
+func newContent(items []Item, ids []string, prior *content) *content {
+	previous := map[any]*ui.Signal[bool]{}
+	if prior != nil {
+		for _, flag := range prior.states {
+			previous[flag.Key] = flag.Value
+		}
+	}
+	states := itemstate.Flags(items, ids, func(item Item) bool { return item.DefaultOpen })
+	for i, item := range items {
+		if item.Open != nil {
+			states[i].Value = item.Open
+		} else if old := previous[states[i].Key]; old != nil {
+			states[i].Value = old
+		}
+	}
+	return &content{items: items, states: states}
+}
 
 var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
 
 // New builds a glass accordion of items.
-func New(c *ui.Context, items []Item, opts ...Option) Accordion {
+func New(items []Item, opts ...Option) Accordion {
+	c := ui.Current()
 	cfg := config{}
 	for _, o := range opts {
 		if o != nil {
@@ -134,14 +166,14 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 		}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius
+	readTheme := theme.Track(c)
+	radius := func() float32 { return readTheme().Radius }
 	padX, padY, font := float32(16), float32(12), float32(14)
 	if cfg.small {
 		padX, padY, font = 12, 9, 13
 	}
 
-	el := ui.Column(c).Shrink(0).Radius(radius).Clip().TextColor(t.Foreground)
+	el := ui.Column().Style(sty.Shrink(0), sty.Radius(radius), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !el.Valid() {
 		return Accordion{Element: el}
 	}
@@ -158,112 +190,93 @@ func New(c *ui.Context, items []Item, opts ...Option) Accordion {
 			el.Material(glass.Glass{})
 		}
 	default:
-		face.ApplyPane(c, el, t.Blur, t.Card)
-		el.Draw(card.Edge(t, radius))
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		ui.Effect(func() { readTheme(); el.Repaint() })
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			card.Edge(t, t.Radius)(p, r)
+		})
 	}
-	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 10, 28, -14, t.Shade)
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := readTheme()
+		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -14, Color: t.Shade})
+	}))
 
-	states := itemstate.Flags(c, el, items, cfg.itemIDs, func(item Item) bool { return item.DefaultOpen })
-	for i, item := range items {
-		if item.Open != nil {
-			*states[i].Value = *item.Open
-		}
-	}
-	isOpen := func(i int) bool { return *states[i].Value }
-	setOpen := func(i int, v bool) {
-		if items[i].Open != nil {
-			*items[i].Open = v
-		}
-		*states[i].Value = v
-	}
-
-	toggledIdx, toggledVal := -1, false
+	a := Accordion{Element: el, content: ui.NewSignal(newContent(items, cfg.itemIDs, nil))}
 	el.Children(func() {
-		for i, item := range items {
-			open := isOpen(i)
-			if i > 0 {
-				ui.Box(c).Height(t.Hairline).FillWidth().Background(t.Border)
-			}
-			hdr := ui.ButtonBase(c.Key(states[i].Key)).
-				FillWidth().
-				Padding(padY, padX).
-				Gap(10).
-				AlignItems(ui.Center).
-				Justify(ui.Start).
-				FocusRing(false).
-				Disabled(item.Disabled).
-				Expanded(open).
-				Cursor(ui.CursorPointer)
-			if item.Title != "" {
-				hdr.Label(item.Title)
-			}
-			face.FocusInset(hdr, t.FocusLine, t.ControlRadius)
-			hov := hdr.AnimateTo("gg:acc-hov", motion.Bool(hdr.Hovered() && !item.Disabled), motion.Color)
-			if hov > 0.01 {
-				hdr.Background(t.HoverFaint.Alpha(hov))
-			}
-			hdr.Children(func() {
-				if item.Leading != nil {
-					ui.Icon(c, item.Leading).Size(16, 16).TextColor(t.MutedText)
+		ui.Dynamic(func() {
+			content := a.content.Get()
+			for i, item := range content.items {
+				open := content.states[i].Value
+				if i > 0 {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Dynamic(func() sty.Attr {
+						t := readTheme()
+						return sty.Of(sty.Height(t.Hairline), sty.Background(t.Border))
+					}))
 				}
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					if item.Title != "" {
-						ui.Text(c, item.Title).FontSize(font).FontWeight(500).TextColor(t.Foreground).SingleLine()
+				hdr := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Padding(padY, padX), sty.Gap(10), sty.Align(sty.Center), sty.Justify(sty.Start)).
+					FocusRing(false).
+					Disabled(item.Disabled).
+					Key(content.states[i].Key).Expanded(open).Style(sty.Cursor(sty.CursorPointer))
+				if item.Title != "" {
+					hdr.Label(item.Title)
+				}
+				face.FocusInsetFrom(hdr, readTheme, nil)
+				hover := ui.NewSignal(false)
+				hdr.OnHover(hover.Set)
+				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.Disabled) }, motion.Color)
+				hdr.Style(sty.Background(func() sty.Color { return readTheme().HoverFaint.Alpha(hov.Get()) }))
+				hdr.Children(func() {
+					if item.Leading != nil {
+						ui.Icon(item.Leading).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					}
-					if item.Subtitle != "" {
-						ui.Text(c, item.Subtitle).FontSize(font - 2).TextColor(t.MutedText).SingleLine()
-					}
-				})
-				if item.Badge != "" {
-					ui.Box(c).Padding(1, 6).Radius(999).Background(t.Secondary).Shrink(0).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, item.Badge).FontSize(11).FontWeight(600).TextColor(t.Foreground).SingleLine()
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
+						if item.Title != "" {
+							ui.Text(item.Title).Style(sty.FontSize(font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+						}
+						if item.Subtitle != "" {
+							ui.Text(item.Subtitle).Style(sty.FontSize(font-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+						}
 					})
-				}
-				turn := float32(0)
-				if open {
-					turn = 180
-				}
-				angle := hdr.AnimateTo("gg:acc-chev", turn, motion.Toggle)
-				ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Icon(c, chevronIcon).Size(14, 14).Rotate(angle).TextColor(t.MutedText)
+					if item.Badge != "" {
+						ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+							ui.Text(item.Badge).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+						})
+					}
+					angle := ui.AnimateTo(func() float32 { return motion.Bool(open.Get()) * 180 }, motion.Toggle)
+					ui.Box().Style(sty.Width(16), sty.Height(16), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Icon(chevronIcon).Style(sty.Width(14), sty.Height(14), sty.Rotate(angle.Get), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					})
 				})
-			})
 
-			if hdr.Clicked() && !item.Disabled {
-				next := !open
-				if next && !cfg.multiple {
-					for j := range items {
-						if j != i {
-							setOpen(j, false)
+				hdr.OnClick(func() {
+					next := !open.Peek()
+					if next && !cfg.multiple {
+						for j, state := range content.states {
+							if j != i {
+								state.Value.Set(false)
+							}
 						}
 					}
+					open.Set(next)
+					if cfg.onToggle != nil {
+						cfg.onToggle(i, next)
+					}
+					el.SetChanged()
+				})
+				if item.Body != nil {
+					show := ui.AnimateTo(func() float32 { return motion.Bool(open.Get()) }, motion.Color)
+					ui.Show(open, func() {
+						ui.Column().Style(sty.Padding(0, padX, padY+2, padX), sty.Gap(8), sty.Opacity(show.Get), sty.Dynamic(func() sty.Attr {
+							if c.Preferences().ReduceMotion {
+								return sty.Translate(0, 0)
+							}
+							return sty.Translate(0, -4*(1-show.Get()))
+						})).Children(item.Body)
+					})
 				}
-				setOpen(i, next)
-				toggledIdx, toggledVal = i, next
-				c.AnimationFrame()
 			}
-
-			show := hdr.AnimateTo("gg:acc-body", motion.Bool(isOpen(i)), motion.Color)
-			if isOpen(i) && item.Body != nil {
-				body := ui.Column(c).Padding(0, padX, padY+2, padX).Gap(8).Opacity(show)
-				if show < 0.999 && !c.Preferences().ReduceMotion {
-					body.Translate(0, -4*(1-show))
-				}
-				body.Children(item.Body)
-			}
-		}
+		})
 	})
-
-	if toggledIdx >= 0 && cfg.onToggle != nil {
-		cfg.onToggle(toggledIdx, toggledVal)
-	}
-	return Accordion{Element: el}
-}
-
-func boolFloat(b bool) float32 {
-	if b {
-		return 1
-	}
-	return 0
+	return a
 }

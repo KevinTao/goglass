@@ -6,11 +6,11 @@
 //
 //	var toasts toast.Stack
 //	toasts.Success("Deployed", "v1.4.2 is now live.")
-//	toast.Show(c, &toasts, toast.BottomRight)
+//	toast.Show(&toasts, toast.BottomRight)
 //
 // Or build an inline toast banner directly with New:
 //
-//	toast.New(c, "Saved", toast.Description("Changes synced."), toast.Success)
+//	toast.New("Saved", toast.Description("Changes synced."), toast.Success)
 package toast
 
 import (
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -87,8 +88,9 @@ type Item struct {
 
 // Stack holds active toast notifications for Show.
 type Stack struct {
-	items  []Item
-	nextID int
+	items    []Item
+	nextID   int
+	revision *ui.Signal[int]
 }
 
 // Push adds item to the stack and returns its assigned ID.
@@ -99,6 +101,7 @@ func (s *Stack) Push(item Item) int {
 		item.Duration = 4 * time.Second
 	}
 	s.items = append(s.items, item)
+	s.changed()
 	return item.ID
 }
 
@@ -128,15 +131,21 @@ func (s *Stack) Dismiss(id int) {
 		if s.items[i].ID == id {
 			s.items = slices.Delete(s.items, i, i+1)
 			if len(s.items) == 0 {
-				s.Clear()
+				s.items = nil
 			}
+			s.changed()
 			return
 		}
 	}
 }
 
 // Clear removes all toasts from the stack.
-func (s *Stack) Clear() { s.items = nil }
+func (s *Stack) Clear() { s.items = nil; s.changed() }
+func (s *Stack) changed() {
+	if s.revision != nil {
+		s.revision.Update(func(x int) int { return x + 1 })
+	}
+}
 
 // Len returns the number of active toasts.
 func (s *Stack) Len() int { return len(s.items) }
@@ -247,20 +256,25 @@ var (
 )
 
 // New builds a single inline glass toast notification.
-func New(c *ui.Context, title string, opts ...Option) Toast {
+func New(title string, opts ...Option) Toast {
+	c := ui.Current()
+
 	cfg := config{variant: Default, width: 320}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
 		}
 	}
-	return Toast{Element: buildBanner(c, title, cfg)}
+	readTheme := theme.Track(c)
+	return Toast{Element: buildBanner(readTheme, title, cfg)}
 }
 
 // Show renders all active notifications in stack inside a window overlay,
 // pruning expired toasts automatically.
-func Show(c *ui.Context, stack *Stack, opts ...Option) {
-	if stack == nil || len(stack.items) == 0 {
+func Show(stack *Stack, opts ...Option) {
+	c := ui.Current()
+
+	if stack == nil {
 		return
 	}
 	cfg := config{position: BottomRight, width: 320}
@@ -270,89 +284,75 @@ func Show(c *ui.Context, stack *Stack, opts ...Option) {
 		}
 	}
 
-	now := c.Now()
-	var soonest time.Duration
-	kept := stack.items[:0]
-	for _, item := range stack.items {
-		if item.createdAt.IsZero() {
-			item.createdAt = now
-		}
-		if item.Duration > 0 {
-			rem := item.createdAt.Add(item.Duration).Sub(now)
-			if rem <= 0 {
-				continue
-			}
-			if soonest == 0 || rem < soonest {
-				soonest = rem
-			}
-		}
-		kept = append(kept, item)
+	if stack.revision == nil {
+		stack.revision = ui.NewSignal(0)
 	}
-	if len(kept) == 0 {
-		stack.Clear()
-		return
-	}
-	clear(stack.items[len(kept):])
-	stack.items = kept
-	if soonest > 0 {
-		c.After(soonest)
-	}
-
-	ui.Overlay(c, func() {
-		col := ui.Column(c).Absolute().Gap(10).Padding(20)
+	readTheme := theme.Track(c)
+	ui.Overlay(func() {
+		col := ui.Column().Style(sty.Position(sty.Absolute), sty.Gap(10), sty.Padding(20))
 		switch cfg.position {
 		case TopRight:
-			col.Top(0).Right(0).AlignItems(ui.End)
+			col.Style(sty.Top(0), sty.Right(0), sty.Align(sty.End))
 		case BottomCenter:
-			col.Bottom(0).Left(0).Right(0).AlignItems(ui.Center)
+			col.Style(sty.Bottom(0), sty.Left(0), sty.Right(0), sty.Align(sty.Center))
 		case TopCenter:
-			col.Top(0).Left(0).Right(0).AlignItems(ui.Center)
+			col.Style(sty.Top(0), sty.Left(0), sty.Right(0), sty.Align(sty.Center))
 		default: // BottomRight
-			col.Bottom(0).Right(0).AlignItems(ui.End)
+			col.Style(sty.Bottom(0), sty.Right(0), sty.Align(sty.End))
 		}
 		col.Children(func() {
-			// Copy slice in case dismiss mutates stack during build.
-			snapshot := append([]Item(nil), stack.items...)
-			for _, item := range snapshot {
-				it := item
+			ui.For(func() []Item { stack.revision.Get(); return slices.Clone(stack.items) }, func(it Item) int { return it.ID }, func(it Item) {
+				if it.Duration > 0 {
+					ui.OnCleanup(c.After(it.Duration, func() { stack.Dismiss(it.ID) }))
+				}
 				itemCfg := cfg
 				itemCfg.variant = it.Variant
 				itemCfg.description = it.Description
 				itemCfg.actionLabel = it.ActionLabel
 				itemCfg.onAction = it.OnAction
 				itemCfg.onDismiss = func() { stack.Dismiss(it.ID) }
-				el := buildBanner(c.Key(it.ID), it.Title, itemCfg)
+				el := buildBanner(readTheme, it.Title, itemCfg)
 				if el.Valid() {
-					enter := motion.Enter(el, "gg:toast-in", motion.Slide)
-					dy := (1 - enter) * 18
-					if cfg.position == TopRight || cfg.position == TopCenter {
-						dy = -dy
-					}
-					el.Opacity(motion.Clamp01(enter)).Translate(0, dy).Scale(0.96+0.04*enter, 0.96+0.04*enter)
+					entry := motion.Enter(el, motion.Slide)
+					el.Style(sty.Dynamic(func() sty.Attr {
+						enter := entry.Get()
+						dy := (1 - enter) * 18
+						if cfg.position == TopRight || cfg.position == TopCenter {
+							dy = -dy
+						}
+						return sty.Of(sty.Opacity(motion.Clamp01(enter)), sty.Translate(0, dy), sty.Scale(.96+.04*enter))
+					}))
 				}
-			}
+			})
 		})
 	})
 }
 
-func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
-	t := theme.Resolve(c)
-	radius := t.Radius
+func buildBanner(readTheme func() theme.Theme, title string, cfg config) ui.Element {
+	radius := func() float32 {
+		if cfg.pill {
+			return 999
+		}
+		return readTheme().Radius
+	}
 	padV, padH := float32(12), float32(14)
-	align := ui.Start
+	align := sty.Start
 	if cfg.pill {
-		radius = 999
 		padV, padH = 10, 18
-		align = ui.Center
+		align = sty.Center
 	}
 	role := ui.RoleStatus
 	if cfg.variant == Destructive || cfg.variant == Warning {
 		role = ui.RoleAlert
 	}
 
-	el := ui.Row(c).Width(cfg.width).Padding(padV, padH).Gap(10).Radius(radius).
-		AlignItems(align).Role(role).TextColor(t.Foreground).
-		Shadow(0, 14, 36, -12, t.Shade).Shadow(0, 4, 12, -4, t.Lift)
+	el := ui.Row().Style(sty.Width(cfg.width), sty.Padding(padV, padH), sty.Gap(10), sty.Radius(radius), sty.Align(align)).Role(role).Style(
+		sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+		sty.Dynamic(func() sty.Attr {
+			t := readTheme()
+			return sty.Shadow(sty.BoxShadow{X: 0, Y: 14, Blur: 36, Spread: -12, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: -4, Color: t.Lift})
+		}),
+	)
 	if !el.Valid() {
 		return el
 	}
@@ -360,22 +360,33 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 		el.Label(title)
 	}
 
-	accent, icon := variantStyle(t, cfg.variant)
-	mat := materialFor(cfg, accent)
-	if mat != nil {
-		el.Material(mat)
+	_, icon := variantStyle(theme.Theme{}, cfg.variant)
+	hasMaterial := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
+	if hasMaterial {
+		if cfg.skin == skinCustom {
+			el.Material(cfg.face)
+		} else {
+			ui.Effect(func() {
+				t := readTheme()
+				accent, _ := variantStyle(t, cfg.variant)
+				el.Material(materialFor(cfg, accent))
+			})
+		}
 	} else {
-		face.ApplyPane(c, el, t.Blur, t.Popover)
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			accent, _ := variantStyle(t, cfg.variant)
 			edge := t.PopoverEdge
 			if accent.A > 0 {
 				edge = theme.Mix(accent, t.PopoverEdge, 35)
 			}
-			drawRadius := radius
+			drawRadius := t.Radius
 			if cfg.pill {
 				drawRadius = min(r.W, r.H) / 2
 			}
-			face.Draw(p, r, drawRadius, 0, ui.Color{}, ui.Color{}, []face.Line{
+			face.Draw(p, r, drawRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
 				{Y: -t.Hairline, C: t.PopoverUnder},
 			}, 1)
@@ -385,16 +396,19 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 
 	el.Children(func() {
 		if icon != nil {
-			ui.Box(c).Margin(1, 0, 0, 0).Shrink(0).Children(func() {
-				ui.Icon(c, icon).Size(16, 16).TextColor(accent)
+			ui.Box().Style(sty.Margin(1, 0, 0, 0), sty.Shrink(0)).Children(func() {
+				ui.Icon(icon).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color {
+					accent, _ := variantStyle(readTheme(), cfg.variant)
+					return accent
+				}))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+		ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
 			if title != "" {
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground)
+				ui.Text(title).Style(sty.FontSize(13.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 			}
 			if cfg.description != "" {
-				ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.35).TextColor(t.MutedText)
+				ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.35), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 			}
 		})
 		if cfg.actionLabel != "" {
@@ -402,69 +416,76 @@ func buildBanner(c *ui.Context, title string, cfg config) ui.Element {
 			if cfg.pill {
 				btnRadius = 12
 			}
-			btn := ui.ButtonBase(c).Height(24).Padding(0, 8).Radius(btnRadius).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-				TextColor(t.Foreground).FocusRing(false).Label(cfg.actionLabel)
-			hov := btn.AnimateTo("gg:toast-act-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:toast-act-press", btn.Pressed(), 0.95)
-			btn.Background(t.Secondary.MixOklab(t.Hover, hov))
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			btn := ui.ButtonBase().Style(sty.Height(24), sty.Padding(0, 8), sty.Radius(btnRadius), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground })).FocusRing(false).Label(cfg.actionLabel)
+			hovered := ui.NewSignal(false)
+			btn.OnHover(hovered.Set)
+			btn.Style(sty.Background(func() sty.Color {
+				t := readTheme()
+				if hovered.Get() {
+					return t.Hover
+				}
+				return t.Secondary
+			}), sty.Scale(motion.PressScale(btn, .95).Get))
 			btn.Children(func() {
-				ui.Text(c, cfg.actionLabel).FontSize(12).FontWeight(500).SingleLine()
+				ui.Text(cfg.actionLabel).Style(sty.FontSize(12), sty.FontWeight(500), sty.SingleLine(true))
 			})
-			if btn.Clicked() && cfg.onAction != nil {
-				cfg.onAction()
+			if cfg.onAction != nil {
+				btn.OnClick(cfg.onAction)
 			}
 		}
 		if cfg.onDismiss != nil {
-			btn := ui.ButtonBase(c).Size(20, 20).Shrink(0).Radius(999).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+			btn := ui.ButtonBase().Style(sty.Width(20), sty.Height(20), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
 				FocusRing(false).Label("Dismiss")
-			hov := btn.AnimateTo("gg:toast-cls-hov", motion.Bool(btn.Hovered()), motion.Color)
-			sc := motion.PressScale(btn, "gg:toast-cls-press", btn.Pressed(), 0.88)
-			btn.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-			if hov > 0.01 {
-				btn.Background(t.Hover.Alpha(hov))
-			}
-			if sc != 1 {
-				btn.Scale(sc, sc)
-			}
+			hovered := ui.NewSignal(false)
+			btn.OnHover(hovered.Set)
+			btn.Style(
+				sty.TextColor(func() sty.Color {
+					t := readTheme()
+					if hovered.Get() {
+						return t.Foreground
+					}
+					return t.MutedText
+				}),
+				sty.Background(func() sty.Color {
+					if hovered.Get() {
+						return readTheme().Hover
+					}
+					return sty.Transparent
+				}),
+				sty.Scale(motion.PressScale(btn, .88).Get),
+			)
 			btn.Children(func() {
-				ui.Icon(c, closeIcon).Size(12, 12)
+				ui.Icon(closeIcon).Style(sty.Width(12), sty.Height(12))
 			})
-			if btn.Clicked() {
-				cfg.onDismiss()
-			}
+			btn.OnClick(cfg.onDismiss)
 		}
 	})
 	return el
 }
 
-func variantStyle(t theme.Theme, v Variant) (ui.Color, *ui.SVG) {
+func variantStyle(t theme.Theme, v Variant) (sty.Color, *ui.SVG) {
 	switch v {
 	case Info:
 		return t.Progress, infoIcon
 	case Success:
 		if t.Dark {
-			return ui.Oklch(0.72, 0.16, 150), successIcon
+			return sty.Oklch(0.72, 0.16, 150), successIcon
 		}
-		return ui.Oklch(0.55, 0.16, 150), successIcon
+		return sty.Oklch(0.55, 0.16, 150), successIcon
 	case Warning:
 		if t.Dark {
-			return ui.Oklch(0.78, 0.15, 78), warnIcon
+			return sty.Oklch(0.78, 0.15, 78), warnIcon
 		}
-		return ui.Oklch(0.62, 0.16, 75), warnIcon
+		return sty.Oklch(0.62, 0.16, 75), warnIcon
 	case Destructive:
 		return t.Destructive, errorIcon
 	default:
-		return ui.Color{}, nil
+		return sty.Color{}, nil
 	}
 }
 
-func materialFor(cfg config, accent ui.Color) ui.Material {
-	var tint ui.Color
+func materialFor(cfg config, accent sty.Color) ui.Material {
+	var tint sty.Color
 	if accent.A > 0 {
 		tint = accent.Alpha(0.10)
 	}

@@ -4,20 +4,21 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/drawer"
 )
 
 func TestOpenAndCloseButton(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	dismissed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			drawer.New(c, &open,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			drawer.New(open,
 				drawer.Title("Inspector"),
 				drawer.Description("Layer settings"),
-				drawer.Content(func() { ui.Text(c, "Body text") }),
+				drawer.Content(func() { ui.Text("Body text") }),
 				drawer.OnDismiss(func() { dismissed++ }),
 			)
 		})
@@ -34,8 +35,8 @@ func TestOpenAndCloseButton(t *testing.T) {
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
-	if open || dismissed != 1 {
-		t.Fatalf("expected open=false dismissed=1, got %v %d", open, dismissed)
+	if open.Peek() || dismissed != 1 {
+		t.Fatalf("expected open=false dismissed=1, got %v %d", open.Peek(), dismissed)
 	}
 	if tt.HasText("Inspector") {
 		t.Fatal("expected drawer hidden when closed")
@@ -52,11 +53,11 @@ func TestLeftSideAndSkins(t *testing.T) {
 		{"right-lens", []drawer.Option{drawer.Right, drawer.Lens(true), drawer.Closable(false)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() {
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
 					opts := append([]drawer.Option{drawer.Title(tc.name)}, tc.opts...)
-					drawer.New(c, &open, opts...)
+					drawer.New(open, opts...)
 				})
 			}, 800, 600)
 			tt.Advance(250 * time.Millisecond)
@@ -68,16 +69,16 @@ func TestLeftSideAndSkins(t *testing.T) {
 }
 
 func TestEscapeDismisses(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			drawer.New(c, &open, drawer.Title("Escape Drawer"))
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			drawer.New(open, drawer.Title("Escape Drawer"))
 		})
 	}, 800, 600)
 	tt.Advance(250 * time.Millisecond)
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(100 * time.Millisecond)
-	if open {
+	if open.Peek() {
 		t.Fatal("expected Escape to dismiss drawer")
 	}
 }

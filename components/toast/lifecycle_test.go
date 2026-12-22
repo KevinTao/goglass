@@ -26,7 +26,9 @@ func TestStackReleasesRemovedItems(t *testing.T) {
 	checkKeptItem()
 
 	stack.Push(Item{Title: "Expire", Duration: time.Second, OnAction: func() {}})
-	tt := ui.NewTester(func(c *ui.Context) { Show(c, &stack) }, 400, 220)
+	tt := ui.NewTester(func() {
+		Show(&stack)
+	}, 400, 220)
 	tt.Advance(2 * time.Second)
 	checkKeptItem()
 

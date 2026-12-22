@@ -5,17 +5,18 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/accordion"
 )
 
 func TestKeyboardFocusAndReducedMotion(t *testing.T) {
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		accordion.New(c, []accordion.Item{{Title: "Header", Open: &open,
-			Body: func() { ui.Text(c, "Body text") },
-		}}).Width(220)
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		accordion.New([]accordion.Item{{Title: "Header", Open: open,
+			Body: func() { ui.Text("Body text") },
+		}}).Style(sty.Width(220))
 	}, 320, 240)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	before := bytes.Clone(tt.Image().Pix)
@@ -25,7 +26,7 @@ func TestKeyboardFocusAndReducedMotion(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	start, ok := tt.Find("Body text")
-	if !open || !ok {
+	if !open.Peek() || !ok {
 		t.Fatal("Enter should open the focused header")
 	}
 	tt.Advance(300 * time.Millisecond)
@@ -37,12 +38,12 @@ func TestKeyboardFocusAndReducedMotion(t *testing.T) {
 
 func TestSingleAndMultipleToggle(t *testing.T) {
 	toggled := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			accordion.New(c, []accordion.Item{
-				{Title: "First", DefaultOpen: true, Body: func() { ui.Text(c, "Body 1") }},
-				{Title: "Second", Badge: "2", Body: func() { ui.Text(c, "Body 2") }},
-			}, accordion.OnToggle(func(i int, open bool) { toggled = i })).Width(320)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			accordion.New([]accordion.Item{
+				{Title: "First", DefaultOpen: true, Body: func() { ui.Text("Body 1") }},
+				{Title: "Second", Badge: "2", Body: func() { ui.Text("Body 2") }},
+			}, accordion.OnToggle(func(i int, open bool) { toggled = i })).Style(sty.Width(320))
 		})
 	}, 380, 240)
 	if !tt.HasText("Body 1") || tt.HasText("Body 2") {
@@ -67,13 +68,13 @@ func TestFacesAndMultiple(t *testing.T) {
 		{"lens", []accordion.Option{accordion.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 					opts := append([]accordion.Option{accordion.Multiple(true), accordion.Small(true)}, tc.opts...)
-					accordion.New(c, []accordion.Item{
-						{Title: "A", DefaultOpen: true, Body: func() { ui.Text(c, "Content A") }},
-						{Title: "B", DefaultOpen: true, Body: func() { ui.Text(c, "Content B") }},
-					}, opts...).Width(260)
+					accordion.New([]accordion.Item{
+						{Title: "A", DefaultOpen: true, Body: func() { ui.Text("Content A") }},
+						{Title: "B", DefaultOpen: true, Body: func() { ui.Text("Content B") }},
+					}, opts...).Style(sty.Width(260))
 				})
 			}, 320, 220)
 			tt.Advance(150 * time.Millisecond)

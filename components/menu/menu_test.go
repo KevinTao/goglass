@@ -4,22 +4,23 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/menu"
 )
 
 func TestOpenSelectAndCheckItem(t *testing.T) {
-	open := false
+	open := ui.NewSignal(false)
 	duplicated := 0
-	showGrid := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			menu.New(c, "Actions", []menu.Item{
+	showGrid := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			menu.New("Actions", []menu.Item{
 				{Label: "Duplicate", Group: "Edit", Shortcut: "⌘D", OnSelect: func() { duplicated++ }},
-				{Label: "Show grid", Checked: &showGrid},
+				{Label: "Show grid", Checked: showGrid},
 				{Label: "Delete", Divider: true, Destructive: true},
-			}, menu.Open(&open))
+			}, menu.Open(open))
 		})
 	}, 360, 260)
 
@@ -27,15 +28,15 @@ func TestOpenSelectAndCheckItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(200 * time.Millisecond)
-	if !open || !tt.HasText("Duplicate") || !tt.HasText("⌘D") {
-		t.Fatalf("menu did not open: open=%v texts=%v", open, tt.Texts())
+	if !open.Peek() || !tt.HasText("Duplicate") || !tt.HasText("⌘D") {
+		t.Fatalf("menu did not open: open=%v texts=%v", open.Peek(), tt.Texts())
 	}
 	if err := tt.Click("Duplicate"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(100 * time.Millisecond)
-	if duplicated != 1 || open {
-		t.Errorf("after Duplicate: duplicated=%d open=%v; want 1, false", duplicated, open)
+	if duplicated != 1 || open.Peek() {
+		t.Errorf("after Duplicate: duplicated=%d open=%v; want 1, false", duplicated, open.Peek())
 	}
 
 	if err := tt.Click("Actions"); err != nil {
@@ -45,7 +46,7 @@ func TestOpenSelectAndCheckItem(t *testing.T) {
 	if err := tt.Click("Show grid"); err != nil {
 		t.Fatal(err)
 	}
-	if !showGrid {
+	if !showGrid.Peek() {
 		t.Error("check menu item did not toggle showGrid")
 	}
 }
@@ -60,11 +61,11 @@ func TestFaces(t *testing.T) {
 		{"lens", []menu.Option{menu.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					opts := append([]menu.Option{menu.Open(&open)}, tc.opts...)
-					menu.New(c, tc.name, []menu.Item{{Label: "Copy"}}, opts...)
+			open := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					opts := append([]menu.Option{menu.Open(open)}, tc.opts...)
+					menu.New(tc.name, []menu.Item{{Label: "Copy"}}, opts...)
 				})
 			}, 300, 200)
 			tt.Advance(200 * time.Millisecond)
@@ -77,15 +78,56 @@ func TestFaces(t *testing.T) {
 
 func TestPill(t *testing.T) {
 	for _, pill := range []bool{true, false} {
-		open := true
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() {
-				menu.New(c, "Actions", []menu.Item{{Label: "Copy"}, {Label: "Paste"}}, menu.Open(&open), menu.Pill(pill))
+		open := ui.NewSignal(true)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+				menu.New("Actions", []menu.Item{{Label: "Copy"}, {Label: "Paste"}}, menu.Open(open), menu.Pill(pill))
 			})
 		}, 300, 200)
 		tt.Advance(200 * time.Millisecond)
 		if tt.Image() == nil || !tt.HasText("Copy") {
 			t.Fatalf("pill=%v: menu did not render cleanly", pill)
 		}
+	}
+}
+
+func TestTriggerReleasesPointer(t *testing.T) {
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			menu.New("Actions", []menu.Item{{Label: "Copy"}}, menu.Open(open))
+		})
+	}, 360, 260)
+	bounds := func() ui.Rect {
+		t.Helper()
+		trigger, ok := tt.AccessByRole(ui.RoleMenuButton, "Actions")
+		if !ok {
+			t.Fatal("menu trigger missing")
+		}
+		return trigger.Bounds
+	}
+	tt.Advance(time.Second)
+	before := bounds()
+	point := before.Center()
+	tt.Press(point, 0)
+	tt.Advance(170 * time.Millisecond)
+	point.X += 24
+	tt.MoveTo(point)
+	tt.Advance(180 * time.Millisecond)
+	dragged := bounds()
+	if dragged.Center().X <= before.Center().X+.1 || dragged.W <= before.W {
+		t.Fatalf("menu trigger failed to follow the drag: %v to %v", before, dragged)
+	}
+	tt.Release(point)
+	tt.Advance(time.Second)
+	if after := bounds(); after != before {
+		t.Fatalf("menu trigger did not return to rest: %v to %v", before, after)
+	}
+	if !open.Peek() {
+		t.Fatal("releasing over the trigger did not open the menu")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if open.Peek() {
+		t.Fatal("Escape did not dismiss the menu")
 	}
 }

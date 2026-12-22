@@ -1,6 +1,7 @@
 package popup
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/morph"
@@ -36,55 +37,21 @@ func MorphCurve(ease ui.Easing) Option {
 	return optionFunc(func(cfg *config) { cfg.morphStyle.Curve = ease })
 }
 
-func attachMorph(panel, anchor ui.Element, placement Placement, gap float32) {
-	at := ui.AnchorTopStart
-	switch placement {
-	case BottomCenter:
-		at = ui.AnchorTop
-	case BottomEnd:
-		at = ui.AnchorTopEnd
-	case TopStart:
-		at = ui.AnchorBottomStart
-	case TopCenter:
-		at = ui.AnchorBottom
-	case TopEnd:
-		at = ui.AnchorBottomEnd
-	case RightCenter:
-		at = ui.AnchorLeft
-	case LeftCenter:
-		at = ui.AnchorRight
-	case RightStart:
-		at = ui.AnchorTopLeft
-	case LeftStart:
-		at = ui.AnchorTopRight
-	}
-	panel.AttachTo(anchor, at, at)
-	switch placement {
-	case TopStart, TopCenter, TopEnd:
-		panel.Margin(0, 0, gap, 0)
-	case RightStart, RightCenter:
-		panel.Margin(0, 0, 0, gap)
-	case LeftStart, LeftCenter:
-		panel.Margin(0, gap, 0, 0)
-	default:
-		panel.Margin(gap, 0, 0, 0)
-	}
-}
-
-// AttachTo may flip either edge. Follow the actual edge after layout.
-func morphDirection(panel ui.Element, placement Placement) morph.Direction {
-	at, _ := panel.AttachedAnchors()
-	if placement.horizontal() {
-		if at == ui.AnchorRight || at == ui.AnchorTopRight || at == ui.AnchorBottomRight {
-			return morph.Left
-		}
+// Use the resolved side so a window-edge flip reverses the morph.
+func morphDirection(trigger, panel ui.Element, placement Placement) morph.Direction {
+	switch panel.AttachedPlacement().Side {
+	case ui.SideLeft:
+		return morph.Left
+	case ui.SideRight:
 		return morph.Right
-	}
-	switch at {
-	case ui.AnchorBottom, ui.AnchorBottomStart, ui.AnchorBottomEnd:
+	case ui.SideTop:
 		return morph.Up
+	case ui.SideBottom:
+		return morph.Down
+	default:
+		d, _ := dropDirection(trigger.LayoutBounds(), panel.LayoutBounds(), placement.horizontal())
+		return d
 	}
-	return morph.Down
 }
 
 func applyIOS(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Element, cfg config, clock *morph.Transition, open bool) float32 {
@@ -108,33 +75,32 @@ func applyIOS(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Elem
 	resolve := func() morph.Frame {
 		from := morph.Endpoint{Bounds: rectOf(trigger), Radius: fromRadius}
 		to := morph.Endpoint{Bounds: panel.LayoutBounds(), Radius: radius}
-		return cfg.morphStyle.Resolve(from, to, morphDirection(panel, cfg.placement), phase, returning)
+		return cfg.morphStyle.Resolve(from, to, morphDirection(trigger, panel, cfg.placement), phase, returning)
 	}
 	frame := resolve()
 
 	// Keep the real trigger mounted for layout, focus and reversal.
 	// Fade its pixels before the new content becomes interactive.
-	trigger.Opacity(frame.Source)
-	canvas.Opacity(frame.SurfaceOpacity(anchor.SurfaceTint))
+	trigger.Style(sty.Opacity(frame.Source), sty.ClipInset(sty.Inset{})).Blur(0)
+	canvas.Style(sty.Opacity(frame.SurfaceOpacity(anchor.SurfaceTint)))
 	if frame.Source > 0 && frame.Source < 1 {
 		trigger.Blur(3 * (1 - frame.Source))
 		r, clipRadius := frame.TriggerClip()
 		if a := rectOf(trigger); a.W > 0 && a.H > 0 && r.W > 0 && r.H > 0 {
-			trigger.ClipInset(r.Y-a.Y, a.X+a.W-r.X-r.W, a.Y+a.H-r.Y-r.H, r.X-a.X, clipRadius)
+			trigger.Style(sty.ClipInset(sty.Inset{Top: r.Y - a.Y, Right: a.X + a.W - r.X - r.W, Bottom: a.Y + a.H - r.Y - r.H, Left: r.X - a.X, Radius: clipRadius}))
 		}
 	}
 	inert := !open || frame.Content < .95
-	panel.IgnoreInput(inert).AccessHidden(inert).Opacity(frame.Content)
+	panel.IgnoreInput(inert).AccessHidden(inert).Style(sty.Opacity(frame.Content))
 	if target := panel.LayoutBounds(); target.W > 0 && target.H > 0 {
 		r := frame.Body
 		scale := 1 + .5*(1-frame.Content)
 		x, y := (target.W-r.W/scale)/2, (target.H-r.H/scale)/2
-		panel.ClipInset(y, x, y, x, frame.Radius/scale).Scale(scale, scale).
-			Translate(r.X-target.X+(r.W-target.W)/2, r.Y-target.Y+(r.H-target.H)/2).
+		panel.Style(sty.ClipInset(sty.Inset{Top: y, Right: x, Bottom: y, Left: x, Radius: frame.Radius / scale}), sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(r.X-target.X+(r.W-target.W)/2, r.Y-target.Y+(r.H-target.H)/2)).
 			Blur(5 * (1 - frame.Content))
 	} else if frame.Content < 1 {
-		panel.Opacity(0)
-		c.AnimationFrame()
+		panel.Style(sty.Opacity(0))
+
 	}
 	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 		// Read the final layout again so scroll, resize and content

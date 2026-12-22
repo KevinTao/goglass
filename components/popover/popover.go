@@ -1,10 +1,10 @@
 // Package popover draws Solid Glass's floating popover — a pane of the
 // thickest glass anchored to any trigger element — for mygo's native UI.
 //
-//	btn := button.New(c, "Filter", button.Outline)
-//	if btn.Clicked() { app.filterOpen = !app.filterOpen }
-//	popover.New(c, btn.Element, &app.filterOpen, func() {
-//		ui.Text(c, "Filter options…")
+//	btn := button.New("Filter", button.Outline)
+//	btn.OnClick(func() { app.filterOpen.Set(!app.filterOpen.Peek()) })
+//	popover.New(btn.Element, app.filterOpen, func() {
+//		ui.Text("Filter options…")
 //	}, popover.Title("Filters"), popover.Width(260))
 //
 // Behaviour — anchoring, Escape and outside-click dismissal — comes from
@@ -13,6 +13,7 @@ package popover
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -129,8 +130,10 @@ type config struct {
 // Popover is a built popover panel element (invalid while closed).
 type Popover struct{ ui.Element }
 
-// New shows a glass popover anchored to anchor while *open is true.
-func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...Option) Popover {
+// New shows a glass popover anchored to anchor while open is true.
+func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Option) *Popover {
+	c := ui.Current()
+
 	cfg := config{padding: 14, placement: BottomStart}
 	for _, o := range opts {
 		if o != nil {
@@ -138,33 +141,40 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 		}
 	}
 	if open == nil || !anchor.Valid() {
-		return Popover{}
+		return &Popover{}
 	}
 
-	t := theme.Resolve(c)
-	radius := t.Radius
+	readTheme := theme.Track(c)
+	radius := func() float32 { return readTheme().Radius }
 
-	panel := ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		switch cfg.placement {
-		case BottomEnd:
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(6, 0, 0, 0)
-		case TopStart:
-			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0)
-		case TopEnd:
-			panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, 6, 0)
-		case RightStart:
-			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).Margin(0, 0, 0, 6)
-		case LeftStart:
-			panel.AttachTo(anchor, ui.AnchorTopLeft, ui.AnchorTopRight).Margin(0, 6, 0, 0)
-		default: // BottomStart
-			panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0, 0, 0)
-		}
-
+	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: 6}
+	switch cfg.placement {
+	case BottomEnd:
+		place.Align = sty.End
+	case TopStart:
+		place.Side = ui.SideTop
+	case TopEnd:
+		place.Side, place.Align = ui.SideTop, sty.End
+	case RightStart:
+		place.Side = ui.SideRight
+	case LeftStart:
+		place.Side = ui.SideLeft
+	}
+	view := &Popover{}
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		view.Element = panel
 		if cfg.width > 0 {
-			panel.Width(cfg.width)
+			panel.Style(sty.Width(cfg.width))
 		}
-		panel.Padding(cfg.padding).Gap(10).Radius(radius).TextColor(t.Foreground).FocusRing(false).
-			Shadow(0, 24, 60, -18, t.Shade).Shadow(0, 6, 16, -6, t.Lift)
+		panel.Style(
+			sty.Padding(cfg.padding),
+			sty.Gap(10),
+			sty.Radius(radius),
+			sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+		).FocusRing(false).Style(sty.Dynamic(func() sty.Attr {
+			t := readTheme()
+			return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
+		}))
 		if cfg.title != "" {
 			panel.Label(cfg.title)
 		}
@@ -173,38 +183,43 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 		if mat != nil {
 			panel.Material(mat)
 		} else {
-			face.ApplyPane(c, panel, t.Blur, t.Popover)
+			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			ui.Effect(func() { readTheme(); panel.Repaint() })
 			panel.Draw(func(p *ui.Painter, r ui.Rect) {
-				face.Draw(p, r, radius, 0, ui.Color{}, ui.Color{}, []face.Line{
+				t := ui.Untrack(readTheme)
+				rad := t.Radius
+				face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
 					{Y: t.Hairline, C: t.Rim},
 					{Y: -t.Hairline, C: t.PopoverUnder},
 				}, 1)
-				face.Ring(p, r, radius, t.Hairline, t.PopoverEdge)
+				face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
 			})
 		}
 
-		pop := motion.Enter(panel, "gg:popover-pop", motion.Pop)
-		var dx, dy float32
-		switch cfg.placement {
-		case TopStart, TopEnd:
-			dy = 5 * (1 - pop)
-		case RightStart:
-			dx = -5 * (1 - pop)
-		case LeftStart:
-			dx = 5 * (1 - pop)
-		default:
-			dy = -5 * (1 - pop)
-		}
-		panel.Opacity(motion.Clamp01(pop)).Translate(dx, dy).Scale(0.95+0.05*pop, 0.95+0.05*pop)
-
+		pop := motion.Enter(panel, motion.Pop)
+		panel.Style(sty.Dynamic(func() sty.Attr {
+			v := pop.Get()
+			var dx, dy float32
+			switch cfg.placement {
+			case TopStart, TopEnd:
+				dy = 5 * (1 - v)
+			case RightStart:
+				dx = -5 * (1 - v)
+			case LeftStart:
+				dx = 5 * (1 - v)
+			default:
+				dy = -5 * (1 - v)
+			}
+			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(dx, dy), sty.Scale(.95+.05*v))
+		}))
 		panel.Children(func() {
 			if cfg.title != "" || cfg.description != "" {
-				ui.Column(c).Gap(2).Children(func() {
+				ui.Column().Style(sty.Gap(2)).Children(func() {
 					if cfg.title != "" {
-						ui.Text(c, cfg.title).FontSize(14).FontWeight(600).TextColor(t.Foreground).SingleLine()
+						ui.Text(cfg.title).Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					}
 					if cfg.description != "" {
-						ui.Text(c, cfg.description).FontSize(12.5).TextColor(t.MutedText)
+						ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					}
 				})
 			}
@@ -212,12 +227,16 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 				content()
 			}
 		})
-	})
+	}, place)
 
-	if panel.Dismissed() && cfg.onDismiss != nil {
-		cfg.onDismiss()
+	if cfg.onDismiss != nil {
+		ui.Watch(open.Get, func(on, previous bool) {
+			if previous && !on {
+				cfg.onDismiss()
+			}
+		})
 	}
-	return Popover{Element: panel}
+	return view
 }
 
 func materialFor(cfg config) ui.Material {

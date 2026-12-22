@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -12,16 +13,16 @@ import (
 )
 
 func TestOpenAndDismiss(t *testing.T) {
-	open := true
+	open := ui.NewSignal(true)
 	dismissed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			dialog.New(c, &open,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			dialog.New(open,
 				dialog.Title("Delete project?"),
 				dialog.Description("This action cannot be undone."),
-				dialog.Content(func() { ui.Text(c, "Project data will be removed.") }),
+				dialog.Content(func() { ui.Text("Project data will be removed.") }),
 				dialog.Footer(func() {
-					button.New(c, "Cancel", button.Ghost, button.SM, button.OnClick(func() { open = false }))
+					button.New("Cancel", button.Ghost, button.SM, button.OnClick(func() { open.Set(false) }))
 				}),
 				dialog.OnDismiss(func() { dismissed++ }),
 			)
@@ -35,16 +36,16 @@ func TestOpenAndDismiss(t *testing.T) {
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
-	if open || dismissed != 1 {
-		t.Errorf("after Close: open=%v dismissed=%d; want false, 1", open, dismissed)
+	if open.Peek() || dismissed != 1 {
+		t.Errorf("after Close: open=%v dismissed=%d; want false, 1", open.Peek(), dismissed)
 	}
 }
 
 func TestAlertDialogAndEscape(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			dialog.New(c, &open, dialog.Title("Confirm"), dialog.Alert(true), dialog.Lens(true))
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			dialog.New(open, dialog.Title("Confirm"), dialog.Alert(true), dialog.Lens(true))
 		})
 	}, 600, 400)
 	tt.Advance(200 * time.Millisecond)
@@ -53,7 +54,7 @@ func TestAlertDialogAndEscape(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(100 * time.Millisecond)
-	if open {
+	if open.Peek() {
 		t.Error("Escape did not dismiss dialog")
 	}
 }
@@ -62,11 +63,11 @@ func TestFlatPaneReducesTransparency(t *testing.T) {
 	tokens := theme.Light()
 	tokens.Blur = 0
 	themeUI := tokens.UI()
-	backdrop := ui.RGB(0, 0, 0)
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, themeUI).Fill().Background(backdrop).Children(func() {
-			dialog.New(c, &open, dialog.Closable(false), dialog.Content(func() { ui.Box(c).Height(100) }))
+	backdrop := ui.NewSignal(sty.RGB(0, 0, 0))
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Themed(themeUI).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(backdrop)).Children(func() {
+			dialog.New(open, dialog.Closable(false), dialog.Content(func() { ui.Box().Style(sty.Height(100)) }))
 		})
 	}, 600, 400)
 	tt.SetScale(1)
@@ -74,7 +75,7 @@ func TestFlatPaneReducesTransparency(t *testing.T) {
 	translucent := tt.Image().RGBAAt(300, 200)
 	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
 	onBlack := tt.Image().RGBAAt(300, 200)
-	backdrop = ui.RGB(255, 255, 255)
+	backdrop.Set(sty.RGB(255, 255, 255))
 	tt.Frame()
 	if onWhite := tt.Image().RGBAAt(300, 200); onBlack != onWhite || onBlack == translucent {
 		t.Fatalf("flat dialog should become opaque, got normal %v, reduced on black %v and on white %v", translucent, onBlack, onWhite)

@@ -2,12 +2,10 @@
 // is the default liquid bridge. DropMorph pulls a rounded drop free of the
 // trigger. IOSMorph expands the trigger itself into the panel.
 //
-//	btn := button.New(c, "Share", button.Glass, button.MD)
-//	if btn.Clicked() {
-//		app.shareOpen = !app.shareOpen
-//	}
-//	popup.New(c, btn, &app.shareOpen, func() {
-//		ui.Text(c, "Anyone with the link can view.")
+//	btn := button.New("Share", button.Glass, button.MD)
+//	btn.OnClick(func() { app.shareOpen.Set(!app.shareOpen.Peek()) })
+//	popup.New(btn, app.shareOpen, func() {
+//		ui.Text("Anyone with the link can view.")
 //	}, popup.Title("Share document"), popup.Width(280))
 //
 // The optical model follows Glass-HQ/liquid-glass: continuous squircle corners
@@ -19,6 +17,7 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -26,6 +25,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/morph"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -132,7 +132,7 @@ func Radius(dips float32) Option {
 }
 
 // Tint colors the popup's Liquid Glass surface.
-func Tint(c ui.Color) Option {
+func Tint(c sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = c })
 }
 
@@ -301,9 +301,10 @@ func ExcludeAnchor(exclude bool) Option {
 // ManualProgress sets the travel, growth and bridge animation channels to the
 // same fixed progress in [0, 1] for inspecting the morph. For IOSMorph and DropMorph
 // this is normalized time along the opening track.
-func ManualProgress(p float32) Option {
+func ManualProgress[V ui.FloatValue](p V) Option {
+	read := values.Float(p)
 	return optionFunc(func(cfg *config) {
-		cfg.manualProgress = motion.Clamp01(p)
+		cfg.manualProgress = func() float32 { return motion.Clamp01(float32(read())) }
 		cfg.hasManual = true
 	})
 }
@@ -344,7 +345,7 @@ type config struct {
 	merge          float32
 	radius         float32
 	hasRadius      bool
-	tint           ui.Color
+	tint           sty.Color
 	placement      Placement
 	onDismiss      func()
 	skin           morph.Skin
@@ -363,47 +364,47 @@ type config struct {
 	dispersion     float32
 	excludeAnchor  bool
 	groupBlend     bool
-	manualProgress float32
+	manualProgress func() float32
 	hasManual      bool
 }
 
 // Popup is a built liquid-separation popup element (invalid while fully closed).
 type Popup struct {
 	ui.Element
-	dismissed   bool
-	progress    float32
-	elapsed     time.Duration
-	mergeRadius float32
-}
-
-// Dismissed reports whether the popup was dismissed during this frame.
-func (p Popup) Dismissed() bool {
-	return p.dismissed
+	progress    *ui.Signal[float32]
+	elapsed     *ui.Signal[time.Duration]
+	start       time.Time
+	mergeRadius *ui.Signal[float32]
 }
 
 // Progress returns the panel travel progress (0 = at the trigger button,
 // 1 = at the resting panel position). A spring can overshoot either end.
-func (p Popup) Progress() float32 {
-	return p.progress
+func (p *Popup) Progress() float32 {
+	if p == nil || p.progress == nil {
+		return 0
+	}
+	return p.progress.Get()
 }
 
 // Elapsed returns how long the current open/close transition has been running.
-func (p Popup) Elapsed() time.Duration {
-	return p.elapsed
+func (p *Popup) Elapsed() time.Duration {
+	if p == nil || p.elapsed == nil {
+		return 0
+	}
+	return p.elapsed.Get()
 }
 
 // MergeRadius returns the active liquid-bridge merge radius in DIPs for this
 // frame.
-func (p Popup) MergeRadius() float32 {
-	return p.mergeRadius
+func (p *Popup) MergeRadius() float32 {
+	if p == nil || p.mergeRadius == nil {
+		return 0
+	}
+	return p.mergeRadius.Get()
 }
 
-type animState struct {
-	lastTarget ui.Rect
-	lastOpen   bool
-	inited     bool
-	toggledAt  time.Time
-	settledAt  time.Duration
+func newState() *Popup {
+	return &Popup{progress: ui.NewSignal(float32(0)), elapsed: ui.NewSignal(time.Duration(0)), mergeRadius: ui.NewSignal(float32(0))}
 }
 
 type popupMotion struct {
@@ -412,50 +413,39 @@ type popupMotion struct {
 
 var panelEaseOut = ui.CubicBezier(0.23, 1, 0.32, 1)
 
-func animatePopup(trigger ui.Element, open bool, cfg config) (popupMotion, bool) {
-	const (
-		travelKey   = "gg:popup-morph"
-		sizeKey     = "gg:popup-size"
-		adhesionKey = "gg:popup-adhesion"
-		rootKey     = "gg:popup-root"
-	)
+func animatePopup(c *ui.Context, visible *ui.Signal[bool], cfg config, pop *Popup) func() popupMotion {
 	if cfg.hasManual {
-		progress := cfg.manualProgress
-		return popupMotion{
-			travel:   trigger.Jump(travelKey, progress),
-			size:     trigger.Jump(sizeKey, progress),
-			adhesion: trigger.Jump(adhesionKey, progress),
-			root:     trigger.Jump(rootKey, 1),
-		}, false
+		return func() popupMotion { p := cfg.manualProgress(); return popupMotion{p, p, p, 1} }
 	}
+	channel := func() *ui.Animated { return ui.NewAnimated(0, ui.Animation{}) }
+	pos, area, bridge, neck := channel(), channel(), channel(), channel()
 
-	travel := ui.Animation{Spring: ui.SpringOptions{Duration: cfg.closeDuration}}
-	size := travel
-	// As the panel returns, delay the adhesion until the gap has narrowed.
-	adhesion := ui.Animation{Duration: max(1, cfg.closeDuration/9*4), Ease: ui.EaseIn}
-	if open {
-		travel.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce}
-		size = ui.Animation{Duration: cfg.openDuration, Ease: panelEaseOut}
-		adhesion.Duration = max(1, cfg.openDuration/2)
-		adhesion.Ease = ui.Linear
-	}
-	target := motion.Bool(open)
-	// Bring the full-width root in before the drop emerges. A quick fade
-	// also releases it gracefully when an opening is reversed.
-	root := ui.Animation{Duration: 40 * time.Millisecond, Ease: ui.EaseInOut}
-	root.Duration = min(root.Duration, max(1, travel.Spring.Duration/8))
-	progress := popupMotion{
-		travel:   trigger.AnimateTo(travelKey, target, travel),
-		size:     trigger.AnimateTo(sizeKey, target, size),
-		adhesion: trigger.AnimateTo(adhesionKey, target, adhesion),
-		root:     trigger.AnimateTo(rootKey, target, root),
-	}
-	for _, key := range [...]string{travelKey, sizeKey, adhesionKey, rootKey} {
-		if !trigger.Settled(key) || trigger.Arrived(key) {
-			return progress, true
+	ui.Watch(visible.Get, func(open, _ bool) {
+		pop.start = c.Now()
+		pop.elapsed.Set(0)
+		travel := ui.Animation{Spring: ui.SpringOptions{Duration: cfg.closeDuration}}
+		size := travel
+		// As the panel returns, delay the adhesion until the gap has narrowed.
+		adhesion := ui.Animation{Duration: max(1, cfg.closeDuration/9*4), Ease: ui.EaseIn}
+		if open {
+			travel.Spring = ui.SpringOptions{Duration: cfg.openDuration, Bounce: cfg.bounce}
+			size = ui.Animation{Duration: cfg.openDuration, Ease: panelEaseOut}
+			adhesion.Duration = max(1, cfg.openDuration/2)
+			adhesion.Ease = ui.Linear
 		}
+		target := motion.Bool(open)
+		// Bring the full-width root in before the drop emerges. A quick fade
+		// also releases it gracefully when an opening is reversed.
+		root := ui.Animation{Duration: 40 * time.Millisecond, Ease: ui.EaseInOut}
+		root.Duration = min(root.Duration, max(1, travel.Spring.Duration/8))
+		pos.Animate(target, travel)
+		area.Animate(target, size)
+		bridge.Animate(target, adhesion)
+		neck.Animate(target, root)
+	})
+	return func() popupMotion {
+		return popupMotion{pos.Get(), area.Get(), bridge.Get(), neck.Get()}
 	}
-	return progress, false
 }
 
 var (
@@ -465,30 +455,56 @@ var (
 // Anchor describes any trigger element for NewAnchor so non-button controls
 // (such as circular step nodes) can drive the same liquid-morphing popup.
 type Anchor struct {
-	Element        ui.Element
-	CornerRadius   float32
-	SurfaceTint    ui.Color
-	ReplaceSurface func(func(*ui.Painter, ui.Rect))
+	Element          ui.Element
+	CornerRadius     float32
+	CornerRadiusFunc func() float32
+	SurfaceTint      sty.Color
+	SurfaceTintFunc  func() sty.Color
+	ReplaceSurface   func(func(*ui.Painter, ui.Rect))
 }
 
-// New shows a Liquid Glass popup that separates from trigger while *open is
-// true, and smoothly merges back into trigger when *open becomes false.
-func New(c *ui.Context, trigger button.Button, open *bool, content func(), opts ...Option) Popup {
+func (a Anchor) cornerRadius(fallback float32) float32 {
+	r := a.CornerRadius
+	if a.CornerRadiusFunc != nil {
+		r = a.CornerRadiusFunc()
+	}
+	if r <= 0 {
+		return fallback
+	}
+	return r
+}
+
+func (a Anchor) surfaceTint() sty.Color {
+	if a.SurfaceTintFunc != nil {
+		return a.SurfaceTintFunc()
+	}
+	return a.SurfaceTint
+}
+
+// New shows a Liquid Glass popup that separates from trigger while open is
+// true, and smoothly merges back into trigger when open becomes false.
+func New(trigger button.Button, open *ui.Signal[bool], content func(), opts ...Option) *Popup {
+	c := ui.Current()
+
 	return newPopup(c, Anchor{
-		Element:        trigger.Element,
-		CornerRadius:   trigger.CornerRadius(),
-		SurfaceTint:    trigger.SurfaceTint(),
-		ReplaceSurface: trigger.ReplaceSurface,
+		Element:          trigger.Element,
+		CornerRadius:     trigger.CornerRadius(),
+		CornerRadiusFunc: trigger.TrackCornerRadius(),
+		SurfaceTint:      trigger.SurfaceTint(),
+		SurfaceTintFunc:  trigger.TrackSurfaceTint(),
+		ReplaceSurface:   trigger.ReplaceSurface,
 	}, open, content, trigger.ContentOpacity, opts...)
 }
 
-// NewAnchor shows a Liquid Glass popup that separates from anchor while *open
-// is true, and smoothly merges back into anchor when *open becomes false.
-func NewAnchor(c *ui.Context, anchor Anchor, open *bool, content func(), opts ...Option) Popup {
+// NewAnchor shows a Liquid Glass popup that separates from anchor while open
+// is true, and smoothly merges back into anchor when open becomes false.
+func NewAnchor(anchor Anchor, open *ui.Signal[bool], content func(), opts ...Option) *Popup {
+	c := ui.Current()
+
 	return newPopup(c, anchor, open, content, nil, opts...)
 }
 
-func newPopup(c *ui.Context, anchor Anchor, open *bool, content func(), fadeTrigger func(float32), opts ...Option) Popup {
+func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(), fadeTrigger func(float32), opts ...Option) *Popup {
 	cfg := config{
 		width:         260,
 		padding:       16,
@@ -514,7 +530,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *bool, content func(), fadeTrig
 	cfg.pinchStart = min(cfg.pinchStart, 0.98)
 	cfg.pinchEnd = max(cfg.pinchEnd, cfg.pinchStart+0.02)
 	if open == nil || !anchor.Element.Valid() {
-		return Popup{}
+		return &Popup{}
 	}
 
 	if cfg.gap < 0 {
@@ -535,412 +551,503 @@ func newPopup(c *ui.Context, anchor Anchor, open *bool, content func(), fadeTrig
 	if cfg.bounce < 0 {
 		cfg.bounce = .24
 	}
-	st := ui.Local(anchor.Element, "gg:popup-state", func() animState { return animState{} })
-	if !st.inited {
-		st.inited = true
-		st.lastOpen = *open
-		st.toggledAt = c.Now()
-	} else if st.lastOpen != *open {
-		st.lastOpen = *open
-		st.toggledAt = c.Now()
-		st.settledAt = 0
-	}
-
-	channels, animating := animatePopup(anchor.Element, *open, cfg)
-	var elapsed time.Duration
-	if !cfg.hasManual {
-		if animating {
-			st.settledAt = c.Now().Sub(st.toggledAt)
+	pop := newState()
+	channelsNow := animatePopup(c, open, cfg, pop)
+	ui.Watch(channelsNow, func(v, _ popupMotion) {
+		pop.progress.Set(v.travel)
+		if !cfg.hasManual {
+			pop.elapsed.Set(c.Now().Sub(pop.start))
 		}
-		elapsed = st.settledAt
-	}
-
-	if !cfg.hasManual && !*open && channels.travel <= 0.008 && channels.size <= 0.008 {
-		return Popup{progress: 0, elapsed: elapsed}
-	}
-	if cfg.hasManual && channels.travel <= 0.001 {
-		return Popup{progress: 0}
-	}
-
-	t := theme.Resolve(c)
-	targetRadius := t.Radius * 1.25
-	if cfg.hasRadius {
-		targetRadius = cfg.radius
-	}
-	fromRadius := anchor.CornerRadius
-	if fromRadius <= 0 {
-		fromRadius = t.ControlRadius
-	}
+	})
+	readTheme := theme.Track(c)
 	// Use the resting layout to identify circles. The visual bounds can
 	// already be stretched by the trigger's press animation.
-	anchorLayout := anchor.Element.LayoutBounds()
-	circularAnchor := anchorLayout.W > 0 && anchorLayout.H > 0 &&
-		math.Abs(float64(anchorLayout.W-anchorLayout.H)) <= 0.5 &&
-		2*fromRadius >= max(anchorLayout.W, anchorLayout.H)-0.5
-
-	var panel ui.Element
-	dismissed := false
-	var curMerge float32
-	openBeforeOverlay := *open
-
-	ui.Overlay(c, func() {
-		// 1. Liquid separation glass canvas (non-interactive, paints the
-		// smooth-minimum union of the trigger button and the expanding popup).
-		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-
-		// 2. Popup content container anchored to the trigger button.
-		panel = newPanel(c, t, anchor.Element, cfg, targetRadius)
-		mat := materialFor(cfg, t)
-		pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
-		replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
-			!c.Preferences().ReduceTransparency && anchor.ReplaceSurface != nil
-		var paintedAt time.Time
-		var sharedSurface liquid.Morph
-		var overlayClip ui.Rect
-		pad := cfg.padding
-		bloom := panelBloom(cfg.sizeStart, channels.size)
-		// Keep the original progress-driven reveal in the manual morph preview.
-		contentAlpha := smoothstep(0.80, 0.99, bloom)
-		contentFits := channels.size == 1 && channels.travel == 1
-		anchorNow := rectOf(anchor.Element)
-		targetNow := st.lastTarget
-		measured := panel.LayoutBounds()
-		if measured.W > 0 && measured.H > 0 {
-			targetNow = measured
-			st.lastTarget = measured
-		} else if cfg.hasManual && replaceFace && measured.W <= 0 && anchorNow.W > 0 {
-			// A scrub can jump directly into a joined frame before the
-			// overlay has had a chance to lay out.
-			c.AnimationFrame()
+	ui.Show(func() bool {
+		v := channelsNow()
+		if cfg.hasManual {
+			return v.travel > .001
 		}
-		if anchorNow.W > 0 && anchorNow.H > 0 && targetNow.W > 0 && targetNow.H > 0 {
-			frame := morphGeometry(anchorNow, targetNow, targetRadius, cfg, channels, replaceFace)
-			curRect := frame.rect
-			curMerge = frame.merge
-			dx := (curRect.X + curRect.W/2) - (targetNow.X + targetNow.W/2)
-			dy := (curRect.Y + curRect.H/2) - (targetNow.Y + targetNow.H/2)
-			panel.Translate(dx, dy)
-			if curRect != targetNow {
-				insetX := max(0, (targetNow.W-curRect.W)/2)
-				insetY := max(0, (targetNow.H-curRect.H)/2)
-				panel.ClipInset(insetY, insetX, insetY, insetX, frame.radius)
-				if !cfg.hasManual && !contentFits {
-					// Enable interaction when the clip reaches the padding on
-					// every side. The bridge can keep moving behind the controls.
-					padY := pad
-					if cfg.footer != nil {
-						padY = min(padY, footerPadY)
-					}
-					innerW := max(targetNow.W-2*max(pad, 0), 0)
-					innerH := max(targetNow.H-2*max(padY, 0), 0)
-					fit := min(curRect.W/max(innerW, curRect.W), curRect.H/max(innerH, curRect.H))
-					contentAlpha = smoothstep(0.80, 1, fit)
-					contentFits = fit >= 1
-				}
-			} else if !cfg.hasManual {
-				contentAlpha = 1
-				contentFits = true
+		return open.Get() || v.travel > .008 || v.size > .008
+	}, func() {
+		mountPanel(c, readTheme, anchor, open, content, cfg, pop, func(canvas, panel ui.Element) {
+			type morphInputs struct {
+				t           theme.Theme
+				channels    popupMotion
+				fromRadius  float32
+				tint        sty.Color
+				reduceTrans bool
 			}
-			if replaceFace && frame.merge > 0.25 {
-				tint := anchor.SurfaceTint
-				sharedSurface = liquid.Morph{
-					Material:    mat,
-					From:        frame.stretchedAnchor(anchorNow),
-					FromRadii:   frame.anchorRadii(fromRadius),
-					FromEllipse: circularAnchor,
-					FromTint:    &tint,
-					To:          curRect,
-					ToRadii:     corner.Uniform(frame.radius),
-					Direction:   frame.direction,
-					Merge:       frame.merge,
-					RootSpread:  frame.rootSpread,
-					NeckBias:    frame.neckBias,
-					AnchorAlpha: 1,
-					Dispersion:  cfg.dispersion,
-					GroupBlend:  cfg.groupBlend,
+			ui.WatchFunc(func() morphInputs {
+				t := readTheme()
+				panel.Size().Get()
+				anchor.Element.Size().Get()
+				c.Size().Get()
+				panel.AttachedPlacement()
+				return morphInputs{
+					t:           t,
+					channels:    channelsNow(),
+					fromRadius:  anchor.cornerRadius(t.ControlRadius),
+					tint:        anchor.surfaceTint(),
+					reduceTrans: c.Preferences().ReduceTransparency,
 				}
-				anchorClip, frontClip := splitAtTrigger(anchorNow, curRect, frame.direction)
-				overlayClip = frontClip
-				// Clip one contour at the original trigger edge. Its rear
-				// half is under the label, and its front half is in the
-				// overlay so neighbouring controls can't cover the drop.
-				anchor.ReplaceSurface(func(p *ui.Painter, box ui.Rect) {
-					sx, sy := box.W/anchorNow.W, box.H/anchorNow.H
-					toLocal := func(r ui.Rect) ui.Rect {
-						return ui.Rect{
-							X: box.X + (r.X-anchorNow.X)*sx,
-							Y: box.Y + (r.Y-anchorNow.Y)*sy,
-							W: r.W * sx,
-							H: r.H * sy,
+			}, func(in, _ morphInputs) {
+				t := in.t
+				targetRadius := cfg.panelRadius(t)
+				channels := in.channels
+				fromRadius := in.fromRadius
+				tint := in.tint
+				anchorLayout := anchor.Element.LayoutBounds()
+				circularAnchor := anchorLayout.W > 0 && anchorLayout.H > 0 && math.Abs(float64(anchorLayout.W-anchorLayout.H)) <= .5 && 2*fromRadius >= max(anchorLayout.W, anchorLayout.H)-.5
+				if anchor.ReplaceSurface != nil {
+					anchor.ReplaceSurface(nil)
+				}
+				panel.Style(sty.Translate(0, 0), sty.ClipInset(sty.Inset{}))
+				mat := materialFor(cfg, t)
+				pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
+				replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
+					!in.reduceTrans && anchor.ReplaceSurface != nil
+				var paintedAt time.Time
+				var sharedSurface liquid.Morph
+				var overlayClip ui.Rect
+				pad := cfg.padding
+				bloom := panelBloom(cfg.sizeStart, channels.size)
+				// Keep the original progress-driven reveal in the manual morph preview.
+				contentAlpha := smoothstep(0.80, 0.99, bloom)
+				contentFits := channels.size == 1 && channels.travel == 1
+				anchorNow := rectOf(anchor.Element)
+				targetNow := panel.LayoutBounds()
+				if anchorNow.W > 0 && anchorNow.H > 0 && targetNow.W > 0 && targetNow.H > 0 {
+					frame := morphGeometry(anchorNow, targetNow, targetRadius, cfg, channels, replaceFace)
+					curRect := frame.rect
+					pop.mergeRadius.Set(frame.merge)
+					dx := (curRect.X + curRect.W/2) - (targetNow.X + targetNow.W/2)
+					dy := (curRect.Y + curRect.H/2) - (targetNow.Y + targetNow.H/2)
+					panel.Style(sty.Translate(dx, dy))
+					if curRect != targetNow {
+						insetX := max(0, (targetNow.W-curRect.W)/2)
+						insetY := max(0, (targetNow.H-curRect.H)/2)
+						panel.Style(sty.ClipInset(sty.Inset{Top: insetY, Right: insetX, Bottom: insetY, Left: insetX, Radius: frame.radius}))
+						if !cfg.hasManual && !contentFits {
+							// Enable interaction when the clip reaches the padding on
+							// every side. The bridge can keep moving behind the controls.
+							padY := pad
+							if cfg.footer != nil {
+								padY = min(padY, footerPadY)
+							}
+							innerW := max(targetNow.W-2*max(pad, 0), 0)
+							innerH := max(targetNow.H-2*max(padY, 0), 0)
+							fit := min(curRect.W/max(innerW, curRect.W), curRect.H/max(innerH, curRect.H))
+							contentAlpha = smoothstep(0.80, 1, fit)
+							contentFits = fit >= 1
+						}
+					} else if !cfg.hasManual {
+						contentAlpha = 1
+						contentFits = true
+					}
+					if replaceFace && frame.merge > 0.25 {
+						sharedSurface = liquid.Morph{
+							Material:    mat,
+							From:        frame.stretchedAnchor(anchorNow),
+							FromRadii:   frame.anchorRadii(fromRadius),
+							FromEllipse: circularAnchor,
+							FromTint:    &tint,
+							To:          curRect,
+							ToRadii:     corner.Uniform(frame.radius),
+							Direction:   frame.direction,
+							Merge:       frame.merge,
+							RootSpread:  frame.rootSpread,
+							NeckBias:    frame.neckBias,
+							AnchorAlpha: 1,
+							Dispersion:  cfg.dispersion,
+							GroupBlend:  cfg.groupBlend,
+						}
+						anchorClip, frontClip := splitAtTrigger(anchorNow, curRect, frame.direction)
+						overlayClip = frontClip
+						// Clip one contour at the original trigger edge. Its rear
+						// half is under the label, and its front half is in the
+						// overlay so neighbouring controls can't cover the drop.
+						anchor.ReplaceSurface(func(p *ui.Painter, box ui.Rect) {
+							sx, sy := box.W/anchorNow.W, box.H/anchorNow.H
+							toLocal := func(r ui.Rect) ui.Rect {
+								return ui.Rect{
+									X: box.X + (r.X-anchorNow.X)*sx,
+									Y: box.Y + (r.Y-anchorNow.Y)*sy,
+									W: r.W * sx,
+									H: r.H * sy,
+								}
+							}
+							scale := min(sx, sy)
+							surface := sharedSurface
+							surface.From = toLocal(surface.From)
+							surface.To = toLocal(surface.To)
+							for i := range surface.FromRadii {
+								surface.FromRadii[i] *= scale
+							}
+							surface.ToRadii = corner.Uniform(frame.radius * scale)
+							surface.Merge *= scale
+							p.Clip(toLocal(anchorClip), 0, func() { surface.Paint(p) })
+							paintedAt = p.Now()
+						})
+					}
+				}
+				inert := !cfg.hasManual && (!open.Get() || !contentFits)
+				panel.Style(sty.Opacity(contentAlpha)).IgnoreInput(inert).AccessHidden(inert)
+
+				// Paint the liquid-separated glass surface on the canvas behind panel.
+				canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+					anchorRect := rectOf(anchor.Element)
+					targetRect := panel.LayoutBounds()
+					if targetRect.W <= 0 || targetRect.H <= 0 {
+						return
+					}
+					if overlayClip.W > 0 && paintedAt.Equal(p.Now()) {
+						p.Clip(overlayClip, 0, func() { sharedSurface.Paint(p) })
+						return
+					}
+					frame := morphGeometry(anchorRect, targetRect, targetRadius, cfg, channels, false)
+					curRect, curR, mergeK := frame.rect, frame.radius, frame.merge
+
+					// The shadow follows the glass itself and arrives after pinch-off.
+					if shadow := smoothstep(0.80, 1, channels.size); shadow > 0 {
+						p.Shadow(curRect, curR, 0, 22*shadow, 54*shadow, -16*shadow, t.Shade.Alpha(shadow))
+						p.Shadow(curRect, curR, 0, 6*shadow, 16*shadow, -6*shadow, t.Lift.Alpha(shadow))
+					}
+
+					liquid.Morph{
+						Material:      mat,
+						From:          anchorRect,
+						FromRadii:     corner.Uniform(fromRadius),
+						FromEllipse:   circularAnchor,
+						To:            curRect,
+						ToRadii:       corner.Uniform(curR),
+						Direction:     frame.direction,
+						Merge:         mergeK,
+						RootSpread:    frame.rootSpread,
+						NeckBias:      frame.neckBias,
+						AnchorAlpha:   0.88 * (1 - smoothstep(pinchOff, cfg.pinchEnd, channels.adhesion)),
+						ExcludeAnchor: cfg.excludeAnchor,
+						Dispersion:    cfg.dispersion,
+						GroupBlend:    cfg.groupBlend,
+					}.Paint(p)
+
+					// For the Solid skin, add the crisp Solid Glass rim and hairline
+					// once the popup has separated from the button.
+					if cfg.skin == skinSolid && mergeK <= 0.5 && !p.Preferences().ReduceTransparency {
+						faceAlpha := smoothstep(0.45, 1, bloom)
+						if faceAlpha > 0.01 {
+							face.Draw(p, curRect, curR, 0, sty.Color{}, sty.Color{}, []face.Line{
+								{Y: t.Hairline, C: t.Rim.Alpha(faceAlpha)},
+								{Y: -t.Hairline, C: t.PopoverUnder.Alpha(faceAlpha)},
+							}, 1)
+							face.Ring(p, curRect, curR, t.Hairline, t.PopoverEdge.Alpha(faceAlpha))
 						}
 					}
-					scale := min(sx, sy)
-					surface := sharedSurface
-					surface.From = toLocal(surface.From)
-					surface.To = toLocal(surface.To)
-					for i := range surface.FromRadii {
-						surface.FromRadii[i] *= scale
-					}
-					surface.ToRadii = corner.Uniform(frame.radius * scale)
-					surface.Merge *= scale
-					p.Clip(toLocal(anchorClip), 0, func() { surface.Paint(p) })
-					paintedAt = p.Now()
 				})
-			}
-		}
-		inert := !cfg.hasManual && (!*open || !contentFits)
-		panel.Opacity(contentAlpha).IgnoreInput(inert).AccessHidden(inert)
 
-		// Paint the liquid-separated glass surface on the canvas behind panel.
-		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-			anchorRect := rectOf(anchor.Element)
-			targetRect := panel.LayoutBounds()
-			if targetRect.W <= 0 || targetRect.H <= 0 {
-				targetRect = st.lastTarget
-			} else {
-				st.lastTarget = targetRect
-			}
-			if targetRect.W <= 0 || targetRect.H <= 0 {
-				return
-			}
-			if overlayClip.W > 0 && paintedAt.Equal(p.Now()) {
-				p.Clip(overlayClip, 0, func() { sharedSurface.Paint(p) })
-				return
-			}
-			frame := morphGeometry(anchorRect, targetRect, targetRadius, cfg, channels, false)
-			curRect, curR, mergeK := frame.rect, frame.radius, frame.merge
-
-			// The shadow follows the glass itself and arrives after pinch-off.
-			if shadow := smoothstep(0.80, 1, channels.size); shadow > 0 {
-				p.Shadow(curRect, curR, 0, 22*shadow, 54*shadow, -16*shadow, t.Shade.Alpha(shadow))
-				p.Shadow(curRect, curR, 0, 6*shadow, 16*shadow, -6*shadow, t.Lift.Alpha(shadow))
-			}
-
-			liquid.Morph{
-				Material:      mat,
-				From:          anchorRect,
-				FromRadii:     corner.Uniform(fromRadius),
-				FromEllipse:   circularAnchor,
-				To:            curRect,
-				ToRadii:       corner.Uniform(curR),
-				Direction:     frame.direction,
-				Merge:         mergeK,
-				RootSpread:    frame.rootSpread,
-				NeckBias:      frame.neckBias,
-				AnchorAlpha:   0.88 * (1 - smoothstep(pinchOff, cfg.pinchEnd, channels.adhesion)),
-				ExcludeAnchor: cfg.excludeAnchor,
-				Dispersion:    cfg.dispersion,
-				GroupBlend:    cfg.groupBlend,
-			}.Paint(p)
-
-			// For the Solid skin, add the crisp Solid Glass rim and hairline
-			// once the popup has separated from the button.
-			if cfg.skin == skinSolid && mergeK <= 0.5 && !p.Preferences().ReduceTransparency {
-				faceAlpha := smoothstep(0.45, 1, bloom)
-				if faceAlpha > 0.01 {
-					face.Draw(p, curRect, curR, 0, ui.Color{}, ui.Color{}, []face.Line{
-						{Y: t.Hairline, C: t.Rim.Alpha(faceAlpha)},
-						{Y: -t.Hairline, C: t.PopoverUnder.Alpha(faceAlpha)},
-					}, 1)
-					face.Ring(p, curRect, curR, t.Hairline, t.PopoverEdge.Alpha(faceAlpha))
-				}
-			}
+			}, nil)
 		})
-
-		dismissed = buildPanel(c, t, panel, open, content, cfg)
 	})
-
-	if dismissed && cfg.onDismiss != nil {
-		cfg.onDismiss()
-	}
-	if *open != openBeforeOverlay {
-		// The animation already sampled the old target in this frame.
-		c.Invalidate()
-	}
-	return Popup{
-		Element:     panel,
-		dismissed:   dismissed,
-		progress:    channels.travel,
-		elapsed:     elapsed,
-		mergeRadius: curMerge,
-	}
-}
-
-// The two keyframed modes use a reversible clock. LiquidMorph keeps its
-// independent spring channels so switching modes cannot retime the bridge.
-func newTimedPopup(c *ui.Context, anchor Anchor, open *bool, content func(), cfg config, fadeTrigger func(float32)) Popup {
-	trigger := anchor.Element
-	key, defaultOpen, defaultClose := "gg:ios-popup", morph.OpenDuration, morph.CloseDuration
-	if cfg.mode == dropMode {
-		key, defaultOpen, defaultClose = "gg:drop-popup", morph.DropDuration, morph.DropDuration
-	}
-
-	clock := ui.Local(trigger, key, func() morph.Transition { return morph.Transition{} })
-	if cfg.hasManual {
-		clock.Returning = false
-		clock.Seek(float64(cfg.manualProgress))
-	} else if clock.Open != *open || (!clock.Running() && clock.Progress() != motion.Bool(*open)) {
-		clock.Play(c.Now(), *open)
-	}
-	duration := cfg.openDuration
-	if duration == 0 {
-		duration = defaultOpen
-	}
-	if clock.Returning {
-		duration = cfg.closeDuration
-		if duration == 0 {
-			duration = defaultClose
-		}
-	}
-	clock.Advance(c.Now(), duration, c.Preferences().ReduceMotion)
-	if clock.Running() {
-		c.AnimationFrame()
-	}
-	pop := Popup{progress: clock.Progress(), elapsed: time.Duration(clock.Time * float64(duration))}
-	if pop.progress == 0 && !clock.Running() {
-		return pop
-	}
-	t := theme.Resolve(c)
-	if !cfg.hasRadius {
-		cfg.radius = 2 * t.Radius
-		if cfg.mode == dropMode {
-			cfg.radius = 31
-		}
-	}
-	if anchor.CornerRadius <= 0 {
-		anchor.CornerRadius = t.ControlRadius
-	}
-	before := *open
-	ui.Overlay(c, func() {
-		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-		panel := newPanel(c, t, trigger, cfg, cfg.radius)
-		pop.Element = panel
-		if cfg.mode == dropMode {
-			pop.mergeRadius = applyDrop(c, t, anchor, canvas, panel, cfg, pop.progress, *open, fadeTrigger)
-		} else {
-			pop.mergeRadius = applyIOS(c, t, anchor, canvas, panel, cfg, clock, *open)
-		}
-		pop.dismissed = buildPanel(c, t, panel, open, content, cfg)
-		if pop.dismissed && panel.FocusWithin() {
-			trigger.Focus()
-		}
-	})
-	if pop.dismissed && cfg.onDismiss != nil {
-		cfg.onDismiss()
-	}
-	if *open != before {
-		c.Invalidate()
-	}
 	return pop
 }
 
-func newPanel(c *ui.Context, t theme.Theme, trigger ui.Element, cfg config, radius float32) ui.Element {
-	panel := ui.Box(c).Role(ui.RolePopup).FocusRing(false).TextColor(t.Foreground).Radius(radius).Clip()
-	if cfg.width > 0 {
-		panel.Width(cfg.width)
+func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(), cfg config, fadeTrigger func(float32)) *Popup {
+	pop := newState()
+	if cfg.openDuration == 0 {
+		cfg.openDuration = morph.OpenDuration
+		if cfg.mode == dropMode {
+			cfg.openDuration = morph.DropDuration
+		}
 	}
-	if cfg.title != "" {
-		panel.Label(cfg.title)
+	if cfg.closeDuration == 0 {
+		cfg.closeDuration = morph.CloseDuration
+		if cfg.mode == dropMode {
+			cfg.closeDuration = morph.DropDuration
+		}
+	}
+	clock := morph.Transition{}
+	sample := ui.NewSignal(clock)
+	advance := func() bool {
+		duration := cfg.openDuration
+		if clock.Returning {
+			duration = cfg.closeDuration
+		}
+		clock.Advance(c.Now(), duration, c.Preferences().ReduceMotion)
+		pop.progress.Set(clock.Progress())
+		pop.elapsed.Set(time.Duration(clock.Time * float64(duration)))
+		sample.Set(clock)
+		return clock.Running()
+	}
+	if cfg.hasManual {
+		ui.Watch(cfg.manualProgress, func(v, _ float32) { clock.Seek(float64(v)); advance() })
+	} else {
+		loop := ui.OnFrame(func(ui.Frame) bool { return advance() })
+		ui.Watch(open.Get, func(shown, _ bool) {
+			if shown != clock.Open {
+				clock.Play(c.Now(), shown)
+			}
+			if advance() {
+				loop.Start()
+			}
+		})
+	}
+	readTheme := theme.Track(c)
+	ui.Show(func() bool { v := sample.Get(); return v.Progress() > 0 || v.Running() }, func() {
+		mountPanel(c, readTheme, anchor, open, content, cfg, pop, func(canvas, panel ui.Element) {
+			ui.OnCleanup(func() {
+				if fadeTrigger != nil {
+					fadeTrigger(1)
+				}
+				if cfg.mode == iosMode && anchor.Element.Valid() {
+					anchor.Element.Style(sty.Opacity(1), sty.ClipInset(sty.Inset{})).Blur(0)
+				}
+			})
+			type timedInputs struct {
+				t          theme.Theme
+				v          morph.Transition
+				opened     bool
+				fromRadius float32
+				tint       sty.Color
+			}
+			ui.WatchFunc(func() timedInputs {
+				t := readTheme()
+				panel.Size().Get()
+				anchor.Element.Size().Get()
+				c.Size().Get()
+				panel.AttachedPlacement()
+				in := timedInputs{
+					t:          t,
+					v:          sample.Get(),
+					opened:     open.Get(),
+					fromRadius: anchor.cornerRadius(t.ControlRadius),
+				}
+				if cfg.mode != dropMode {
+					in.tint = anchor.surfaceTint()
+				}
+				return in
+			}, func(in, _ timedInputs) {
+				t := in.t
+				v := in.v
+				curCfg := cfg
+				curCfg.radius = cfg.panelRadius(t)
+				curAnchor := anchor
+				curAnchor.CornerRadius = in.fromRadius
+				if curCfg.mode == dropMode {
+					pop.mergeRadius.Set(applyDrop(c, t, curAnchor, canvas, panel, curCfg, v.Progress(), in.opened, fadeTrigger))
+				} else {
+					curAnchor.SurfaceTint = in.tint
+					pop.mergeRadius.Set(applyIOS(c, t, curAnchor, canvas, panel, curCfg, &v, in.opened))
+				}
+			}, nil)
+		})
+	})
+	return pop
+}
+
+func (cfg config) panelRadius(t theme.Theme) float32 {
+	if cfg.hasRadius {
+		return cfg.radius
+	}
+	switch cfg.mode {
+	case dropMode:
+		return 31
+	case iosMode:
+		return 2 * t.Radius
+	default:
+		return 1.25 * t.Radius
+	}
+}
+
+// mountPanel installs the canvas beneath a native attached layer. Attachment
+// handles flipping, clipping to the window and presses on the anchor.
+func mountPanel(c *ui.Context, readTheme func() theme.Theme, anchor Anchor, open *ui.Signal[bool], content func(), cfg config, pop *Popup, draw func(canvas, panel ui.Element)) {
+	trigger := anchor.Element
+	var canvas ui.Element
+	ui.Overlay(func() {
+		canvas = ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
+	})
+	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: cfg.gap}
+	switch cfg.placement {
+	case TopStart, TopCenter, TopEnd:
+		place.Side = ui.SideTop
+	case RightStart, RightCenter:
+		place.Side = ui.SideRight
+	case LeftStart, LeftCenter:
+		place.Side = ui.SideLeft
+	}
+	switch cfg.placement {
+	case BottomCenter, TopCenter, RightCenter, LeftCenter:
+		place.Align = sty.Center
+	case BottomEnd, TopEnd:
+		place.Align = sty.End
 	}
 	if cfg.mode == iosMode {
-		attachMorph(panel, trigger, cfg.placement, cfg.gap)
-	} else {
-		attachPanel(panel, trigger, cfg.placement, cfg.gap)
+		a := trigger.LayoutBounds()
+		if !cfg.placement.horizontal() && place.Align == sty.Start && cfg.width > 0 && a.X+cfg.width > c.Size().Peek().Width-4 && a.X+a.W >= cfg.width+4 {
+			place.Align = sty.End
+		}
+
+		if cfg.placement.horizontal() {
+			place.Offset -= a.W
+		} else {
+			place.Offset -= a.H
+		}
 	}
-	return panel
+	build := func(panel ui.Element) {
+		pop.Element = panel
+		ui.OnCleanup(func() {
+			pop.Element = ui.Element{}
+			pop.mergeRadius.Set(0)
+			if anchor.ReplaceSurface != nil {
+				anchor.ReplaceSurface(nil)
+			}
+		})
+		panel.Role(ui.RolePopup).FocusRing(false).Style(
+			sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+			sty.Radius(func() float32 { return cfg.panelRadius(readTheme()) }),
+			sty.Overflow(sty.Clip),
+		)
+		if cfg.width > 0 {
+			panel.Style(sty.Width(cfg.width))
+		}
+		if cfg.title != "" {
+			panel.Label(cfg.title)
+		}
+		dismiss := func() {
+			if open.Peek() {
+				if panel.FocusWithin() {
+					trigger.Focus()
+				}
+				open.Set(false)
+				if cfg.onDismiss != nil {
+					cfg.onDismiss()
+				}
+			}
+		}
+		if !cfg.hasManual {
+			canvas.OverlayShortcut(0, ui.KeyEscape, func() {
+				if open.Peek() {
+					dismiss()
+				}
+			})
+			panel.OnPressOutside(dismiss)
+		}
+		draw(canvas, panel)
+		buildPanel(readTheme, panel, content, cfg, dismiss)
+	}
+	if !cfg.hasManual {
+		ui.AttachTo(trigger, place, build)
+		return
+	}
+	// The full hit box of an attached layer intercepts presses even when
+	// its element ignores input. A scrubbed preview must leave all the
+	// neighboring controls usable, including those under its final bounds.
+	ui.Overlay(func() {
+		panel := ui.Column().Style(sty.Position(sty.Absolute))
+		panel.Style(sty.Dynamic(func() sty.Attr {
+			trigger.Size().Get()
+			a := trigger.LayoutBounds()
+			win, sz := c.Size().Get(), panel.Size().Get()
+			loc := previewPosition(a, sz, win, cfg, c.Direction() == ui.RightToLeft)
+			return sty.Of(sty.Left(loc.X), sty.Top(loc.Y))
+		}))
+		build(panel)
+		panel.IgnoreInput(true)
+	})
+}
+
+// previewPosition aligns the non-interactive preview to its source.
+func previewPosition(a ui.Rect, panel, win ui.Size, cfg config, rtl bool) ui.Point {
+	const margin = 4
+	horizontal := cfg.placement.horizontal()
+	reverse := cfg.placement == TopStart || cfg.placement == TopCenter || cfg.placement == TopEnd || cfg.placement == LeftStart || cfg.placement == LeftCenter
+	start, extent, depth, room := a.Y, a.H, panel.Height, win.Height
+	cross, span, width, limit := a.X, a.W, panel.Width, win.Width
+	if horizontal {
+		start, extent, depth, room, cross, span, width, limit = cross, span, width, limit, start, extent, depth, room
+	}
+	gap := cfg.gap
+	if cfg.mode == iosMode {
+		gap -= extent
+	}
+	before, after := start-gap, room-start-extent-gap
+	if reverse && before < depth+margin && after > before || !reverse && after < depth+margin && before > after {
+		reverse = !reverse
+	}
+	main := start + extent + gap
+	if reverse {
+		main = start - gap - depth
+	}
+	switch cfg.placement {
+	case TopCenter, BottomCenter, LeftCenter, RightCenter:
+		cross += (span - width) / 2
+	case TopEnd, BottomEnd:
+		if !rtl {
+			cross += span - width
+		}
+	default:
+		if !horizontal && rtl {
+			cross += span - width
+		}
+	}
+	main = max(margin, min(main, room-depth-margin))
+	cross = max(margin, min(cross, limit-width-margin))
+	if horizontal {
+		return ui.Point{X: main, Y: cross}
+	}
+	return ui.Point{X: cross, Y: main}
 }
 
 const footerPadY = 12
 
-func buildPanel(c *ui.Context, t theme.Theme, panel ui.Element, open *bool, content func(), cfg config) bool {
+func buildPanel(readTheme func() theme.Theme, panel ui.Element, content func(), cfg config, dismiss func()) {
 	pad := cfg.padding
-	dismissed := false
 	// Build popup children (header, body, optional footer).
-	panel.Gap(10)
+	panel.Style(sty.Gap(10))
 	if cfg.footer != nil {
-		panel.Padding(pad, 0, 0, 0)
+		panel.Style(sty.Padding(pad, 0, 0, 0))
 	} else {
-		panel.Padding(pad, 0, pad, 0)
+		panel.Style(sty.Padding(pad, 0, pad, 0))
 	}
 	panel.Children(func() {
 		if cfg.title != "" || cfg.description != "" || cfg.closable {
-			ui.Row(c).Padding(0, pad, 0, pad).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+			ui.Row().Style(sty.Padding(0, pad, 0, pad), sty.Gap(10), sty.Align(sty.Start)).Children(func() {
+				ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
 					if cfg.title != "" {
-						ui.Text(c, cfg.title).FontSize(14).FontWeight(600).LineHeight(1.3).TextColor(t.Foreground).SingleLine()
+						ui.Text(cfg.title).Style(sty.FontSize(14), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					}
 					if cfg.description != "" {
-						ui.Text(c, cfg.description).FontSize(12.5).LineHeight(1.4).TextColor(t.MutedText)
+						ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					}
 				})
 				if cfg.closable {
-					cls := ui.ButtonBase(c).Size(22, 22).Shrink(0).Radius(999).
-						AlignItems(ui.Center).Justify(ui.Center).
-						Cursor(ui.CursorPointer).FocusRing(false).Label("Close")
-					hov := cls.AnimateTo("gg:popup-cls-hov", motion.Bool(cls.Hovered()), motion.Color)
-					sc := motion.PressScale(cls, "gg:popup-cls-press", cls.Pressed(), 0.88)
-					cls.TextColor(t.MutedText.MixOklab(t.Foreground, hov))
-					if hov > 0.01 {
-						cls.Background(t.Hover.Alpha(hov))
-					}
-					if sc != 1 {
-						cls.Scale(sc, sc)
-					}
+					cls := ui.ButtonBase().Style(sty.Width(22), sty.Height(22), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false).Label("Close")
+					hover := ui.NewSignal(false)
+					cls.OnHover(hover.Set)
+					hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+					scale := motion.PressScale(cls, .88)
+					cls.Style(sty.Scale(scale.Get), sty.TextColor(func() sty.Color {
+						t := readTheme()
+						return t.MutedText.MixOklab(t.Foreground, hov.Get())
+					}), sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hov.Get()) }))
 					cls.Children(func() {
-						ui.Icon(c, closeIcon).Size(13, 13)
+						ui.Icon(closeIcon).Style(sty.Width(13), sty.Height(13))
 					})
-					if cls.Clicked() {
-						*open = false
-						dismissed = true
-					}
+					cls.OnClick(dismiss)
 				}
 			})
 		}
 		if content != nil {
-			ui.Column(c).Padding(0, pad, 0, pad).Gap(8).Children(content)
+			ui.Column().Style(sty.Padding(0, pad, 0, pad), sty.Gap(8)).Children(content)
 		}
 		if cfg.footer != nil {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.End).Gap(8).Padding(footerPadY, pad).
-				BorderWidth(t.Hairline, 0, 0, 0).BorderColor(t.Border).
-				Background(t.Muted.Alpha(0.35)).Children(cfg.footer)
+			ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.End), sty.Gap(8), sty.Padding(footerPadY, pad), sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(t.Border), sty.Background(t.Muted.Alpha(0.35)))
+			})).Children(cfg.footer)
 		}
 	})
 
-	// Dismiss on Escape or clicking outside (presses on trigger button are
-	// not considered outside thanks to AttachTo). Disabled while scrubbing
-	// manually via ManualProgress.
-	if !cfg.hasManual && *open && (panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside()) {
-		*open = false
-		dismissed = true
-	}
-	return dismissed
 }
-
-func attachPanel(panel, anchor ui.Element, placement Placement, gap float32) {
-	switch placement {
-	case BottomCenter:
-		panel.AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(gap, 0, 0, 0)
-	case BottomEnd:
-		panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(gap, 0, 0, 0)
-	case TopStart:
-		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, gap, 0)
-	case TopCenter:
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, gap, 0)
-	case TopEnd:
-		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, gap, 0)
-	case RightCenter:
-		panel.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, gap)
-	case LeftCenter:
-		panel.AttachTo(anchor, ui.AnchorLeft, ui.AnchorRight).Margin(0, gap, 0, 0)
-	case RightStart:
-		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorTopStart).Margin(0, 0, 0, gap)
-	case LeftStart:
-		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorTopEnd).Margin(0, gap, 0, 0)
-	default: // BottomStart
-		panel.AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(gap, 0, 0, 0)
-	}
-}
-
 func rectOf(el ui.Element) ui.Rect {
 	if r := el.Bounds(); r.W > 0 && r.H > 0 {
 		return r
