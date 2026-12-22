@@ -111,9 +111,10 @@ func Trailing(icon *ui.SVG) Option {
 	return optionFunc(func(cfg *config) { cfg.trailing = icon })
 }
 
-// Dot draws a small status indicator dot before the label.
-func Dot(dot bool) Option {
-	return optionFunc(func(cfg *config) { cfg.dot = dot })
+// Dot draws a small status indicator dot before the label. Supports reactive
+// ui.BoolValue.
+func Dot[V ui.BoolValue](dot V) Option {
+	return optionFunc(func(cfg *config) { cfg.dot = values.Bool(dot) })
 }
 
 // Tint overrides the badge's accent color.
@@ -132,34 +133,43 @@ func OnDismiss(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
 }
 
-// Solid draws the badge as the stylesheet does (default).
-func Solid(solid bool) Option {
+// Solid draws the badge as the stylesheet does (default). Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the badge on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the badge on mygo's glass plugin. Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the badge with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the badge with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the badge's surface material family (Solid, Liquid, or Lens) and
+// updates it in place without rebuilding the badge when given a reactive
+// theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -167,6 +177,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -185,12 +196,30 @@ type config struct {
 	size      Size
 	leading   *ui.SVG
 	trailing  *ui.SVG
-	dot       bool
+	dot       func() bool
 	tint      sty.Color
 	pill      bool
 	onDismiss func()
 	skin      skin
+	skinFunc  func() theme.Skin
 	face      ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Badge is a built badge element.
@@ -253,54 +282,66 @@ func New[V ui.StringValue](caption V, opts ...Option) Badge {
 		return Badge{Element: el}
 	}
 
-	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
-	if hasMat {
-		ui.Effect(func() {
-			t := readTheme()
+	blurVariant := cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline
+	var drawSolid bool
+	var prevMat ui.Material
+	ui.Effect(func() {
+		t := readTheme()
+		sk := cfg.resolveSkin()
+		hasMat := sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil)
+		if hasMat {
+			drawSolid = false
 			_, _, _, _, accent := colorsFor(t, cfg)
-			el.Material(materialFor(t, cfg, m, accent))
-		})
-	} else {
-		blurVariant := cfg.variant == Default || cfg.variant == Primary || cfg.variant == Outline
-		if blurVariant {
-			ui.Effect(func() {
-				t := readTheme()
-				if t.ControlBlur > 0 {
-					el.Material(glass.Blur{Radius: t.ControlBlur})
-				} else {
-					el.Material(nil)
-				}
-			})
+			mat := liquid.PreserveInteraction(materialFor(t, cfg, sk, m, accent), prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			drawSolid = true
+			prevMat = nil
+			if blurVariant && t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				el.Material(nil)
+			}
 		}
-		el.Style(sty.Dynamic(func() sty.Attr {
-			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
-		}))
-		ui.Effect(func() { readTheme(); el.Repaint() })
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			fill, border, rim, _, _ := colorsFor(t, cfg)
-			if blurVariant && t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
-				bg := p.Theme().Background
-				bg.A = 255
-				fill = fill.Over(bg)
-			}
-			var insets []face.Line
-			if rim.A > 0 {
-				insets = []face.Line{{Y: t.Hairline, C: rim}}
-			}
-			face.Draw(p, r, radiusFor(t), t.Hairline, fill, border, insets, 1)
-		})
-	}
+		el.Repaint()
+	})
+	el.Style(sty.Dynamic(func() sty.Attr {
+		sk := cfg.resolveSkin()
+		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+			return sty.Of(sty.BorderWidth(0), sty.BorderColor(sty.Transparent))
+		}
+		return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+	}))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !drawSolid {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		fill, border, rim, _, _ := colorsFor(t, cfg)
+		if blurVariant && t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+			bg := p.Theme().Background
+			bg.A = 255
+			fill = fill.Over(bg)
+		}
+		var insets []face.Line
+		if rim.A > 0 {
+			insets = []face.Line{{Y: t.Hairline, C: rim}}
+		}
+		face.Draw(p, r, radiusFor(t), t.Hairline, fill, border, insets, 1)
+	})
 
 	el.Children(func() {
-		if cfg.dot {
-			ui.Box().Style(sty.Width(m.dot), sty.Height(m.dot), sty.Shrink(0), sty.Radius(m.dot/2), sty.Background(func() sty.Color {
-				_, _, _, text, accent := colorsFor(readTheme(), cfg)
-				if accent.A == 0 {
-					return text
-				}
-				return accent
-			}))
+		if cfg.dot != nil {
+			ui.Show(cfg.dot, func() {
+				ui.Box().Style(sty.Width(m.dot), sty.Height(m.dot), sty.Shrink(0), sty.Radius(m.dot/2), sty.Background(func() sty.Color {
+					_, _, _, text, accent := colorsFor(readTheme(), cfg)
+					if accent.A == 0 {
+						return text
+					}
+					return accent
+				}))
+			})
 		}
 		if cfg.leading != nil {
 			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon))
@@ -384,7 +425,7 @@ func colorsFor(t theme.Theme, cfg config) (fill, border, rim, text, accent sty.C
 	}
 }
 
-func materialFor(t theme.Theme, cfg config, m metrics, accent sty.Color) ui.Material {
+func materialFor(t theme.Theme, cfg config, sk skin, m metrics, accent sty.Color) ui.Material {
 	var tint sty.Color
 	switch cfg.variant {
 	case Primary:
@@ -396,7 +437,7 @@ func materialFor(t theme.Theme, cfg config, m metrics, accent sty.Color) ui.Mate
 			tint = cfg.tint.Alpha(0.14)
 		}
 	}
-	switch cfg.skin {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: tint}
 	case skinLens:

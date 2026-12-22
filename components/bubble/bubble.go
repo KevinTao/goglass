@@ -28,6 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/callout"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -109,13 +110,17 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Title sets an optional heading at the top of the bubble.
-func Title(title string) Option {
-	return optionFunc(func(cfg *config) { cfg.title = title })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Title[V ui.StringValue](title V) Option {
+	fn := values.String(title)
+	return optionFunc(func(cfg *config) { cfg.title = fn })
 }
 
 // Description sets an optional muted subtitle below the title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Description[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.description = fn })
 }
 
 // Footer builds an optional action row along the bottom of the bubble.
@@ -129,12 +134,10 @@ func Closable(closable bool) Option {
 }
 
 // Width sets an explicit width for the bubble panel in DIPs (280 by default).
-func Width(dips float32) Option {
-	return optionFunc(func(cfg *config) {
-		if dips > 0 {
-			cfg.width = dips
-		}
-	})
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func Width[V values.Float32Value](dips V) Option {
+	fn := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.width = fn })
 }
 
 // MaxWidth caps the bubble panel's width in DIPs.
@@ -191,8 +194,10 @@ func Tint(c sty.Color) Option {
 }
 
 // Name sets the accessible name of the bubble dialog.
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
 }
 
 // DismissOnOutside controls whether clicking outside the bubble closes it
@@ -284,13 +289,13 @@ func SoftwareLens(enable bool) Option {
 }
 
 type config struct {
-	title            string
-	description      string
+	title            func() string
+	description      func() string
 	footer           func()
 	closable         bool
 	side             Side
 	align            Align
-	width            float32
+	width            func() float32
 	maxWidth         float32
 	padding          float32
 	gap              float32
@@ -300,7 +305,7 @@ type config struct {
 	radius           float32
 	hasRadius        bool
 	tint             sty.Color
-	name             string
+	name             func() string
 	dismissOnOutside bool
 	onDismiss        func()
 	openDuration     time.Duration
@@ -328,7 +333,7 @@ func defaultConfig() config {
 	return config{
 		side:             Auto,
 		align:            AlignCenter,
-		width:            280,
+		width:            func() float32 { return 280 },
 		padding:          16,
 		gap:              callout.DefaultGap,
 		arrowW:           callout.DefaultArrowW,
@@ -338,7 +343,7 @@ func defaultConfig() config {
 		closeDuration:    callout.DefaultCloseDuration,
 		bounce:           callout.DefaultBounce,
 		skin:             callout.SkinLens,
-		name:             "Bubble dialog",
+		name:             func() string { return "Bubble dialog" },
 	}
 }
 
@@ -406,19 +411,28 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 				FocusRing(false).
 				Role(ui.RoleDialog)
 
-			if cfg.width > 0 {
-				panel.Style(sty.Width(cfg.width))
+			if cfg.width != nil {
+				panel.Style(sty.Dynamic(func() sty.Attr {
+					if w := cfg.width(); w > 0 {
+						return sty.Width(w)
+					}
+					return sty.Attr{}
+				}))
 			}
 			if cfg.maxWidth > 0 {
 				panel.Style(sty.MaxWidth(cfg.maxWidth))
 			}
-			accName := cfg.title
-			if accName == "" {
-				accName = cfg.name
-			}
-			if accName != "" {
-				panel.Label(accName)
-			}
+			panel.Label(func() string {
+				if cfg.title != nil {
+					if s := cfg.title(); s != "" {
+						return s
+					}
+				}
+				if cfg.name != nil {
+					return cfg.name()
+				}
+				return ""
+			})
 
 			out.Element = panel
 			ui.OnCleanup(func() { out.Element = ui.Element{} })
@@ -426,33 +440,41 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 			t0 := ui.Untrack(readTheme)
 			anim.Bind(c, t0, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor(t0), surface)
 			panel.Children(func() {
-				if cfg.title != "" || cfg.description != "" || cfg.closable {
-					ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Start)).Children(func() {
-						ui.Column().Style(sty.Grow(1), sty.Gap(3)).Children(func() {
-							if cfg.title != "" {
-								ui.Text(cfg.title).Style(sty.FontSize(14.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-							}
-							if cfg.description != "" {
-								ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				if cfg.title != nil || cfg.description != nil || cfg.closable {
+					ui.Show(func() bool {
+						return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "") || cfg.closable
+					}, func() {
+						ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Start)).Children(func() {
+							ui.Column().Style(sty.Grow(1), sty.Gap(3)).Children(func() {
+								if cfg.title != nil {
+									ui.Show(func() bool { return cfg.title() != "" }, func() {
+										ui.Text(cfg.title).Style(sty.FontSize(14.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+									})
+								}
+								if cfg.description != nil {
+									ui.Show(func() bool { return cfg.description() != "" }, func() {
+										ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+									})
+								}
+							})
+							if cfg.closable {
+								closeHovered := ui.NewSignal(false)
+								closeBtn := ui.ButtonBase().Style(sty.Width(24), sty.Height(24), sty.Radius(12), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
+									FocusRing(false).
+									Label("Close").
+									OnHover(closeHovered.Set)
+								closeBtn.Style(sty.Background(func() sty.Color {
+									if closeHovered.Get() {
+										return readTheme().Hover
+									}
+									return sty.Transparent
+								}))
+								closeBtn.Children(func() {
+									ui.Icon(closeIcon).Style(sty.Width(13), sty.Height(13), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+								})
+								closeBtn.OnClick(dismiss)
 							}
 						})
-						if cfg.closable {
-							closeHovered := ui.NewSignal(false)
-							closeBtn := ui.ButtonBase().Style(sty.Width(24), sty.Height(24), sty.Radius(12), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
-								FocusRing(false).
-								Label("Close").
-								OnHover(closeHovered.Set)
-							closeBtn.Style(sty.Background(func() sty.Color {
-								if closeHovered.Get() {
-									return readTheme().Hover
-								}
-								return sty.Transparent
-							}))
-							closeBtn.Children(func() {
-								ui.Icon(closeIcon).Style(sty.Width(13), sty.Height(13), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-							})
-							closeBtn.OnClick(dismiss)
-						}
 					})
 				}
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -52,10 +53,12 @@ func (s Size) apply(cfg *config) { cfg.size = s }
 
 // Item is one option of a radio group.
 type Item struct {
-	Label       string
-	Description string
-	Name        string
-	Disabled    bool
+	Label        string
+	LabelFunc    func() string
+	Description  string
+	Name         string
+	Disabled     bool
+	DisabledFunc func() bool
 }
 
 // Labels creates items from label strings alone.
@@ -89,39 +92,48 @@ func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
-// Disabled disables the entire radio group.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled disables the entire radio group. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
-// Solid draws the radio rings as the stylesheet does (default).
-func Solid(solid bool) Option {
+// Solid draws the radio rings as the stylesheet does (default). Supports
+// reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the radio rings on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the radio rings on mygo's glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the radio rings with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the radio rings with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the radio rings' surface material family (Solid, Liquid, or
+// Lens) and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -132,6 +144,7 @@ type Face func(t theme.Theme, chosen bool) ui.Material
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -155,11 +168,31 @@ type config struct {
 	horizontal bool
 	name       string
 	tint       sty.Color
-	disabled   bool
+	disabled   func() bool
 	skin       skin
+	skinFunc   func() theme.Skin
 	face       Face
 	onChange   func(int)
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
 
 // Group is a built radio group.
 type Group struct {
@@ -190,7 +223,9 @@ func metricsFor(s Size) metrics {
 	}
 }
 
-// New builds a radio group selecting an index in items into selected.
+// New builds a radio group selecting an index in items into selected. Clicking
+// or pressing arrow keys automatically writes the chosen index back to selected
+// and invokes OnChange.
 func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 	c := ui.Current()
 
@@ -226,7 +261,17 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 
 	group.Children(func() {
 		for i, item := range items {
-			disabled := cfg.disabled || item.Disabled
+			itemDis := item.DisabledFunc
+			if itemDis == nil {
+				d := item.Disabled
+				itemDis = func() bool { return d }
+			}
+			disabled := func() bool { return cfg.isDisabled() || itemDis() }
+			labelFn := item.LabelFunc
+			if labelFn == nil {
+				s := item.Label
+				labelFn = func() string { return s }
+			}
 			row := ui.RadioBase(selected, i)
 			if !row.Valid() {
 				continue
@@ -239,22 +284,35 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 				FocusRing(false).
 				DimDisabled(false).
 				Disabled(disabled).Style(sty.Cursor(sty.CursorPointer))
-			accName := item.Label
-			if accName == "" {
-				accName = item.Name
-			}
-			if accName != "" {
-				row.Label(accName)
+			if item.LabelFunc != nil {
+				name := item.Name
+				row.Label(func() string {
+					if s := labelFn(); s != "" {
+						return s
+					}
+					return name
+				})
+			} else {
+				accName := item.Label
+				if accName == "" {
+					accName = item.Name
+				}
+				if accName != "" {
+					row.Label(accName)
+				}
 			}
 
-			if disabled {
-				row.Style(sty.Opacity(.5))
-			}
+			row.Style(sty.Opacity(func() float32 {
+				if disabled() {
+					return .5
+				}
+				return 1
+			}))
 			active := func() bool { return selected.Get() == i }
 			target := func() float32 { return boolFloat(active()) }
 			mixAnim := ui.AnimateTo(target, motion.Color)
 			mark := ui.AnimateTo(target, motion.Toggle)
-			ring := ui.AnimateTo(func() float32 { return boolFloat(row.FocusVisible() && !disabled) }, motion.Color)
+			ring := ui.AnimateTo(func() float32 { return boolFloat(row.FocusVisible() && !disabled()) }, motion.Color)
 			hover := ui.NewSignal(false)
 			row.OnHover(hover.Set)
 			press := motion.PressScale(row, .92)
@@ -266,30 +324,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 					circle.Style(sty.Margin(2, 0, 0, 0))
 				}
 				var mat ui.Material
-				var lensBase *liquid.Material
-				if cfg.skin == skinLens {
-					lm := liquid.Material{
-						Style: liquid.Clear,
-						Refraction: m.ring * 0.6, Bezel: m.ring * 0.35, Specular: true, Interactive: true,
-					}.WithInteraction()
-					lensBase = &lm
-				}
 				var lastGlass glass.Glass
 				var hasLastGlass bool
 				ui.Effect(func() {
 					t := readTheme()
 					on := active()
-					if lensBase != nil {
-						lm := *lensBase
-						if on {
-							lm.Tint = tintFor(t)
-						} else {
-							lm.Tint = sty.Color{}
-						}
-						mat = lm
-						circle.Material(mat)
-						return
-					}
 					next := liquid.PreserveInteraction(ringMaterial(t, cfg, m, tintFor(t), on), mat)
 					if g, ok := face.GlassValue(next); ok {
 						if hasLastGlass && g == lastGlass {
@@ -302,14 +341,15 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 					}
 					mat = next
 					circle.Material(mat)
+					circle.Repaint()
 				})
 				ui.Effect(func() { readTheme(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); circle.Repaint() })
 				circle.Draw(func(p *ui.Painter, r ui.Rect) {
 					t := ui.Untrack(readTheme)
 					tint := tintFor(t)
-					hovered := hover.Peek() && !disabled
+					hovered := hover.Peek() && !ui.Untrack(disabled)
 					mix := mixAnim.Peek()
-					chosen := active()
+					chosen := ui.Untrack(active)
 					dotScale := mark.Peek()
 					rad := m.ring / 2
 					if mat == nil || p.Preferences().ReduceTransparency {
@@ -345,9 +385,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 						p.Border(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off}, t.Background.Alpha(focus), off, rad+off)
 					})
 				}
-				if item.Label != "" || item.Description != "" {
+				if item.Label != "" || item.LabelFunc != nil || item.Description != "" {
 					ui.Column().Style(sty.Gap(2)).Children(func() {
-						if item.Label != "" {
+						if item.LabelFunc != nil {
+							ui.Show(func() bool { return labelFn() != "" }, func() {
+								ui.Text(labelFn).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+							})
+						} else if item.Label != "" {
 							ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 						}
 						if item.Description != "" {
@@ -372,7 +416,7 @@ func ringMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, chosen b
 	if chosen {
 		matTint = tint
 	}
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: matTint, Interactive: true}
 	case skinLens:

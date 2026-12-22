@@ -7,9 +7,25 @@ import (
 	"reflect"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/theme"
 )
 
 func constant[T any](value T) func() T { return func() T { return value } }
+
+// IntValue is what an integer property takes: an int, a getter function, or a
+// Signal, Memo, or Async of int.
+type IntValue interface {
+	~int | func() int | *ui.Signal[int] | *ui.Memo[int] | *ui.Async[int]
+}
+
+// Float32Value is what a DIP dimension property takes: a float32/float64/int
+// constant, or a getter/Signal/Memo/Async of float32 or float64.
+type Float32Value interface {
+	~float32 | ~float64 | ~int |
+		func() float32 | *ui.Signal[float32] | *ui.Memo[float32] | *ui.Async[float32] |
+		func() float64 | *ui.Signal[float64] | *ui.Memo[float64] | *ui.Async[float64]
+}
 
 // Bool returns a getter that tracks v in a reactive scope.
 func Bool[V ui.BoolValue](v V) func() bool {
@@ -54,6 +70,82 @@ func Float[V ui.FloatValue](v V) func() float64 {
 		return x
 	default:
 		return constant(reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float())
+	}
+}
+
+// Int returns a getter that tracks v in a reactive scope.
+func Int[V IntValue](v V) func() int {
+	switch x := any(v).(type) {
+	case int:
+		return constant(x)
+	case ui.Reader[int]:
+		return x.Get
+	case func() int:
+		return x
+	default:
+		return constant(int(reflect.ValueOf(v).Int()))
+	}
+}
+
+// Float32 returns a getter that tracks v as a float32 in a reactive scope.
+func Float32[V Float32Value](v V) func() float32 {
+	switch x := any(v).(type) {
+	case float32:
+		return constant(x)
+	case float64:
+		return constant(float32(x))
+	case int:
+		return constant(float32(x))
+	case ui.Reader[float32]:
+		return x.Get
+	case func() float32:
+		return x
+	case ui.Reader[float64]:
+		return func() float32 { return float32(x.Get()) }
+	case func() float64:
+		return func() float32 { return float32(x()) }
+	default:
+		return constant(float32(reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float()))
+	}
+}
+
+// List returns a getter that tracks a ui.ListValue[T] in a reactive scope.
+func List[T any, V ui.ListValue[T]](v V) func() []T {
+	switch x := any(v).(type) {
+	case []T:
+		return constant(x)
+	case ui.Reader[[]T]:
+		return x.Get
+	case func() []T:
+		return x
+	default:
+		return constant[[]T](nil)
+	}
+}
+
+// Skin returns a getter that tracks a theme.SkinValue in a reactive scope.
+func Skin[V theme.SkinValue](v V) func() theme.Skin {
+	switch x := any(v).(type) {
+	case theme.Skin:
+		return constant(x)
+	case ui.Reader[theme.Skin]:
+		return x.Get
+	case func() theme.Skin:
+		return x
+	default:
+		return constant(theme.SkinDefault)
+	}
+}
+
+// BoolSkin maps a reactive boolean option (such as Solid, Liquid, or Lens)
+// onto a reactive theme.Skin getter.
+func BoolSkin[V ui.BoolValue](v V, onTrue, onFalse theme.Skin) func() theme.Skin {
+	read := Bool(v)
+	return func() theme.Skin {
+		if read() {
+			return onTrue
+		}
+		return onFalse
 	}
 }
 

@@ -51,6 +51,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -96,14 +97,15 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
-// Title sets the card's header title.
-func Title(title string) Option {
-	return optionFunc(func(cfg *config) { cfg.title = title })
+// Title sets the card's header title. Supports reactive ui.StringValue.
+func Title[V ui.StringValue](title V) Option {
+	return optionFunc(func(cfg *config) { cfg.title = values.String(title) })
 }
 
-// Description sets the muted subtitle shown beneath Title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Description sets the muted subtitle shown beneath Title. Supports reactive
+// ui.StringValue.
+func Description[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.description = values.String(text) })
 }
 
 // HeaderAction places custom controls on the top-right beside the title.
@@ -139,20 +141,22 @@ func Radius(dip float32) Option {
 
 // Caption is the small tracked label above the value in the dial, as a
 // speedometer's "SPEED". It is set in capitals; an empty caption draws none.
-func Caption(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.caption = text })
+// Supports reactive ui.StringValue.
+func Caption[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.caption = values.String(text) })
 }
 
-// Unit is the label under the value in the dial, as "km/h" or "%".
-func Unit(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.unit = text })
+// Unit is the label under the value in the dial, as "km/h" or "%". Supports
+// reactive ui.StringValue.
+func Unit[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.unit = values.String(text) })
 }
 
 // Label sets the status label shown in the lower opening of an Arc gauge
 // (for example, "Low", "Mid", or "Critical"). When unset, Arc falls back to
-// Unit.
-func Label(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = text })
+// Unit. Supports reactive ui.StringValue.
+func Label[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(text) })
 }
 
 // Needle shows or hides the pointer needle. Classic defaults to true; Arc
@@ -370,9 +374,9 @@ func Step(step float64) Option {
 }
 
 // Disabled dims an interactive gauge and takes it out of the pointer's and
-// the keys' way.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// the keys' way. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // OnChange runs fn with the value chosen, as the pointer or the keys choose
@@ -395,34 +399,42 @@ func Name(name string) Option {
 
 // Solid draws the card and the dial as the stylesheet does: it is the
 // default, so it is only needed to take a gauge back from another face.
-func Solid(solid bool) Option {
+// Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the card and the dial with mygo's glass plugin.
-func Liquid(liq bool) Option {
+// Liquid draws the card and the dial with mygo's glass plugin. Supports
+// reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	read := values.Bool(liq)
 	return optionFunc(func(cfg *config) {
-		if liq {
-			cfg.skin = chart.SkinLiquid
-		} else {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the card and the dial with goglass's own Liquid Glass, the
-// reference's optics.
-func Lens(lens bool) Option {
+// reference's optics. Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = chart.SkinLens
-		} else {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the gauge's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -431,6 +443,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = chart.SkinCustom
+		cfg.skinFunc = nil
 		cfg.custom = m
 	})
 }
@@ -438,9 +451,9 @@ func LiquidWith(m ui.Material) Option {
 // config is everything the options can change.
 type config struct {
 	style              Style
-	title, description string
-	caption, unit      string
-	label              string
+	title, description func() string
+	caption, unit      func() string
+	label              func() string
 	headerAction       func()
 	frameless          bool
 	framelessSet       bool
@@ -474,13 +487,56 @@ type config struct {
 	tint        sty.Color
 	interactive bool
 	step        float64
-	disabled    bool
+	disabled    func() bool
 	onChange    func(float64)
 
 	animated bool
 	name     string
 	skin     chart.Skin
+	skinFunc func() theme.Skin
 	custom   ui.Material
+}
+
+func (cfg config) resolveSkin() chart.Skin {
+	if cfg.skin == chart.SkinCustom {
+		return chart.SkinCustom
+	}
+	if cfg.skinFunc != nil {
+		return chart.SkinFromTheme(cfg.skinFunc())
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
+func (cfg config) getTitle() string {
+	if cfg.title != nil {
+		return cfg.title()
+	}
+	return ""
+}
+func (cfg config) getDescription() string {
+	if cfg.description != nil {
+		return cfg.description()
+	}
+	return ""
+}
+func (cfg config) getCaption() string {
+	if cfg.caption != nil {
+		return cfg.caption()
+	}
+	return ""
+}
+func (cfg config) getUnit() string {
+	if cfg.unit != nil {
+		return cfg.unit()
+	}
+	return ""
+}
+func (cfg config) getLabel() string {
+	if cfg.label != nil {
+		return cfg.label()
+	}
+	return ""
 }
 
 // Gauge holds the retained dial and its bound reading.
@@ -659,7 +715,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		hi = lo + 1
 	}
 	if cfg.style == Arc {
-		if !cfg.framelessSet && cfg.title == "" && cfg.description == "" && cfg.headerAction == nil {
+		if !cfg.framelessSet && cfg.title == nil && cfg.description == nil && cfg.headerAction == nil {
 			cfg.frameless = true
 		}
 		if !cfg.anglesSet {
@@ -696,21 +752,23 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 
 	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
-		chart.ApplyFrame(el, readTheme, radius, cfg.skin, cfg.custom)
+		chart.ApplyFrameReactive(el, readTheme, radius, cfg.resolveSkin, cfg.custom)
 		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
 	} else {
 		el.Style(sty.Gap(spacing * 0.75))
 	}
 
-	name := cfg.name
-	if name == "" {
-		name = cfg.title
-	}
-	if name == "" {
-		name = cfg.label
-	}
-	if name == "" {
-		name = "Gauge"
+	nameFn := func() string {
+		if cfg.name != "" {
+			return cfg.name
+		}
+		if s := cfg.getTitle(); s != "" {
+			return s
+		}
+		if s := cfg.getLabel(); s != "" {
+			return s
+		}
+		return "Gauge"
 	}
 
 	tintFor := func(t theme.Theme) sty.Color {
@@ -727,8 +785,8 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 	showProgress := cfg.progress > 0 || (cfg.progress == 0 && !fromZone)
 	accessValue := func(v float64) string {
 		text := fmtVal(clampValue(v, lo, hi))
-		if cfg.unit != "" {
-			return text + " " + cfg.unit
+		if u := cfg.getUnit(); u != "" {
+			return text + " " + u
 		}
 		return text
 	}
@@ -756,33 +814,41 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 	}
 
 	el.Children(func() {
-		if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
+		if cfg.title != nil || cfg.description != nil || cfg.headerAction != nil {
 			titleSize := float32(15.5)
 			descSize := float32(12.5)
 			if cfg.small {
 				titleSize = 13.5
 				descSize = 11.5
 			}
-			ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
-				ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
-					if cfg.title != "" {
-						ui.Text(cfg.title).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-					}
-					if cfg.description != "" {
-						ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			ui.Show(func() bool {
+				return cfg.getTitle() != "" || cfg.getDescription() != "" || cfg.headerAction != nil
+			}, func() {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
+						if cfg.title != nil {
+							ui.Show(func() bool { return cfg.title() != "" }, func() {
+								ui.Text(cfg.title).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							})
+						}
+						if cfg.description != nil {
+							ui.Show(func() bool { return cfg.description() != "" }, func() {
+								ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							})
+						}
+					})
+					if cfg.headerAction != nil {
+						cfg.headerAction()
 					}
 				})
-				if cfg.headerAction != nil {
-					cfg.headerAction()
-				}
 			})
 		}
 
 		dialEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH)).
-			Label(name).Range(lo, hi, reading).Value(func() string { return accessValue(reading()) })
-		enabled := cfg.interactive && !cfg.disabled
+			Label(nameFn).Range(lo, hi, reading).Value(func() string { return accessValue(reading()) })
+		enabled := cfg.interactive && !ui.Untrack(cfg.isDisabled)
 		if cfg.interactive {
-			dialEl.Focusable().FocusRing(false).Role(ui.RoleSlider).Disabled(cfg.disabled)
+			dialEl.Focusable().FocusRing(false).Role(ui.RoleSlider).Disabled(cfg.isDisabled)
 			if cfg.step > 0 {
 				dialEl.Step(cfg.step)
 			}
@@ -1476,8 +1542,8 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 		}
 
 		valY := medCY - vh/2
-		if cfg.caption != "" && rad >= 38 {
-			capSpan := ui.Span{Text: strings.ToUpper(cfg.caption), Style: sty.Of(sty.FontSize(clamp(rad*0.095, 8.5, 11.5)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))}
+		if capText := ui.Untrack(cfg.getCaption); capText != "" && rad >= 38 {
+			capSpan := ui.Span{Text: strings.ToUpper(capText), Style: sty.Of(sty.FontSize(clamp(rad*0.095, 8.5, 11.5)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))}
 			cw, ch := chart.Measure(p, 0, capSpan)
 			if cw > rad*0.95 && cw > 0 {
 				s := (rad * 0.95) / cw
@@ -1493,9 +1559,9 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 		p.RichText(cx-vw/2, valY, 0, valSpan)
 
 		// Bottom status label in the lower opening of the arc.
-		bottomText := cfg.label
+		bottomText := ui.Untrack(cfg.getLabel)
 		if bottomText == "" {
-			bottomText = cfg.unit
+			bottomText = ui.Untrack(cfg.getUnit)
 		}
 		if bottomText != "" && rad >= 30 {
 			lblSpan := ui.Span{Text: bottomText, Style: sty.Of(sty.FontSize(clamp(rad*0.16, 10.5, 21)), sty.FontWeight(400), sty.TextColor(secondary))}
@@ -1844,12 +1910,12 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 
 	secondary := theme.Mix(t.Foreground, t.MutedText, 25)
 	var lines []ui.Span
-	if cfg.caption != "" && radius >= 22 {
-		lines = append(lines, ui.Span{Text: strings.ToUpper(cfg.caption), Style: sty.Of(sty.FontSize(clamp(radius*0.16, 8.5, 11)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))})
+	if capText := ui.Untrack(cfg.getCaption); capText != "" && radius >= 22 {
+		lines = append(lines, ui.Span{Text: strings.ToUpper(capText), Style: sty.Of(sty.FontSize(clamp(radius*0.16, 8.5, 11)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))})
 	}
 	lines = append(lines, ui.Span{Text: fmtVal(reading), Style: sty.Of(sty.FontSize(clamp(radius*0.74, 10, 48)), sty.FontWeight(700), sty.TextColor(t.Foreground), sty.FontFeatures("tnum"))})
-	if cfg.unit != "" && radius >= 16 {
-		lines = append(lines, ui.Span{Text: cfg.unit, Style: sty.Of(sty.FontSize(clamp(radius*0.20, 8, 14)), sty.FontWeight(500), sty.TextColor(secondary))})
+	if unitText := ui.Untrack(cfg.getUnit); unitText != "" && radius >= 16 {
+		lines = append(lines, ui.Span{Text: unitText, Style: sty.Of(sty.FontSize(clamp(radius*0.20, 8, 14)), sty.FontWeight(500), sty.TextColor(secondary))})
 	}
 
 	gap := min(3, radius*0.045)

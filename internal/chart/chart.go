@@ -282,9 +282,27 @@ func trimZero(s string) string {
 	return s
 }
 
+// SkinFromTheme maps a theme.Skin onto a chart.Skin.
+func SkinFromTheme(s theme.Skin) Skin {
+	switch s {
+	case theme.SkinLiquid:
+		return SkinLiquid
+	case theme.SkinLens:
+		return SkinLens
+	default:
+		return SkinSolid
+	}
+}
+
 // ApplyFrame configures a chart container element with the Solid, Liquid, Lens,
 // or custom glass card surface.
 func ApplyFrame(el ui.Element, readTheme func() theme.Theme, radius func(theme.Theme) float32, skin Skin, custom ui.Material) {
+	ApplyFrameReactive(el, readTheme, radius, func() Skin { return skin }, custom)
+}
+
+// ApplyFrameReactive configures a chart container element whose surface
+// material updates in place whenever skinFn or the active theme changes.
+func ApplyFrameReactive(el ui.Element, readTheme func() theme.Theme, radius func(theme.Theme) float32, skinFn func() Skin, custom ui.Material) {
 	radFor := func(t theme.Theme) float32 {
 		if radius != nil {
 			return radius(t)
@@ -292,25 +310,42 @@ func ApplyFrame(el ui.Element, readTheme func() theme.Theme, radius func(theme.T
 		return t.Radius * 1.4
 	}
 	el.Style(sty.Radius(func() float32 { return radFor(readTheme()) }))
-	switch skin {
-	case SkinLiquid:
-		el.Material(glass.Glass{})
-	case SkinLens:
-		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
-	case SkinCustom:
-		if custom != nil {
-			el.Material(custom)
-		} else {
-			el.Material(glass.Glass{})
+	var drawSolid bool
+	var prevMat ui.Material
+	ui.Effect(func() {
+		readTheme()
+		var mat ui.Material
+		switch skinFn() {
+		case SkinLiquid:
+			mat = glass.Glass{}
+		case SkinLens:
+			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
+		case SkinCustom:
+			if custom != nil {
+				mat = custom
+			} else {
+				mat = glass.Glass{}
+			}
 		}
-	default:
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			card.Edge(t, radFor(t))(p, r)
-		})
-	}
-	ui.Effect(func() { readTheme(); el.Repaint() })
+		if mat != nil {
+			drawSolid = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			drawSolid = true
+			prevMat = nil
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		}
+		el.Repaint()
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !drawSolid {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		card.Edge(t, radFor(t))(p, r)
+	})
 	el.Style(sty.Dynamic(func() sty.Attr {
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade})

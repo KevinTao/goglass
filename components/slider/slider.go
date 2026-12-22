@@ -35,6 +35,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -79,43 +80,51 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Solid draws the track and the knob as the stylesheet does: a muted groove
 // with a pane of glass in the fill's tint in it. It is the default, so it is
-// only needed to take a slider back from another face.
-func Solid(solid bool) Option {
+// only needed to take a slider back from another face. Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the track and the knob with mygo's glass plugin instead of the
 // design system's groove: what is behind them shows through, frosted, with the
 // fill tinted in the slider's color. Behaviour, sizes and accessibility are
-// unchanged.
+// unchanged. Supports reactive ui.BoolValue.
 //
 //	slider.New(v, 0, 1, slider.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the track and the knob with goglass's own Liquid Glass, the
 // reference implementation's optics: a frosted track, a clearer fill lying in
-// it, and a knob of the clearest glass on top, in the fill's tint.
+// it, and a knob of the clearest glass on top, in the fill's tint. Supports
+// reactive ui.BoolValue.
 //
 //	slider.New(v, 0, 1, slider.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the slider's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -135,13 +144,15 @@ type Face func(t theme.Theme) (track, fill, knob ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
 
-// Label is what screen readers call the slider. "Slider" by default.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Label is what screen readers call the slider. "Slider" by default. Supports
+// reactive ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
 // Tint is the color of the fill and the knob: the progress bar's azure by
@@ -151,9 +162,9 @@ func Tint(color sty.Color) Option {
 }
 
 // Disabled leaves the slider out of the pointer's and the keys' way, at half
-// opacity.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// opacity. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // Step makes the values lo and the multiples of step from it, as a step
@@ -198,17 +209,37 @@ const (
 
 type config struct {
 	size         Size
-	label        string
+	label        func() string
 	tint         sty.Color
 	step         float64
-	disabled     bool
+	disabled     func() bool
 	ticks        bool
 	valueTooltip bool
 	format       func(float64) string
 	skin         skin
+	skinFunc     func() theme.Skin
 	face         Face
 	onChange     func(float64)
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
 
 // Slider embeds the native element that owns the slider's focus and events.
 type Slider struct {
@@ -263,10 +294,12 @@ const (
 )
 
 // New builds a slider of value between lo and hi, with opts applied in order.
+// Dragging or pressing arrow keys automatically writes the new value back to
+// value and invokes OnChange.
 func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Slider {
 	c := ui.Current()
 
-	cfg := config{size: MD, label: "Slider"}
+	cfg := config{size: MD, label: func() string { return "Slider" }}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -296,7 +329,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Slider {
 	el.Style(sty.Height(m.height), sty.PaddingX(m.pad)).
 		FocusRing(false).
 		DimDisabled(false).
-		Disabled(cfg.disabled).
+		Disabled(cfg.isDisabled).
 		Label(cfg.label)
 
 	s := new(state)
@@ -312,7 +345,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Slider {
 // materials returns the track's, the fill's and the knob's materials. A nil
 // material is drawn as the stylesheet draws that part.
 func materials(t theme.Theme, cfg config, m metrics, tint sty.Color) (track, fill, knob ui.Material) {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted},
 			glass.Glass{Tint: tint},
@@ -375,6 +408,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	ui.Effect(func() {
 		t := readTheme()
 		track, fill, knob = materials(t, b.cfg, m, tintFor(t))
+		el.Repaint()
 	})
 	held := ui.NewSignal(false)
 	expanded := ui.NewSignal(false)
@@ -401,9 +435,12 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	fade := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-	if b.cfg.disabled {
-		el.Style(sty.Opacity(.5))
-	}
+	el.Style(sty.Opacity(func() float32 {
+		if b.cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
 	target := func() float32 { return fraction(b.value.Get(), b.lo, b.hi, c.Direction() == ui.RightToLeft) }
 	frac := ui.NewAnimated(ui.Untrack(target), settleSpring)
 	ui.Watch(target, func(v, _ float32) {
@@ -436,7 +473,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		el.Repaint()
 	})
 	if b.cfg.valueTooltip {
-		tip := ui.AnimateTo(func() float32 { return boolFloat((held.Get() || el.FocusVisible()) && !b.cfg.disabled) }, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+		tip := ui.AnimateTo(func() float32 { return boolFloat((held.Get() || el.FocusVisible()) && !b.cfg.isDisabled()) }, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 		el.Children(func() {
 			ui.Show(func() bool { return tip.Get() > .01 }, func() {
 				cx := func() float32 { return m.pad + max(size.Get().Width-2*m.pad, 0)*clamp(frac.Get(), 0, 1) }

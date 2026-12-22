@@ -45,6 +45,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -118,9 +119,10 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
-// Placeholder is what the trigger shows while no option is chosen.
-func Placeholder(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.placeholder = text })
+// Placeholder is what the trigger shows while no option is chosen. Supports
+// reactive ui.StringValue.
+func Placeholder[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.placeholder = values.String(text) })
 }
 
 // Name is the name screen readers give the trigger, "Select" by default.
@@ -129,15 +131,16 @@ func Name(name string) Option {
 }
 
 // Disabled disables the select: it takes neither clicks nor the focus, and
-// mygo draws it at half opacity, as the design system does.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// mygo draws it at half opacity, as the design system does. Supports reactive
+// ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // Invalid draws the trigger in the color of failure, with the quiet ring the
-// design system gives an invalid field.
-func Invalid(invalid bool) Option {
-	return optionFunc(func(cfg *config) { cfg.invalid = invalid })
+// design system gives an invalid field. Supports reactive ui.BoolValue.
+func Invalid[V ui.BoolValue](invalid V) Option {
+	return optionFunc(func(cfg *config) { cfg.invalid = values.Bool(invalid) })
 }
 
 // Clearable shows a clear button on the trigger whenever an option is selected,
@@ -147,9 +150,9 @@ func Clearable(clearable bool) Option {
 }
 
 // MaxHeight sets the maximum height of the options popup in DIPs (320 by
-// default).
-func MaxHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.maxHeight = dips })
+// default). Supports static or reactive values.Float32Value.
+func MaxHeight[V values.Float32Value](dips V) Option {
+	return optionFunc(func(cfg *config) { cfg.maxHeight = values.Float32(dips) })
 }
 
 // Searchable adds a search field at the top of the popup to filter options by
@@ -166,43 +169,50 @@ func SearchPlaceholder(text string) Option {
 
 // Solid draws the trigger and the popup as the stylesheet does: a field of
 // clear glass, and the thickest pane below it. It is the default, so it is only
-// needed to take a select back from another face.
-func Solid(solid bool) Option {
+// needed to take a select back from another face. Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the trigger and the popup with mygo's glass plugin instead of
 // the stylesheet's panes: what is behind them shows through, frosted and bent
 // near their edges, with the plugin's rim. Behaviour, sizes, type and
-// accessibility are unchanged.
+// accessibility are unchanged. Supports reactive ui.BoolValue.
 //
 //	dropdown.New(size, items, dropdown.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the trigger and the popup with goglass's own Liquid Glass, the
 // reference implementation's optics: a clear trigger, and a frosted popup with
-// a clearer option lying on it.
+// a clearer option lying on it. Supports reactive ui.BoolValue.
 //
 //	dropdown.New(size, items, dropdown.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the dropdown's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -220,6 +230,7 @@ type Face func(t theme.Theme) (trigger, popup, option ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -247,18 +258,53 @@ const (
 
 type config struct {
 	size              Size
-	placeholder       string
+	placeholder       func() string
 	name              string
-	disabled          bool
-	invalid           bool
+	disabled          func() bool
+	invalid           func() bool
 	clearable         bool
-	maxHeight         float32
+	maxHeight         func() float32
 	searchable        bool
 	searchPlaceholder string
 	pill              bool
 	skin              skin
+	skinFunc          func() theme.Skin
 	face              Face
 	onChange          func(int)
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
+func (cfg config) isInvalid() bool  { return cfg.invalid != nil && cfg.invalid() }
+func (cfg config) getPlaceholder() string {
+	if cfg.placeholder != nil {
+		return cfg.placeholder()
+	}
+	return ""
+}
+func (cfg config) getMaxHeight() float32 {
+	if cfg.maxHeight != nil {
+		if h := cfg.maxHeight(); h > 0 {
+			return h
+		}
+	}
+	return float32(maxPopup)
 }
 
 // Dropdown is a built select. It is a ui.Element — the trigger — so OnChange,
@@ -400,11 +446,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 	if cfg.name != "" {
 		el.Label(cfg.name)
 	}
-	if cfg.disabled {
-		el.Disabled(true)
-	}
-	if cfg.invalid {
-		el.Invalid(true)
+	el.Disabled(cfg.isDisabled)
+	if cfg.invalid != nil {
+		el.Invalid(cfg.isInvalid)
 	}
 
 	hasTrigMat := ui.NewSignal(triggerMat != nil)
@@ -413,19 +457,22 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 	border := ui.AnimateColorTo(func() sty.Color {
 		t := readTheme()
 		switch {
-		case cfg.invalid:
+		case cfg.isInvalid():
 			return t.Destructive
-		case el.Focused() && !cfg.disabled:
+		case el.Focused() && !cfg.isDisabled():
 			return t.FocusLine
 		case hasTrigMat.Get():
 			return sty.Transparent
 		}
 		return t.FieldEdge
 	}, a)
-	ui.Effect(func() { readTheme(); border.Get(); el.Repaint() })
-	if cfg.disabled {
-		el.Style(sty.Opacity(opacity))
-	}
+	ui.Effect(func() { readTheme(); cfg.isInvalid(); cfg.isDisabled(); border.Get(); el.Repaint() })
+	el.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return opacity
+		}
+		return 1
+	}))
 	var hit ui.Element
 	el.Children(func() {
 		hit = ui.Box().Label(func() string {
@@ -435,27 +482,33 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			if i := selected.Get(); i >= 0 && i < len(items) {
 				return items[i].Label
 			}
-			if cfg.placeholder != "" {
-				return cfg.placeholder
+			if ph := cfg.getPlaceholder(); ph != "" {
+				return ph
 			}
 			return cfg.name
-		}).AccessHidden(true).Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Bottom(0), sty.Right(0)).Disabled(cfg.disabled).OnClick(func() { el.Focus(); opened.Set(!opened.Peek()) })
+		}).AccessHidden(true).Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Bottom(0), sty.Right(0)).Disabled(cfg.isDisabled).OnClick(func() { el.Focus(); opened.Set(!opened.Peek()) })
 	})
 	light := glow.Track(hit)
 	inside := func(r ui.Rect, hairline float32) ui.Rect {
 		return ui.Rect{X: r.X + hairline, Y: r.Y + hairline,
 			W: max(r.W-2*hairline, 0), H: max(r.H-2*hairline, 0)}
 	}
-	if cfg.skin == skinCustom {
+	if cfg.skin == skinCustom || cfg.skinFunc != nil {
 		var prevTrig ui.Material
-		ui.Watch(readTheme, func(t, _ theme.Theme) {
-			trig, _, _ := materials(t, cfg)
+		type skinTheme struct {
+			t theme.Theme
+			s skin
+		}
+		ui.Watch(func() skinTheme {
+			return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		}, func(next, _ skinTheme) {
+			trig, _, _ := materials(next.t, cfg)
 			trig = liquid.PreserveInteraction(trig, prevTrig)
 			prevTrig = trig
 			if trig != nil {
 				el.Material(trig)
-			} else if t.ControlBlur > 0 {
-				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else if next.t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: next.t.ControlBlur})
 			} else {
 				el.Material(nil)
 			}
@@ -478,7 +531,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				return
 			}
 			fill := t.Field
-			if cfg.disabled {
+			if ui.Untrack(cfg.isDisabled) {
 				fill = t.Input.Alpha(opacity)
 			}
 			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
@@ -515,7 +568,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			t := ui.Untrack(readTheme)
 			rm := resolvedMetrics(t)
 			fill := t.Field
-			if cfg.disabled {
+			if ui.Untrack(cfg.isDisabled) {
 				fill = t.Input.Alpha(opacity)
 			}
 			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
@@ -530,8 +583,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			}
 		})
 	}
-	if cfg.invalid {
+	if cfg.invalid != nil {
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !ui.Untrack(cfg.isInvalid) {
+				return
+			}
 			t := ui.Untrack(readTheme)
 			rm := resolvedMetrics(t)
 			color := theme.Solid(t.Destructive, 20)
@@ -542,7 +598,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 
 	triggerContent(readTheme, m, el, selected, items, cfg, icons, parts.Open, a)
 	parts.Popup(func(panel ui.Element) { popup(c, readTheme, resolvedMetrics, m, cfg, panel, parts, items, selected, icons, popupMat, optionMat) })
-	if !cfg.disabled {
+	if !ui.Untrack(cfg.isDisabled) {
 		follow.Apply(c, el, hit, follow.Options{
 			Max:        1.2,
 			Deform:     0.035,
@@ -573,7 +629,8 @@ func triggerContent(readTheme func() theme.Theme, m metrics, el ui.Element, sele
 			if chosen {
 				item = items[idx]
 			}
-			label, value := cfg.placeholder, cfg.placeholder
+			ph := cfg.getPlaceholder()
+			label, value := ph, ph
 			if chosen {
 				// An option shown as an icon alone keeps its icon and is named by
 				// Name, as a tab or a sidebar item is.
@@ -595,7 +652,7 @@ func triggerContent(readTheme func() theme.Theme, m metrics, el ui.Element, sele
 			} else {
 				ui.Spacer().Style(sty.Grow(1))
 			}
-			if cfg.clearable && !cfg.disabled && chosen {
+			if cfg.clearable && !cfg.isDisabled() && chosen {
 				btn := ui.ButtonBase().Style(sty.Width(m.chevron), sty.Height(m.chevron), sty.Shrink(0), sty.Radius(999), sty.Justify(sty.Center), sty.Align(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false).Label("Clear")
 				hovered := ui.NewSignal(false)
 				btn.OnHover(hovered.Set)
@@ -701,10 +758,7 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 
 	scroll := ui.ScrollView().Style(sty.MaxHeight(func() float32 {
 		window := c.Size().Get().Height
-		maxHeight := float32(maxPopup)
-		if cfg.maxHeight > 0 {
-			maxHeight = cfg.maxHeight
-		}
+		maxHeight := cfg.getMaxHeight()
 		if window > 0 {
 			maxHeight = min(maxHeight, window*0.6)
 		}
@@ -925,7 +979,7 @@ func abs(v float32) float32 {
 // materials returns the trigger's material, the popup's and the highlighted
 // option's. A nil material is the stylesheet's pane, which New paints itself.
 func materials(t theme.Theme, cfg config) (trigger, popup, option ui.Material) {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Interactive: true}, glass.Glass{}, glass.Glass{Style: glass.Clear}
 	case skinLens:

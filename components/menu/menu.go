@@ -24,6 +24,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -86,8 +87,10 @@ func Name(name string) Option {
 }
 
 // Disabled disables the menu trigger.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled disables the menu trigger at half opacity. Supports reactive
+// ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // Open optionally binds the popup's open state to an external boolean.
@@ -101,33 +104,41 @@ func PopupWidth(dips float32) Option {
 }
 
 // Solid draws the menu trigger and popup as the stylesheet does (default).
-func Solid(solid bool) Option {
+// Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the menu on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the menu on mygo's glass plugin. Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the menu with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the menu with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the menu's surface material family (Solid, Liquid, or Lens) and
+// updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -138,6 +149,7 @@ type Face func(t theme.Theme) (trigger, popup ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -161,13 +173,33 @@ type config struct {
 	size       Size
 	leading    *ui.SVG
 	name       string
-	disabled   bool
+	disabled   func() bool
 	open       *ui.Signal[bool]
 	popupWidth float32
 	pill       bool
 	skin       skin
+	skinFunc   func() theme.Skin
 	face       Face
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
 
 // Menu is a built menu trigger element.
 type Menu struct {
@@ -198,8 +230,10 @@ var (
 	checkIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`))
 )
 
-// New builds a glass action menu with a trigger showing label.
-func New(label string, items []Item, opts ...Option) Menu {
+// New builds a glass action menu with a trigger showing label. label accepts a
+// static string or reactive ui.StringValue.
+func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
+	labelFn := values.String(label)
 	c := ui.Current()
 
 	cfg := config{size: MD, popupWidth: 196}
@@ -236,19 +270,24 @@ func New(label string, items []Item, opts ...Option) Menu {
 	el.Style(sty.Shrink(0), sty.Height(mt.height), sty.Padding(0, mt.padX), sty.Gap(mt.gap), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Align(sty.Center), sty.Justify(sty.Center)).
 		FocusRing(false).
 		DimDisabled(false).
-		Disabled(cfg.disabled).Style(sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-	accName := cfg.name
-	if accName == "" {
-		accName = label
-	}
-	if accName == "" {
-		accName = "Menu"
+		Disabled(cfg.isDisabled).Style(sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	accName := func() string {
+		if cfg.name != "" {
+			return cfg.name
+		}
+		if s := labelFn(); s != "" {
+			return s
+		}
+		return "Menu"
 	}
 	el.Label(accName)
 
-	if cfg.disabled {
-		el.Style(sty.Opacity(.5))
-	}
+	el.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
 	hovered := ui.NewSignal(false)
 	el.OnHover(hovered.Set)
 	// MenuBase takes the trigger press to open its menu immediately.
@@ -257,23 +296,29 @@ func New(label string, items []Item, opts ...Option) Menu {
 	var surface ui.Element
 	el.Children(func() {
 		surface = ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).
-			Label(accName).AccessHidden(true).Disabled(cfg.disabled).OnClick(func() {
+			Label(accName).AccessHidden(true).Disabled(cfg.isDisabled).OnClick(func() {
 			el.Focus()
 			openPtr.Set(!openPtr.Peek())
 		})
 	})
 	light := glow.Track(surface)
 	hasTrigMat := ui.NewSignal(trigMat != nil)
-	if cfg.skin == skinCustom {
+	if cfg.skin == skinCustom || cfg.skinFunc != nil {
 		var prevTrig ui.Material
-		ui.Watch(readTheme, func(t, _ theme.Theme) {
-			trig, _ := materials(t, cfg)
+		type skinTheme struct {
+			t theme.Theme
+			s skin
+		}
+		ui.Watch(func() skinTheme {
+			return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		}, func(next, _ skinTheme) {
+			trig, _ := materials(next.t, cfg)
 			trig = liquid.PreserveInteraction(trig, prevTrig)
 			prevTrig = trig
 			if trig != nil {
 				el.Material(trig)
-			} else if t.ControlBlur > 0 {
-				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else if next.t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: next.t.ControlBlur})
 			} else {
 				el.Material(nil)
 			}
@@ -293,11 +338,11 @@ func New(label string, items []Item, opts ...Option) Menu {
 			}
 		})
 	}
-	if trigMat == nil || cfg.skin == skinCustom {
+	if trigMat == nil || cfg.skin == skinCustom || cfg.skinFunc != nil {
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
 			fill := t.Control
-			if hovered.Get() && !cfg.disabled {
+			if hovered.Get() && !cfg.isDisabled() {
 				fill = theme.Solid(t.Foreground, 12)
 			}
 			return fill
@@ -342,9 +387,9 @@ func New(label string, items []Item, opts ...Option) Menu {
 		if cfg.leading != nil {
 			ui.Icon(cfg.leading).Style(sty.Width(mt.icon), sty.Height(mt.icon))
 		}
-		if label != "" {
-			ui.Text(label).Style(sty.FontSize(mt.font), sty.FontWeight(500), sty.SingleLine(true))
-		}
+		ui.Show(func() bool { return labelFn() != "" }, func() {
+			ui.Text(labelFn).Style(sty.FontSize(mt.font), sty.FontWeight(500), sty.SingleLine(true))
+		})
 		angle := ui.AnimateTo(func() float32 { return motion.Bool(openPtr.Get()) * 180 }, motion.Toggle)
 		ui.Icon(chevronIcon).Style(sty.Width(mt.icon-2), sty.Height(mt.icon-2), sty.Rotate(angle.Get), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 	})
@@ -353,7 +398,7 @@ func New(label string, items []Item, opts ...Option) Menu {
 		buildPopup(readTheme, mt, cfg, panel, parts, items, popMat)
 	})
 
-	if !cfg.disabled {
+	if !ui.Untrack(cfg.isDisabled) {
 		follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
 	}
 	return Menu{Element: el, open: openPtr}
@@ -506,7 +551,7 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 	}
 }
 func materials(t theme.Theme, cfg config) (trigger, popup ui.Material) {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Interactive: true}, glass.Glass{}
 	case skinLens:

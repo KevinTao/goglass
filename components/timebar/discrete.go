@@ -138,10 +138,10 @@ func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
 		s.ticks = s.ticks[:0]
 		s.activeDay = -1
 	}
-	if b.cfg.disabled {
+	if ui.Untrack(b.cfg.isDisabled) {
 		d.waitRelease = s.cancelDiscrete() || d.waitRelease
 	}
-	if !ui.Untrack(b.Element.Focused) || b.cfg.disabled {
+	if !ui.Untrack(b.Element.Focused) || ui.Untrack(b.cfg.isDisabled) {
 		d.keyIndex = -1
 	}
 	active := d.active
@@ -189,7 +189,7 @@ func (b *TimeBar) inputDiscrete(ev ui.PointerEvent) bool {
 			return false
 		}
 	}
-	if b.cfg.disabled || len(d.items) == 0 {
+	if ui.Untrack(b.cfg.isDisabled) || len(d.items) == 0 {
 		return false
 	}
 	switch ev.Kind {
@@ -306,7 +306,7 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	el, s := b.Element, b.st
 	d := s.discrete
 	x, y, over := s.pointer.X, s.pointer.Y, s.hover
-	over = over && !b.cfg.disabled
+	over = over && !ui.Untrack(b.cfg.isDisabled)
 	main := x
 	if m.vertical {
 		main = y

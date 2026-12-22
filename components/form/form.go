@@ -41,7 +41,7 @@ type validationTarget struct {
 type Option interface{ apply(*config) }
 
 type config struct {
-	name       string
+	name       func() string
 	stackBelow float32
 }
 
@@ -50,8 +50,10 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Name sets the accessible name of the form group.
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
 }
 
 // StackBelow stacks labels above controls when the form is narrower than
@@ -65,7 +67,7 @@ func StackBelow(width float32) Option {
 func New(build func(*Form), opts ...Option) Form {
 	c := ui.Current()
 
-	cfg := config{name: "Form", stackBelow: 520}
+	cfg := config{name: func() string { return "Form" }, stackBelow: 520}
 	for _, opt := range opts {
 		if opt != nil {
 			opt.apply(&cfg)
@@ -106,9 +108,10 @@ func (f *Form) Section(title string, build func()) ui.Element {
 type FieldOption interface{ applyField(*fieldConfig) }
 
 type fieldConfig struct {
-	id, help string
+	id       string
+	help     func() string
 	error    func() string
-	required bool
+	required func() bool
 }
 
 type fieldOptionFunc func(*fieldConfig)
@@ -121,8 +124,10 @@ func ID(id string) FieldOption {
 }
 
 // Description shows help text below the field and describes the control.
-func Description(help string) FieldOption {
-	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.help = help })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Description[V ui.StringValue](help V) FieldOption {
+	fn := values.String(help)
+	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.help = fn })
 }
 
 // Error shows an error below the field and marks its control invalid.
@@ -131,8 +136,10 @@ func Error[V ui.StringValue](message V) FieldOption {
 }
 
 // Required indicates that a value is required. The caller checks its value.
-func Required(required bool) FieldOption {
-	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.required = required })
+// Accepts a static bool, *ui.Signal[bool], *ui.Memo[bool], or func() bool.
+func Required[V ui.BoolValue](required V) FieldOption {
+	fn := values.Bool(required)
+	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.required = fn })
 }
 
 // Field builds one label and its control. build returns the element that
@@ -156,10 +163,13 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 		return sty.Of(sty.Direction(sty.Vertical), sty.Gap(f.readUI().Space(1)))
 	}))
 	row.Children(func() {
-		if cfg.required {
-			label += " (required)"
+		labelText := func() string {
+			if cfg.required != nil && cfg.required() {
+				return label + " (required)"
+			}
+			return label
 		}
-		caption := ui.Text(label).Style(sty.FontSize(13), sty.FontWeight(500), sty.TextColor(func() sty.Color { return f.readTheme().Foreground }), sty.MinWidth(0))
+		caption := ui.Text(labelText).Style(sty.FontSize(13), sty.FontWeight(500), sty.TextColor(func() sty.Color { return f.readTheme().Foreground }), sty.MinWidth(0))
 		body := ui.Column().Style(sty.MinWidth(0), sty.Gap(func() float32 { return f.readUI().Space(1) }))
 		caption.Style(sty.Width(sty.Fill), sty.When(f.wide, sty.Width(160), sty.Shrink(0)))
 		body.Style(sty.Dynamic(func() sty.Attr {
@@ -172,12 +182,14 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 			var control ui.Element
 			if build != nil {
 				control = build()
-				control.Label(label).LabelledBy(caption)
+				control.Label(labelText).LabelledBy(caption)
 				caption.OnClick(func() { control.Focus() })
 			}
-			if cfg.help != "" {
-				hint := ui.Text(cfg.help).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.FontSize(12), sty.TextColor(func() sty.Color { return f.readTheme().MutedText }))
-				control.DescribedBy(hint)
+			if cfg.help != nil {
+				ui.Show(func() bool { return cfg.help() != "" }, func() {
+					hint := ui.Text(cfg.help).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.FontSize(12), sty.TextColor(func() sty.Color { return f.readTheme().MutedText }))
+					control.DescribedBy(hint)
+				})
 			}
 			if cfg.error != nil {
 				invalid := func() bool { return cfg.error() != "" }

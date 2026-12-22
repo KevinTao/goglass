@@ -28,6 +28,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -54,8 +55,14 @@ const (
 type Item struct {
 	// Title is the primary label shown beneath the step circle.
 	Title string
+	// TitleFunc, when non-nil, dynamically supplies the step title in place
+	// without rebuilding the step node or interrupting animations.
+	TitleFunc func() string
 	// Description is an optional secondary muted line below Title.
 	Description string
+	// DescriptionFunc, when non-nil, dynamically supplies the step description
+	// in place without rebuilding the step node.
+	DescriptionFunc func() string
 	// Label optionally replaces the 1-based step number inside the circle when
 	// the step is active or pending (e.g. "A", "01", "I").
 	Label string
@@ -75,9 +82,33 @@ type Item struct {
 	Status Status
 	// Disabled prevents clicking this step when Clickable is enabled.
 	Disabled bool
+	// DisabledFunc, when non-nil, dynamically controls whether this step is
+	// disabled in place.
+	DisabledFunc func() bool
 	// Content optionally renders inside the attached glass card when this step
 	// is active (either pinned below or emerging via the liquid popup).
 	Content func()
+}
+
+func (it Item) resolveTitle() string {
+	if it.TitleFunc != nil {
+		return it.TitleFunc()
+	}
+	return it.Title
+}
+
+func (it Item) resolveDescription() string {
+	if it.DescriptionFunc != nil {
+		return it.DescriptionFunc()
+	}
+	return it.Description
+}
+
+func (it Item) isDisabled() bool {
+	if it.DisabledFunc != nil {
+		return it.DisabledFunc()
+	}
+	return it.Disabled
 }
 
 // CardMode selects how the step content card is displayed below the steps bar.
@@ -199,13 +230,17 @@ func CardPadding(dips float32) Option {
 }
 
 // Label sets the accessible name of the steps group.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Label[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.label = fn })
 }
 
 // Disabled greys out the entire steps indicator and disables interaction.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Accepts a static bool, *ui.Signal[bool], *ui.Memo[bool], or func() bool.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	fn := values.Bool(disabled)
+	return optionFunc(func(cfg *config) { cfg.disabled = fn })
 }
 
 // OnChange runs fn whenever the user clicks a step to change the active index.
@@ -213,40 +248,54 @@ func OnChange(fn func(int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
-// Solid draws the step nodes and callout card in Solid Glass (default).
-func Solid(solid bool) Option {
+// Skin selects the surface skin (Solid, Liquid, or Lens) and updates in place
+// without rebuilding the steps subtree when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the step nodes and callout card in Solid Glass (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the step nodes and callout card on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the step nodes and callout card with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the glass surfaces with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -274,11 +323,33 @@ type config struct {
 	content            func(int)
 	cardWidth          float32
 	cardPadding        float32
-	label              string
-	disabled           bool
+	label              func() string
+	disabled           func() bool
 	onChange           func(int)
 	skin               skin
+	skinFn             func() theme.Skin
 	face               ui.Material
+}
+
+func (cfg config) isDisabled() bool {
+	return cfg.disabled != nil && cfg.disabled()
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Steps is a built multi-step indicator element.
@@ -361,6 +432,8 @@ func stepBody(items []Item, idx int, fallback func(int)) func() {
 }
 
 // New builds a glass multi-step indicator bound to active.
+// Clicking an interactive step automatically updates active (active.Set(i))
+// before invoking OnChange.
 func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 	c := ui.Current()
 	cfg := config{
@@ -390,15 +463,20 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 	current := ui.NewMemo(func() int { return max(0, min(n, active.Get())) })
 	root := ui.Column().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).
 		Role(ui.RoleNavigation).Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-	if cfg.label != "" {
-		root.Label(cfg.label)
-	} else {
-		root.Label("Steps")
-	}
-
-	if cfg.disabled {
-		root.Style(sty.Opacity(.5))
-	}
+	root.Label(func() string {
+		if cfg.label != nil {
+			if s := cfg.label(); s != "" {
+				return s
+			}
+		}
+		return "Steps"
+	})
+	root.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
 	if n == 0 {
 		return Steps{Element: root}
 	}
@@ -530,7 +608,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 				status := ui.NewMemo(func() Status { return resolveStatus(item, i, current.Get()) })
 				itemBody := stepBody(items, i, cfg.content)
 				canActivate := func() bool {
-					return !cfg.disabled && !item.Disabled && (cfg.clickable || cfg.clickableCompleted && status.Get() == StatusCompleted || cfg.cardMode == CardPopup && itemBody != nil)
+					return !cfg.isDisabled() && !item.isDisabled() && (cfg.clickable || cfg.clickableCompleted && status.Get() == StatusCompleted || cfg.cardMode == CardPopup && itemBody != nil)
 				}
 				activeAmount := ui.AnimateTo(func() float32 { return motion.Bool(status.Get() == StatusActive) }, motion.Toggle)
 				completeAmount := ui.AnimateTo(func() float32 { return motion.Bool(status.Get() == StatusCompleted) }, motion.Toggle)
@@ -563,7 +641,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 						if canClick {
 							light = glow.Track(node)
 						}
-						ui.Effect(func() { readTheme(); status.Get(); activeAmount.Get(); completeAmount.Get(); hovAmt.Get(); node.Repaint() })
+						ui.Effect(func() { readTheme(); cfg.resolveSkin(); status.Get(); activeAmount.Get(); completeAmount.Get(); hovAmt.Get(); node.Repaint() })
 						innerRadius := m.circle / 2
 						node.Draw(func(p *ui.Painter, r ui.Rect) {
 							t := ui.Untrack(readTheme)
@@ -596,7 +674,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 							inner = ui.Box().Style(sty.Width(m.circle), sty.Height(m.circle), sty.Radius(innerRadius), sty.Align(sty.Center), sty.Justify(sty.Center))
 							ui.Effect(func() {
 								t := readTheme()
-								inner.Material(nodeMaterial(cfg, t, status.Get(), accentFor(t)))
+								inner.Material(nodeMaterial(cfg, cfg.resolveSkin(), t, status.Get(), accentFor(t)))
 							})
 							inner.Children(func() {
 								ui.DynamicOn(status.Get, func(st Status) {
@@ -708,7 +786,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 										inner.Material(stepSurface(paint))
 									} else {
 										t := ui.Untrack(readTheme)
-										inner.Material(nodeMaterial(cfg, t, status.Peek(), accentFor(t)))
+										inner.Material(nodeMaterial(cfg, ui.Untrack(cfg.resolveSkin), t, status.Peek(), accentFor(t)))
 									}
 								},
 							}, open, itemBody, popup.BottomCenter, popup.Width(cardW), popup.Padding(cfg.cardPadding), popup.Gap(34), popupFaceOption(cfg), popup.OnDismiss(func() {
@@ -717,35 +795,51 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 								}
 							}))
 						}
-						ui.DynamicOn(status.Get, func(st Status) {
-							if item.Title != "" || item.Description != "" {
-								labelCol := ui.Column().Style(sty.Align(sty.Center), sty.Gap(2), sty.Padding(0, 4))
-								labelCol.Children(func() {
-									if item.Title != "" {
-										titleColor := func() sty.Color {
-											t := readTheme()
-											switch st {
-											case StatusActive, StatusCompleted:
-												return t.Foreground
-											case StatusError:
-												return t.Destructive
-											default:
-												return t.MutedText
-											}
+						hasTitle := item.Title != "" || item.TitleFunc != nil
+						hasDesc := item.Description != "" || item.DescriptionFunc != nil
+						if hasTitle || hasDesc {
+							labelCol := ui.Column().Style(sty.Align(sty.Center), sty.Gap(2), sty.Padding(0, 4))
+							labelCol.Children(func() {
+								if hasTitle {
+									titleColor := func() sty.Color {
+										t := readTheme()
+										switch status.Get() {
+										case StatusActive, StatusCompleted:
+											return t.Foreground
+										case StatusError:
+											return t.Destructive
+										default:
+											return t.MutedText
 										}
-										weight := 500
-										switch st {
-										case StatusActive, StatusError:
-											weight = 600
-										}
-										ui.Text(item.Title).Style(sty.FontSize(m.titleSize), sty.FontWeight(weight), sty.TextColor(titleColor), sty.TextAlign(sty.Center))
 									}
-									if item.Description != "" {
-										ui.Text(item.Description).Style(sty.FontSize(m.descSize), sty.FontWeight(400), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.TextAlign(sty.Center))
-									}
-								})
-							}
-						})
+									ui.Show(func() bool { return item.resolveTitle() != "" }, func() {
+										ui.Text(item.resolveTitle).Style(
+											sty.FontSize(m.titleSize),
+											sty.Dynamic(func() sty.Attr {
+												weight := 500
+												switch status.Get() {
+												case StatusActive, StatusError:
+													weight = 600
+												}
+												return sty.FontWeight(weight)
+											}),
+											sty.TextColor(titleColor),
+											sty.TextAlign(sty.Center),
+										)
+									})
+								}
+								if hasDesc {
+									ui.Show(func() bool { return item.resolveDescription() != "" }, func() {
+										ui.Text(item.resolveDescription).Style(
+											sty.FontSize(m.descSize),
+											sty.FontWeight(400),
+											sty.TextColor(func() sty.Color { return readTheme().MutedText }),
+											sty.TextAlign(sty.Center),
+										)
+									})
+								}
+							})
+						}
 					})
 				})
 			}
@@ -777,8 +871,8 @@ func resolveStatus(item Item, idx, active int) Status {
 
 func stepAccessLabel(idx int, item Item, st Status) string {
 	base := "Step " + strconv.Itoa(idx+1)
-	if item.Title != "" {
-		base += ": " + item.Title
+	if title := item.resolveTitle(); title != "" {
+		base += ": " + title
 	}
 	switch st {
 	case StatusCompleted:
@@ -807,6 +901,7 @@ func paintStepNode(
 	cx := circle.X + circle.W/2
 	cy := circle.Y + circle.H/2
 	hl := t.Hairline
+	sk := ui.Untrack(cfg.resolveSkin)
 
 	switch st {
 	case StatusActive:
@@ -840,7 +935,7 @@ func paintStepNode(
 		}
 
 		// 2. Clean tinted glass core circle (no static outer ring or halo).
-		if cfg.skin == skinSolid || reduceTrans {
+		if sk == skinSolid || reduceTrans {
 			fillTop := accent.MixOklab(sty.RGB(255, 255, 255), 0.14)
 			fillBot := accent.MixOklab(sty.RGB(0, 0, 0), 0.07)
 			if !reduceTrans {
@@ -872,7 +967,7 @@ func paintStepNode(
 		})
 
 	case StatusCompleted:
-		if cfg.skin == skinSolid || reduceTrans {
+		if sk == skinSolid || reduceTrans {
 			fillTop := accent.MixOklab(sty.RGB(255, 255, 255), 0.08)
 			fillBot := accent.MixOklab(sty.RGB(0, 0, 0), 0.06)
 			if !reduceTrans {
@@ -898,7 +993,7 @@ func paintStepNode(
 
 	case StatusError:
 		errColor := t.Destructive
-		if cfg.skin == skinSolid || reduceTrans {
+		if sk == skinSolid || reduceTrans {
 			fill := errColor
 			if !reduceTrans {
 				fill = errColor.Alpha(0.92)
@@ -913,7 +1008,7 @@ func paintStepNode(
 		}
 
 	default: // StatusPending
-		if cfg.skin == skinSolid || reduceTrans {
+		if sk == skinSolid || reduceTrans {
 			fill := t.Card
 			if !t.Dark && !reduceTrans {
 				fill = t.Card.MixOklab(t.Muted, 0.35)
@@ -939,7 +1034,7 @@ func paintStepNode(
 }
 
 func popupFaceOption(cfg config) popup.Option {
-	switch cfg.skin {
+	switch ui.Untrack(cfg.resolveSkin) {
 	case skinSolid:
 		return popup.Solid(true)
 	case skinLiquid:
@@ -954,8 +1049,8 @@ func popupFaceOption(cfg config) popup.Option {
 	}
 }
 
-func nodeMaterial(cfg config, t theme.Theme, st Status, accent sty.Color) ui.Material {
-	switch cfg.skin {
+func nodeMaterial(cfg config, sk skin, t theme.Theme, st Status, accent sty.Color) ui.Material {
+	switch sk {
 	case skinLiquid:
 		switch st {
 		case StatusActive, StatusCompleted:
@@ -1011,31 +1106,30 @@ func buildCalloutCard(
 			return sty.Shadow(sty.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -10, Color: t.Shade})
 		}))
 
-		// Apply glass backdrop material on the card body.
-		switch cfg.skin {
-		case skinLiquid:
-			cardEl.Material(glass.Glass{})
-		case skinLens:
-			cardEl.Material(liquid.Material{Style: liquid.Regular, Refraction: 24, Bezel: 14, Specular: true})
-		case skinCustom:
-			if cfg.face != nil {
+		// Apply glass backdrop material on the card body reactively.
+		ui.Effect(func() {
+			t := readTheme()
+			switch cfg.resolveSkin() {
+			case skinLiquid:
+				cardEl.Material(glass.Glass{})
+			case skinLens:
+				cardEl.Material(liquid.Material{Style: liquid.Regular, Refraction: 24, Bezel: 14, Specular: true})
+			case skinCustom:
 				cardEl.Material(cfg.face)
-			}
-		default:
-			ui.Effect(func() {
-				t := readTheme()
+			default:
 				if t.Blur > 0 {
 					cardEl.Material(blurPane{blur: glass.Blur{Radius: t.Blur}})
 				} else {
 					cardEl.Material(nil)
 				}
-			})
-		}
+			}
+		})
 
 		// Paint the unified glass bubble (card body + gliding top caret) seamlessly.
-		ui.Effect(func() { readTheme(); caret.Get(); cardEl.Repaint() })
+		ui.Effect(func() { readTheme(); cfg.resolveSkin(); caret.Get(); cardEl.Repaint() })
 		cardEl.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
+			sk := ui.Untrack(cfg.resolveSkin)
 			radius := radiusFor(t)
 			animFrac := caret.Peek()
 			if r.W <= 0 || r.H <= 0 {
@@ -1050,10 +1144,10 @@ func buildCalloutCard(
 			switch {
 			case reduceTrans:
 				fill = opaqueSurface(t)
-			case cfg.skin == skinSolid:
+			case sk == skinSolid:
 				// Rich frosted glass pane slightly denser than Card so form controls inside pop cleanly.
 				fill = t.Card.MixOklab(t.Popover, 0.35)
-			case cfg.skin == skinLiquid || cfg.skin == skinLens || cfg.skin == skinCustom:
+			case sk == skinLiquid || sk == skinLens || sk == skinCustom:
 				// Material paints the card body; fill only the caret beak with matching frosted tint
 				// so the beak visually fuses with the glass card.
 				caret := caretOnlyPath(r, tipX, m.caretW, m.caretH)

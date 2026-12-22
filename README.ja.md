@@ -301,6 +301,12 @@ goglass/
 
 ---
 
+## パフォーマンスとベストプラクティス
+
+iOS Liquid Glass に倣ったレイヤー分離、マテリアル別 GPU コスト階層（`Solid` / `Liquid` / `Lens`）、仮想スクロールとゼロブラー高速モードの運用指針は [GPU 描画・グラスパフォーマンスガイド](docs/glass-performance-guide.ja.md) を参照してください。
+
+---
+
 ## テスト実行
 
 ```bash

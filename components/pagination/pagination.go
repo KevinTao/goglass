@@ -22,6 +22,7 @@ import (
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -71,33 +72,43 @@ func OnChange(fn func(page int)) Option {
 }
 
 // Solid draws the pagination bar as the stylesheet's glass pill (default).
-func Solid(solid bool) Option {
+// Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skin = skinSolid
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
 	})
 }
 
 // Liquid draws the pagination bar on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skin = skinLiquid
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
 	})
 }
 
 // Lens draws the pagination bar with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skin = skinLens
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+	})
+}
+
+// Skin selects the pagination bar's surface material family (Solid, Liquid, or
+// Lens) and updates it in place without rebuilding the bar when given a
+// reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinSolid
+		cfg.skinFunc = read
 	})
 }
 
@@ -105,6 +116,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -124,7 +136,25 @@ type config struct {
 	onChange func(int)
 	pill     bool
 	skin     skin
+	skinFunc func() theme.Skin
 	face     ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Pill controls whether the pagination bar and its page buttons are rounded
@@ -177,7 +207,10 @@ type sliderState struct {
 }
 
 // New builds a glass pagination bar bound to 1-based page in 1..totalPages.
-func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
+// Clicking a page button or arrow automatically writes the new page back to
+// page and invokes OnChange. totalPages accepts a static int or reactive
+// values.IntValue (signal, memo, or getter).
+func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) Pagination {
 	c := ui.Current()
 	cfg := config{size: MD, siblings: 1, pill: true}
 	for _, o := range opts {
@@ -185,8 +218,12 @@ func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
 			o.apply(&cfg)
 		}
 	}
-	if totalPages < 1 {
-		totalPages = 1
+	readTotal := values.Int(totalPages)
+	total := func() int {
+		if n := readTotal(); n >= 1 {
+			return n
+		}
+		return 1
 	}
 	if cfg.siblings < 0 {
 		cfg.siblings = 0
@@ -195,9 +232,10 @@ func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
 	if page == nil {
 		page = ui.NewSignal(1)
 	}
-	ui.Watch(page.Get, func(n, _ int) {
-		if v := clampPage(n, totalPages); v != n {
-			page.Set(v)
+	type pageBound struct{ cur, max int }
+	ui.Watch(func() pageBound { return pageBound{page.Get(), total()} }, func(v, _ pageBound) {
+		if clamped := clampPage(v.cur, v.max); clamped != v.cur {
+			page.Set(clamped)
 		}
 	})
 	readTheme := theme.Track(c)
@@ -224,24 +262,39 @@ func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
 
 	s := &sliderState{motion: lifted.NewPane(), feedback: lifted.NewFeedback(), press: -1, scale: 1}
 	el.Style(sty.Scale(s.feedback.Lift.Get))
-	barMat, restPaneMat := materials(cfg)
-	if barMat != nil {
-		el.Material(barMat)
-	} else {
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
+	curSkin := ui.Untrack(cfg.resolveSkin)
+	barMat, restPaneMat := materialsFor(curSkin, cfg.face)
+	applyBarMat := func(sk skin) {
+		bm, pm := materialsFor(sk, cfg.face)
+		bm = liquid.PreserveInteraction(bm, barMat)
+		barMat, restPaneMat = bm, pm
+		if barMat != nil {
+			el.Material(barMat)
+		} else {
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
+		}
 	}
+	applyBarMat(curSkin)
+	ui.Watch(cfg.resolveSkin, func(next, prev skin) {
+		if next == prev {
+			return
+		}
+		curSkin = next
+		applyBarMat(next)
+		el.Repaint()
+	})
 
 	if cfg.onChange != nil {
 		el.OnChange(func() { cfg.onChange(page.Peek()) })
 	}
 	setPage := func(next int) {
-		next = clampPage(next, totalPages)
+		next = clampPage(next, ui.Untrack(total))
 		if page.Peek() != next {
 			page.Set(next)
 			el.SetChanged()
 		}
 	}
-	items := ui.NewMemoFunc(func() []int { return pageItems(page.Get(), totalPages, cfg.siblings) }, slices.Equal[[]int])
+	items := ui.NewMemoFunc(func() []int { return pageItems(page.Get(), total(), cfg.siblings) }, slices.Equal[[]int])
 	button := func() ui.Element {
 		return ui.ButtonBase().Style(sty.Height(btnH), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false)
 	}
@@ -312,7 +365,7 @@ func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
 				return s.feedback.Moving()
 			}, nil)
 		})
-		arrow("Next page", nextIcon, 1, func() bool { return page.Get() >= totalPages })
+		arrow("Next page", nextIcon, 1, func() bool { return page.Get() >= total() })
 	})
 	drawSlider(el, readTheme, cfg, barRadiusFor, itemRadiusFor, s, barMat == nil, restPaneMat)
 	return Pagination{Element: el}
@@ -453,20 +506,21 @@ func drawSlider(
 		t := ui.Untrack(readTheme)
 		barRadius := barRadiusFor(t)
 		pillRadius := pillRadiusFor(t)
-		if drawSolidBar {
+		activeSkin := ui.Untrack(cfg.resolveSkin)
+		if activeSkin == skinSolid {
 			face.Draw(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
 			}, 1)
 		}
 
-		if s.ready && s.w > 0 && s.h > 0 && (cfg.skin == skinSolid || s.bloom <= 0.04) {
+		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.bloom <= 0.04) {
 			box := sliderBox(r, s)
 			rad := sliderRadius(box, s, pillRadius, cfg.pill)
 			radii := corner.Uniform(rad)
 			b := motion.Clamp01(s.bloom)
 
 			paintRest := func() {
-				if cfg.skin == skinSolid {
+				if activeSkin == skinSolid {
 					// Solid skin keeps its tactile frosted-glass character (no
 					// backdrop refraction shader): a semi-translucent lifted body,
 					// top dome highlight + bottom bounce light, and a crisp rim.
@@ -519,7 +573,8 @@ func drawSlider(
 	// dragged, the slider blooms into a transparent clear refracting glass lens
 	// that magnifies and overflows the pagination bar.
 	bar.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if cfg.skin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
+		activeSkin := ui.Untrack(cfg.resolveSkin)
+		if activeSkin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
 			return
 		}
 		t := ui.Untrack(readTheme)
@@ -541,7 +596,7 @@ func drawSlider(
 				return
 			}
 
-			switch cfg.skin {
+			switch activeSkin {
 			case skinLiquid:
 				glass.Glass{Style: glass.Clear}.PaintMaterial(p, box, radii)
 			default:
@@ -649,18 +704,18 @@ func pageItems(cur, total, siblings int) []int {
 	return out
 }
 
-func materials(cfg config) (bar, restPane ui.Material) {
-	switch cfg.skin {
+func materialsFor(s skin, custom ui.Material) (bar, restPane ui.Material) {
+	switch s {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
 		return liquid.Material{
-			Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
-		}, liquid.Material{
-			Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
-		}
+				Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
+			}, liquid.Material{
+				Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
+			}
 	case skinCustom:
-		return cfg.face, glass.Glass{Style: glass.Regular}
+		return custom, glass.Glass{Style: glass.Regular}
 	}
 	return nil, nil
 }

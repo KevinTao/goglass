@@ -18,6 +18,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -43,19 +44,22 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
-// Title sets an optional heading at the top of the popover.
-func Title(title string) Option {
-	return optionFunc(func(cfg *config) { cfg.title = title })
+// Title sets an optional heading at the top of the popover. Supports reactive
+// ui.StringValue.
+func Title[V ui.StringValue](title V) Option {
+	return optionFunc(func(cfg *config) { cfg.title = values.String(title) })
 }
 
-// Description sets an optional muted line below the title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Description sets an optional muted line below the title. Supports reactive
+// ui.StringValue.
+func Description[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.description = values.String(text) })
 }
 
-// Width sets an explicit width for the popover panel in DIPs.
-func Width(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.width = dips })
+// Width sets an explicit width for the popover panel in DIPs. Supports static
+// or reactive values.Float32Value.
+func Width[V values.Float32Value](dips V) Option {
+	return optionFunc(func(cfg *config) { cfg.width = values.Float32(dips) })
 }
 
 // Padding sets the panel's inner padding in DIPs (14 by default).
@@ -69,33 +73,42 @@ func OnDismiss(fn func()) Option {
 }
 
 // Solid draws the popover as the stylesheet's thickest popover pane (default).
-func Solid(solid bool) Option {
+// Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the popover on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the popover on mygo's glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the popover with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the popover with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the popover's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -103,6 +116,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -117,14 +131,32 @@ const (
 )
 
 type config struct {
-	title       string
-	description string
-	width       float32
+	title       func() string
+	description func() string
+	width       func() float32
 	padding     float32
 	placement   Placement
 	onDismiss   func()
 	skin        skin
+	skinFunc    func() theme.Skin
 	face        ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Popover is a built popover panel element (invalid while closed).
@@ -163,8 +195,13 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 	view := &Popover{}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		view.Element = panel
-		if cfg.width > 0 {
-			panel.Style(sty.Width(cfg.width))
+		if cfg.width != nil {
+			panel.Style(sty.Dynamic(func() sty.Attr {
+				if w := cfg.width(); w > 0 {
+					return sty.Width(w)
+				}
+				return sty.Attr{}
+			}))
 		}
 		panel.Style(
 			sty.Padding(cfg.padding),
@@ -175,26 +212,39 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 			t := readTheme()
 			return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
 		}))
-		if cfg.title != "" {
+		if cfg.title != nil {
 			panel.Label(cfg.title)
 		}
 
-		mat := materialFor(cfg)
-		if mat != nil {
-			panel.Material(mat)
-		} else {
-			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-			ui.Effect(func() { readTheme(); panel.Repaint() })
-			panel.Draw(func(p *ui.Painter, r ui.Rect) {
-				t := ui.Untrack(readTheme)
-				rad := t.Radius
-				face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
-					{Y: t.Hairline, C: t.Rim},
-					{Y: -t.Hairline, C: t.PopoverUnder},
-				}, 1)
-				face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
-			})
-		}
+		var isSolid bool
+		var prevMat ui.Material
+		ui.Effect(func() {
+			readTheme()
+			mat := materialFor(cfg)
+			if mat != nil {
+				isSolid = false
+				mat = liquid.PreserveInteraction(mat, prevMat)
+				prevMat = mat
+				panel.Material(mat)
+			} else {
+				isSolid = true
+				prevMat = nil
+				face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			}
+			panel.Repaint()
+		})
+		panel.Draw(func(p *ui.Painter, r ui.Rect) {
+			if !isSolid {
+				return
+			}
+			t := ui.Untrack(readTheme)
+			rad := t.Radius
+			face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
+				{Y: t.Hairline, C: t.Rim},
+				{Y: -t.Hairline, C: t.PopoverUnder},
+			}, 1)
+			face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
+		})
 
 		pop := motion.Enter(panel, motion.Pop)
 		panel.Style(sty.Dynamic(func() sty.Attr {
@@ -213,14 +263,22 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(dx, dy), sty.Scale(.95+.05*v))
 		}))
 		panel.Children(func() {
-			if cfg.title != "" || cfg.description != "" {
-				ui.Column().Style(sty.Gap(2)).Children(func() {
-					if cfg.title != "" {
-						ui.Text(cfg.title).Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
-					}
-					if cfg.description != "" {
-						ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-					}
+			if cfg.title != nil || cfg.description != nil {
+				ui.Show(func() bool {
+					return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "")
+				}, func() {
+					ui.Column().Style(sty.Gap(2)).Children(func() {
+						if cfg.title != nil {
+							ui.Show(func() bool { return cfg.title() != "" }, func() {
+								ui.Text(cfg.title).Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+							})
+						}
+						if cfg.description != nil {
+							ui.Show(func() bool { return cfg.description() != "" }, func() {
+								ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							})
+						}
+					})
 				})
 			}
 			if content != nil {
@@ -240,7 +298,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 }
 
 func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

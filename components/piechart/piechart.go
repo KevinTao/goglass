@@ -24,6 +24,7 @@ import (
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -52,13 +53,17 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Title sets the chart header title.
-func Title(title string) Option {
-	return optionFunc(func(cfg *config) { cfg.title = title })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Title[V ui.StringValue](title V) Option {
+	fn := values.String(title)
+	return optionFunc(func(cfg *config) { cfg.title = fn })
 }
 
 // Description sets the muted subtitle shown beneath Title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Description[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.description = fn })
 }
 
 // HeaderAction places custom controls on the top-right beside the title.
@@ -73,8 +78,10 @@ func Frameless(frameless bool) Option {
 }
 
 // Height sets the plot canvas height in DIPs (default 220, or 160 when Small).
-func Height(dip float32) Option {
-	return optionFunc(func(cfg *config) { cfg.height = dip })
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func Height[V values.Float32Value](dip V) Option {
+	fn := values.Float32(dip)
+	return optionFunc(func(cfg *config) { cfg.height = fn })
 }
 
 // Small uses compact typography, tighter paddings and a shorter default plot.
@@ -130,17 +137,21 @@ func ExplodeOffset(dip float32) Option {
 
 // CenterTitle sets the small caption shown inside a donut's center hole when
 // no slice is hovered (default "Total").
-func CenterTitle(title string) Option {
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func CenterTitle[V ui.StringValue](title V) Option {
+	fn := values.String(title)
 	return optionFunc(func(cfg *config) {
 		cfg.hasCenterTitle = true
-		cfg.centerTitle = title
+		cfg.centerTitle = fn
 	})
 }
 
 // CenterValue overrides the primary value shown inside a donut's center hole
 // when no slice is hovered (default is the formatted sum of visible slices).
-func CenterValue(value string) Option {
-	return optionFunc(func(cfg *config) { cfg.centerValue = value })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func CenterValue[V ui.StringValue](value V) Option {
+	fn := values.String(value)
+	return optionFunc(func(cfg *config) { cfg.centerValue = fn })
 }
 
 // ShowLabels renders slice labels/percentages directly on slices large enough
@@ -171,8 +182,10 @@ func Palette(colors []sty.Color) Option {
 }
 
 // EmptyText sets the fallback message shown when there is no positive slice data.
-func EmptyText(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.emptyText = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func EmptyText[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.emptyText = fn })
 }
 
 // ShowLegend toggles the interactive legend (default true).
@@ -207,7 +220,8 @@ func TooltipFormatter(fn func(index int, s Slice, pct float64) string) Option {
 }
 
 // Selected binds a signal to the selected slice index (-1 for none).
-// Clicking a slice toggles or updates selection.
+// Clicking a slice automatically writes back to index (toggling or updating
+// selection) before invoking OnSliceClick.
 func Selected(index *ui.Signal[int]) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
@@ -236,54 +250,70 @@ func Animated(animated bool) Option {
 }
 
 // Name sets the accessible label of the chart canvas.
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
+}
+
+// Skin selects the chart card surface skin (Solid, Liquid, or Lens) and
+// updates in place without rebuilding the chart when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.customFace = nil
+		cfg.skin = chart.SkinFromTheme(ui.Untrack(fn))
+	})
 }
 
 // Solid draws the chart card in Solid Glass (default).
-func Solid(solid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFn = fn
+		cfg.customFace = nil
+		cfg.skin = chart.SkinFromTheme(ui.Untrack(fn))
 	})
 }
 
 // Liquid draws the chart card with mygo's glass plugin.
-func Liquid(liq bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liq {
-			cfg.skin = chart.SkinLiquid
-		} else {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFn = fn
+		cfg.customFace = nil
+		cfg.skin = chart.SkinFromTheme(ui.Untrack(fn))
 	})
 }
 
 // Lens draws the chart card with goglass's Liquid Glass optics.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = chart.SkinLens
-		} else {
-			cfg.skin = chart.SkinSolid
-		}
+		cfg.skinFn = fn
+		cfg.customFace = nil
+		cfg.skin = chart.SkinFromTheme(ui.Untrack(fn))
 	})
 }
 
 // LiquidWith draws the chart card with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = chart.SkinCustom
 		cfg.customFace = m
 	})
 }
 
 type config struct {
-	title, description string
+	title, description func() string
 	headerAction       func()
 	frameless          bool
-	height             float32
+	height             func() float32
 	small              bool
 	radius             float32
 
@@ -293,14 +323,14 @@ type config struct {
 	padAngle       float32
 	explodeOffset  float32
 	hasCenterTitle bool
-	centerTitle    string
-	centerValue    string
+	centerTitle    func() string
+	centerValue    func() string
 	showLabels     bool
 	showPercent    bool
 	valFormatter   func(float64) string
 	labelFormatter func(Slice, float64) string
 	palette        []sty.Color
-	emptyText      string
+	emptyText      func() string
 
 	hasShowLegend bool
 	showLegend    bool
@@ -315,9 +345,20 @@ type config struct {
 	onHover      func(int)
 
 	animated   bool
-	name       string
+	name       func() string
 	skin       chart.Skin
+	skinFn     func() theme.Skin
 	customFace ui.Material
+}
+
+func (cfg config) resolveSkin() chart.Skin {
+	if cfg.customFace != nil {
+		return chart.SkinCustom
+	}
+	if cfg.skinFn != nil {
+		return chart.SkinFromTheme(cfg.skinFn())
+	}
+	return cfg.skin
 }
 
 // Chart is a built pie/donut chart element.
@@ -355,9 +396,9 @@ func New(slices []Slice, opts ...Option) Chart {
 		startAngle:    -90,
 		padAngle:      1.5,
 		explodeOffset: 8,
-		centerTitle:   "Total",
+		centerTitle:   func() string { return "Total" },
 		showPercent:   true,
-		emptyText:     "No data",
+		emptyText:     func() string { return "No data" },
 		legendPos:     LegendRight,
 		interactive:   true,
 		showTooltip:   true,
@@ -374,13 +415,16 @@ func New(slices []Slice, opts ...Option) Chart {
 	if cfg.small {
 		spacing = 10
 	}
-	plotH := cfg.height
-	if plotH <= 0 {
-		if cfg.small {
-			plotH = 160
-		} else {
-			plotH = 220
+	plotH := func() float32 {
+		if cfg.height != nil {
+			if h := cfg.height(); h > 0 {
+				return h
+			}
 		}
+		if cfg.small {
+			return 160
+		}
+		return 220
 	}
 	radius := func(t theme.Theme) float32 {
 		if cfg.radius > 0 {
@@ -391,7 +435,7 @@ func New(slices []Slice, opts ...Option) Chart {
 
 	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
-		chart.ApplyFrame(el, readTheme, radius, cfg.skin, cfg.customFace)
+		chart.ApplyFrameReactive(el, readTheme, radius, cfg.resolveSkin, cfg.customFace)
 		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
 	} else {
 		el.Style(sty.Gap(spacing * 0.75))
@@ -510,37 +554,47 @@ func New(slices []Slice, opts ...Option) Chart {
 							}
 							ui.Text(label).Style(sty.FontSize(sz), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 							if cfg.showPercent {
-								ui.Dynamic(func() {
+								ui.Show(func() bool {
 									revision.Get()
-									if !hidden.Get() && total > 0 {
-										pct := pcts[i]
-										ui.Text(fmt.Sprintf("%.0f%%", pct)).Style(sty.FontSize(sz-0.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-									}
+									return !hidden.Get() && total > 0
+								}, func() {
+									ui.Text(func() string {
+										revision.Get()
+										return fmt.Sprintf("%.0f%%", pcts[i])
+									}).Style(sty.FontSize(sz-0.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 								})
 							}
 						})
 					}
 				})
 			}
-			if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
+			if cfg.title != nil || cfg.description != nil || cfg.headerAction != nil {
 				titleSz := float32(15.5)
 				descSz := float32(12.5)
 				if cfg.small {
 					titleSz = 13.5
 					descSz = 11.5
 				}
-				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
-					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
-						if cfg.title != "" {
-							ui.Text(cfg.title).Style(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-						}
-						if cfg.description != "" {
-							ui.Text(cfg.description).Style(sty.FontSize(descSz), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				ui.Show(func() bool {
+					return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "") || cfg.headerAction != nil
+				}, func() {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
+						ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
+							if cfg.title != nil {
+								ui.Show(func() bool { return cfg.title() != "" }, func() {
+									ui.Text(cfg.title).Style(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+								})
+							}
+							if cfg.description != nil {
+								ui.Show(func() bool { return cfg.description() != "" }, func() {
+									ui.Text(cfg.description).Style(sty.FontSize(descSz), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+								})
+							}
+						})
+						if cfg.headerAction != nil {
+							cfg.headerAction()
 						}
 					})
-					if cfg.headerAction != nil {
-						cfg.headerAction()
-					}
 				})
 			}
 
@@ -562,10 +616,20 @@ func New(slices []Slice, opts ...Option) Chart {
 				} else {
 					plotEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH))
 				}
-				if cfg.name != "" {
-					plotEl.Label(cfg.name)
-				} else if cfg.title != "" {
-					plotEl.Label(cfg.title + " chart")
+				if cfg.name != nil || cfg.title != nil {
+					plotEl.Label(func() string {
+						if cfg.name != nil {
+							if s := cfg.name(); s != "" {
+								return s
+							}
+						}
+						if cfg.title != nil {
+							if s := cfg.title(); s != "" {
+								return s + " chart"
+							}
+						}
+						return ""
+					})
 				}
 
 				entry := ui.NewAnimated(1, ui.Smooth)
@@ -728,6 +792,13 @@ func New(slices []Slice, opts ...Option) Chart {
 				})
 				ui.Effect(func() {
 					readTheme()
+					cfg.resolveSkin()
+					if cfg.centerTitle != nil {
+						cfg.centerTitle()
+					}
+					if cfg.centerValue != nil {
+						cfg.centerValue()
+					}
 					alpha.Get()
 					mid.Get()
 					clickPulse.Get()
@@ -973,11 +1044,17 @@ func drawPie(
 			}
 		}
 
-		baseTitle := cfg.centerTitle
+		baseTitle := ""
+		if cfg.centerTitle != nil {
+			baseTitle = ui.Untrack(cfg.centerTitle)
+		}
 		if !cfg.hasCenterTitle {
 			baseTitle = "Total"
 		}
-		baseVal := cfg.centerValue
+		baseVal := ""
+		if cfg.centerValue != nil {
+			baseVal = ui.Untrack(cfg.centerValue)
+		}
 		if baseVal == "" {
 			baseVal = fmtVal(total)
 		}
@@ -1026,7 +1103,7 @@ func drawPie(
 				Value: valStr,
 				Color: colors[hoverIdx],
 			}}
-			chart.DrawTooltipAlpha(p, r, anchor, title, items, t, cfg.skin, hoverAlpha)
+			chart.DrawTooltipAlpha(p, r, anchor, title, items, t, ui.Untrack(cfg.resolveSkin), hoverAlpha)
 		}
 	}
 }

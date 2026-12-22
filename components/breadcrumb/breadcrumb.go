@@ -15,6 +15,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -75,8 +76,10 @@ func Separator(sep string) Option {
 }
 
 // Name sets the accessible name of the navigation trail ("Breadcrumb" by default).
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
 }
 
 // OnSelect runs fn with the clicked ancestor index.
@@ -89,40 +92,54 @@ func Pill(pill bool) Option {
 	return optionFunc(func(cfg *config) { cfg.pill = pill })
 }
 
-// Solid draws the breadcrumb container as the stylesheet's glass pill (default).
-func Solid(solid bool) Option {
+// Skin selects the breadcrumb container surface skin (Solid, Liquid, or Lens)
+// and updates in place without rebuilding the breadcrumb when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the breadcrumb container as the stylesheet's glass pill (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the breadcrumb container on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the breadcrumb container with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the breadcrumb container with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -140,11 +157,29 @@ const (
 type config struct {
 	size      Size
 	separator string
-	name      string
+	name      func() string
 	onSelect  func(int)
 	pill      bool
 	skin      skin
+	skinFn    func() theme.Skin
 	face      ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Breadcrumb is a built breadcrumb element.
@@ -170,7 +205,7 @@ var chevronIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 // New builds a glass breadcrumb navigation trail.
 func New(items []Item, opts ...Option) Breadcrumb {
 	c := ui.Current()
-	cfg := config{size: MD, name: "Breadcrumb", pill: true}
+	cfg := config{size: MD, name: func() string { return "Breadcrumb" }, pill: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -189,33 +224,36 @@ func New(items []Item, opts ...Option) Breadcrumb {
 
 	if cfg.pill {
 		el.Style(sty.Height(m.height), sty.Padding(0, m.padX), sty.Radius(radius))
-		mat := materialFor(cfg, m)
-		if mat != nil {
-			el.Material(mat)
-		} else {
-			ui.Effect(func() {
-				t := readTheme()
-				if t.ControlBlur > 0 {
-					el.Material(glass.Blur{Radius: t.ControlBlur})
-				} else {
-					el.Material(nil)
-				}
-				el.Repaint()
-			})
-			el.Style(sty.Dynamic(func() sty.Attr {
-				return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
-			}))
-			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				t := ui.Untrack(readTheme)
-				fill := t.Control
-				if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
-					bg := p.Theme().Background
-					bg.A = 255
-					fill = fill.Over(bg)
-				}
-				face.Draw(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
-			})
-		}
+		ui.Effect(func() {
+			t := readTheme()
+			if mat := materialFor(cfg, cfg.resolveSkin(), m); mat != nil {
+				el.Material(mat)
+			} else if t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				el.Material(nil)
+			}
+			el.Repaint()
+		})
+		el.Style(sty.Dynamic(func() sty.Attr {
+			if materialFor(cfg, cfg.resolveSkin(), m) != nil {
+				return sty.Attr{}
+			}
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			if materialFor(cfg, ui.Untrack(cfg.resolveSkin), m) != nil {
+				return
+			}
+			t := ui.Untrack(readTheme)
+			fill := t.Control
+			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				fill = fill.Over(bg)
+			}
+			face.Draw(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+		})
 	}
 
 	el.Children(func() {
@@ -284,8 +322,8 @@ func New(items []Item, opts ...Option) Breadcrumb {
 	return Breadcrumb{Element: el}
 }
 
-func materialFor(cfg config, m metrics) ui.Material {
-	switch cfg.skin {
+func materialFor(cfg config, sk skin, m metrics) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear}
 	case skinLens:

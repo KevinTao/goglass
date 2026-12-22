@@ -17,21 +17,55 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 // Item is one collapsible section of an accordion.
 type Item struct {
-	Title       string
-	Subtitle    string
-	Leading     *ui.SVG
-	Badge       string
-	Body        func()
-	DefaultOpen bool
+	Title        string
+	TitleFunc    func() string
+	Subtitle     string
+	SubtitleFunc func() string
+	Leading      *ui.SVG
+	Badge        string
+	BadgeFunc    func() string
+	Body         func()
+	DefaultOpen  bool
 	// Open optionally controls this item's expanded state externally.
-	Open     *ui.Signal[bool]
-	Disabled bool
+	// Clicking the header automatically writes back to Open (Open.Set(next)).
+	Open         *ui.Signal[bool]
+	Disabled     bool
+	DisabledFunc func() bool
+}
+
+func (it Item) resolveTitle() string {
+	if it.TitleFunc != nil {
+		return it.TitleFunc()
+	}
+	return it.Title
+}
+
+func (it Item) resolveSubtitle() string {
+	if it.SubtitleFunc != nil {
+		return it.SubtitleFunc()
+	}
+	return it.Subtitle
+}
+
+func (it Item) resolveBadge() string {
+	if it.BadgeFunc != nil {
+		return it.BadgeFunc()
+	}
+	return it.Badge
+}
+
+func (it Item) isDisabled() bool {
+	if it.DisabledFunc != nil {
+		return it.DisabledFunc()
+	}
+	return it.Disabled
 }
 
 // Option configures an accordion before New builds it.
@@ -64,40 +98,54 @@ func ItemIDs(ids []string) Option {
 	return optionFunc(func(cfg *config) { cfg.itemIDs = ids })
 }
 
-// Solid draws the accordion on the card's glass pane (default).
-func Solid(solid bool) Option {
+// Skin selects the accordion surface skin (Solid, Liquid, or Lens) and updates
+// in place without rebuilding the accordion subtree when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the accordion on the card's glass pane (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the accordion on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the accordion with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the accordion with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -117,8 +165,26 @@ type config struct {
 	small    bool
 	onToggle func(int, bool)
 	skin     skin
+	skinFn   func() theme.Skin
 	face     ui.Material
 	itemIDs  []string
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Accordion is a built accordion element.
@@ -178,25 +244,31 @@ func New(items []Item, opts ...Option) Accordion {
 		return Accordion{Element: el}
 	}
 
-	switch cfg.skin {
-	case skinLiquid:
-		el.Material(glass.Glass{})
-	case skinLens:
-		el.Material(liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
-	case skinCustom:
-		if cfg.face != nil {
-			el.Material(cfg.face)
-		} else {
+	ui.Effect(func() {
+		t := readTheme()
+		switch cfg.resolveSkin() {
+		case skinLiquid:
 			el.Material(glass.Glass{})
+		case skinLens:
+			el.Material(liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
+		case skinCustom:
+			if cfg.face != nil {
+				el.Material(cfg.face)
+			} else {
+				el.Material(glass.Glass{})
+			}
+		default:
+			el.Material(face.Pane(t.Blur, t.Card))
 		}
-	default:
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-		ui.Effect(func() { readTheme(); el.Repaint() })
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			card.Edge(t, t.Radius)(p, r)
-		})
-	}
+		el.Repaint()
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if ui.Untrack(cfg.resolveSkin) != skinSolid {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		card.Edge(t, t.Radius)(p, r)
+	})
 	el.Style(sty.Dynamic(func() sty.Attr {
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -14, Color: t.Shade})
@@ -216,31 +288,37 @@ func New(items []Item, opts ...Option) Accordion {
 				}
 				hdr := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Padding(padY, padX), sty.Gap(10), sty.Align(sty.Center), sty.Justify(sty.Start)).
 					FocusRing(false).
-					Disabled(item.Disabled).
+					Disabled(item.isDisabled).
 					Key(content.states[i].Key).Expanded(open).Style(sty.Cursor(sty.CursorPointer))
-				if item.Title != "" {
-					hdr.Label(item.Title)
+				if item.Title != "" || item.TitleFunc != nil {
+					hdr.Label(item.resolveTitle)
 				}
 				face.FocusInsetFrom(hdr, readTheme, nil)
 				hover := ui.NewSignal(false)
 				hdr.OnHover(hover.Set)
-				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.Disabled) }, motion.Color)
+				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.isDisabled()) }, motion.Color)
 				hdr.Style(sty.Background(func() sty.Color { return readTheme().HoverFaint.Alpha(hov.Get()) }))
 				hdr.Children(func() {
 					if item.Leading != nil {
 						ui.Icon(item.Leading).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					}
 					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
-						if item.Title != "" {
-							ui.Text(item.Title).Style(sty.FontSize(font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+						if item.Title != "" || item.TitleFunc != nil {
+							ui.Show(func() bool { return item.resolveTitle() != "" }, func() {
+								ui.Text(item.resolveTitle).Style(sty.FontSize(font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+							})
 						}
-						if item.Subtitle != "" {
-							ui.Text(item.Subtitle).Style(sty.FontSize(font-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+						if item.Subtitle != "" || item.SubtitleFunc != nil {
+							ui.Show(func() bool { return item.resolveSubtitle() != "" }, func() {
+								ui.Text(item.resolveSubtitle).Style(sty.FontSize(font-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+							})
 						}
 					})
-					if item.Badge != "" {
-						ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-							ui.Text(item.Badge).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+					if item.Badge != "" || item.BadgeFunc != nil {
+						ui.Show(func() bool { return item.resolveBadge() != "" }, func() {
+							ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+								ui.Text(item.resolveBadge).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+							})
 						})
 					}
 					angle := ui.AnimateTo(func() float32 { return motion.Bool(open.Get()) * 180 }, motion.Toggle)

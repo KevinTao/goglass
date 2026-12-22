@@ -822,9 +822,14 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
+	other, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards")
+	if !ok {
+		t.Fatal("no Cards item")
+	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
+	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 10
 	runAt := func() int {
-		run, _ := brightRun(tt, x, 0, 220, 35)
+		run, _ := brightRun(tt, x, 0, 220, thresh)
 		return run
 	}
 	rest := runAt()
@@ -862,8 +867,9 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 		t.Fatal("no Cards item")
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
+	thresh := tt.Image().RGBAAt(x, int(target.Bounds.Y+target.Bounds.H/2)).R + 10
 	run := func() int {
-		r, _ := brightRun(tt, x, 0, 220, 35)
+		r, _ := brightRun(tt, x, 0, 220, thresh)
 		return r
 	}
 	rest := run()
@@ -900,14 +906,15 @@ func TestPaneJelliesWhileDragged(t *testing.T) {
 	from, _ := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	to, _ := tt.AccessByRole(ui.RoleTreeItem, "Cards")
 	x := int(from.Bounds.X + from.Bounds.W - 40)
-	rest, _ := brightRun(tt, x, 0, 220, 205)
+	thresh := tt.Image().RGBAAt(x, int(to.Bounds.Y+to.Bounds.H/2)).R + 10
+	rest, _ := brightRun(tt, x, 0, 220, thresh)
 	tt.Press(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2}, 0)
 	tt.Frame()
 	most := 0
 	for i := 1; i <= 12; i++ {
 		tt.MoveTo(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: to.Bounds.Y + to.Bounds.H/2 + float32(i)*8})
 		tt.Advance(16 * time.Millisecond)
-		if run, _ := brightRun(tt, x, 0, 220, 205); run > most {
+		if run, _ := brightRun(tt, x, 0, 220, thresh); run > most {
 			most = run
 		}
 	}
@@ -929,9 +936,14 @@ func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
 	if !ok {
 		t.Fatal("no item")
 	}
+	other, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards")
+	if !ok {
+		t.Fatal("no Cards item")
+	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
+	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 10
 	top := func() int {
-		_, y := brightRun(tt, x, 0, 220, 205)
+		_, y := brightRun(tt, x, 0, 220, thresh)
 		return y
 	}
 	rest := top()

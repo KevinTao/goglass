@@ -137,17 +137,29 @@ func Filter[V ui.StringValue](query V) Option {
 
 // MaxHeight caps the scrollable body height in DIPs while keeping the column
 // header fixed at the top. A non-positive value renders all rows without a
-// dedicated scroll container.
-func MaxHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.maxHeight = dips })
+// dedicated scroll container. Supports static or reactive values.Float32Value;
+// resizing MaxHeight updates the viewport in place without losing scroll state.
+func MaxHeight[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.maxHeight = read })
 }
 
 // FixedRowHeight builds only the rows around the scroll viewport. Use it
 // with MaxHeight for rows with the same exact height. Custom cell content
 // must fit within that height. Tables with expand or reorder behavior use
-// their full row layout.
-func FixedRowHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.fixedRowHeight = dips })
+// their full row layout. Supports static or reactive values.Float32Value.
+func FixedRowHeight[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.fixedRowHeight = read })
+}
+
+// Rows binds a reactive data source (slice, getter, Signal, Memo, or Async) so
+// filtering, sorting, or updating rows reuses the table shell, column widths,
+// and scroll state in place. When provided, it overrides the initial rows slice
+// passed to New.
+func Rows[V ui.ListValue[Row]](rows V) Option {
+	read := values.List[Row](rows)
+	return optionFunc(func(cfg *config) { cfg.rows = read })
 }
 
 // Striped tints alternating body rows with a subtle fill.
@@ -161,9 +173,10 @@ func Small(small bool) Option {
 }
 
 // EmptyText sets the fallback message shown when rows is empty or filtered to
-// zero matches ("No data" by default).
-func EmptyText(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.emptyText = text })
+// zero matches ("No data" by default). Supports reactive ui.StringValue.
+func EmptyText[V ui.StringValue](text V) Option {
+	read := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.emptyText = read })
 }
 
 // OnSelect runs fn whenever a row is clicked.
@@ -177,33 +190,42 @@ func OnSort(fn func(col int, asc bool)) Option {
 }
 
 // Solid draws the table frame as the stylesheet's glass card (default).
-func Solid(solid bool) Option {
+// Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the table frame on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the table frame with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the table frame's surface material family (Solid, Liquid, or
+// Lens) and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -211,6 +233,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -232,11 +255,12 @@ type config struct {
 	reorderable    bool
 	resizable      bool
 	filter         func() string
-	maxHeight      float32
-	fixedRowHeight float32
+	rows           func() []Row
+	maxHeight      func() float32
+	fixedRowHeight func() float32
 	striped        bool
 	small          bool
-	emptyText      string
+	emptyText      func() string
 	onSelect       func(int)
 	onCheck        func(int, bool)
 	onCheckAll     func(bool)
@@ -245,7 +269,39 @@ type config struct {
 	onResize       func(int, float32)
 	onExpand       func(int, bool)
 	skin           skin
+	skinFunc       func() theme.Skin
 	face           ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) getMaxHeight() float32 {
+	if cfg.maxHeight != nil {
+		return cfg.maxHeight()
+	}
+	return 0
+}
+
+func (cfg config) getFixedRowHeight() float32 {
+	if cfg.fixedRowHeight != nil {
+		return cfg.fixedRowHeight()
+	}
+	return 0
 }
 
 // Table is a built data table element.
@@ -290,10 +346,12 @@ var (
 	bloomSpring   = ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0.10}}
 )
 
-// New builds a glass data table with columns and rows.
+// New builds a glass data table with columns and rows. When Selected is bound,
+// clicking a row automatically writes its original index back to the signal
+// and invokes OnSelect.
 func New(columns []Column, rows []Row, opts ...Option) Table {
 	c := ui.Current()
-	cfg := config{emptyText: "No data", filter: func() string { return "" }}
+	cfg := config{emptyText: func() string { return "No data" }, filter: func() string { return "" }}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -311,21 +369,50 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 	if !el.Valid() {
 		return Table{Element: el}
 	}
-	mat := materialFor(cfg)
-	if mat != nil {
-		el.Material(mat)
-	} else {
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-		ui.Effect(func() { readTheme(); el.Repaint() })
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-			}, 1)
+	var isSolid bool
+	var prevMat ui.Material
+	ui.Effect(func() {
+		readTheme()
+		mat := materialFor(cfg)
+		if mat != nil {
+			isSolid = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			isSolid = true
+			prevMat = nil
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		}
+		el.Repaint()
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !isSolid {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+		}, 1)
+	})
+
+	initialRows := rows
+	if cfg.rows != nil {
+		initialRows = ui.Untrack(cfg.rows)
+	}
+	data := ui.NewSignalFunc(initialRows, func(a, b []Row) bool { return false })
+	if cfg.rows != nil {
+		first := true
+		ui.Effect(func() {
+			next := cfg.rows()
+			if first {
+				first = false
+				return
+			}
+			data.Set(next)
 		})
 	}
-
-	data := ui.NewSignalFunc(rows, func(a, b []Row) bool { return false })
+	hasMaxHeight := ui.NewMemo(func() bool { return cfg.getMaxHeight() > 0 })
 	st := &tableState{scroll: ui.NewScrollState(), widths: make([]*ui.Signal[float32], len(columns))}
 	for i, col := range columns {
 		st.widths[i] = ui.NewSignal(col.Width)
@@ -373,10 +460,11 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 			}
 			reorderEnabled := cfg.reorderable || cfg.onReorder != nil
 			selectable := cfg.selected != nil || cfg.onSelect != nil
-			virtual := cfg.maxHeight > 0 && cfg.fixedRowHeight > 0 &&
-				!math.IsInf(float64(cfg.fixedRowHeight), 0) && !hasExpand && !reorderEnabled
+			fixedH := cfg.getFixedRowHeight()
+			virtual := hasMaxHeight.Get() && fixedH > 0 &&
+				!math.IsInf(float64(fixedH), 0) && !hasExpand && !reorderEnabled
 			if virtual {
-				rowH = cfg.fixedRowHeight
+				rowH = fixedH
 				el.RowCount(len(visible) + 1)
 			}
 			selectRow := func(ri int) {
@@ -579,8 +667,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					if !virtual {
 						return window{0, len(visible)}
 					}
-					y := min(st.scroll.Y(), max(0, float32(len(visible))*rowH-cfg.maxHeight))
-					start, end := fixedRowWindow(y, cfg.maxHeight, rowH, len(visible))
+					mh := cfg.getMaxHeight()
+					y := min(st.scroll.Y(), max(0, float32(len(visible))*rowH-mh))
+					start, end := fixedRowWindow(y, mh, rowH, len(visible))
 					return window{start, end}
 				})
 				if virtual {
@@ -898,7 +987,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 												continue
 											}
 											top := float32(i) * rowH
-											st.scroll.ScrollTo(0, min(top, max(st.scroll.Y(), top+rowH-cfg.maxHeight)))
+											st.scroll.ScrollTo(0, min(top, max(st.scroll.Y(), top+rowH-ui.Untrack(cfg.getMaxHeight))))
 											if target := built[next]; target.Valid() {
 												target.Focus(ui.FocusOptions{PreventScroll: true})
 											} else {
@@ -958,8 +1047,8 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 { return float32(len(visible)-shown.Get().end) * rowH }), sty.Shrink(0)).AccessHidden(true)
 				}
 			}
-			if cfg.maxHeight > 0 {
-				bodyEl = ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(cfg.maxHeight))
+			if hasMaxHeight.Get() {
+				bodyEl = ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(cfg.getMaxHeight))
 				bodyEl.TrackScroll(st.scroll)
 				bodyEl.Children(func() {
 					bodyContent = ui.Column().Style(sty.Width(sty.Fill))
@@ -1277,7 +1366,7 @@ func applyColumnLayout(el ui.Element, col Column, width *ui.Signal[float32]) {
 }
 
 func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

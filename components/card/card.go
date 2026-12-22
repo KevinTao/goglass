@@ -45,9 +45,9 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(c *config) { f(c) }
 
-// Title is the card's heading.
-func Title(title string) Option {
-	return optionFunc(func(c *config) { c.title = title })
+// Title is the card's heading. Supports reactive ui.StringValue.
+func Title[V ui.StringValue](title V) Option {
+	return optionFunc(func(c *config) { c.title = values.String(title) })
 }
 
 // Description is the line under the title, in the muted color.
@@ -79,37 +79,45 @@ func Small(small bool) Option {
 
 // Solid draws the card's pane as the stylesheet does: smoked glass with its
 // rim, inner line and hairline. It is the default, so it is only needed to take
-// a card back from another face.
-func Solid(solid bool) Option {
+// a card back from another face. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(c *config) {
-		if solid {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
 // Liquid draws the card's pane with mygo's glass plugin instead of the
 // stylesheet's: what is behind it shows through, frosted and bent near its
-// edges, with no fill of its own.
-func Liquid(liquid bool) Option {
+// edges, with no fill of its own. Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(c *config) {
-		if liquid {
-			c.skin = skinLiquid
-		} else {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
 // Lens draws the card's pane with goglass's own Liquid Glass, the reference
 // implementation's optics: a frosted Regular pane with a specular rim.
-func Lens(lens bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(c *config) {
-		if lens {
-			c.skin = skinLens
-		} else {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		c.skin = ui.Untrack(c.resolveSkin)
+	})
+}
+
+// Skin selects the card's surface material family (Solid, Liquid, or Lens) and
+// updates it in place without rebuilding the card subtree when given a reactive
+// theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(c *config) {
+		c.skinFunc = read
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
@@ -118,6 +126,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(c *config) {
 		c.skin = skinCustom
+		c.skinFunc = nil
 		c.liquidWith = m
 	})
 }
@@ -258,7 +267,7 @@ const (
 )
 
 type config struct {
-	title           string
+	title           func() string
 	description     func() string
 	action, content func()
 	footer          func()
@@ -266,6 +275,7 @@ type config struct {
 	interactive     bool
 	onClick         func()
 	skin            skin
+	skinFunc        func() theme.Skin
 	liquidWith      ui.Material
 	lightEffect     LightEffect
 	lightColor      sty.Color
@@ -278,6 +288,23 @@ type config struct {
 	animated        bool
 	dragFollow      bool
 	pressGrow       bool
+}
+
+func (c config) resolveSkin() skin {
+	if c.skin == skinCustom {
+		return skinCustom
+	}
+	if c.skinFunc != nil {
+		switch c.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return c.skin
 }
 
 // New builds a card showing the sections its options give, in that order.
@@ -301,7 +328,7 @@ func New(opts ...Option) Card {
 	var el ui.Element
 	if cfg.interactive {
 		el = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(radius), sty.Align(sty.Stretch)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
-		if cfg.title != "" {
+		if cfg.title != nil {
 			el.Label(cfg.title)
 		}
 		if cfg.onClick != nil {
@@ -312,28 +339,38 @@ func New(opts ...Option) Card {
 	}
 	var drawEdge bool
 	var mat ui.Material
-	switch cfg.skin {
-	case skinLiquid:
-		mat = glass.Glass{}
-		el.Material(mat)
-	case skinLens:
-		mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
-		el.Material(mat)
-	case skinCustom:
-		if cfg.liquidWith != nil {
-			mat = cfg.liquidWith
-			if lens, ok := mat.(liquid.Material); ok && lens.Interactive {
-				mat = lens.WithInteraction()
-			}
-		} else {
+	var prevMat ui.Material
+	ui.Effect(func() {
+		readTheme()
+		sk := cfg.resolveSkin()
+		mat = nil
+		switch sk {
+		case skinLiquid:
 			mat = glass.Glass{}
+		case skinLens:
+			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
+		case skinCustom:
+			if cfg.liquidWith != nil {
+				mat = cfg.liquidWith
+				if lens, ok := mat.(liquid.Material); ok && lens.Interactive {
+					mat = lens.WithInteraction()
+				}
+			} else {
+				mat = glass.Glass{}
+			}
 		}
-		el.Material(mat)
-	default:
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-		drawEdge = true
-	}
-	ui.Effect(func() { readTheme(); el.Repaint() })
+		if mat != nil {
+			drawEdge = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			drawEdge = true
+			prevMat = nil
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		}
+		el.Repaint()
+	})
 	el.Style(sty.Dynamic(func() sty.Attr {
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade})
@@ -502,22 +539,25 @@ type glowBoxer interface {
 // footer's fill and hairline run its full width.
 func sections(readTheme func() theme.Theme, el ui.Element, cfg config, spacing float32) {
 	el.Style(sty.Gap(spacing), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-	hasHeader := cfg.title != "" || cfg.action != nil
-	if !hasHeader && cfg.content == nil && cfg.footer == nil && cfg.description == nil {
+	hasStaticHeader := cfg.action != nil
+	if !hasStaticHeader && cfg.title == nil && cfg.content == nil && cfg.footer == nil && cfg.description == nil {
 		return
 	}
-	if !hasHeader && cfg.content == nil && cfg.footer == nil {
-		el.Style(sty.When(func() bool { return cfg.description() != "" }, sty.Padding(spacing, 0)))
+	hasHeaderText := func() bool {
+		return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "")
+	}
+	if !hasStaticHeader && cfg.content == nil && cfg.footer == nil {
+		el.Style(sty.When(hasHeaderText, sty.Padding(spacing, 0)))
 	} else if cfg.footer != nil {
 		el.Style(sty.Padding(spacing, 0, 0, 0))
 	} else {
 		el.Style(sty.Padding(spacing, 0, spacing, 0))
 	}
 	el.Children(func() {
-		if hasHeader {
+		if hasStaticHeader {
 			header(readTheme, cfg, spacing)
-		} else if cfg.description != nil {
-			ui.Show(func() bool { return cfg.description() != "" }, func() { header(readTheme, cfg, spacing) })
+		} else if cfg.title != nil || cfg.description != nil {
+			ui.Show(hasHeaderText, func() { header(readTheme, cfg, spacing) })
 		}
 		if cfg.content != nil {
 			ui.Column().Style(sty.Padding(0, spacing, 0, spacing)).Children(cfg.content)
@@ -538,8 +578,10 @@ func header(readTheme func() theme.Theme, cfg config, spacing float32) {
 		size = 14
 	}
 	titles := func() {
-		if cfg.title != "" {
-			ui.Text(cfg.title).Style(sty.FontSize(size), sty.FontWeight(500), sty.LineHeight(1.35), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+		if cfg.title != nil {
+			ui.Show(func() bool { return cfg.title() != "" }, func() {
+				ui.Text(cfg.title).Style(sty.FontSize(size), sty.FontWeight(500), sty.LineHeight(1.35), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+			})
 		}
 		if cfg.description != nil {
 			ui.Show(func() bool { return cfg.description() != "" }, func() {

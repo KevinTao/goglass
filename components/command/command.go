@@ -18,6 +18,7 @@ import (
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -41,24 +42,32 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Placeholder sets the search input's placeholder text.
-func Placeholder(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.placeholder = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Placeholder[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.placeholder = fn })
 }
 
 // EmptyText sets the message shown when no commands match the current query.
-func EmptyText(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.emptyText = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func EmptyText[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.emptyText = fn })
 }
 
 // Width sets the palette panel's target width in DIPs (500 by default).
-func Width(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.width = dips })
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func Width[V values.Float32Value](dips V) Option {
+	fn := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.width = fn })
 }
 
 // MaxHeight sets the maximum height of the scrollable results list in DIPs
 // (320 by default).
-func MaxHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.maxHeight = dips })
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func MaxHeight[V values.Float32Value](dips V) Option {
+	fn := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.maxHeight = fn })
 }
 
 // OnSelect runs fn with the chosen item's original index in items.
@@ -71,40 +80,54 @@ func OnDismiss(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
 }
 
-// Solid draws the palette as the stylesheet's thickest popover pane (default).
-func Solid(solid bool) Option {
+// Skin selects the palette surface skin (Solid, Liquid, or Lens) and updates
+// in place without rebuilding the palette when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the palette as the stylesheet's thickest popover pane (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the palette on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the palette with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the palette with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -120,14 +143,32 @@ const (
 )
 
 type config struct {
-	placeholder string
-	emptyText   string
-	width       float32
-	maxHeight   float32
+	placeholder func() string
+	emptyText   func() string
+	width       func() float32
+	maxHeight   func() float32
 	onSelect    func(int)
 	onDismiss   func()
 	skin        skin
+	skinFn      func() theme.Skin
 	face        ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Command is a built command palette. It embeds the panel ui.Element (invalid
@@ -153,10 +194,10 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 	c := ui.Current()
 
 	cfg := config{
-		placeholder: "Type a command or search…",
-		emptyText:   "No matching commands",
-		width:       500,
-		maxHeight:   320,
+		placeholder: func() string { return "Type a command or search…" },
+		emptyText:   func() string { return "No matching commands" },
+		width:       func() float32 { return 500 },
+		maxHeight:   func() float32 { return 320 },
 	}
 	for _, o := range opts {
 		if o != nil {
@@ -178,7 +219,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		view.Element = panel
 		window := c.Size()
-		width := func() float32 { return min(cfg.width, max(window.Get().Width-40, 260)) }
+		width := func() float32 { return min(cfg.width(), max(window.Get().Width-40, 260)) }
 
 		scrimFade := motion.Enter(backdrop, motion.FastFade)
 		backdrop.Style(sty.Background(func() sty.Color {
@@ -197,22 +238,27 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			}),
 		)
 
-		mat := materialFor(cfg)
-		if mat != nil {
-			panel.Material(mat)
-		} else {
-			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-			ui.Effect(func() { readTheme(); panel.Repaint() })
-			panel.Draw(func(p *ui.Painter, r ui.Rect) {
-				t := ui.Untrack(readTheme)
-				rad := t.Radius * 1.4
-				face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
-					{Y: t.Hairline, C: t.Rim},
-					{Y: -t.Hairline, C: t.PopoverUnder},
-				}, 1)
-				face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
-			})
-		}
+		ui.Effect(func() {
+			t := readTheme()
+			if mat := materialFor(cfg, cfg.resolveSkin()); mat != nil {
+				panel.Material(mat)
+			} else {
+				panel.Material(face.Pane(t.Blur, t.Popover))
+			}
+			panel.Repaint()
+		})
+		panel.Draw(func(p *ui.Painter, r ui.Rect) {
+			if materialFor(cfg, ui.Untrack(cfg.resolveSkin)) != nil {
+				return
+			}
+			t := ui.Untrack(readTheme)
+			rad := t.Radius * 1.4
+			face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
+				{Y: t.Hairline, C: t.Rim},
+				{Y: -t.Hairline, C: t.PopoverUnder},
+			}, 1)
+			face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
+		})
 
 		pop := motion.Enter(panel, motion.Pop)
 		panel.Style(sty.Dynamic(func() sty.Attr {
@@ -419,8 +465,8 @@ func stepEnabled(items []Item, filtered []int, cur, dir int) int {
 	return cur
 }
 
-func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+func materialFor(cfg config, sk skin) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

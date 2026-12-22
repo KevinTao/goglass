@@ -52,6 +52,7 @@ import (
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -90,18 +91,29 @@ func (s Size) apply(cfg *config) { cfg.size = s }
 type Item struct {
 	// Label is what the segment shows and what screen readers call it.
 	Label string
+	// LabelFunc optionally supplies a reactive label that updates in place
+	// without rebuilding the control or interrupting its slide spring. When
+	// non-nil, it takes precedence over Label.
+	LabelFunc func() string
 	// Name is what screen readers call a segment shown as an icon alone.
 	Name string
 	// Leading is an optional icon shown before the label.
 	Leading *ui.SVG
 	// Badge is an optional short status or count pill shown beside the label.
 	Badge string
+	// BadgeFunc optionally supplies a reactive badge string that updates in
+	// place without rebuilding the control or interrupting its slide spring.
+	// When non-nil, it takes precedence over Badge.
+	BadgeFunc func() string
 	// Tint is an optional semantic color for this segment's active glass capsule
 	// and luminous edge. A zero value (or sty.Transparent) uses neutral glass.
 	Tint sty.Color
 	// Disabled leaves the segment out of pointer and keyboard interaction at
 	// half opacity.
 	Disabled bool
+	// DisabledFunc optionally supplies a reactive disabled state that updates
+	// in place. When non-nil, it takes precedence over Disabled.
+	DisabledFunc func() bool
 }
 
 // Labels creates items from label strings alone.
@@ -122,36 +134,43 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Solid draws the control as the stylesheet's muted tray with a solid glass
 // capsule lying in it. The control is frosted glass by default; Solid(false)
-// returns it to the default.
-func Solid(solid bool) Option {
+// returns it to the default. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skin = skinSolid
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
 	})
 }
 
 // Liquid draws the bar and its capsule with mygo's clear glass plugin.
-func Liquid(liquid bool) Option {
+// Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skin = skinLiquid
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinDefault)
 	})
 }
 
 // Lens draws the bar and its capsule with goglass's Liquid Glass optics.
-func Lens(lens bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skin = skinLens
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinDefault)
+	})
+}
+
+// Skin selects the segmented control's surface material family (Default/Frosted,
+// Solid, Liquid, or Lens) and updates it in place without rebuilding the bar or
+// interrupting slide animations when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinFrost
+		cfg.skinFunc = read
 	})
 }
 
@@ -163,6 +182,7 @@ type Face func(t theme.Theme, tint sty.Color) (bar, pane ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -172,9 +192,10 @@ func Equal(equal bool) Option {
 	return optionFunc(func(cfg *config) { cfg.equal = equal })
 }
 
-// Disabled disables the entire segmented control.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled disables the entire segmented control. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	read := values.Bool(disabled)
+	return optionFunc(func(cfg *config) { cfg.disabled = read })
 }
 
 type indexValue interface{ int | *ui.Signal[int] }
@@ -230,9 +251,10 @@ type config struct {
 	size     Size
 	name     string
 	skin     skin
+	skinFunc func() theme.Skin
 	face     Face
 	equal    bool
-	disabled bool
+	disabled func() bool
 	pill     bool
 	pillSet  bool
 	pending  func() int
@@ -240,11 +262,61 @@ type config struct {
 	onSelect func(int)
 }
 
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinSolid:
+			return skinSolid
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinFrost
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool {
+	if cfg.disabled != nil {
+		return cfg.disabled()
+	}
+	return false
+}
+
 func (cfg config) isCapsule() bool {
 	if cfg.pillSet {
 		return cfg.pill
 	}
-	return cfg.skin != skinSolid
+	return cfg.resolveSkin() != skinSolid
+}
+
+func itemLabel(it Item) func() string {
+	if it.LabelFunc != nil {
+		return it.LabelFunc
+	}
+	s := it.Label
+	return func() string { return s }
+}
+
+func itemBadge(it Item) func() string {
+	if it.BadgeFunc != nil {
+		return it.BadgeFunc
+	}
+	s := it.Badge
+	return func() string { return s }
+}
+
+func itemDisabled(it Item) func() bool {
+	if it.DisabledFunc != nil {
+		return it.DisabledFunc
+	}
+	d := it.Disabled
+	return func() bool { return d }
 }
 
 // Pill controls whether the control and its sliding thumb are rounded into
@@ -357,45 +429,72 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		return sty.Color{}
 	}, ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 	s.tint = tint.Peek()
-	bar, pane := materials(ui.Untrack(readTheme), cfg, s.tint)
-	if cfg.skin == skinCustom {
-		bar = liquid.PreserveInteraction(bar, nil)
+	curSkin := ui.Untrack(cfg.resolveSkin)
+	t0 := ui.Untrack(readTheme)
+	bar, pane := materialsFor(t0, curSkin, cfg.face, s.tint)
+	bar = liquid.PreserveInteraction(bar, nil)
+	solidPane := func(t theme.Theme, sk skin) ui.Material {
+		if sk == skinSolid {
+			fill := t.Panel
+			if t.Dark {
+				fill = t.Card
+			}
+			return face.Pane(t.Blur, fill)
+		}
+		return nil
 	}
 	if bar != nil {
 		list.Material(bar)
+	} else if sp := solidPane(t0, curSkin); sp != nil {
+		list.Material(sp)
 	}
 	hasBar := ui.NewSignal(bar != nil)
-	if cfg.skin == skinSolid || cfg.skin == skinCustom {
-		list.Style(sty.Dynamic(func() sty.Attr {
-			if hasBar.Get() {
-				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
-			}
-			t := readTheme()
-			return sty.Of(
-				sty.Background(t.Muted),
-				sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
-			)
-		}))
+	list.Style(sty.Dynamic(func() sty.Attr {
+		if hasBar.Get() {
+			return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+		}
+		t := readTheme()
+		return sty.Of(
+			sty.Background(sty.Color{}),
+			sty.Shadow(
+				sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact},
+				sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade},
+			),
+		)
+	}))
+	type skinTheme struct {
+		t theme.Theme
+		s skin
 	}
-	ui.Watch(readTheme, func(t, _ theme.Theme) {
-		b, p := materials(t, cfg, tint.Peek())
+	ui.Watch(func() skinTheme {
+		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+	}, func(next, prev skinTheme) {
+		curSkin = next.s
+		b, p := materialsFor(next.t, next.s, cfg.face, tint.Peek())
 		pane = p
-		if cfg.skin == skinCustom {
+		if next.s != prev.s || next.s == skinCustom || (next.s == skinSolid && (next.t.Dark != prev.t.Dark || next.t.Blur != prev.t.Blur || next.t.Card != prev.t.Card)) {
 			b = liquid.PreserveInteraction(b, bar)
 			bar = b
-			list.Material(b)
+			if b != nil {
+				list.Material(b)
+			} else {
+				list.Material(solidPane(next.t, next.s))
+			}
 			hasBar.Set(b != nil)
 		}
 		list.Repaint()
 	})
 
 	s.disabled = make([]bool, len(items))
+	disabledFns := make([]func() bool, len(items))
 	for i, item := range items {
-		s.disabled[i] = cfg.disabled || item.Disabled
+		itDis := itemDisabled(item)
+		disabledFns[i] = func() bool { return cfg.isDisabled() || itDis() }
+		s.disabled[i] = ui.Untrack(disabledFns[i])
 	}
 
 	choose := func(chosen int) {
-		if chosen < 0 || chosen >= len(items) || s.disabled[chosen] {
+		if chosen < 0 || chosen >= len(items) || ui.Untrack(disabledFns[chosen]) {
 			return
 		}
 		if preview := pending(); preview == chosen || (preview < 0 && chosen == selected.Peek()) {
@@ -410,21 +509,35 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 
 	list.Children(func() {
 		for i, item := range items {
-			disabled := s.disabled[i]
+			labelFn := itemLabel(item)
+			badgeFn := itemBadge(item)
+			disFn := disabledFns[i]
 			seg := ui.ButtonBase().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
 				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			seg.Role(ui.RoleRadio).Checked(func() bool { return i == selected.Get() })
 			if cfg.equal {
 				seg.Style(sty.Grow(1))
 			}
-			if disabled {
+			if cfg.disabled != nil || item.DisabledFunc != nil {
+				seg.Disabled(disFn)
+			} else if item.Disabled {
 				seg.Disabled(true)
 			}
-			switch {
-			case item.Label != "":
-				seg.Label(item.Label)
-			case item.Name != "":
-				seg.Label(item.Name)
+			if item.LabelFunc != nil {
+				name := item.Name
+				seg.Label(func() string {
+					if s := labelFn(); s != "" {
+						return s
+					}
+					return name
+				})
+			} else {
+				switch {
+				case item.Label != "":
+					seg.Label(item.Label)
+				case item.Name != "":
+					seg.Label(item.Name)
+				}
 			}
 
 			isPending := func() bool { return i == pending() }
@@ -438,10 +551,20 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 						ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 					}
 				})
-				if item.Label != "" {
+				if item.LabelFunc != nil {
+					ui.Show(func() bool { return labelFn() != "" }, func() {
+						ui.Text(labelFn).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
+					})
+				} else if item.Label != "" {
 					ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 				}
-				if item.Badge != "" {
+				if item.BadgeFunc != nil {
+					ui.Show(func() bool { return badgeFn() != "" }, func() {
+						ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+							ui.Text(badgeFn).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
+						})
+					})
+				} else if item.Badge != "" {
 					ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 						ui.Text(item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 					})
@@ -458,9 +581,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 	for i, seg := range elems {
 		hover := ui.NewSignal(false)
 		seg.OnHover(hover.Set)
+		disFn := disabledFns[i]
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
-			if selected.Get() == i || i == pending() || hover.Get() && !s.disabled[i] {
+			if selected.Get() == i || i == pending() || hover.Get() && !disFn() {
 				return t.Foreground
 			}
 			return theme.Solid(t.Foreground, 60)
@@ -481,7 +605,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 	})
 	list.Style(sty.Scale(feedback.Lift.Get))
 	active := func(p *ui.Painter) bool {
-		return !p.Preferences().ReduceTransparency && b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
+		return !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -507,9 +631,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 			}
 			if s.tint != tint.Peek() {
 				s.tint = tint.Peek()
-				b, p := materials(ui.Untrack(readTheme), cfg, s.tint)
+				b, p := materialsFor(ui.Untrack(readTheme), curSkin, cfg.face, s.tint)
 				pane = p
-				if cfg.skin == skinCustom {
+				if curSkin == skinCustom {
 					b = liquid.PreserveInteraction(b, bar)
 					bar = b
 					hasBar.Set(bar != nil)
@@ -616,9 +740,9 @@ func paneGlassTint(t theme.Theme, tint sty.Color) sty.Color {
 	return tint.Alpha(a * float32(tint.A) / 255)
 }
 
-func materials(t theme.Theme, cfg config, tint sty.Color) (ui.Material, ui.Material) {
+func materialsFor(t theme.Theme, s skin, custom Face, tint sty.Color) (ui.Material, ui.Material) {
 	gt := paneGlassTint(t, tint)
-	switch cfg.skin {
+	switch s {
 	case skinFrost:
 		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Regular, Tint: gt}
 	case skinLiquid:
@@ -630,8 +754,8 @@ func materials(t theme.Theme, cfg config, tint sty.Color) (ui.Material, ui.Mater
 			Style: liquid.Regular, Tint: gt, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
-		if cfg.face != nil {
-			return cfg.face(t, tint)
+		if custom != nil {
+			return custom(t, tint)
 		}
 	}
 	return nil, nil
@@ -834,6 +958,17 @@ func paneRadii(box, container ui.Rect, m metrics, s *state, capsule bool, scale 
 }
 
 func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool, pendingActive bool) {
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+		trayR := corner.Uniform(m.radius)
+		if b.cfg.isCapsule() {
+			trayR = corner.Capsule(r.W, r.H)
+		}
+		face.DrawRadii(p, r, trayR, 0, sty.Color{}, sty.Color{}, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+			{Spread: t.Hairline, C: t.Inner},
+		}, 1)
+		face.RingRadii(p, r, trayR, t.Hairline, t.Edge)
+	}
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
@@ -854,14 +989,19 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	}
 
 	_, isLiquid := pane.(liquid.Material)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && b.cfg.skin != skinCustom
+	activeSkin := ui.Untrack(b.cfg.resolveSkin)
+	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
 	if !(lifted && (isLiquid || p.Accelerated())) {
 		paint := func() {
-			switch b.cfg.skin {
+			switch activeSkin {
 			case skinSolid:
 				fill := t.Control
 				edge := t.Edge
 				rim := t.ControlRim
+				if t.Dark {
+					fill = sty.Oklch(1, 0, 0).Alpha(0.14)
+					rim = t.Rim
+				}
 				if ta > 0.004 {
 					mixAmt := float32(0.22)
 					if t.Dark {
@@ -973,7 +1113,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	}
 	fr := s.rects[s.focusIdx]
 	fbox := ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
-	if b.cfg.skin == skinSolid {
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		off, width := float32(1), float32(2)
 		p.Border(ui.Rect{X: fbox.X - off - width, Y: fbox.Y - off - width,
 			W: fbox.W + 2*(off+width), H: fbox.H + 2*(off+width)}, t.FocusLine.Alpha(s.focus), width, m.tabRadius+off+width)

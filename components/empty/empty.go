@@ -18,6 +18,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -30,8 +31,10 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Description sets the muted helper text below the title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Description[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.description = fn })
 }
 
 // Icon sets a custom icon shown above the title.
@@ -55,40 +58,54 @@ func Framed(framed bool) Option {
 	return optionFunc(func(cfg *config) { cfg.framed = framed })
 }
 
-// Solid draws the frame as the stylesheet's glass card (default).
-func Solid(solid bool) Option {
+// Skin selects the frame surface skin (Solid, Liquid, or Lens) and updates in
+// place without rebuilding the empty state when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the frame as the stylesheet's glass card (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the frame on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the frame with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the frame with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -104,14 +121,32 @@ const (
 )
 
 type config struct {
-	description string
+	description func() string
 	icon        *ui.SVG
 	customIcon  bool
 	action      func()
 	small       bool
 	framed      bool
 	skin        skin
+	skinFn      func() theme.Skin
 	face        ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Empty is a built empty-state placeholder element.
@@ -120,8 +155,10 @@ type Empty struct{ ui.Element }
 var defaultIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`))
 
 // New builds an empty-state placeholder with title.
-func New(title string, opts ...Option) Empty {
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string for title.
+func New[V ui.StringValue](title V, opts ...Option) Empty {
 	c := ui.Current()
+	titleFn := values.String(title)
 
 	cfg := config{framed: true}
 	for _, o := range opts {
@@ -147,19 +184,24 @@ func New(title string, opts ...Option) Empty {
 
 	if cfg.framed {
 		el.Style(sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip))
-		mat := materialFor(cfg)
-		if mat != nil {
-			el.Material(mat)
-		} else {
-			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-			ui.Effect(func() { readTheme(); el.Repaint() })
-			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				t := ui.Untrack(readTheme)
-				face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-					{Y: t.Hairline, C: t.Rim},
-				}, 1)
-			})
-		}
+		ui.Effect(func() {
+			t := readTheme()
+			if mat := materialFor(cfg, cfg.resolveSkin()); mat != nil {
+				el.Material(mat)
+			} else {
+				el.Material(face.Pane(t.Blur, t.Card))
+			}
+			el.Repaint()
+		})
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			if materialFor(cfg, ui.Untrack(cfg.resolveSkin)) != nil {
+				return
+			}
+			t := ui.Untrack(readTheme)
+			face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
+				{Y: t.Hairline, C: t.Rim},
+			}, 1)
+		})
 	}
 
 	ic := defaultIcon
@@ -179,11 +221,13 @@ func New(title string, opts ...Option) Empty {
 				ui.Icon(ic).Style(sty.Width(iconSize), sty.Height(iconSize))
 			})
 		}
-		if title != "" {
-			ui.Text(title).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-		}
-		if cfg.description != "" {
-			ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.LineHeight(1.45), sty.MaxWidth(360), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		ui.Show(func() bool { return titleFn() != "" }, func() {
+			ui.Text(titleFn).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+		})
+		if cfg.description != nil {
+			ui.Show(func() bool { return cfg.description() != "" }, func() {
+				ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.LineHeight(1.45), sty.MaxWidth(360), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			})
 		}
 		if cfg.action != nil {
 			ui.Row().Style(sty.Margin(6, 0, 0, 0), sty.Gap(8), sty.Align(sty.Center), sty.Justify(sty.Center)).
@@ -194,8 +238,8 @@ func New(title string, opts ...Option) Empty {
 	return Empty{Element: el}
 }
 
-func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+func materialFor(cfg config, sk skin) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

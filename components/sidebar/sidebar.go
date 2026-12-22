@@ -57,6 +57,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -96,6 +97,10 @@ func (s Size) apply(cfg *config) { cfg.size = s }
 type Item struct {
 	// Label is what the item shows and what screen readers call it.
 	Label string
+	// LabelFunc optionally supplies a reactive label that updates in place
+	// without rebuilding the sidebar or interrupting its slide spring. When
+	// non-nil, it takes precedence over Label.
+	LabelFunc func() string
 	// Name is what screen readers call an item shown as an icon alone, with
 	// no label. An item with a label is named by it.
 	Name string
@@ -105,6 +110,10 @@ type Item struct {
 	// Badge is an optional short status or count pill shown on the right of
 	// the item row.
 	Badge string
+	// BadgeFunc optionally supplies a reactive badge string that updates in
+	// place without rebuilding the sidebar or interrupting its slide spring.
+	// When non-nil, it takes precedence over Badge.
+	BadgeFunc func() string
 	// Children makes the item a submenu: its children are indented below it,
 	// and a click or Right opens it, a click or Left closes it. The item
 	// itself is chosen like any other.
@@ -118,6 +127,9 @@ type Item struct {
 	// Disabled leaves the item out of the pointer's and the keys' way, at
 	// half opacity.
 	Disabled bool
+	// DisabledFunc optionally supplies a reactive disabled state that updates
+	// in place. When non-nil, it takes precedence over Disabled.
+	DisabledFunc func() bool
 }
 
 // Section is a titled group of items, as a rail of destinations often has.
@@ -125,7 +137,10 @@ type Section struct {
 	// Title names the group; "" joins it to the items above without a
 	// heading.
 	Title string
-	Items []Item
+	// TitleFunc optionally supplies a reactive section heading that updates in
+	// place. When non-nil, it takes precedence over Title.
+	TitleFunc func() string
+	Items     []Item
 }
 
 // Labels makes items of labels alone, for the common rail:
@@ -148,11 +163,16 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Solid draws the rail and its pane as the stylesheet does: a muted tray with a
 // pane of clear glass lying in it. It is the default, so it is only needed to
-// take a rail back from another face.
-func Solid(solid bool) Option {
+// take a rail back from another face. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
+		cfg.skin = skinSolid
+		cfg.skinFunc = func() theme.Skin {
+			if read() {
+				return theme.SkinSolid
+			}
+			return theme.SkinDefault
 		}
 	})
 }
@@ -160,31 +180,38 @@ func Solid(solid bool) Option {
 // Liquid draws the rail and its pane with mygo's glass plugin instead of the
 // design system's tray: what is behind them shows through, frosted and bent
 // near their edges, with the plugin's rim. Behaviour, sizes, type and
-// accessibility are unchanged.
+// accessibility are unchanged. Supports reactive ui.BoolValue.
 //
 //	sidebar.New(s, items, sidebar.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skin = skinLiquid
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
 	})
 }
 
 // Lens draws the rail and its pane with goglass's own Liquid Glass, the
 // reference implementation's optics: a frosted rail, and a clearer pane that
-// slides on it.
+// slides on it. Supports reactive ui.BoolValue.
 //
 //	sidebar.New(s, items, sidebar.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skin = skinLens
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+	})
+}
+
+// Skin selects the sidebar's surface material family (Solid, Liquid, or Lens)
+// and updates it in place without rebuilding the rail or interrupting slide
+// animations when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skin = skinSolid
+		cfg.skinFunc = read
 	})
 }
 
@@ -202,15 +229,17 @@ type Face func(t theme.Theme) (rail, pane ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
 
 // Collapsed shrinks the rail to an icon-only column: section titles, labels,
 // badges and chevrons are hidden, icons center in each row, and tooltips show
-// item names on hover.
-func Collapsed(collapsed bool) Option {
-	return optionFunc(func(cfg *config) { cfg.collapsed = collapsed })
+// item names on hover. Supports reactive ui.BoolValue.
+func Collapsed[V ui.BoolValue](collapsed V) Option {
+	read := values.Bool(collapsed)
+	return optionFunc(func(cfg *config) { cfg.collapsed = read })
 }
 
 // Pill rounds the sliding selection highlight, hover fill, and focus mark into
@@ -261,13 +290,62 @@ const (
 type config struct {
 	size      Size
 	name      string
-	collapsed bool
+	collapsed func() bool
 	pill      bool
 	skin      skin
+	skinFunc  func() theme.Skin
 	face      Face
 	itemIDs   []string
 	onChange  func(int)
 	onToggle  func(int, bool)
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isCollapsed() bool {
+	if cfg.collapsed != nil {
+		return cfg.collapsed()
+	}
+	return false
+}
+
+func itemLabel(it Item) func() string {
+	if it.LabelFunc != nil {
+		return it.LabelFunc
+	}
+	s := it.Label
+	return func() string { return s }
+}
+
+func itemBadge(it Item) func() string {
+	if it.BadgeFunc != nil {
+		return it.BadgeFunc
+	}
+	s := it.Badge
+	return func() string { return s }
+}
+
+func itemDisabled(it Item) func() bool {
+	if it.DisabledFunc != nil {
+		return it.DisabledFunc
+	}
+	d := it.Disabled
+	return func() bool { return d }
 }
 
 // Sidebar is a built sidebar. It is a ui.Element — the tree — so OnChange,
@@ -338,15 +416,19 @@ const (
 )
 
 // New builds a sidebar of items, where selected holds the index of the item
-// chosen. It is NewSections with one untitled section.
+// chosen. It is NewSections with one untitled section. Clicking or pressing
+// navigation keys automatically writes the chosen index back to selected and
+// invokes OnChange.
 func New(selected *ui.Signal[int], items []Item, opts ...Option) Sidebar {
 	return NewSections(selected, []Section{{Items: items}}, opts...)
 }
 
 // NewSections builds a sidebar of titled sections, where selected holds the
-// index of the item chosen. The index counts every item in order, depth first,
-// including the children of a submenu that is closed: the rail's items keep
-// their indexes as submenus open and close.
+// index of the item chosen. Clicking or pressing navigation keys automatically
+// writes the chosen index back to selected and invokes OnChange. The index
+// counts every item in order, depth first, including the children of a submenu
+// that is closed: the rail's items keep their indexes as submenus open and
+// close.
 //
 //	page := ui.NewSignal(0)
 //	sidebar.NewSections(page, []sidebar.Section{
@@ -380,7 +462,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 		if cfg.pill {
 			m.itemRadius = m.item / 2
 			m.radius = m.itemRadius + m.pad
-			if !cfg.collapsed {
+			if !cfg.isCollapsed() {
 				m.padX += 3
 			}
 		}
@@ -395,36 +477,57 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 		return Sidebar{Element: rail, cfg: cfg, selected: selected}
 	}
 
-	railMaterial, pane := materials(ui.Untrack(readTheme), cfg)
-	if cfg.skin == skinCustom {
-		railMaterial = liquid.PreserveInteraction(railMaterial, nil)
+	curSkin := ui.Untrack(cfg.resolveSkin)
+	t0 := ui.Untrack(readTheme)
+	railMaterial, pane := materialsFor(t0, curSkin, cfg.face)
+	railMaterial = liquid.PreserveInteraction(railMaterial, nil)
+	solidPane := func(t theme.Theme, sk skin) ui.Material {
+		if sk == skinSolid {
+			fill := t.Panel
+			if t.Dark {
+				fill = t.Card
+			}
+			return face.Pane(t.Blur, fill)
+		}
+		return nil
 	}
 	if railMaterial != nil {
 		rail.Material(railMaterial)
+	} else if sp := solidPane(t0, curSkin); sp != nil {
+		rail.Material(sp)
 	}
 	hasRailMat := ui.NewSignal(railMaterial != nil)
-	if cfg.skin == skinSolid || cfg.skin == skinCustom {
-		// The stylesheet's tray: the muted fill, shaded under its upper lip
-		// and lit along its lower one. The stylesheet gives it no backdrop
-		// filter; the pane lying in it is clear glass.
-		rail.Style(sty.Dynamic(func() sty.Attr {
-			if hasRailMat.Get() {
-				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
-			}
-			t := readTheme()
-			return sty.Of(
-				sty.Background(t.Muted),
-				sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
-			)
-		}))
+	rail.Style(sty.Dynamic(func() sty.Attr {
+		if hasRailMat.Get() {
+			return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+		}
+		t := readTheme()
+		return sty.Of(
+			sty.Background(sty.Color{}),
+			sty.Shadow(
+				sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact},
+				sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade},
+			),
+		)
+	}))
+	type skinTheme struct {
+		t theme.Theme
+		s skin
 	}
-	ui.Watch(readTheme, func(t, _ theme.Theme) {
-		rm, p := materials(t, cfg)
+	ui.Watch(func() skinTheme {
+		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+	}, func(next, prev skinTheme) {
+		curSkin = next.s
+		rm, p := materialsFor(next.t, next.s, cfg.face)
 		pane = p
-		if cfg.skin == skinCustom {
+		if next.s != prev.s || next.s == skinCustom || (next.s == skinSolid && (next.t.Dark != prev.t.Dark || next.t.Blur != prev.t.Blur || next.t.Card != prev.t.Card)) {
 			rm = liquid.PreserveInteraction(rm, railMaterial)
 			railMaterial = rm
-			rail.Material(rm)
+			if rm != nil {
+				rail.Material(rm)
+			} else {
+				rail.Material(solidPane(next.t, next.s))
+			}
 			hasRailMat.Set(rm != nil)
 		}
 		rail.Repaint()
@@ -474,7 +577,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 	jelly := ui.NewAnimated(0, motion.Jelly)
 	growing := func() bool { return s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 }
 	floating := func(p *ui.Painter) bool {
-		return growing() && !p.Preferences().ReduceTransparency && cfg.skin != skinSolid && pane != nil
+		return growing() && !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil
 	}
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -506,34 +609,47 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 					}
 				}
 
+				collapsed := cfg.isCollapsed()
+				m := resolvedMetrics(ui.Untrack(readTheme))
 				a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
 				var elems []ui.Element
 				var rows []*node
 				s.all = s.all[:0]
 				s.disabled = s.disabled[:0]
 				for _, sec := range tr.sections {
-					if !cfg.collapsed && sec.title != "" {
+					hasTitle := sec.title != "" || sec.titleFunc != nil
+					if !collapsed && hasTitle {
+						titleFn := sec.titleFunc
+						if titleFn == nil {
+							t := sec.title
+							titleFn = func() string { return t }
+						}
 						if len(s.all) > 0 {
-							ui.Box().Style(sty.Dynamic(func() sty.Attr {
-								t := readTheme()
-								return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 10)))
-							}), sty.Margin(6, m.padX, 6, m.padX)).
-								AccessHidden(true)
+							ui.Show(func() bool { return titleFn() != "" }, func() {
+								ui.Box().Style(sty.Dynamic(func() sty.Attr {
+									t := readTheme()
+									return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 10)))
+								}), sty.Margin(6, m.padX, 6, m.padX)).
+									AccessHidden(true)
+							})
 						}
-						head := ui.Text(sec.title).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.LetterSpacing(0.4), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 42) }), sty.Padding(0, m.padX), sty.Margin(0, 0, 2, 0), sty.SingleLine(true)).
-							Role(ui.RoleHeading).
-							Level(2)
-						if len(s.all) == 0 {
-							head.Style(sty.Margin(2, 0, 2, 0))
-						}
+						isFirst := len(s.all) == 0
+						ui.Show(func() bool { return titleFn() != "" }, func() {
+							head := ui.Text(titleFn).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.LetterSpacing(0.4), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 42) }), sty.Padding(0, m.padX), sty.Margin(0, 0, 2, 0), sty.SingleLine(true)).
+								Role(ui.RoleHeading).
+								Level(2)
+							if isFirst {
+								head.Style(sty.Margin(2, 0, 2, 0))
+							}
+						})
 					}
 					var walk func([]*node)
 					walk = func(ns []*node) {
 						for _, n := range ns {
 							rows = append(rows, n)
 							s.all = append(s.all, n.all)
-							s.disabled = append(s.disabled, n.item.Disabled)
-							elems = append(elems, itemElement(readTheme, resolvedMetrics, m, n, selected, icons, cfg.collapsed, a, angles[n]))
+							s.disabled = append(s.disabled, ui.Untrack(itemDisabled(n.item)))
+							elems = append(elems, itemElement(readTheme, resolvedMetrics, m, n, selected, icons, collapsed, a, angles[n]))
 							if n.open.Get() {
 								walk(n.children)
 							}
@@ -548,8 +664,11 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 				for i, n := range rows {
 					rowOf[n.all] = i
 				}
+				rowDisabled := func(row int) bool {
+					return ui.Untrack(itemDisabled(rows[row].item))
+				}
 				chooseRow := func(row int, keys bool) {
-					if row < 0 || row >= len(rows) || rows[row].item.Disabled {
+					if row < 0 || row >= len(rows) || rowDisabled(row) {
 						return
 					}
 					n := rows[row]
@@ -584,17 +703,17 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 							toggle(i)
 						}
 					})
-					el.OnShortcut(0, ui.KeyDown, func() { chooseRow(nextRow(rows, s.disabled, i, 1), true) })
-					el.OnShortcut(0, ui.KeyUp, func() { chooseRow(nextRow(rows, s.disabled, i, -1), true) })
-					el.OnShortcut(0, ui.KeyHome, func() { chooseRow(edgeRow(rows, s.disabled, false), true) })
-					el.OnShortcut(0, ui.KeyEnd, func() { chooseRow(edgeRow(rows, s.disabled, true), true) })
+					el.OnShortcut(0, ui.KeyDown, func() { chooseRow(nextRow(rows, rowDisabled, i, 1), true) })
+					el.OnShortcut(0, ui.KeyUp, func() { chooseRow(nextRow(rows, rowDisabled, i, -1), true) })
+					el.OnShortcut(0, ui.KeyHome, func() { chooseRow(edgeRow(rows, rowDisabled, false), true) })
+					el.OnShortcut(0, ui.KeyEnd, func() { chooseRow(edgeRow(rows, rowDisabled, true), true) })
 					el.OnShortcut(0, ui.KeyRight, func() {
 						if !n.open.Peek() {
 							toggle(i)
 							return
 						}
 						for _, child := range n.children {
-							if !child.item.Disabled && rowOf[child.all] >= 0 {
+							if !ui.Untrack(itemDisabled(child.item)) && rowOf[child.all] >= 0 {
 								chooseRow(rowOf[child.all], true)
 								break
 							}
@@ -735,6 +854,9 @@ func (tr *tree) initialize(previous *tree) {
 // the chevron of a submenu, and the animations that follow its state.
 func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, n *node, selected *ui.Signal[int], icons, collapsed bool, a ui.Animation, angle *ui.Animated) ui.Element {
 	chosen := func() bool { return selected.Get() == n.all }
+	labelFn := itemLabel(n.item)
+	badgeFn := itemBadge(n.item)
+	disabledFn := itemDisabled(n.item)
 	padL := m.padX + float32(n.depth)*m.indent
 	justify := sty.Start
 	if collapsed {
@@ -746,14 +868,23 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 		FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).
 		Role(ui.RoleTreeItem).
 		Level(n.depth + 1)
-	if n.item.Disabled {
+	if n.item.DisabledFunc != nil {
+		el.Disabled(disabledFn)
+	} else if n.item.Disabled {
 		el.Disabled(true)
 	}
-	name := n.item.Label
-	if name == "" {
-		name = n.item.Name
+	nameFn := func() string {
+		if s := labelFn(); s != "" {
+			return s
+		}
+		return n.item.Name
 	}
-	if name != "" {
+	if n.item.LabelFunc != nil {
+		el.Label(nameFn)
+		if collapsed {
+			el.Tooltip(nameFn)
+		}
+	} else if name := nameFn(); name != "" {
 		el.Label(name)
 		if collapsed {
 			el.Tooltip(name)
@@ -766,7 +897,7 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 	hover := ui.NewSignal(false)
 	el.OnHover(hover.Set)
 	el.Style(sty.Background(func() sty.Color {
-		if hover.Get() && !chosen() && !n.item.Disabled {
+		if hover.Get() && !chosen() && !disabledFn() {
 			return readTheme().HoverFaint
 		}
 		return sty.Color{}
@@ -774,7 +905,7 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 	fg := func(strength float32) *ui.AnimatedColor {
 		return ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
-			if chosen() || hover.Get() && !n.item.Disabled {
+			if chosen() || hover.Get() && !disabledFn() {
 				return t.Foreground
 			}
 			return theme.Solid(t.Foreground, strength)
@@ -783,24 +914,32 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 	el.Style(sty.TextColor(fg(80).Get))
 	drawIcon := func() {
 		icon := ui.Icon(n.item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
-		if !n.item.Disabled {
-			grown := ui.AnimateTo(func() float32 {
-				if chosen() {
-					return 1.14
-				}
-				if hover.Get() {
-					return 1.06
-				}
+		grown := ui.AnimateTo(func() float32 {
+			if disabledFn() {
 				return 1
-			}, iconSpring)
-			icon.Style(sty.Scale(grown.Get))
-		}
+			}
+			if chosen() {
+				return 1.14
+			}
+			if hover.Get() {
+				return 1.06
+			}
+			return 1
+		}, iconSpring)
+		icon.Style(sty.Scale(grown.Get))
 	}
 	el.Children(func() {
 		if collapsed {
 			if n.item.Leading != nil {
 				drawIcon()
-			} else if name != "" {
+			} else if n.item.LabelFunc != nil {
+				ui.Text(func() string {
+					for _, r := range nameFn() {
+						return string(r)
+					}
+					return ""
+				}).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.SingleLine(true))
+			} else if name := nameFn(); name != "" {
 				for _, r := range name {
 					ui.Text(string(r)).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.SingleLine(true))
 					break
@@ -816,7 +955,9 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 				})
 			}
 		}
-		if n.item.Label != "" {
+		hasLabel := n.item.Label != "" || n.item.LabelFunc != nil
+		hasBadge := n.item.Badge != "" || n.item.BadgeFunc != nil
+		if hasLabel {
 			weight := func() sty.Weight {
 				if chosen() {
 					return 600
@@ -832,12 +973,22 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 				}
 				return 0
 			}, iconSpring)
-			ui.Text(n.item.Label).Style(sty.FontSize(m.font), sty.FontWeight(weight), sty.Grow(1), sty.SingleLine(true), sty.Dynamic(func() sty.Attr { return sty.Translate(shift.Get(), 0) }))
+			if n.item.LabelFunc != nil {
+				ui.Text(labelFn).Style(sty.FontSize(m.font), sty.FontWeight(weight), sty.Grow(1), sty.SingleLine(true), sty.Dynamic(func() sty.Attr { return sty.Translate(shift.Get(), 0) }))
+			} else {
+				ui.Text(n.item.Label).Style(sty.FontSize(m.font), sty.FontWeight(weight), sty.Grow(1), sty.SingleLine(true), sty.Dynamic(func() sty.Attr { return sty.Translate(shift.Get(), 0) }))
+			}
 		}
-		if (n.item.Badge != "" || len(n.children) > 0) && n.item.Label == "" {
+		if (hasBadge || len(n.children) > 0) && !hasLabel {
 			ui.Spacer()
 		}
-		if n.item.Badge != "" {
+		if n.item.BadgeFunc != nil {
+			ui.Show(func() bool { return badgeFn() != "" }, func() {
+				ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+					ui.Text(badgeFn).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
+				})
+			})
+		} else if n.item.Badge != "" {
 			ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 				ui.Text(n.item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 			})
@@ -867,8 +1018,9 @@ type node struct {
 }
 
 type treeSection struct {
-	title string
-	roots []*node
+	title     string
+	titleFunc func() string
+	roots     []*node
 }
 
 type tree struct {
@@ -909,7 +1061,7 @@ func buildTree(sections []Section, ids []string) tree {
 		return out
 	}
 	for i, sec := range sections {
-		ts := &treeSection{title: sec.Title}
+		ts := &treeSection{title: sec.Title, titleFunc: sec.TitleFunc}
 		ts.roots = add(sec.Items, 0, strconv.Itoa(i)+".", nil)
 		tr.sections = append(tr.sections, ts)
 	}
@@ -929,14 +1081,14 @@ func within(n, ancestor *node) bool {
 
 // nextRow returns the nearest row from i going by d that can be chosen,
 // wrapping round as the arrows do, or i itself when none can.
-func nextRow(rows []*node, disabled []bool, i, d int) int {
+func nextRow(rows []*node, disabled func(int) bool, i, d int) int {
 	n := len(rows)
 	if n == 0 {
 		return -1
 	}
 	for k := 1; k <= n; k++ {
 		j := ((i+d*k)%n + n) % n
-		if !disabled[j] {
+		if !disabled(j) {
 			return j
 		}
 	}
@@ -944,27 +1096,27 @@ func nextRow(rows []*node, disabled []bool, i, d int) int {
 }
 
 // edgeRow returns the first row that can be chosen, from the first or the last.
-func edgeRow(rows []*node, disabled []bool, last bool) int {
+func edgeRow(rows []*node, disabled func(int) bool, last bool) int {
 	if last {
 		for i := len(rows) - 1; i >= 0; i-- {
-			if !disabled[i] {
+			if !disabled(i) {
 				return i
 			}
 		}
 		return len(rows) - 1
 	}
 	for i := range rows {
-		if !disabled[i] {
+		if !disabled(i) {
 			return i
 		}
 	}
 	return 0
 }
 
-// materials returns the rail's material and the pane's. A nil rail is the
-// stylesheet's tray, which New paints itself.
-func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
-	switch cfg.skin {
+// materialsFor returns the rail's material and the pane's for a resolved skin.
+// A nil rail is the stylesheet's tray, which New paints itself.
+func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material) {
+	switch s {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
@@ -976,8 +1128,8 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 			Style: liquid.Regular, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
-		if cfg.face != nil {
-			return cfg.face(t)
+		if custom != nil {
+			return custom(t)
 		}
 	}
 	return nil, nil
@@ -1253,6 +1405,14 @@ func (b *Sidebar) paintOverhangOverlay(p *ui.Painter, rail ui.Element, t theme.T
 }
 
 func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted, overhangOverlay bool) {
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+		trayR := corner.Uniform(m.radius)
+		face.DrawRadii(p, r, trayR, 0, sty.Color{}, sty.Color{}, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+			{Spread: t.Hairline, C: t.Inner},
+		}, 1)
+		face.RingRadii(p, r, trayR, t.Hairline, t.Edge)
+	}
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
@@ -1274,7 +1434,7 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	}
 	fr := s.rects[s.focusIdx]
 	box = ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
-	if b.cfg.skin == skinSolid {
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		// A crisp line a DIP off the item, as the design system draws focus.
 		off, width := float32(1), float32(2)
 		corner.Stroke(p, ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
@@ -1295,22 +1455,28 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 	// At rest the chosen item sits on a frosted contrast pane; pressed and
 	// enlarged it becomes highly transparent so underlying text stays clear.
 	_, isLiquid := pane.(liquid.Material)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && b.cfg.skin != skinCustom
+	activeSkin := ui.Untrack(b.cfg.resolveSkin)
+	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
 	if !(lifted && (isLiquid || p.Accelerated())) {
 		if s.grow > 0.01 {
 			// Lifted off the tray, the pane gathers a deeper shadow under it.
 			p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
 		}
 		switch {
-		case b.cfg.skin == skinSolid:
+		case activeSkin == skinSolid:
 			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
 			g := clamp(s.grow, 0, 1)
 			// Solid skin keeps its tactile frosted-glass character (no
 			// backdrop refraction shader): a semi-translucent lifted body,
 			// top dome highlight + bottom bounce light, and a crisp rim.
 			fillAlpha := 1 - 0.52*g
-			face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge,
-				[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+			pillFill, pillRim := t.Control, t.ControlRim
+			if t.Dark {
+				pillFill = sty.Oklch(1, 0, 0).Alpha(0.14)
+				pillRim = t.Rim
+			}
+			face.DrawRadii(p, box, radii, t.Hairline, pillFill.Alpha(fillAlpha), t.Edge,
+				[]face.Line{{Y: t.Hairline, C: pillRim}}, 1)
 			if g > 0.01 {
 				topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
 				if t.Dark {

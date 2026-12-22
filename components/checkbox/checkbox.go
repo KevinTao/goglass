@@ -19,6 +19,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -60,13 +61,15 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Label sets the visible label beside the checkbox and its accessible name.
-func Label(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = text })
+// Supports reactive ui.StringValue.
+func Label[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(text) })
 }
 
-// Description sets a secondary muted line below the label.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Description sets a secondary muted line below the label. Supports reactive
+// ui.StringValue.
+func Description[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.description = values.String(text) })
 }
 
 // Name sets the accessible name for a checkbox without a visible label.
@@ -74,9 +77,10 @@ func Name(name string) Option {
 	return optionFunc(func(cfg *config) { cfg.name = name })
 }
 
-// Indeterminate draws a mixed horizontal bar instead of a checkmark.
-func Indeterminate(mixed bool) Option {
-	return optionFunc(func(cfg *config) { cfg.indeterminate = mixed })
+// Indeterminate draws a mixed horizontal bar instead of a checkmark. Supports
+// reactive ui.BoolValue.
+func Indeterminate[V ui.BoolValue](mixed V) Option {
+	return optionFunc(func(cfg *config) { cfg.indeterminate = values.Bool(mixed) })
 }
 
 // Tint sets the checked fill color (theme.Progress by default).
@@ -84,44 +88,55 @@ func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
-// Disabled disables clicks and focus at half opacity.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled disables clicks and focus at half opacity. Supports reactive
+// ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
-// Invalid highlights the box in the theme's destructive color.
-func Invalid(invalid bool) Option {
-	return optionFunc(func(cfg *config) { cfg.invalid = invalid })
+// Invalid highlights the box in the theme's destructive color. Supports
+// reactive ui.BoolValue.
+func Invalid[V ui.BoolValue](invalid V) Option {
+	return optionFunc(func(cfg *config) { cfg.invalid = values.Bool(invalid) })
 }
 
-// Solid draws the checkbox as the stylesheet does (default).
-func Solid(solid bool) Option {
+// Solid draws the checkbox as the stylesheet does (default). Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the checkbox on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the checkbox on mygo's glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the checkbox with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the checkbox with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the checkbox's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -132,6 +147,7 @@ type Face func(t theme.Theme, active bool) ui.Material
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -152,17 +168,39 @@ const (
 
 type config struct {
 	size          Size
-	label         string
-	description   string
+	label         func() string
+	description   func() string
 	name          string
-	indeterminate bool
+	indeterminate func() bool
 	tint          sty.Color
-	disabled      bool
-	invalid       bool
+	disabled      func() bool
+	invalid       func() bool
 	skin          skin
+	skinFunc      func() theme.Skin
 	face          Face
 	onChange      func(bool)
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool      { return cfg.disabled != nil && cfg.disabled() }
+func (cfg config) isInvalid() bool       { return cfg.invalid != nil && cfg.invalid() }
+func (cfg config) isIndeterminate() bool { return cfg.indeterminate != nil && cfg.indeterminate() }
 
 // Checkbox is a built checkbox element.
 type Checkbox struct {
@@ -198,7 +236,8 @@ var (
 	minusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>`))
 )
 
-// New builds a checkbox bound to checked.
+// New builds a checkbox bound to checked. Clicking or pressing Space
+// automatically toggles checked and invokes OnChange.
 func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 	c := ui.Current()
 
@@ -227,32 +266,38 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 	}
 
 	align := sty.Center
-	if cfg.description != "" {
+	if cfg.description != nil && ui.Untrack(cfg.description) != "" {
 		align = sty.Start
 	}
 	el.Style(sty.Shrink(0), sty.Gap(m.gap), sty.Align(align)).
 		FocusRing(false).
 		DimDisabled(false).
-		Disabled(cfg.disabled).Style(sty.Cursor(sty.CursorPointer))
-	if cfg.invalid {
-		el.Invalid(true)
+		Disabled(cfg.isDisabled).Style(sty.Cursor(sty.CursorPointer))
+	if cfg.invalid != nil {
+		el.Invalid(cfg.isInvalid)
 	}
-	accName := cfg.label
-	if accName == "" {
-		accName = cfg.name
-	}
-	if accName != "" {
-		el.Label(accName)
+	if cfg.label != nil {
+		el.Label(func() string {
+			if s := cfg.label(); s != "" {
+				return s
+			}
+			return cfg.name
+		})
+	} else if cfg.name != "" {
+		el.Label(cfg.name)
 	}
 
-	if cfg.disabled {
-		el.Style(sty.Opacity(.5))
-	}
-	active := func() bool { return checked.Get() || cfg.indeterminate }
+	el.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
+	active := func() bool { return checked.Get() || cfg.isIndeterminate() }
 	target := func() float32 { return boolFloat(active()) }
 	mixAnim := ui.AnimateTo(target, motion.Color)
 	mark := ui.AnimateTo(target, motion.Toggle)
-	ring := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible() && !cfg.disabled) }, motion.Color)
+	ring := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible() && !cfg.isDisabled()) }, motion.Color)
 	hover := ui.NewSignal(false)
 	el.OnHover(hover.Set)
 	press := motion.PressScale(el, .92)
@@ -260,34 +305,20 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 	el.Children(func() {
 		box := ui.Box().Style(sty.Width(m.box), sty.Height(m.box), sty.Shrink(0), sty.Radius(m.radius), sty.Align(sty.Center), sty.Justify(sty.Center))
 		box.Style(sty.Scale(press.Get))
-		if cfg.description != "" {
-			box.Style(sty.Margin(2, 0, 0, 0))
+		if cfg.description != nil {
+			box.Style(sty.Dynamic(func() sty.Attr {
+				if cfg.description() != "" {
+					return sty.Margin(2, 0, 0, 0)
+				}
+				return sty.Margin(0)
+			}))
 		}
 		var mat ui.Material
-		var lensBase *liquid.Material
-		if cfg.skin == skinLens {
-			lm := liquid.Material{
-				Style: liquid.Clear,
-				Refraction: m.box * 0.6, Bezel: m.box * 0.35, Specular: true, Interactive: true,
-			}.WithInteraction()
-			lensBase = &lm
-		}
 		var lastGlass glass.Glass
 		var hasLastGlass bool
 		ui.Effect(func() {
 			t := readTheme()
 			on := active()
-			if lensBase != nil {
-				lm := *lensBase
-				if on {
-					lm.Tint = tintFor(t)
-				} else {
-					lm.Tint = sty.Color{}
-				}
-				mat = lm
-				box.Material(mat)
-				return
-			}
 			next := liquid.PreserveInteraction(boxMaterial(t, cfg, m, tintFor(t), on), mat)
 			if g, ok := face.GlassValue(next); ok {
 				if hasLastGlass && g == lastGlass {
@@ -300,14 +331,16 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 			}
 			mat = next
 			box.Material(mat)
+			box.Repaint()
 		})
-		ui.Effect(func() { readTheme(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); box.Repaint() })
+		ui.Effect(func() { readTheme(); cfg.isInvalid(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); box.Repaint() })
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			tint := tintFor(t)
-			hovered := hover.Peek() && !cfg.disabled
+			hovered := hover.Peek() && !ui.Untrack(cfg.isDisabled)
 			fillMix := mixAnim.Peek()
-			active := active()
+			active := ui.Untrack(active)
+			invalid := ui.Untrack(cfg.isInvalid)
 			gs, gx, gy := glowAt()
 			if mat == nil || p.Preferences().ReduceTransparency {
 				offFill := t.Field
@@ -317,14 +350,14 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 				onFill := tint.Alpha(t.PrimarySolid)
 				fill := offFill.MixOklab(onFill, clamp(fillMix, 0, 1))
 				edge := t.FieldEdge
-				if cfg.invalid {
+				if invalid {
 					edge = t.Destructive
 				} else {
 					edge = edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(fillMix, 0, 1))
 				}
 				top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
 				face.Draw(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, 1)
-			} else if cfg.invalid {
+			} else if invalid {
 				p.Border(r, t.Destructive, t.Hairline, m.radius)
 			}
 			if gs > 0.004 {
@@ -343,22 +376,24 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 				p.Border(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off}, t.Background.Alpha(focus), off, m.radius+off)
 			})
 		}
-		{
-			ico := checkIcon
-			if cfg.indeterminate {
-				ico = minusIcon
-			}
-			box.Children(func() {
-				ui.Icon(ico).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().PrimaryText }), sty.Scale(mark.Get), sty.Opacity(func() float32 { return clamp(mark.Get(), 0, 1) }))
+		box.Children(func() {
+			ui.Show(cfg.isIndeterminate, func() {
+				ui.Icon(minusIcon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().PrimaryText }), sty.Scale(mark.Get), sty.Opacity(func() float32 { return clamp(mark.Get(), 0, 1) }))
+			}, func() {
+				ui.Icon(checkIcon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().PrimaryText }), sty.Scale(mark.Get), sty.Opacity(func() float32 { return clamp(mark.Get(), 0, 1) }))
 			})
-		}
-		if cfg.label != "" || cfg.description != "" {
+		})
+		if cfg.label != nil || cfg.description != nil {
 			ui.Column().Style(sty.Gap(2)).Children(func() {
-				if cfg.label != "" {
-					ui.Text(cfg.label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+				if cfg.label != nil {
+					ui.Show(func() bool { return cfg.label() != "" }, func() {
+						ui.Text(cfg.label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+					})
 				}
-				if cfg.description != "" {
-					ui.Text(cfg.description).Style(sty.FontSize(max(m.font-1.5, 11.5)), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				if cfg.description != nil {
+					ui.Show(func() bool { return cfg.description() != "" }, func() {
+						ui.Text(cfg.description).Style(sty.FontSize(max(m.font-1.5, 11.5)), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					})
 				}
 			})
 		}
@@ -375,7 +410,7 @@ func boxMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, active bo
 	if active {
 		matTint = tint
 	}
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: matTint, Interactive: true}
 	case skinLens:

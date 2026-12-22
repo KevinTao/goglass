@@ -59,22 +59,39 @@ func LiftedLens(base ui.Material, lift float32) Material {
 		lift = 1
 	}
 	var m Material
-	if lm, ok := base.(Material); ok {
-		m = lm
+	switch b := base.(type) {
+	case Material:
+		m = b
+	case glass.Glass:
+		if b.Style == glass.Clear {
+			m.Style = Clear
+		} else {
+			m.Style = Regular
+			m.Nested = true
+		}
+		m.Tint = b.Tint
+	case *glass.Glass:
+		if b != nil {
+			if b.Style == glass.Clear {
+				m.Style = Clear
+			} else {
+				m.Style = Regular
+				m.Nested = true
+			}
+			m.Tint = b.Tint
+		} else {
+			m.Style = Clear
+		}
+	default:
+		m.Style = Clear
 	}
-	m.Style = Clear
 	m.Specular = true
-	// A lifted lens paints above text and icons: keep its interior crystal
-	// clear (no nested white veil, light tint only) so underlying labels stay
-	// sharp and legible while the outer bezel bends and catches light.
-	m.Nested = false
+	// Interpolate tint opacity continuously with lift: at lift=1 the lens is
+	// crystal clear (25% tint) so labels beneath stay sharp; as lift->0 it
+	// converges smoothly back to the resting pane's full tint with no flash.
 	if m.Tint.A > 0 {
-		m.Tint.A = uint8(float32(m.Tint.A) * 0.25)
+		m.Tint.A = uint8(float32(m.Tint.A) * (1 - 0.75*lift))
 	}
-	// Clear explicit large panel values so paintLens applies the lifted-lens
-	// short-side proportions (Bezel ~12%, Refraction ~15.5%).
-	m.Bezel = 0
-	m.Refraction = 0
 	if m.Magnify <= 0 {
 		m.Magnify = 1 + 0.06*lift
 	} else {
@@ -458,7 +475,8 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 // Blur reads premultiplied RGBA, including transparent parts of the backdrop.
 func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	sm := m.smoothing()
-	if m.Style == Regular {
+	keep := max(1-m.lift, 0)
+	if m.Style == Regular && m.lift == 0 {
 		blur := float32(frostBlur)
 		if m.Nested {
 			blur *= 0.68
@@ -492,8 +510,8 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 			p.Clip(box, radii[0], drawSheen)
 		}
 	}
-	if m.Nested {
-		lift := sty.RGB(255, 255, 255).Alpha(0.06)
+	if m.Nested && keep > 0.01 {
+		lift := sty.RGB(255, 255, 255).Alpha(0.06 * keep)
 		if corner.HasRadius(radii) && sm > 0 {
 			p.FillPath(corner.Path(box, radii, sm), lift)
 		} else {

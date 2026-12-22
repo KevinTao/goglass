@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/light"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -120,14 +121,18 @@ func Vertical(vertical bool) Option {
 }
 
 // Label places a centered muted label between two horizontal glass hairlines.
-func Label(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Label[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.label = fn })
 }
 
 // Length sets an explicit height (for Vertical) or width (for horizontal) in
 // DIPs. Zero fills the available axis.
-func Length(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.length = dips })
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func Length[V values.Float32Value](dips V) Option {
+	fn := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.length = fn })
 }
 
 // Inset adds symmetric margin at both ends of the separator in DIPs.
@@ -137,8 +142,8 @@ func Inset(dips float32) Option {
 
 type config struct {
 	vertical        bool
-	label           string
-	length          float32
+	label           func() string
+	length          func() float32
 	inset           float32
 	lightEffect     LightEffect
 	lightColor      sty.Color
@@ -176,8 +181,13 @@ func New(opts ...Option) Separator {
 
 	if cfg.vertical {
 		el := ui.Box().Style(sty.Width(func() float32 { return 2 * readTheme().Hairline }), sty.Shrink(0))
-		if cfg.length > 0 {
-			el.Style(sty.Height(cfg.length))
+		if cfg.length != nil {
+			el.Style(sty.Dynamic(func() sty.Attr {
+				if l := cfg.length(); l > 0 {
+					return sty.Height(l)
+				}
+				return sty.Height(sty.Fill)
+			}))
 		} else {
 			el.Style(sty.Height(sty.Fill))
 		}
@@ -213,10 +223,15 @@ func New(opts ...Option) Separator {
 		return Separator{Element: el}
 	}
 
-	if cfg.label != "" {
+	if cfg.label != nil {
 		row := ui.Row().Style(sty.Align(sty.Center), sty.Gap(10))
-		if cfg.length > 0 {
-			row.Style(sty.Width(cfg.length))
+		if cfg.length != nil {
+			row.Style(sty.Dynamic(func() sty.Attr {
+				if l := cfg.length(); l > 0 {
+					return sty.Width(l)
+				}
+				return sty.Width(sty.Fill)
+			}))
 		} else {
 			row.Style(sty.Width(sty.Fill))
 		}
@@ -225,15 +240,22 @@ func New(opts ...Option) Separator {
 		}
 		row.Children(func() {
 			drawLine(readTheme, cfg, mode, lightColorFor, 0).Style(sty.Grow(1))
-			ui.Text(cfg.label).Style(sty.FontSize(11.5), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+			ui.Show(func() bool { return cfg.label() != "" }, func() {
+				ui.Text(cfg.label).Style(sty.FontSize(11.5), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+			})
 			drawLine(readTheme, cfg, mode, lightColorFor, 0.35).Style(sty.Grow(1))
 		})
 		return Separator{Element: row}
 	}
 
 	el := drawLine(readTheme, cfg, mode, lightColorFor, 0)
-	if cfg.length > 0 {
-		el.Style(sty.Width(cfg.length))
+	if cfg.length != nil {
+		el.Style(sty.Dynamic(func() sty.Attr {
+			if l := cfg.length(); l > 0 {
+				return sty.Width(l)
+			}
+			return sty.Width(sty.Fill)
+		}))
 	} else {
 		el.Style(sty.Width(sty.Fill))
 	}

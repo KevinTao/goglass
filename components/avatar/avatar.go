@@ -17,6 +17,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -88,40 +89,54 @@ func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
-// Solid draws the avatar frame as the stylesheet does (default).
-func Solid(solid bool) Option {
+// Skin selects the avatar frame surface skin (Solid, Liquid, or Lens) and
+// updates in place without rebuilding the avatar when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the avatar frame as the stylesheet does (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the avatar frame on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the avatar frame with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the avatar frame with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -143,7 +158,25 @@ type config struct {
 	square bool
 	tint   sty.Color
 	skin   skin
+	skinFn func() theme.Skin
 	face   ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Avatar is a built avatar element.
@@ -176,8 +209,10 @@ func metricsFor(s Size) metrics {
 
 // New builds a glass avatar for name (rendering Image if provided, otherwise
 // up to two initials derived from name).
-func New(name string, opts ...Option) Avatar {
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string for name.
+func New[V ui.StringValue](name V, opts ...Option) Avatar {
 	c := ui.Current()
+	nameFn := values.String(name)
 
 	cfg := config{size: MD}
 	for _, o := range opts {
@@ -197,9 +232,7 @@ func New(name string, opts ...Option) Avatar {
 	if !el.Valid() {
 		return Avatar{Element: el}
 	}
-	if name != "" {
-		el.Label(name)
-	}
+	el.Label(nameFn)
 
 	textColor := func() sty.Color {
 		if cfg.tint.A > 0 {
@@ -208,7 +241,6 @@ func New(name string, opts ...Option) Avatar {
 		return readTheme().Foreground
 	}
 
-	mat := materialFor(cfg, m)
 	if cfg.image != nil {
 		img := cfg.image
 		ui.Effect(func() { readTheme(); el.Repaint() })
@@ -219,11 +251,16 @@ func New(name string, opts ...Option) Avatar {
 			})
 			p.Border(r, t.Edge, t.Hairline, radius)
 		})
-	} else if mat != nil {
-		el.Material(mat)
 	} else {
-		ui.Effect(func() { readTheme(); el.Repaint() })
+		ui.Effect(func() {
+			readTheme()
+			el.Material(materialFor(cfg, cfg.resolveSkin(), m))
+			el.Repaint()
+		})
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			if materialFor(cfg, ui.Untrack(cfg.resolveSkin), m) != nil {
+				return
+			}
 			t := ui.Untrack(readTheme)
 			fill := t.Control
 			edge := t.Edge
@@ -242,11 +279,12 @@ func New(name string, opts ...Option) Avatar {
 	}
 
 	if cfg.image == nil {
-		if init := initials(name); init != "" {
-			el.Children(func() {
-				ui.Text(init).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.TextColor(textColor), sty.SingleLine(true))
+		initFn := func() string { return initials(nameFn()) }
+		el.Children(func() {
+			ui.Show(func() bool { return initFn() != "" }, func() {
+				ui.Text(initFn).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.TextColor(textColor), sty.SingleLine(true))
 			})
-		}
+		})
 	}
 
 	if cfg.status != None {
@@ -352,12 +390,12 @@ func presenceColor(t theme.Theme, s Presence) sty.Color {
 	}
 }
 
-func materialFor(cfg config, m metrics) ui.Material {
+func materialFor(cfg config, sk skin, m metrics) ui.Material {
 	var tint sty.Color
 	if cfg.tint.A > 0 {
 		tint = cfg.tint.Alpha(0.18)
 	}
-	switch cfg.skin {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: tint}
 	case skinLens:

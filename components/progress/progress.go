@@ -77,43 +77,49 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 // Solid draws the track and the fill as the stylesheet does: a muted groove,
 // shaded under its upper lip and lit along its lower one, and the ink's solid
 // pane lying in it. It is the default, so it is only needed to take a bar back
-// from another face.
-func Solid(solid bool) Option {
+// from another face. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the track and the fill with mygo's glass plugin instead of the
 // design system's groove: what is behind the bar shows through, frosted, with
 // the fill tinted in the bar's color. Sizes, the value and accessibility are
-// unchanged.
+// unchanged. Supports reactive ui.BoolValue.
 //
 //	progress.New(app.done/app.total, progress.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the track and the fill with goglass's own Liquid Glass, the
 // reference implementation's optics: a frosted track, and a clearer fill
-// tinted in the bar's color lying on it.
+// tinted in the bar's color lying on it. Supports reactive ui.BoolValue.
 //
 //	progress.New(app.done/app.total, progress.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the progress bar's surface material family (Solid, Liquid, or
+// Lens) and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -133,13 +139,15 @@ type Face func(t theme.Theme) (track, fill ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
 
 // Label is what screen readers call the bar: what it is showing progress of.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Supports reactive ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
 // Tint is the color of the fill: the theme's bright progress color by default,
@@ -151,9 +159,9 @@ func Tint(color sty.Color) Option {
 
 // Reverse fills the bar from the other side: from the right, where the layout
 // runs left to right. It is a bar's alone; setting it has no effect on the
-// direction the layout runs.
-func Reverse(reverse bool) Option {
-	return optionFunc(func(cfg *config) { cfg.reverse = reverse })
+// direction the layout runs. Supports reactive ui.BoolValue.
+func Reverse[V ui.BoolValue](reverse V) Option {
+	return optionFunc(func(cfg *config) { cfg.reverse = values.Bool(reverse) })
 }
 
 // Animated smoothly interpolates the bar's fill when its determinate value
@@ -173,12 +181,30 @@ const (
 
 type config struct {
 	size     Size
-	label    string
+	label    func() string
 	tint     sty.Color
-	reverse  bool
+	reverse  func() bool
 	animated bool
 	skin     skin
+	skinFunc func() theme.Skin
 	face     Face
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Bar is a built progress bar. It is a ui.Element, so Width, Grow, Label and the
@@ -247,7 +273,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 	}
 	el.Style(sty.Height(m.height), sty.Radius(m.radius)).
 		Role(ui.RoleProgress)
-	if cfg.label != "" {
+	if cfg.label != nil {
 		el.Label(cfg.label)
 	}
 
@@ -272,7 +298,8 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 	})
 	var fromRight bool
 	ui.Effect(func() {
-		fromRight = cfg.reverse != (c.Direction() == ui.RightToLeft)
+		rev := cfg.reverse != nil && cfg.reverse()
+		fromRight = rev != (c.Direction() == ui.RightToLeft)
 		c.Preferences()
 		read()
 		if level != nil {
@@ -316,7 +343,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color) (track, fil
 	// Liquid Glass both clamp their optics to the bar's height.
 	refraction := m.height * 0.8
 	bezel := m.height * 0.45
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted},
 			glass.Glass{Tint: tint}

@@ -80,9 +80,10 @@ type Item struct {
 	MetaColor sty.Color           // optional color for Meta; zero uses theme MutedText
 	Leading   func()              // optional custom leading content (overrides Icon and Badge)
 	Trailing  func()              // optional custom trailing content rendered after Meta (e.g. badge, dot, action button)
-	Render    func(selected bool) // optional custom cell body renderer (keeps grid, highlight, press physics, and keyboard nav)
-	Tooltip   string              // optional hover tooltip
-	Disabled  bool
+	Render         func(selected bool)        // optional custom cell body renderer (keeps grid, highlight, press physics, and keyboard nav)
+	RenderReactive func(selected func() bool) // optional fine-grained cell body renderer that avoids remounting when selection toggles
+	Tooltip        string                     // optional hover tooltip
+	Disabled       bool
 }
 
 // Option configures a listbox before New builds it.
@@ -94,36 +95,45 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Columns pins the number of columns in the grid. A non-positive value (default)
 // computes columns automatically from the container width and MinColumnWidth.
-func Columns(n int) Option {
-	return optionFunc(func(cfg *config) { cfg.columns = n })
+// Supports static int or reactive values.IntValue.
+func Columns[V values.IntValue](n V) Option {
+	read := values.Int(n)
+	return optionFunc(func(cfg *config) { cfg.columns = read })
 }
 
 // MinColumnWidth sets the minimum width in DIPs of each column in auto-column
-// mode (defaults: SM 160, MD 190, LG 220).
-func MinColumnWidth(dips float32) Option {
-	return optionFunc(func(cfg *config) {
-		if dips > 0 {
-			cfg.minColW = dips
-		}
-	})
+// mode (defaults: SM 160, MD 190, LG 220). Supports static or reactive
+// values.Float32Value.
+func MinColumnWidth[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.minColW = read })
 }
 
 // RowHeight overrides the preset row height in DIPs (useful when Item.Render
 // draws multi-line or taller custom content while preserving exact virtual
-// scroll geometry).
-func RowHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) {
-		if dips > 0 {
-			cfg.rowH = dips
-		}
-	})
+// scroll geometry). Supports static or reactive values.Float32Value.
+func RowHeight[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.rowH = read })
 }
 
 // MaxHeight caps the scrollable viewport height in DIPs and enables virtualized
 // vertical scrolling for large collections. Non-positive values render all rows
-// without a scroll container.
-func MaxHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.maxHeight = dips })
+// without a scroll container. Supports static or reactive values.Float32Value;
+// updating MaxHeight resizes the viewport in place without rebuilding the
+// ScrollView or losing scroll position.
+func MaxHeight[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.maxHeight = read })
+}
+
+// Items binds a reactive data source (slice, getter, Signal, Memo, or Async)
+// so filtering, sorting, or updating items keeps the listbox shell and scroll
+// state mounted in place. When provided, it overrides the initial items slice
+// passed to New.
+func Items[V ui.ListValue[Item]](items V) Option {
+	read := values.List[Item](items)
+	return optionFunc(func(cfg *config) { cfg.items = read })
 }
 
 // Scroll binds a caller-managed ScrollState to the vertical scroll viewport
@@ -140,9 +150,10 @@ func Filter[V ui.StringValue](query V) Option {
 }
 
 // EmptyText sets the fallback message shown when items is empty or filtered to
-// zero matches ("No items" by default).
-func EmptyText(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.emptyText = text })
+// zero matches ("No items" by default). Supports reactive ui.StringValue.
+func EmptyText[V ui.StringValue](text V) Option {
+	read := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.emptyText = read })
 }
 
 // Checkmark controls whether the selected item displays a leading checkmark
@@ -173,25 +184,20 @@ func SectionHeader(fn func(title string, count int)) Option {
 }
 
 // SectionHeaderHeight overrides the height in DIPs of section header bars
-// (default 34 DIP).
-func SectionHeaderHeight(dips float32) Option {
-	return optionFunc(func(cfg *config) {
-		if dips > 0 {
-			cfg.sectionHeaderH = dips
-		}
-	})
+// (default 34 DIP). Supports static or reactive values.Float32Value.
+func SectionHeaderHeight[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.sectionHeaderH = read })
 }
 
 // SectionHeaderOffset sets the vertical inset in DIPs from the top of the
 // scroll viewport where sticky section headers pin, and adds matching top and
 // bottom scroll content padding so items scroll cleanly behind the floating
-// header and past the top/bottom margins.
-func SectionHeaderOffset(dips float32) Option {
-	return optionFunc(func(cfg *config) {
-		if dips >= 0 {
-			cfg.sectionHeaderOffset = dips
-		}
-	})
+// header and past the top/bottom margins. Supports static or reactive
+// values.Float32Value.
+func SectionHeaderOffset[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.sectionHeaderOffset = read })
 }
 
 // Pill draws item hover and selection highlights with full-pill end caps
@@ -239,34 +245,43 @@ func Label(name string) Option {
 }
 
 // Solid draws the outer listbox panel with Solid Glass's smoky glass surface
-// (default).
-func Solid(solid bool) Option {
+// (default). Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the outer listbox panel with mygo's native glass plugin.
-func Liquid(on bool) Option {
+// Supports reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
 	return optionFunc(func(cfg *config) {
-		if on {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the outer listbox panel with goglass's Liquid Glass optics.
-func Lens(on bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
 	return optionFunc(func(cfg *config) {
-		if on {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the listbox frame and section header surface material family
+// (Solid, Liquid, or Lens) and updates it in place when given a reactive
+// theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -274,6 +289,7 @@ func Lens(on bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -289,19 +305,20 @@ const (
 
 type config struct {
 	size                Size
-	columns             int
-	minColW             float32
-	rowH                float32
-	maxHeight           float32
+	columns             func() int
+	minColW             func() float32
+	rowH                func() float32
+	maxHeight           func() float32
+	items               func() []Item
 	scroll              *ui.ScrollState
 	filter              func() string
-	emptyText           string
+	emptyText           func() string
 	checkmark           bool
 	highlight           bool
 	stickyHeaders       bool
 	sectionHeader       func(string, int)
-	sectionHeaderH      float32
-	sectionHeaderOffset float32
+	sectionHeaderH      func() float32
+	sectionHeaderOffset func() float32
 	pill                bool
 	frameless           bool
 	tint                sty.Color
@@ -309,7 +326,75 @@ type config struct {
 	onSelect            func(int)
 	name                string
 	skin                skin
+	skinFunc            func() theme.Skin
 	face                ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) getColumns() int {
+	if cfg.columns != nil {
+		return cfg.columns()
+	}
+	return 0
+}
+
+func (cfg config) getMinColW(fallback float32) float32 {
+	if cfg.minColW != nil {
+		if w := cfg.minColW(); w > 0 {
+			return w
+		}
+	}
+	return fallback
+}
+
+func (cfg config) getRowH(fallback float32) float32 {
+	if cfg.rowH != nil {
+		if h := cfg.rowH(); h > 0 {
+			return h
+		}
+	}
+	return fallback
+}
+
+func (cfg config) getMaxHeight() float32 {
+	if cfg.maxHeight != nil {
+		return cfg.maxHeight()
+	}
+	return 0
+}
+
+func (cfg config) getSectionHeaderH() float32 {
+	if cfg.sectionHeaderH != nil {
+		if h := cfg.sectionHeaderH(); h > 0 {
+			return h
+		}
+	}
+	return 34
+}
+
+func (cfg config) getSectionHeaderOffset() float32 {
+	if cfg.sectionHeaderOffset != nil {
+		if v := cfg.sectionHeaderOffset(); v >= 0 {
+			return v
+		}
+	}
+	return 0
 }
 
 type metrics struct {
@@ -401,12 +486,14 @@ type listboxState struct {
 const overscanRows = 3
 
 // New builds a compact multi-column selectable grid bound to selected.
-// selected may be nil (treated as no selection; OnSelect still fires on click).
+// Clicking or navigating with arrow keys automatically writes the chosen item's
+// original index back to selected and invokes OnSelect. selected may be nil
+// (treated as no selection; OnSelect still fires on click).
 func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 	c := ui.Current()
 	cfg := config{
 		size: MD, filter: func() string { return "" },
-		emptyText:     "No items",
+		emptyText:     func() string { return "No items" },
 		checkmark:     true,
 		highlight:     true,
 		stickyHeaders: true,
@@ -420,13 +507,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 	}
 
 	readTheme := theme.Track(c)
-	m := metricsFor(cfg.size)
-	if cfg.minColW > 0 {
-		m.minColW = cfg.minColW
-	}
-	if cfg.rowH > 0 {
-		m.rowH = cfg.rowH
-	}
+	baseMetrics := metricsFor(cfg.size)
+	rowHFunc := func() float32 { return cfg.getRowH(baseMetrics.rowH) }
+	minColWFunc := func() float32 { return cfg.getMinColW(baseMetrics.minColW) }
 
 	accentFor := func(t theme.Theme) sty.Color {
 		if cfg.tint.A > 0 {
@@ -438,12 +521,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 	outerRadiusFor := func(t theme.Theme) float32 { return t.Radius * 1.2 }
 	itemRadiusFor := func(t theme.Theme) float32 {
 		if cfg.pill {
-			return m.rowH / 2
+			return rowHFunc() / 2
 		}
 		if !cfg.frameless {
-			return max(4, min(m.radius, outerRadiusFor(t)-m.framePad/2))
+			return max(4, min(baseMetrics.radius, outerRadiusFor(t)-baseMetrics.framePad/2))
 		}
-		return m.radius
+		return baseMetrics.radius
 	}
 
 	root := ui.Column().Style(sty.Width(sty.Fill), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Role(ui.RoleListBox).Label(cfg.name)
@@ -451,18 +534,36 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		return Listbox{Element: root}
 	}
 
-	bleedVertical := !cfg.frameless && cfg.maxHeight > 0 && cfg.sectionHeaderOffset > 0
+	bleedVertical := func() bool {
+		return !cfg.frameless && cfg.getMaxHeight() > 0 && cfg.getSectionHeaderOffset() > 0
+	}
 	if !cfg.frameless {
 		root.Style(sty.Radius(func() float32 { return outerRadiusFor(readTheme()) }), sty.Overflow(sty.Clip))
-		if bleedVertical {
-			root.Style(sty.Padding(0, m.framePad))
-		} else {
-			root.Style(sty.Padding(m.framePad))
-		}
+		root.Style(sty.Dynamic(func() sty.Attr {
+			if bleedVertical() {
+				return sty.Padding(0, baseMetrics.framePad)
+			}
+			return sty.Padding(baseMetrics.framePad)
+		}))
 		applyFrame(c, root, cfg, readTheme, outerRadiusFor)
 	}
 
-	st := &listboxState{scroll: cfg.scroll, items: ui.NewSignalFunc(items, func(a, b []Item) bool { return false })}
+	initialItems := items
+	if cfg.items != nil {
+		initialItems = ui.Untrack(cfg.items)
+	}
+	st := &listboxState{scroll: cfg.scroll, items: ui.NewSignalFunc(initialItems, func(a, b []Item) bool { return false })}
+	if cfg.items != nil {
+		first := true
+		ui.Effect(func() {
+			next := cfg.items()
+			if first {
+				first = false
+				return
+			}
+			st.items.Set(next)
+		})
+	}
 	if st.scroll == nil {
 		st.scroll = ui.NewScrollState()
 	}
@@ -473,129 +574,142 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			w = c.Size().Get().Width
 		}
 		if !cfg.frameless {
-			w = max(0, w-2*m.framePad)
+			w = max(0, w-2*baseMetrics.framePad)
 		}
-		return resolveColumns(cfg.columns, w, m.minColW, m.colGap)
+		return resolveColumns(cfg.getColumns(), w, minColWFunc(), baseMetrics.colGap)
 	})
-	root.Children(func() {
-		ui.Dynamic(func() {
-			items := st.items.Get()
-			pruneSeenIDs(st, items)
-			if len(items) == 0 {
-				st.scroll.ScrollTo(0, 0)
-			}
-			cols := columns.Get()
-			st.cols = cols
-			query := strings.ToLower(strings.TrimSpace(cfg.filter()))
-			visibleCount := len(items)
-			var filtered []int
-			if query != "" {
-				filtered = make([]int, 0, len(items))
-				for i := range items {
-					if itemMatches(items[i], query) {
-						filtered = append(filtered, i)
-					}
+	viewHFunc := func() float32 {
+		mh := cfg.getMaxHeight()
+		if !cfg.frameless && !bleedVertical() {
+			return max(rowHFunc(), mh-2*baseMetrics.framePad)
+		}
+		return mh
+	}
+
+	buildListBody := func() {
+		m := baseMetrics
+		m.rowH = rowHFunc()
+		items := st.items.Get()
+		pruneSeenIDs(st, items)
+		if len(items) == 0 {
+			st.scroll.ScrollTo(0, 0)
+		}
+		cols := columns.Get()
+		st.cols = cols
+		query := strings.ToLower(strings.TrimSpace(cfg.filter()))
+		visibleCount := len(items)
+		var filtered []int
+		if query != "" {
+			filtered = make([]int, 0, len(items))
+			for i := range items {
+				if itemMatches(items[i], query) {
+					filtered = append(filtered, i)
 				}
-				visibleCount = len(filtered)
 			}
-			originalIndex := func(visibleIndex int) int {
-				if filtered != nil {
-					return filtered[visibleIndex]
+			visibleCount = len(filtered)
+		}
+		originalIndex := func(visibleIndex int) int {
+			if filtered != nil {
+				return filtered[visibleIndex]
+			}
+			return visibleIndex
+		}
+
+		selectIndex := func(orig int) {
+			if orig < 0 || orig >= len(items) || items[orig].Disabled {
+				return
+			}
+			if selected == nil || selected.Peek() != orig {
+				if selected != nil {
+					selected.Set(orig)
 				}
-				return visibleIndex
+				root.SetChanged()
+			}
+			if cfg.onSelect != nil {
+				cfg.onSelect(orig)
+			}
+		}
+
+		reduceMotion := c.Preferences().ReduceMotion || !cfg.animated
+
+		buildCell := func(vi, orig int) {
+			item := items[orig]
+			isSelected := func() bool { return selected != nil && selected.Get() == orig }
+			cellPadX := m.padX
+			if !cfg.highlight && (item.Render != nil || item.RenderReactive != nil) {
+				cellPadX = 0
 			}
 
-			selectIndex := func(orig int) {
-				if orig < 0 || orig >= len(items) || items[orig].Disabled {
+			cell := ui.ButtonBase().
+				FocusRing(false).
+				DimDisabled(false).Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(m.rowH), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
+				Role(ui.RoleOption).
+				Label(item.Label).
+				Checked(isSelected).
+				AccessSelected(isSelected)
+
+			if item.Meta != "" {
+				cell.Description(item.Meta)
+			}
+
+			if item.Tooltip != "" {
+				cell.Tooltip(item.Tooltip)
+			}
+
+			if item.Disabled {
+				cell.Disabled(true).Style(sty.Opacity(0.5), sty.ZIndex(1))
+			} else {
+				cell.Style(sty.Cursor(sty.CursorPointer))
+				face.FocusInsetFrom(cell, readTheme, itemRadiusFor)
+			}
+
+			if item.ID != "" {
+				cell.Key(item.ID)
+			} else {
+				cell.Key(orig)
+			}
+			pressed, hover := ui.NewSignal(false), ui.NewSignal(false)
+			cell.OnPress(pressed.Set).OnHover(hover.Set).Style(sty.ZIndex(func() int {
+				if pressed.Get() {
+					return 2
+				}
+				return 1
+			}))
+			anim := motion.Color
+			if !cfg.animated {
+				anim = ui.Animation{}
+			}
+			sel := ui.AnimateTo(func() float32 { return motion.Bool(isSelected()) }, anim)
+			if cfg.highlight {
+				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.Disabled) }, anim)
+				var track func() (float32, float32, float32)
+				if cfg.animated && !item.Disabled {
+					track = glow.Track(cell)
+				}
+				ui.Effect(func() { readTheme(); hov.Get(); sel.Get(); cell.Repaint() })
+				cell.Draw(func(p *ui.Painter, r ui.Rect) {
+					t := ui.Untrack(readTheme)
+					rad := itemRadiusFor(t)
+					h, s := hov.Peek(), sel.Peek()
+					if h > .004 || s > .004 {
+						drawCellSurface(p, r, rad, t, accentFor(t), s, h, p.Preferences().ReduceTransparency)
+					}
+					if track != nil {
+						if gs, gx, gy := track(); gs > .004 {
+							glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+						}
+					}
+				})
+			}
+			cell.Children(func() {
+				if item.RenderReactive != nil {
+					item.RenderReactive(isSelected)
 					return
 				}
-				if selected == nil || selected.Peek() != orig {
-					if selected != nil {
-						selected.Set(orig)
-					}
-					root.SetChanged()
+				if item.Render != nil {
+					ui.DynamicOn(isSelected, item.Render)
+					return
 				}
-				if cfg.onSelect != nil {
-					cfg.onSelect(orig)
-				}
-			}
-
-			reduceMotion := c.Preferences().ReduceMotion || !cfg.animated
-
-			buildCell := func(vi, orig int) {
-				item := items[orig]
-				isSelected := func() bool { return selected != nil && selected.Get() == orig }
-				cellPadX := m.padX
-				if !cfg.highlight && item.Render != nil {
-					cellPadX = 0
-				}
-
-				cell := ui.ButtonBase().
-					FocusRing(false).
-					DimDisabled(false).Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(m.rowH), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
-					Role(ui.RoleOption).
-					Label(item.Label).
-					Checked(isSelected).
-					AccessSelected(isSelected)
-
-				if item.Meta != "" {
-					cell.Description(item.Meta)
-				}
-
-				if item.Tooltip != "" {
-					cell.Tooltip(item.Tooltip)
-				}
-
-				if item.Disabled {
-					cell.Disabled(true).Style(sty.Opacity(0.5), sty.ZIndex(1))
-				} else {
-					cell.Style(sty.Cursor(sty.CursorPointer))
-					face.FocusInsetFrom(cell, readTheme, itemRadiusFor)
-				}
-
-				if item.ID != "" {
-					cell.Key(item.ID)
-				} else {
-					cell.Key(orig)
-				}
-				pressed, hover := ui.NewSignal(false), ui.NewSignal(false)
-				cell.OnPress(pressed.Set).OnHover(hover.Set).Style(sty.ZIndex(func() int {
-					if pressed.Get() {
-						return 2
-					}
-					return 1
-				}))
-				anim := motion.Color
-				if !cfg.animated {
-					anim = ui.Animation{}
-				}
-				sel := ui.AnimateTo(func() float32 { return motion.Bool(isSelected()) }, anim)
-				if cfg.highlight {
-					hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.Disabled) }, anim)
-					var track func() (float32, float32, float32)
-					if cfg.animated && !item.Disabled {
-						track = glow.Track(cell)
-					}
-					ui.Effect(func() { readTheme(); hov.Get(); sel.Get(); cell.Repaint() })
-					cell.Draw(func(p *ui.Painter, r ui.Rect) {
-						t := ui.Untrack(readTheme)
-						rad := itemRadiusFor(t)
-						h, s := hov.Peek(), sel.Peek()
-						if h > .004 || s > .004 {
-							drawCellSurface(p, r, rad, t, accentFor(t), s, h, p.Preferences().ReduceTransparency)
-						}
-						if track != nil {
-							if gs, gx, gy := track(); gs > .004 {
-								glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
-							}
-						}
-					})
-				}
-				cell.Children(func() {
-					if item.Render != nil {
-						ui.DynamicOn(isSelected, item.Render)
-						return
-					}
 
 					if cfg.checkmark {
 						drawCheckSlot(m.checkSize, sel, readTheme, accentFor)
@@ -694,15 +808,8 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				}
 			}
 
-			viewH := cfg.maxHeight
-			if !cfg.frameless && !bleedVertical {
-				viewH = max(m.rowH, cfg.maxHeight-2*m.framePad)
-			}
 			buildSections := func() {
-				secHeaderH := float32(34)
-				if cfg.sectionHeaderH > 0 {
-					secHeaderH = cfg.sectionHeaderH
-				}
+				secHeaderH := cfg.getSectionHeaderH()
 				const secHeaderGap float32 = 8
 				const secGap float32 = 14
 
@@ -771,7 +878,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 								Role(ui.RoleHeading).
 								Label(sec.title)
 							if cfg.stickyHeaders {
-								hdr.Style(sty.Position(sty.Sticky), sty.Top(cfg.sectionHeaderOffset), sty.ZIndex(4))
+								hdr.Style(sty.Position(sty.Sticky), sty.Top(cfg.getSectionHeaderOffset), sty.ZIndex(4))
 							} else {
 								hdr.Style(sty.ZIndex(2))
 							}
@@ -796,12 +903,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						// spacers and the newly visible rows change during scrolling.
 						type window struct{ start, end int }
 						visible := ui.NewMemo(func() window {
-							if cfg.maxHeight <= 0 {
+							if cfg.getMaxHeight() <= 0 {
 								return window{0, sec.rows}
 							}
+							viewH := viewHFunc()
 							top := st.scroll.Y() - sec.y0 - sec.headerBlockH
 							if hasSections {
-								top -= cfg.sectionHeaderOffset
+								top -= cfg.getSectionHeaderOffset()
 							}
 							extra := float32(overscanForRow(rowStride)) * rowStride
 							if top+viewH+extra < 0 {
@@ -852,17 +960,26 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 					})
 				}
 			}
-			if cfg.maxHeight > 0 {
-				ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(viewH)).ScrollbarAxes(false, true).TrackScroll(st.scroll).Children(func() {
-					content := ui.Column().Style(sty.Width(sty.Fill))
-					if hasSections && cfg.sectionHeaderOffset > 0 {
-						content.Style(sty.Padding(cfg.sectionHeaderOffset, 0))
+			content := ui.Column().Style(sty.Width(sty.Fill))
+			if hasSections {
+				content.Style(sty.Dynamic(func() sty.Attr {
+					if cfg.getMaxHeight() > 0 {
+						if off := cfg.getSectionHeaderOffset(); off > 0 {
+							return sty.Padding(off, 0)
+						}
 					}
-					content.Children(buildSections)
-				})
-			} else {
-				buildSections()
+					return sty.Padding(0)
+				}))
 			}
+			content.Children(buildSections)
+	}
+	root.Children(func() {
+		ui.Show(func() bool { return cfg.getMaxHeight() > 0 }, func() {
+			ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(viewHFunc)).ScrollbarAxes(false, true).TrackScroll(st.scroll).Children(func() {
+				ui.Dynamic(buildListBody)
+			})
+		}, func() {
+			ui.Dynamic(buildListBody)
 		})
 	})
 	return Listbox{Element: root, state: st}
@@ -870,12 +987,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 
 func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme func() theme.Theme, radius func(theme.Theme) float32) {
 	var solid bool
+	var prevMat ui.Material
 	ui.Effect(func() {
 		readTheme()
 		reduceTrans := c.Preferences().ReduceTransparency
 		var mat ui.Material
 		if !reduceTrans {
-			switch cfg.skin {
+			switch cfg.resolveSkin() {
 			case skinLiquid:
 				mat = glass.Glass{Style: glass.Clear}
 			case skinLens:
@@ -892,9 +1010,12 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		}
 		if mat != nil {
 			solid = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
 			hdr.Material(mat)
 		} else {
 			solid = true
+			prevMat = nil
 			face.ApplyThemedPaneFrom(hdr, readTheme, func(t theme.Theme) (float32, sty.Color) {
 				if reduceTrans {
 					return 0, t.Panel
@@ -917,12 +1038,13 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 
 func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() theme.Theme, radius func(theme.Theme) float32) {
 	var solid bool
+	var prevMat ui.Material
 	ui.Effect(func() {
 		readTheme()
 		reduceTrans := c.Preferences().ReduceTransparency
 		var mat ui.Material
 		if !reduceTrans {
-			switch cfg.skin {
+			switch cfg.resolveSkin() {
 			case skinLiquid:
 				mat = glass.Glass{Style: glass.Clear}
 			case skinLens:
@@ -938,6 +1060,8 @@ func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() the
 		}
 		if mat != nil {
 			solid = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
 			root.Material(mat)
 		} else {
 			solid = true

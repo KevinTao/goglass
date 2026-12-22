@@ -20,6 +20,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -67,14 +68,16 @@ func Format(fn func(float64) string) Option {
 	return optionFunc(func(cfg *config) { cfg.format = fn })
 }
 
-// Label sets the accessible name of the stepper.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Label sets the accessible name of the stepper. Supports reactive
+// ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
-// Disabled greys out the stepper and ignores interaction.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled greys out the stepper and ignores interaction. Supports reactive
+// ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // OnChange runs fn whenever the stepper's value changes.
@@ -82,34 +85,43 @@ func OnChange(fn func(float64)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
-// Solid draws the stepper as the stylesheet's glass pill (default).
-func Solid(solid bool) Option {
+// Solid draws the stepper as the stylesheet's glass pill (default). Supports
+// reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the stepper on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the stepper on mygo's glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the stepper with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the stepper with goglass's Liquid Glass. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the stepper's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -117,6 +129,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
@@ -139,13 +152,33 @@ type config struct {
 	size     Size
 	step     float64
 	format   func(float64) string
-	label    string
-	disabled bool
+	label    func() string
+	disabled func() bool
 	onChange func(float64)
 	pill     bool
 	skin     skin
+	skinFunc func() theme.Skin
 	face     ui.Material
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
 
 // Stepper is a built numeric stepper element.
 type Stepper struct {
@@ -157,7 +190,9 @@ var (
 	plusIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
 )
 
-// New builds a glass numeric stepper bound to value within [lo, hi].
+// New builds a glass numeric stepper bound to value within [lo, hi]. Clicking
+// the minus/plus buttons automatically writes the new value back to value and
+// invokes OnChange.
 func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 	c := ui.Current()
 
@@ -176,7 +211,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 
 	if value == nil {
 		value = ui.NewSignal(lo)
-		cfg.disabled = true
+		cfg.disabled = values.Bool(true)
 	}
 	cur := func() float64 { return clamp(value.Get(), lo, hi) }
 	if v := ui.Untrack(cur); v != value.Peek() {
@@ -192,25 +227,41 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 	}
 
 	el := ui.Row().Style(sty.Height(height), sty.Align(sty.Center), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-	if cfg.label != "" {
+	if cfg.label != nil {
 		el.Label(cfg.label)
 	}
-	if cfg.disabled {
-		el.Style(sty.Opacity(.5))
-	}
-	mat := materialFor(cfg)
-	if mat != nil {
-		el.Material(mat)
-	} else {
-		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
-		ui.Effect(func() { readTheme(); el.Repaint() })
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-			}, 1)
-		})
-	}
+	el.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
+	var isSolid bool
+	var prevMat ui.Material
+	ui.Effect(func() {
+		readTheme()
+		mat := materialFor(cfg)
+		if mat != nil {
+			isSolid = false
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			isSolid = true
+			prevMat = nil
+			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
+		}
+		el.Repaint()
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !isSolid {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+		}, 1)
+	})
 
 	control := func(label string, icon *ui.SVG, delta float32, leftBorder, rightBorder bool, disabled func() bool) {
 		btn := ui.ButtonBase().Style(
@@ -251,7 +302,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		})
 	}
 	el.Children(func() {
-		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.disabled || cur() <= lo+1e-9 })
+		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.isDisabled() || cur() <= lo+1e-9 })
 		pop := ui.NewAnimated(1, motion.Toggle)
 		ui.Watch(cur, func(v, prev float64) {
 			if v != prev {
@@ -262,7 +313,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		ui.Row().Style(sty.MinWidth(valMinW), sty.Padding(0, 10), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 			ui.Text(func() string { return formatValue(cur(), cfg.step, cfg.format) }).Style(sty.FontSize(fontSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.Scale(pop.Get))
 		})
-		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.disabled || cur() >= hi-1e-9 })
+		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.isDisabled() || cur() >= hi-1e-9 })
 	})
 	return Stepper{Element: el}
 }
@@ -317,7 +368,7 @@ func formatValue(v, step float64, custom func(float64) string) string {
 }
 
 func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

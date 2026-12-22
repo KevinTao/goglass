@@ -18,6 +18,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -62,8 +63,10 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Description sets the body text below the alert's title.
-func Description(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.description = text })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Description[V ui.StringValue](text V) Option {
+	fn := values.String(text)
+	return optionFunc(func(cfg *config) { cfg.description = fn })
 }
 
 // Icon overrides the variant's default leading icon.
@@ -72,8 +75,10 @@ func Icon(icon *ui.SVG) Option {
 }
 
 // Action adds an inline action button to the right of the alert.
-func Action(label string, fn func()) Option {
-	return optionFunc(func(cfg *config) { cfg.actionLabel, cfg.onAction = label, fn })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Action[V ui.StringValue](label V, fn func()) Option {
+	lbl := values.String(label)
+	return optionFunc(func(cfg *config) { cfg.actionLabel, cfg.onAction = lbl, fn })
 }
 
 // OnDismiss adds a close button and runs fn when clicked.
@@ -81,40 +86,54 @@ func OnDismiss(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
 }
 
-// Solid draws the alert as the stylesheet's glass pane (default).
-func Solid(solid bool) Option {
+// Skin selects the alert surface skin (Solid, Liquid, or Lens) and updates in
+// place without rebuilding the alert when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the alert as the stylesheet's glass pane (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the alert on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the alert with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the alert with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -131,14 +150,32 @@ const (
 
 type config struct {
 	variant     Variant
-	description string
+	description func() string
 	icon        *ui.SVG
 	customIcon  bool
-	actionLabel string
+	actionLabel func() string
 	onAction    func()
 	onDismiss   func()
 	skin        skin
+	skinFn      func() theme.Skin
 	face        ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Alert is a built inline alert element.
@@ -153,8 +190,10 @@ var (
 )
 
 // New builds an inline glass alert banner.
-func New(title string, opts ...Option) Alert {
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string for title.
+func New[V ui.StringValue](title V, opts ...Option) Alert {
 	c := ui.Current()
+	titleFn := values.String(title)
 
 	cfg := config{variant: Default}
 	for _, o := range opts {
@@ -174,9 +213,7 @@ func New(title string, opts ...Option) Alert {
 	if !el.Valid() {
 		return Alert{Element: el}
 	}
-	if title != "" {
-		el.Label(title)
-	}
+	el.Label(titleFn)
 	enter := motion.Enter(el, motion.Pop)
 	el.Style(sty.Opacity(func() float32 { return motion.Clamp01(enter.Get()) }), sty.Y(func() float32 { return (1 - enter.Get()) * 6 }))
 
@@ -186,49 +223,52 @@ func New(title string, opts ...Option) Alert {
 		ico = cfg.icon
 	}
 
-	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
-	if hasMat {
-		ui.Effect(func() {
-			t := readTheme()
-			accent, _ := variantStyle(t, cfg.variant)
-			el.Material(materialFor(cfg, accent))
-		})
-	} else {
-		ui.Effect(func() {
-			t := readTheme()
-			if t.ControlBlur > 0 {
-				el.Material(glass.Blur{Radius: t.ControlBlur})
-			} else {
-				el.Material(nil)
+	ui.Effect(func() {
+		t := readTheme()
+		sk := cfg.resolveSkin()
+		accent, _ := variantStyle(t, cfg.variant)
+		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+			el.Material(materialFor(cfg, sk, accent))
+		} else if t.ControlBlur > 0 {
+			el.Material(glass.Blur{Radius: t.ControlBlur})
+		} else {
+			el.Material(nil)
+		}
+		el.Repaint()
+	})
+	el.Style(sty.Dynamic(func() sty.Attr {
+		sk := cfg.resolveSkin()
+		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+			return sty.Attr{}
+		}
+		return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+	}))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		sk := ui.Untrack(cfg.resolveSkin)
+		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		accent, _ := variantStyle(t, cfg.variant)
+		fill := t.Card
+		edge := t.Edge
+		rim := t.Rim
+		if accent.A > 0 {
+			pct := float32(10)
+			if t.Dark {
+				pct = 16
 			}
-			el.Repaint()
-		})
-		el.Style(sty.Dynamic(func() sty.Attr {
-			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
-		}))
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			accent, _ := variantStyle(t, cfg.variant)
-			fill := t.Card
-			edge := t.Edge
-			rim := t.Rim
-			if accent.A > 0 {
-				pct := float32(10)
-				if t.Dark {
-					pct = 16
-				}
-				fill = theme.Solid(accent, pct)
-				edge = theme.Mix(accent, t.Border, 45)
-				rim = theme.Solid(accent, 30)
-			}
-			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
-				bg := p.Theme().Background
-				bg.A = 255
-				fill = fill.Over(bg)
-			}
-			face.Draw(p, r, t.Radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
-		})
-	}
+			fill = theme.Solid(accent, pct)
+			edge = theme.Mix(accent, t.Border, 45)
+			rim = theme.Solid(accent, 30)
+		}
+		if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+			bg := p.Theme().Background
+			bg.A = 255
+			fill = fill.Over(bg)
+		}
+		face.Draw(p, r, t.Radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+	})
 
 	el.Children(func() {
 		if ico != nil {
@@ -244,37 +284,41 @@ func New(title string, opts ...Option) Alert {
 			})
 		}
 		ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
-			if title != "" {
-				ui.Text(title).Style(sty.FontSize(13.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color {
+			ui.Show(func() bool { return titleFn() != "" }, func() {
+				ui.Text(titleFn).Style(sty.FontSize(13.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color {
 					t := readTheme()
 					if cfg.variant == Destructive {
 						return t.Destructive
 					}
 					return t.Foreground
 				}))
-			}
-			if cfg.description != "" {
-				ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			})
+			if cfg.description != nil {
+				ui.Show(func() bool { return cfg.description() != "" }, func() {
+					ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				})
 			}
 		})
-		if cfg.actionLabel != "" {
-			btn := ui.ButtonBase().Style(sty.Height(26), sty.Padding(0, 10), sty.Radius(7), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground })).FocusRing(false).Label(cfg.actionLabel)
-			hover := ui.NewSignal(false)
-			btn.OnHover(hover.Set)
-			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
-			sc := motion.PressScale(btn, 0.95)
-			btn.Style(sty.Scale(sc.Get), sty.Dynamic(func() sty.Attr {
-				t := readTheme()
-				h := hov.Get()
-				return sty.Of(sty.Background(t.Secondary.MixOklab(t.Hover, h)))
-			}))
+		if cfg.actionLabel != nil {
+			ui.Show(func() bool { return cfg.actionLabel() != "" }, func() {
+				btn := ui.ButtonBase().Style(sty.Height(26), sty.Padding(0, 10), sty.Radius(7), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color { return readTheme().Foreground })).FocusRing(false).Label(cfg.actionLabel)
+				hover := ui.NewSignal(false)
+				btn.OnHover(hover.Set)
+				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+				sc := motion.PressScale(btn, 0.95)
+				btn.Style(sty.Scale(sc.Get), sty.Dynamic(func() sty.Attr {
+					t := readTheme()
+					h := hov.Get()
+					return sty.Of(sty.Background(t.Secondary.MixOklab(t.Hover, h)))
+				}))
 
-			btn.Children(func() {
-				ui.Text(cfg.actionLabel).Style(sty.FontSize(12), sty.FontWeight(500), sty.SingleLine(true))
+				btn.Children(func() {
+					ui.Text(cfg.actionLabel).Style(sty.FontSize(12), sty.FontWeight(500), sty.SingleLine(true))
+				})
+				if cfg.onAction != nil {
+					btn.OnClick(cfg.onAction)
+				}
 			})
-			if cfg.onAction != nil {
-				btn.OnClick(cfg.onAction)
-			}
 		}
 		if cfg.onDismiss != nil {
 			btn := ui.ButtonBase().Style(sty.Width(20), sty.Height(20), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
@@ -319,12 +363,12 @@ func variantStyle(t theme.Theme, v Variant) (sty.Color, *ui.SVG) {
 	}
 }
 
-func materialFor(cfg config, accent sty.Color) ui.Material {
+func materialFor(cfg config, sk skin, accent sty.Color) ui.Material {
 	var tint sty.Color
 	if accent.A > 0 {
 		tint = accent.Alpha(0.12)
 	}
-	switch cfg.skin {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{Tint: tint}
 	case skinLens:

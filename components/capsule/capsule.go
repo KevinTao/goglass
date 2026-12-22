@@ -77,34 +77,42 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 type Face func(t theme.Theme) ui.Material
 
 // Solid draws the capsule shell with Solid Glass's recessed smoky glass finish.
-// It is the default.
-func Solid(solid bool) Option {
+// It is the default. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the shell and wave with mygo's glass plugin.
-func Liquid(on bool) Option {
+// Liquid draws the shell and wave with mygo's glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
 	return optionFunc(func(cfg *config) {
-		if on {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the shell and wave with goglass's own Liquid Glass optics.
-func Lens(on bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
 	return optionFunc(func(cfg *config) {
-		if on {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the capsule's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -113,6 +121,7 @@ func Lens(on bool) Option {
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -131,22 +140,23 @@ func Dimensions(width, height float32) Option {
 }
 
 // Caption sets the short visible label rendered centered below the capsule
-// (for example "W", "T", or "Quota").
-func Caption(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.caption = text })
+// (for example "W", "T", or "Quota"). Supports reactive ui.StringValue.
+func Caption[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.caption = values.String(text) })
 }
 
 // Label sets the accessible name announced by assistive technology. When empty,
-// Caption is used.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Caption is used. Supports reactive ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
 // ValueText overrides the centered readout inside the capsule (default is the
 // rounded percentage such as "83%"). Pass "" to hide the centered readout.
-func ValueText(text string) Option {
+// Supports reactive ui.StringValue.
+func ValueText[V ui.StringValue](text V) Option {
 	return optionFunc(func(cfg *config) {
-		cfg.valueText = text
+		cfg.valueText = values.String(text)
 		cfg.hasValue = true
 	})
 }
@@ -197,9 +207,9 @@ type config struct {
 	size      Size
 	width     float32
 	height    float32
-	caption   string
-	label     string
-	valueText string
+	caption   func() string
+	label     func() string
+	valueText func() string
 	hasValue  bool
 	tint      sty.Color
 	hasTint   bool
@@ -208,7 +218,25 @@ type config struct {
 	animated  bool
 	tooltip   func() string
 	skin      skin
+	skinFunc  func() theme.Skin
 	face      Face
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Capsule is a built liquid-glass capsule meter. It embeds ui.Element so mygo
@@ -290,12 +318,18 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 		hovered := ui.NewSignal(false)
 		hoverBox.Children(func() {
 			vessel := ui.Box().Style(sty.Width(w), sty.Height(h), sty.Radius(radius), sty.Shrink(0)).Role(ui.RoleProgress)
-			a11yLabel := cfg.label
-			if a11yLabel == "" {
-				a11yLabel = cfg.caption
-			}
-			if a11yLabel != "" {
-				vessel.Label(a11yLabel)
+			if cfg.label != nil || cfg.caption != nil {
+				vessel.Label(func() string {
+					if cfg.label != nil {
+						if s := cfg.label(); s != "" {
+							return s
+						}
+					}
+					if cfg.caption != nil {
+						return cfg.caption()
+					}
+					return ""
+				})
 			}
 			vessel.Range(0, 1, func() float64 {
 				known, f := normalizeFraction(read())
@@ -419,28 +453,27 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 					glowStrength, r.X+glowX, r.Y+glowY, tint, shellMat != nil, fillMat)
 			})
 
-			if !cfg.hasValue || cfg.valueText != "" {
-				valueText := func() string {
-					if cfg.hasValue {
-						return cfg.valueText
-					}
-					known, frac := normalizeFraction(read())
-					if !known {
-						return "—"
-					}
-					shown := float64(level())
-					if math.Abs(shown-frac) < .005 {
-						shown = frac
-					}
-					return fmt.Sprintf("%d%%", int(math.Round(shown*100)))
+			valueText := func() string {
+				if cfg.hasValue && cfg.valueText != nil {
+					return cfg.valueText()
 				}
-
-				vessel.Children(func() {
+				known, frac := normalizeFraction(read())
+				if !known {
+					return "—"
+				}
+				shown := float64(level())
+				if math.Abs(shown-frac) < .005 {
+					shown = frac
+				}
+				return fmt.Sprintf("%d%%", int(math.Round(shown*100)))
+			}
+			vessel.Children(func() {
+				ui.Show(func() bool { return !cfg.hasValue || valueText() != "" }, func() {
 					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 						ui.Text(valueText).Style(sty.FontSize(fontSize), sty.FontWeight(600), sty.LetterSpacing(-0.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					})
 				})
-			}
+			})
 
 			// Press-to-grow and soft-body drag follow/deformation, matching
 			// Solid Glass buttons and cards. If a custom material already grows
@@ -461,8 +494,10 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 			return sty.Of(sty.Translate(0, -2.5*v), sty.Scale(1+.035*v))
 		}))
 
-		if cfg.caption != "" {
-			ui.Text(cfg.caption).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+		if cfg.caption != nil {
+			ui.Show(func() bool { return cfg.caption() != "" }, func() {
+				ui.Text(cfg.caption).Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+			})
 		}
 	})
 
@@ -498,7 +533,7 @@ func resolveTint(t theme.Theme, frac float32, cfg config) sty.Color {
 }
 
 func shellMaterial(t theme.Theme, cfg config, radius float32) ui.Material {
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
 	case skinLens:

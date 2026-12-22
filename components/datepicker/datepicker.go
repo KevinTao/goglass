@@ -12,6 +12,7 @@ import (
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/popover"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -27,7 +28,7 @@ type config struct {
 	name     string
 	location *time.Location
 	min, max time.Time
-	disabled bool
+	disabled func() bool
 	onChange func(time.Time)
 	button   button.Option
 	popover  popover.Option
@@ -52,9 +53,9 @@ func Min(day time.Time) Option { return optionFunc(func(cfg *config) { cfg.min =
 // Max sets the last selectable day, inclusive. Zero leaves it open.
 func Max(day time.Time) Option { return optionFunc(func(cfg *config) { cfg.max = day }) }
 
-// Disabled makes the calendar unavailable.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// Disabled makes the calendar unavailable. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // OnChange runs once after the user chooses a different day.
@@ -62,14 +63,22 @@ func OnChange(fn func(time.Time)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
-// Solid draws the picker using Solid Glass.
-func Solid(solid bool) Option { return skin(button.Solid(solid), popover.Solid(solid)) }
+// Solid draws the picker using Solid Glass. Supports reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option { return skin(button.Solid(solid), popover.Solid(solid)) }
 
-// Liquid draws the picker using the mygo glass plugin.
-func Liquid(enabled bool) Option { return skin(button.Liquid(enabled), popover.Liquid(enabled)) }
+// Liquid draws the picker using the mygo glass plugin. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](enabled V) Option {
+	return skin(button.Liquid(enabled), popover.Liquid(enabled))
+}
 
-// Lens draws the picker using goglass's glass optics.
-func Lens(enabled bool) Option { return skin(button.Lens(enabled), popover.Lens(enabled)) }
+// Lens draws the picker using goglass's glass optics. Supports reactive
+// ui.BoolValue.
+func Lens[V ui.BoolValue](enabled V) Option { return skin(button.Lens(enabled), popover.Lens(enabled)) }
+
+// Skin selects the picker's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option { return skin(button.Skin(s), popover.Skin(s)) }
 
 // LiquidWith applies a custom material to the trigger and the calendar panel.
 func LiquidWith(material ui.Material) Option {
@@ -108,21 +117,29 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 	}
 	selected = civilDay(selected, location)
 	limits := bounds{min: civilDay(cfg.min, location), max: civilDay(cfg.max, location)}
-	disabled := cfg.disabled || day == nil || (!limits.min.IsZero() && !limits.max.IsZero() && limits.max.Before(limits.min))
+	staticUnavailable := day == nil || (!limits.min.IsZero() && !limits.max.IsZero() && limits.max.Before(limits.min))
+	isDisabled := func() bool {
+		return staticUnavailable || (cfg.disabled != nil && cfg.disabled())
+	}
 	label := func() string {
 		if day == nil || day.Get().IsZero() {
 			return "Choose date"
 		}
 		return formatDate(c, civilDay(day.Get(), location), "yMMMd")
 	}
-	trigger := button.New(label, button.Outline, button.SM, cfg.button, button.Name(cfg.name), button.Disabled(disabled)).Element
+	trigger := button.New(label, button.Outline, button.SM, cfg.button, button.Name(cfg.name), button.Disabled(isDisabled)).Element
 	trigger.Role(ui.RolePopUpButton).HasPopup(ui.PopupGrid).Value(label)
 	picker := DatePicker{Element: trigger}
-	if disabled {
+	if staticUnavailable {
 		return picker
 	}
 	open := ui.NewSignal(false)
-	trigger.OnClick(func() { open.Update(func(v bool) bool { return !v }) })
+	trigger.OnClick(func() {
+		if ui.Untrack(isDisabled) {
+			return
+		}
+		open.Update(func(v bool) bool { return !v })
+	})
 	width := float32(280)
 	if w := c.Size().Get().Width; w > 0 {
 		width = min(width, max(w-16, 0))

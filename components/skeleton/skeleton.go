@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -40,40 +41,54 @@ func Animated(animated bool) Option {
 	return optionFunc(func(cfg *config) { cfg.animated = animated })
 }
 
-// Solid draws the skeleton as a muted glass block (default).
-func Solid(solid bool) Option {
+// Skin selects the skeleton surface skin (Solid, Liquid, or Lens) and updates
+// in place without rebuilding the skeleton when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws the skeleton as a muted glass block (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the skeleton on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the skeleton with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws the skeleton with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -94,7 +109,25 @@ type config struct {
 	radiusSet bool
 	animated  bool
 	skin      skin
+	skinFn    func() theme.Skin
 	face      ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Skeleton is a built skeleton placeholder element.
@@ -136,21 +169,24 @@ func New(w, h float32, opts ...Option) Skeleton {
 		return Skeleton{Element: el}
 	}
 
-	hasMat := cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
-	if hasMat {
-		ui.Effect(func() {
-			el.Material(materialFor(readTheme(), cfg, h))
-			el.Repaint()
-		})
-	} else {
-		ui.Effect(func() { readTheme(); el.Repaint() })
-	}
+	ui.Effect(func() {
+		t := readTheme()
+		sk := cfg.resolveSkin()
+		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+			el.Material(materialFor(t, cfg, sk, h))
+		} else {
+			el.Material(nil)
+		}
+		el.Repaint()
+	})
 
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
 		t := ui.Untrack(readTheme)
+		sk := ui.Untrack(cfg.resolveSkin)
+		hasMat := sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil)
 		rad := min(radiusFor(t), min(r.W, r.H)/2)
 		if !hasMat || p.Preferences().ReduceTransparency {
 			fill := t.Secondary
@@ -198,8 +234,8 @@ func Lines(n int, opts ...Option) ui.Element {
 	return col
 }
 
-func materialFor(t theme.Theme, cfg config, h float32) ui.Material {
-	switch cfg.skin {
+func materialFor(t theme.Theme, cfg config, sk skin, h float32) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
 	case skinLens:

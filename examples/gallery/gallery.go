@@ -592,9 +592,35 @@ func (app *demo) view() {
 		return app.light
 	})
 	ui.Themed(appearance).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
-		// Skin and backdrop change which controls and materials are built.
-		ui.DynamicOn(func() [2]int { return [2]int{app.skin.Get(), app.backdrop.Get()} }, func(_ [2]int) { app.gallery(c) })
+		// Only backdrop rebuilds the outer shell; skin updates in place via
+		// reactive Skin(app.themeSkin) so the top-right modeTabs spring,
+		// sidebar rail, and page ScrollView are never interrupted.
+		ui.DynamicOn(func() [2]int {
+			if app.softwareLens {
+				return [2]int{app.skin.Get(), app.backdrop.Get()}
+			}
+			return [2]int{0, app.backdrop.Get()}
+		}, func(_ [2]int) { app.gallery(c) })
 	})
+}
+
+func (app *demo) themeSkin() theme.Skin {
+	switch app.skin.Get() {
+	case skinLiquid:
+		return theme.SkinLiquid
+	case skinLens:
+		return theme.SkinLens
+	default:
+		return theme.SkinSolid
+	}
+}
+
+func pageRebuildsOnSkin(page int) bool {
+	switch page {
+	case pagePopup, pageBubble, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting, pagePhotoCard:
+		return true
+	}
+	return false
 }
 
 func (app *demo) gallery(c *ui.Context) {
@@ -614,13 +640,18 @@ func (app *demo) gallery(c *ui.Context) {
 		ui.Column().Style(sty.Padding(28, 40, 0, 40)).Children(func() { app.header(c) })
 		ui.Row().Style(sty.Grow(1), sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(26), sty.Padding(20, 40, 30, 40)).Children(func() {
 			app.sidebarRail(c)
-			ui.DynamicOn(func() [2]int {
+			ui.DynamicOn(func() [3]int {
 				page := app.page.Get()
+				sub := 0
 				if page == pagePopup {
-					return [2]int{page, app.popupMode.Get()}
+					sub = app.popupMode.Get()
 				}
-				return [2]int{page, 0}
-			}, func(_ [2]int) {
+				sk := 0
+				if app.softwareLens || pageRebuildsOnSkin(page) {
+					sk = app.skin.Get()
+				}
+				return [3]int{page, sub, sk}
+			}, func(_ [3]int) {
 				ui.ScrollView().Style(sty.Grow(1), sty.Height(sty.Fill)).Children(func() {
 					ui.Column().Style(sty.Gap(22), sty.Padding(0, 0, 8, 0)).Children(func() {
 						app.pageIntro(c)
@@ -665,9 +696,9 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.pillButtons(c)
 		app.roundButtons(c)
 		app.states(c)
-		if app.skin.Peek() == skinSolid {
+		ui.Show(func() bool { return app.skin.Get() == skinSolid }, func() {
 			app.pressExample(c)
-		}
+		})
 	case pageCards:
 		app.panels(c)
 	case pagePhotoCard:
@@ -784,13 +815,17 @@ func (app *demo) pageContent(c *ui.Context) {
 // the glass. It wears the face it chooses, so the whole gallery turns at once.
 func (app *demo) modeTabs(c *ui.Context) {
 	opts := []tabs.Option{tabs.MD, tabs.Name("Glass")}
-	switch app.skin.Peek() {
-	case skinLiquid:
-		opts = append(opts, tabs.Liquid(true))
-	case skinLens:
-		opts = append(opts, tabs.LiquidWith(app.tabLensFace))
-	default:
-		opts = append(opts, tabs.Solid(true))
+	if !app.softwareLens {
+		opts = append(opts, tabs.Skin(app.themeSkin))
+	} else {
+		switch app.skin.Peek() {
+		case skinLiquid:
+			opts = append(opts, tabs.Liquid(true))
+		case skinLens:
+			opts = append(opts, tabs.LiquidWith(app.tabLensFace))
+		default:
+			opts = append(opts, tabs.Solid(true))
+		}
 	}
 	tabs.New(app.skin, tabs.Labels(skinNames...), opts...)
 }
@@ -823,6 +858,9 @@ func (app *demo) button(c *ui.Context, label string, opts ...button.Option) butt
 }
 
 func (app *demo) buttonOptions(opts ...button.Option) []button.Option {
+	if !app.softwareLens {
+		return append(opts, button.Skin(app.themeSkin))
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		opts = append(opts, button.Liquid(true))
@@ -834,6 +872,10 @@ func (app *demo) buttonOptions(opts ...button.Option) []button.Option {
 
 // card builds a card with the pane the mode bar chose.
 func (app *demo) card(c *ui.Context, opts ...card.Option) card.Card {
+	if !app.softwareLens {
+		opts = append(opts, card.Skin(app.themeSkin))
+		return card.New(opts...)
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		opts = append(opts, card.Liquid(true))
@@ -851,6 +893,10 @@ func (app *demo) cardLensFace() liquid.Material {
 
 // field builds a text field with the pane the mode bar chose.
 func (app *demo) field(c *ui.Context, value *ui.Signal[string], opts ...input.Option) input.Input {
+	if !app.softwareLens {
+		opts = append(opts, input.Skin(app.themeSkin))
+		return input.New(value, opts...)
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		opts = append(opts, input.Liquid(true))
@@ -1615,6 +1661,9 @@ var groupedSelectItems = []dropdown.Item{
 }
 
 func (app *demo) selectOptions() []dropdown.Option {
+	if !app.softwareLens {
+		return []dropdown.Option{dropdown.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []dropdown.Option{dropdown.Liquid(true)}
@@ -1723,6 +1772,9 @@ func (app *demo) progressFaces() []progressFace {
 }
 
 func (app *demo) progressOptions() []progress.Option {
+	if !app.softwareLens {
+		return []progress.Option{progress.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []progress.Option{progress.Liquid(true)}
@@ -1795,6 +1847,9 @@ func (app *demo) progressLensFace(t theme.Theme) (ui.Material, ui.Material) {
 }
 
 func (app *demo) capsuleOptions() []capsule.Option {
+	if !app.softwareLens {
+		return []capsule.Option{capsule.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []capsule.Option{capsule.Liquid(true)}
@@ -1948,13 +2003,7 @@ func (app *demo) timeBarWideRange() timebar.Range {
 
 // timeBarOptions picks the face the switcher chose for the time bars.
 func (app *demo) timeBarOptions() []timebar.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []timebar.Option{timebar.Liquid(true)}
-	case skinLens:
-		return []timebar.Option{timebar.Lens(true)}
-	}
-	return []timebar.Option{timebar.Solid(true)}
+	return []timebar.Option{timebar.Skin(app.themeSkin)}
 }
 
 // timeBars shows date ranges and controlled ticks on rails.
@@ -2097,6 +2146,9 @@ func (app *demo) timeBarPanel(c *ui.Context, dock timebar.Dock, i int) {
 }
 
 func (app *demo) sliderOptions() []slider.Option {
+	if !app.softwareLens {
+		return []slider.Option{slider.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []slider.Option{slider.Liquid(true)}
@@ -2142,6 +2194,9 @@ func (app *demo) sliders(c *ui.Context) {
 }
 
 func (app *demo) switchOptions() []toggle.Option {
+	if !app.softwareLens {
+		return []toggle.Option{toggle.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []toggle.Option{toggle.Liquid(true)}
@@ -2220,13 +2275,7 @@ func (app *demo) switchSample(c *ui.Context, name string, on *ui.Signal[bool], o
 }
 
 func (app *demo) checkboxOptions() []checkbox.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []checkbox.Option{checkbox.Liquid(true)}
-	case skinLens:
-		return []checkbox.Option{checkbox.Lens(true)}
-	}
-	return []checkbox.Option{checkbox.Solid(true)}
+	return []checkbox.Option{checkbox.Skin(app.themeSkin)}
 }
 
 func (app *demo) checkboxes(c *ui.Context) {
@@ -2262,13 +2311,7 @@ func (app *demo) checkboxes(c *ui.Context) {
 }
 
 func (app *demo) radioOptions() []radio.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []radio.Option{radio.Liquid(true)}
-	case skinLens:
-		return []radio.Option{radio.Lens(true)}
-	}
-	return []radio.Option{radio.Solid(true)}
+	return []radio.Option{radio.Skin(app.themeSkin)}
 }
 
 func (app *demo) radios(c *ui.Context) {
@@ -2299,13 +2342,7 @@ func (app *demo) radios(c *ui.Context) {
 }
 
 func (app *demo) badgeOptions() []badge.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []badge.Option{badge.Liquid(true)}
-	case skinLens:
-		return []badge.Option{badge.Lens(true)}
-	}
-	return []badge.Option{badge.Solid(true)}
+	return []badge.Option{badge.Skin(app.themeSkin)}
 }
 
 func (app *demo) badges(c *ui.Context) {
@@ -2354,13 +2391,7 @@ func (app *demo) badges(c *ui.Context) {
 }
 
 func (app *demo) dialogOptions() []dialog.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []dialog.Option{dialog.Liquid(true)}
-	case skinLens:
-		return []dialog.Option{dialog.Lens(true)}
-	}
-	return []dialog.Option{dialog.Solid(true)}
+	return []dialog.Option{dialog.Skin(app.themeSkin)}
 }
 
 func (app *demo) dialogs(c *ui.Context) {
@@ -2411,13 +2442,7 @@ func (app *demo) dialogs(c *ui.Context) {
 }
 
 func (app *demo) toastOptions() []toast.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []toast.Option{toast.Liquid(true)}
-	case skinLens:
-		return []toast.Option{toast.Lens(true)}
-	}
-	return []toast.Option{toast.Solid(true)}
+	return []toast.Option{toast.Skin(app.themeSkin)}
 }
 
 func (app *demo) toastShowcase(c *ui.Context) {
@@ -2464,13 +2489,7 @@ func (app *demo) toastShowcase(c *ui.Context) {
 }
 
 func (app *demo) textareaOptions() []textarea.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []textarea.Option{textarea.Liquid(true)}
-	case skinLens:
-		return []textarea.Option{textarea.Lens(true)}
-	}
-	return []textarea.Option{textarea.Solid(true)}
+	return []textarea.Option{textarea.Skin(app.themeSkin)}
 }
 
 func (app *demo) textareas(c *ui.Context) {
@@ -2501,13 +2520,7 @@ func (app *demo) textareas(c *ui.Context) {
 }
 
 func (app *demo) menuOptions() []menu.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []menu.Option{menu.Liquid(true)}
-	case skinLens:
-		return []menu.Option{menu.Lens(true)}
-	}
-	return []menu.Option{menu.Solid(true)}
+	return []menu.Option{menu.Skin(app.themeSkin)}
 }
 
 func (app *demo) menus(c *ui.Context) {
@@ -2546,13 +2559,7 @@ func (app *demo) menus(c *ui.Context) {
 }
 
 func (app *demo) popoverOptions() []popover.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []popover.Option{popover.Liquid(true)}
-	case skinLens:
-		return []popover.Option{popover.Lens(true)}
-	}
-	return []popover.Option{popover.Solid(true)}
+	return []popover.Option{popover.Skin(app.themeSkin)}
 }
 
 func (app *demo) popovers(c *ui.Context) {
@@ -2900,13 +2907,7 @@ func (app *demo) popups(c *ui.Context) {
 }
 
 func (app *demo) accordionOptions() []accordion.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []accordion.Option{accordion.Liquid(true)}
-	case skinLens:
-		return []accordion.Option{accordion.Lens(true)}
-	}
-	return []accordion.Option{accordion.Solid(true)}
+	return []accordion.Option{accordion.Skin(app.themeSkin)}
 }
 
 func (app *demo) accordions(c *ui.Context) {
@@ -2943,13 +2944,7 @@ func (app *demo) accordions(c *ui.Context) {
 }
 
 func (app *demo) alertOptions() []alert.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []alert.Option{alert.Liquid(true)}
-	case skinLens:
-		return []alert.Option{alert.Lens(true)}
-	}
-	return []alert.Option{alert.Solid(true)}
+	return []alert.Option{alert.Skin(app.themeSkin)}
 }
 
 func (app *demo) alerts(c *ui.Context) {
@@ -2982,13 +2977,7 @@ func (app *demo) alerts(c *ui.Context) {
 }
 
 func (app *demo) avatarOptions() []avatar.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []avatar.Option{avatar.Liquid(true)}
-	case skinLens:
-		return []avatar.Option{avatar.Lens(true)}
-	}
-	return []avatar.Option{avatar.Solid(true)}
+	return []avatar.Option{avatar.Skin(app.themeSkin)}
 }
 
 func (app *demo) avatars(c *ui.Context) {
@@ -3019,13 +3008,7 @@ func (app *demo) avatars(c *ui.Context) {
 }
 
 func (app *demo) skeletonOptions() []skeleton.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []skeleton.Option{skeleton.Liquid(true)}
-	case skinLens:
-		return []skeleton.Option{skeleton.Lens(true)}
-	}
-	return []skeleton.Option{skeleton.Solid(true)}
+	return []skeleton.Option{skeleton.Skin(app.themeSkin)}
 }
 
 func (app *demo) skeletons(c *ui.Context) {
@@ -3055,13 +3038,7 @@ func (app *demo) skeletons(c *ui.Context) {
 }
 
 func (app *demo) breadcrumbOptions() []breadcrumb.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []breadcrumb.Option{breadcrumb.Liquid(true)}
-	case skinLens:
-		return []breadcrumb.Option{breadcrumb.Lens(true)}
-	}
-	return []breadcrumb.Option{breadcrumb.Solid(true)}
+	return []breadcrumb.Option{breadcrumb.Skin(app.themeSkin)}
 }
 
 func (app *demo) breadcrumbs(c *ui.Context) {
@@ -3273,6 +3250,9 @@ func (app *demo) roundButtons(c *ui.Context) {
 }
 
 func (app *demo) tabOptions() []tabs.Option {
+	if !app.softwareLens {
+		return []tabs.Option{tabs.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []tabs.Option{tabs.Liquid(true)}
@@ -3413,6 +3393,9 @@ func (app *demo) tabLensFace(t theme.Theme) (ui.Material, ui.Material) {
 }
 
 func (app *demo) segmentedOptions() []segmented.Option {
+	if !app.softwareLens {
+		return []segmented.Option{segmented.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []segmented.Option{segmented.Liquid(true)}
@@ -3525,6 +3508,9 @@ func (app *demo) segmentedShowcase(c *ui.Context) {
 }
 
 func (app *demo) sidebarOptions() []sidebar.Option {
+	if !app.softwareLens {
+		return []sidebar.Option{sidebar.Skin(app.themeSkin)}
+	}
 	switch app.skin.Peek() {
 	case skinLiquid:
 		return []sidebar.Option{sidebar.Liquid(true)}
@@ -3697,13 +3683,7 @@ func (app *demo) note() sty.Color {
 // down their edges, the one open showing its module, in the face the mode bar
 // chose.
 func (app *demo) modules(c *ui.Context) {
-	opts := []navigator.Option{navigator.Name("Module navigator")}
-	switch app.skin.Peek() {
-	case skinLiquid:
-		opts = append(opts, navigator.Liquid(true))
-	case skinLens:
-		opts = append(opts, navigator.Lens(true))
-	}
+	opts := []navigator.Option{navigator.Name("Module navigator"), navigator.Skin(app.themeSkin)}
 	body := func(note string, stats ...string) func() {
 		return func() {
 			ui.Column().Style(sty.Gap(10)).Children(func() {
@@ -3773,146 +3753,55 @@ func (app *demo) modules(c *ui.Context) {
 }
 
 func (app *demo) drawerFace() drawer.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return drawer.Liquid(true)
-	case skinLens:
-		return drawer.Lens(true)
-	default:
-		return drawer.Solid(true)
-	}
+	return drawer.Skin(app.themeSkin)
 }
 
 func (app *demo) commandFace() command.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return command.Liquid(true)
-	case skinLens:
-		return command.Lens(true)
-	default:
-		return command.Solid(true)
-	}
+	return command.Skin(app.themeSkin)
 }
 
 func (app *demo) stepperFace() stepper.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return stepper.Liquid(true)
-	case skinLens:
-		return stepper.Lens(true)
-	default:
-		return stepper.Solid(true)
-	}
+	return stepper.Skin(app.themeSkin)
 }
 
 func (app *demo) stepsFace() steps.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return steps.Liquid(true)
-	case skinLens:
-		return steps.Lens(true)
-	default:
-		return steps.Solid(true)
-	}
+	return steps.Skin(app.themeSkin)
 }
 
 func (app *demo) routeFace() route.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return route.Liquid(true)
-	case skinLens:
-		return route.Lens(true)
-	default:
-		return route.Solid(true)
-	}
+	return route.Skin(app.themeSkin)
 }
 
 func (app *demo) tableFace() table.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return table.Liquid(true)
-	case skinLens:
-		return table.Lens(true)
-	default:
-		return table.Solid(true)
-	}
+	return table.Skin(app.themeSkin)
 }
 
 func (app *demo) listboxFace() listbox.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return listbox.Liquid(true)
-	case skinLens:
-		return listbox.Lens(true)
-	default:
-		return listbox.Solid(true)
-	}
+	return listbox.Skin(app.themeSkin)
 }
 
 func (app *demo) emptyFace() empty.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return empty.Liquid(true)
-	case skinLens:
-		return empty.Lens(true)
-	default:
-		return empty.Solid(true)
-	}
+	return empty.Skin(app.themeSkin)
 }
 
 func (app *demo) paginationFace() pagination.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return pagination.Liquid(true)
-	case skinLens:
-		return pagination.Lens(true)
-	default:
-		return pagination.Solid(true)
-	}
+	return pagination.Skin(app.themeSkin)
 }
 
 func (app *demo) lineChartFace() linechart.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return linechart.Liquid(true)
-	case skinLens:
-		return linechart.Lens(true)
-	default:
-		return linechart.Solid(true)
-	}
+	return linechart.Skin(app.themeSkin)
 }
 
 func (app *demo) barChartFace() barchart.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return barchart.Liquid(true)
-	case skinLens:
-		return barchart.Lens(true)
-	default:
-		return barchart.Solid(true)
-	}
+	return barchart.Skin(app.themeSkin)
 }
 
 func (app *demo) pieChartFace() piechart.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return piechart.Liquid(true)
-	case skinLens:
-		return piechart.Lens(true)
-	default:
-		return piechart.Solid(true)
-	}
+	return piechart.Skin(app.themeSkin)
 }
 
 func (app *demo) gaugeFace() gauge.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return gauge.Liquid(true)
-	case skinLens:
-		return gauge.Lens(true)
-	default:
-		return gauge.Solid(true)
-	}
+	return gauge.Skin(app.themeSkin)
 }
 
 func (app *demo) drawers(c *ui.Context) {
@@ -4544,13 +4433,7 @@ func (app *demo) listboxPage(c *ui.Context) {
 					input.Clearable(true),
 					input.Pill(true),
 				).Style(sty.Width(240))
-				tabOpts := []tabs.Option{tabs.SM}
-				switch app.skin.Peek() {
-				case skinLiquid:
-					tabOpts = append(tabOpts, tabs.Liquid(true))
-				case skinLens:
-					tabOpts = append(tabOpts, tabs.LiquidWith(app.tabLensFace))
-				}
+				tabOpts := append([]tabs.Option{tabs.SM}, app.tabOptions()...)
 				tabs.New(app.listboxSize, []tabs.Item{
 					{Label: "SM"}, {Label: "MD"}, {Label: "LG"},
 				}, tabOpts...)

@@ -140,14 +140,16 @@ func OnSubmit(fn func(value string)) Option {
 	return optionFunc(func(c *config) { c.onSubmit = fn })
 }
 
-// Disabled leaves the field out of the tab order, at half opacity.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(c *config) { c.disabled = disabled })
+// Disabled leaves the field out of the tab order, at half opacity. Supports
+// reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(c *config) { c.disabled = values.Bool(disabled) })
 }
 
 // ReadOnly shows the value but takes no typing, as the design system's does.
-func ReadOnly(readOnly bool) Option {
-	return optionFunc(func(c *config) { c.readOnly = readOnly })
+// Supports reactive ui.BoolValue.
+func ReadOnly[V ui.BoolValue](readOnly V) Option {
+	return optionFunc(func(c *config) { c.readOnly = values.Bool(readOnly) })
 }
 
 // Invalid draws the field in the color of failure, with the quiet ring the
@@ -158,36 +160,45 @@ func Invalid[V ui.BoolValue](invalid V) Option {
 
 // Solid draws the field's pane as the stylesheet does: clear glass with a line
 // of light along its top edge and a hairline round it. It is the default, so it
-// is only needed to take a field back from another face.
-func Solid(solid bool) Option {
+// is only needed to take a field back from another face. Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(c *config) {
-		if solid {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
 // Liquid draws the field's pane with mygo's glass plugin instead of the
-// stylesheet's: what is behind it shows through, frosted.
-func Liquid(liquid bool) Option {
+// stylesheet's: what is behind it shows through, frosted. Supports reactive
+// ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(c *config) {
-		if liquid {
-			c.skin = skinLiquid
-		} else {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
 // Lens draws the field's pane with goglass's own Liquid Glass, the reference
 // implementation's optics: a clear refracting pane with a specular rim.
-func Lens(lens bool) Option {
+// Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(c *config) {
-		if lens {
-			c.skin = skinLens
-		} else {
-			c.skin = skinSolid
-		}
+		c.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		c.skin = ui.Untrack(c.resolveSkin)
+	})
+}
+
+// Skin selects the input field's surface material family (Solid, Liquid, or
+// Lens) and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(c *config) {
+		c.skinFunc = read
+		c.skin = ui.Untrack(c.resolveSkin)
 	})
 }
 
@@ -196,6 +207,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(c *config) {
 		c.skin = skinCustom
+		c.skinFunc = nil
 		c.liquidWith = m
 	})
 }
@@ -222,15 +234,36 @@ type config struct {
 	leading, trailing        *ui.SVG
 	password, passwordToggle bool
 	clearable                bool
-	disabled, readOnly       bool
+	disabled, readOnly       func() bool
 	invalid                  func() bool
 	dynamicInvalid           bool
 	pill                     bool
 	skin                     skin
+	skinFunc                 func() theme.Skin
 	liquidWith               ui.Material
 	onChange                 func(string)
 	onSubmit                 func(string)
 }
+
+func (c config) resolveSkin() skin {
+	if c.skin == skinCustom {
+		return skinCustom
+	}
+	if c.skinFunc != nil {
+		switch c.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return c.skin
+}
+
+func (c config) isDisabled() bool { return c.disabled != nil && c.disabled() }
+func (c config) isReadOnly() bool { return c.readOnly != nil && c.readOnly() }
 
 type metrics struct {
 	height, font, padX, padY, icon, gap, radius float32
@@ -294,7 +327,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 		}
 		reveal := ui.NewSignal(false)
-		ed = ui.TextInputBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.readOnly)
+		ed = ui.TextInputBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.isReadOnly)
 		ed.Style(sty.Grow(1), sty.Height(sty.Fill), sty.Padding(m.padY, 0), sty.FontSize(m.font), sty.Dynamic(func() sty.Attr {
 			t := readTheme()
 			return sty.Of(sty.TextColor(t.Foreground), sty.PlaceholderColor(t.MutedText), sty.CaretColor(t.Foreground))
@@ -315,24 +348,26 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 				return t.MutedText
 			})).FocusRing(false).OnHover(hovered.Set)
 		}
-		if cfg.clearable && !cfg.disabled && !cfg.readOnly {
-			ui.Show(func() bool { return value.Get() != "" }, func() {
+		if cfg.clearable {
+			ui.Show(func() bool { return !cfg.isDisabled() && !cfg.isReadOnly() && value.Get() != "" }, func() {
 				btn := button().Label("Clear")
 				btn.Children(func() { ui.Icon(clearIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) })
 				btn.OnClick(func() { value.Set(""); ed.SetChanged(); ed.Focus() })
 			})
 		}
-		if cfg.password && cfg.passwordToggle && !cfg.disabled {
-			btn := button().Label(func() string {
-				if reveal.Get() {
-					return "Hide password"
-				}
-				return "Show password"
+		if cfg.password && cfg.passwordToggle {
+			ui.Show(func() bool { return !cfg.isDisabled() }, func() {
+				btn := button().Label(func() string {
+					if reveal.Get() {
+						return "Hide password"
+					}
+					return "Show password"
+				})
+				btn.Children(func() {
+					ui.Show(reveal, func() { ui.Icon(eyeOffIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) }, func() { ui.Icon(eyeIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) })
+				})
+				btn.OnClick(func() { reveal.Set(!reveal.Peek()); ed.Focus() })
 			})
-			btn.Children(func() {
-				ui.Show(reveal, func() { ui.Icon(eyeOffIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) }, func() { ui.Icon(eyeIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) })
-			})
-			btn.OnClick(func() { reveal.Set(!reveal.Peek()); ed.Focus() })
 		}
 		if cfg.trailing != nil {
 			ui.Icon(cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
@@ -340,7 +375,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 	})
 	field := ed.Element
 
-	field.FocusRing(false).DimDisabled(false).Disabled(cfg.disabled).Invalid(cfg.invalid)
+	field.FocusRing(false).DimDisabled(false).Disabled(cfg.isDisabled).Invalid(cfg.invalid)
 	if cfg.name != "" {
 		field.Label(cfg.name)
 	}
@@ -355,22 +390,25 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 		switch {
 		case cfg.invalid():
 			return t.Destructive
-		case !cfg.disabled && field.Focused():
+		case !cfg.isDisabled() && field.Focused():
 			return t.FocusLine
-		case cfg.skin != skinSolid:
+		case cfg.resolveSkin() != skinSolid:
 			return sty.Transparent
 		default:
 			return t.FieldEdge
 		}
 	}, ui.Animation{Duration: transition, Ease: ui.EaseOut})
-	if cfg.disabled {
-		el.Style(sty.Opacity(opacity))
-	}
+	el.Style(sty.Opacity(func() float32 {
+		if cfg.isDisabled() {
+			return opacity
+		}
+		return 1
+	}))
 	glowAt := glow.Track(field)
-	ui.Effect(func() { readTheme(); border.Get(); el.Repaint() })
+	ui.Effect(func() { readTheme(); cfg.isDisabled(); border.Get(); el.Repaint() })
 	drawGlow := func(p *ui.Painter, t theme.Theme, rad float32, r, inner ui.Rect) {
 		gs, gx, gy := glowAt()
-		if gs > 0.004 && !cfg.disabled {
+		if gs > 0.004 && !ui.Untrack(cfg.isDisabled) {
 			f, b := field.LayoutBounds(), el.LayoutBounds()
 			glow.Draw(p, inner, max(rad-t.Hairline, 0), r.X+gx+f.X-b.X, r.Y+gy+f.Y-b.Y, gs, t.Dark)
 		}
@@ -380,54 +418,66 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 		return ui.Rect{X: r.X + t.Hairline, Y: r.Y + t.Hairline,
 			W: max(r.W-2*t.Hairline, 0), H: max(r.H-2*t.Hairline, 0)}
 	}
-	if cfg.skin != skinSolid {
-		var mat ui.Material
-		switch cfg.skin {
-		case skinLens:
-			mat = liquid.Material{Style: liquid.Clear, Refraction: 14, Bezel: 10, Specular: true}
-		case skinCustom:
-			if cfg.liquidWith != nil {
-				mat = cfg.liquidWith
-			} else {
+	var isSolid bool
+	var prevMat ui.Material
+	ui.Effect(func() {
+		t := readTheme()
+		sk := cfg.resolveSkin()
+		if sk != skinSolid {
+			isSolid = false
+			var mat ui.Material
+			switch sk {
+			case skinLens:
+				mat = liquid.Material{Style: liquid.Clear, Refraction: 14, Bezel: 10, Specular: true}
+			case skinCustom:
+				if cfg.liquidWith != nil {
+					mat = cfg.liquidWith
+				} else {
+					mat = glass.Glass{}
+				}
+			default:
 				mat = glass.Glass{}
 			}
-		default:
-			mat = glass.Glass{}
-		}
-		el.Material(mat).Style(sty.Dynamic(func() sty.Attr { return sty.BorderWidth(readTheme().Hairline) }), sty.BorderColor(border.Get))
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			drawGlow(p, t, radiusFor(t), r, inside(t, r))
-		})
-	} else {
-		ui.Effect(func() {
-			t := readTheme()
+			mat = liquid.PreserveInteraction(mat, prevMat)
+			prevMat = mat
+			el.Material(mat)
+		} else {
+			isSolid = true
+			prevMat = nil
 			if t.ControlBlur > 0 {
 				el.Material(glass.Blur{Radius: t.ControlBlur})
 			} else {
 				el.Material(nil)
 			}
-		})
-		// Reserve the hairline in layout. The face paints it around the fill.
-		el.Style(sty.Dynamic(func() sty.Attr {
-			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
-		}))
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			rad := radiusFor(t)
-			color := t.Field
-			if cfg.disabled {
-				color = t.Input.Alpha(0.5)
-			}
-			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
-				bg := p.Theme().Background
-				bg.A = 255
-				color = color.Over(bg)
-			}
-			face.Draw(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+		}
+		el.Repaint()
+	})
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := readTheme()
+		if cfg.resolveSkin() != skinSolid {
+			return sty.Of(sty.BorderWidth(t.Hairline), sty.BorderColor(border.Get()))
+		}
+		return sty.Of(sty.BorderWidth(t.Hairline), sty.BorderColor(sty.Transparent))
+	}))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		rad := radiusFor(t)
+		if !isSolid {
 			drawGlow(p, t, rad, r, inside(t, r))
-		})
-	}
+			return
+		}
+		color := t.Field
+		if ui.Untrack(cfg.isDisabled) {
+			color = t.Input.Alpha(0.5)
+		}
+		if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+			bg := p.Theme().Background
+			bg.A = 255
+			color = color.Over(bg)
+		}
+		face.Draw(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+		drawGlow(p, t, rad, r, inside(t, r))
+	})
 	invalid := func() float32 {
 		if cfg.invalid() {
 			return 1
@@ -451,7 +501,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 	// A field follows the pointer a little while it is pressed and dragged;
 	// the movement is kept small so that selecting text still reads as
 	// selecting text.
-	if !cfg.disabled {
+	if !ui.Untrack(cfg.isDisabled) {
 		follow.Apply(c, el, field, follow.Options{Max: 1.2, Deform: 0.035})
 	}
 

@@ -314,6 +314,12 @@ goglass/
 
 ---
 
+## Performance & Best Practices
+
+See the [GPU Rendering & Glass Performance Guide](docs/glass-performance-guide.md) for iOS Liquid Glass-inspired layering rules, GPU cost tiers (`Solid` vs. `Liquid` vs. `Lens`), scrollable list virtualization patterns, and zero-blur high-throughput mode.
+
+---
+
 ## Testing
 
 ```bash

@@ -49,6 +49,7 @@ import (
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -120,6 +121,10 @@ func (s Side) apply(cfg *config) { cfg.side = s }
 type Item struct {
 	// Label is what the tab shows and what screen readers call it.
 	Label string
+	// LabelFunc optionally supplies a reactive label that updates in place
+	// without rebuilding the tab bar or interrupting its slide spring. When
+	// non-nil, it takes precedence over Label.
+	LabelFunc func() string
 	// Name is what screen readers call a tab shown as an icon alone, with no
 	// label. A tab with a label is named by it.
 	Name string
@@ -128,9 +133,16 @@ type Item struct {
 	Leading *ui.SVG
 	// Badge is an optional short status or count pill shown beside the label.
 	Badge string
+	// BadgeFunc optionally supplies a reactive badge string that updates in
+	// place without rebuilding the tab bar or interrupting its slide spring.
+	// When non-nil, it takes precedence over Badge.
+	BadgeFunc func() string
 	// Disabled leaves the tab out of the pointer's and the keys' way, at half
 	// opacity.
 	Disabled bool
+	// DisabledFunc optionally supplies a reactive disabled state that updates
+	// in place. When non-nil, it takes precedence over Disabled.
+	DisabledFunc func() bool
 }
 
 // Labels makes items of labels alone, for the common bar:
@@ -155,44 +167,49 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 // pane of clear glass lying in it. The bar is glass by default, so Solid(true)
 // is only needed for the stylesheet's tray; Solid(false) takes a bar back to
 // the default.
-func Solid(solid bool) Option {
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the bar and its pane with mygo's glass plugin, its bar left
 // clear rather than frosted: what is behind them shows through, bent near their
 // edges, with the plugin's rim. Behaviour, sizes, type and accessibility are
-// unchanged.
+// unchanged. Supports reactive ui.BoolValue.
 //
 //	tabs.New(t, items, tabs.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the bar and its pane with goglass's own Liquid Glass, the
 // reference implementation's optics: a frosted bar, and a clearer pane that
-// slides on it.
+// slides on it. Supports reactive ui.BoolValue.
 //
 //	tabs.New(t, items, tabs.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinFrost
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the tab bar's surface material family (Default/Frosted, Solid,
+// Liquid, or Lens) and updates it in place without rebuilding the bar or
+// interrupting slide animations when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -210,6 +227,7 @@ type Face func(t theme.Theme) (bar, pane ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
@@ -272,6 +290,7 @@ type config struct {
 	name     string
 	side     Side
 	skin     skin
+	skinFunc func() theme.Skin
 	face     Face
 	stacked  bool
 	equal    bool
@@ -280,11 +299,54 @@ type config struct {
 	onChange func(int)
 }
 
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinSolid:
+			return skinSolid
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinFrost
+		}
+	}
+	return cfg.skin
+}
+
 func (cfg config) isCapsule() bool {
 	if cfg.pillSet {
 		return cfg.pill
 	}
-	return cfg.skin != skinSolid
+	return cfg.resolveSkin() != skinSolid
+}
+
+func itemLabel(it Item) func() string {
+	if it.LabelFunc != nil {
+		return it.LabelFunc
+	}
+	s := it.Label
+	return func() string { return s }
+}
+
+func itemBadge(it Item) func() string {
+	if it.BadgeFunc != nil {
+		return it.BadgeFunc
+	}
+	s := it.Badge
+	return func() string { return s }
+}
+
+func itemDisabled(it Item) func() bool {
+	if it.DisabledFunc != nil {
+		return it.DisabledFunc
+	}
+	d := it.Disabled
+	return func() bool { return d }
 }
 
 // Tabs is a built tab bar. It is a ui.Element — the tab list — so OnChange,
@@ -391,7 +453,9 @@ const (
 )
 
 // New builds a tab bar of items, where selected holds the index of the tab
-// chosen.
+// chosen. Clicking or pressing arrow keys automatically writes the chosen
+// index back to selected and invokes OnChange (unlike segmented.New, which is
+// strictly controlled).
 func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	c := ui.Current()
 	cfg := config{size: MD, name: "Sections"}
@@ -420,41 +484,60 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		FocusRing(false).Style(sty.Origin(0.5, scaleOrigin(cfg.side)), sty.Overflow(sty.Clip))
 	list.Label(cfg.name)
 
-	bar, pane := materials(ui.Untrack(readTheme), cfg)
-	if cfg.skin == skinCustom {
-		bar = liquid.PreserveInteraction(bar, nil)
+	curSkin := ui.Untrack(cfg.resolveSkin)
+	t0 := ui.Untrack(readTheme)
+	bar, pane := materialsFor(t0, curSkin, cfg.face)
+	bar = liquid.PreserveInteraction(bar, nil)
+	solidPane := func(t theme.Theme, sk skin) ui.Material {
+		if sk == skinSolid {
+			fill := t.Panel
+			if t.Dark {
+				fill = t.Card
+			}
+			return face.Pane(t.Blur, fill)
+		}
+		return nil
 	}
 	if bar != nil {
 		list.Material(bar)
+	} else if sp := solidPane(t0, curSkin); sp != nil {
+		list.Material(sp)
 	}
 	hasBar := ui.NewSignal(bar != nil)
-	if cfg.skin == skinSolid || cfg.skin == skinCustom {
-		// The stylesheet's tray: the muted fill, shaded under its upper lip
-		// and lit along its lower one. The stylesheet gives it no backdrop
-		// filter; the pane lying in it is clear glass. A docked bar draws the
-		// one line it keeps on its inner edge itself, around its square
-		// corners, as the border takes the other.
-		list.Style(sty.Dynamic(func() sty.Attr {
-			if hasBar.Get() {
-				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
-			}
-			t := readTheme()
-			if cfg.side == Floating {
-				return sty.Of(
-					sty.Background(t.Muted),
-					sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
-				)
-			}
-			return sty.Background(t.Muted)
-		}))
+	list.Style(sty.Dynamic(func() sty.Attr {
+		if hasBar.Get() {
+			return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+		}
+		t := readTheme()
+		if cfg.side == Floating {
+			return sty.Of(
+				sty.Background(sty.Color{}),
+				sty.Shadow(
+					sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact},
+					sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade},
+				),
+			)
+		}
+		return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+	}))
+	type skinTheme struct {
+		t theme.Theme
+		s skin
 	}
-	ui.Watch(readTheme, func(t, _ theme.Theme) {
-		b, p := materials(t, cfg)
+	ui.Watch(func() skinTheme {
+		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+	}, func(next, prev skinTheme) {
+		curSkin = next.s
+		b, p := materialsFor(next.t, next.s, cfg.face)
 		pane = p
-		if cfg.skin == skinCustom {
+		if next.s != prev.s || next.s == skinCustom || (next.s == skinSolid && (next.t.Dark != prev.t.Dark || next.t.Blur != prev.t.Blur || next.t.Card != prev.t.Card)) {
 			b = liquid.PreserveInteraction(b, bar)
 			bar = b
-			list.Material(b)
+			if b != nil {
+				list.Material(b)
+			} else {
+				list.Material(solidPane(next.t, next.s))
+			}
 			hasBar.Set(b != nil)
 		}
 		list.Repaint()
@@ -463,13 +546,18 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	s := &state{motion: lifted.NewPane(), press: -1, scale: 1, focusIdx: -1}
 	s.side = cfg.side
 	s.disabled = make([]bool, len(items))
+	disabledFns := make([]func() bool, len(items))
 	for i, item := range items {
-		s.disabled[i] = item.Disabled
+		disabledFns[i] = itemDisabled(item)
+		s.disabled[i] = ui.Untrack(disabledFns[i])
 	}
 
 	var elems []ui.Element
 	list.Children(func() {
-		for _, item := range items {
+		for i, item := range items {
+			labelFn := itemLabel(item)
+			badgeFn := itemBadge(item)
+			disFn := disabledFns[i]
 			tab := parts.Tab().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule(), cfg.stacked).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
 				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			if cfg.equal {
@@ -481,23 +569,45 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 				// still centered.
 				tab.Style(sty.Direction(sty.Vertical))
 			}
-			if item.Disabled {
+			if item.DisabledFunc != nil {
+				tab.Disabled(disFn)
+			} else if item.Disabled {
 				tab.Disabled(true)
 			}
-			switch {
-			case item.Label != "":
-				tab.Label(item.Label)
-			case item.Name != "":
-				tab.Label(item.Name)
+			if item.LabelFunc != nil {
+				name := item.Name
+				tab.Label(func() string {
+					if s := labelFn(); s != "" {
+						return s
+					}
+					return name
+				})
+			} else {
+				switch {
+				case item.Label != "":
+					tab.Label(item.Label)
+				case item.Name != "":
+					tab.Label(item.Name)
+				}
 			}
 			tab.Children(func() {
 				if item.Leading != nil {
 					ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 				}
-				if item.Label != "" {
+				if item.LabelFunc != nil {
+					ui.Show(func() bool { return labelFn() != "" }, func() {
+						ui.Text(labelFn).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
+					})
+				} else if item.Label != "" {
 					ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 				}
-				if item.Badge != "" {
+				if item.BadgeFunc != nil {
+					ui.Show(func() bool { return badgeFn() != "" }, func() {
+						ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+							ui.Text(badgeFn).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
+						})
+					})
+				} else if item.Badge != "" {
 					ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 						ui.Text(item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 					})
@@ -512,9 +622,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	for i, tab := range elems {
 		hover := ui.NewSignal(false)
 		tab.OnHover(hover.Set)
+		disFn := disabledFns[i]
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
-			if selected.Get() == i || hover.Get() && !s.disabled[i] {
+			if selected.Get() == i || hover.Get() && !disFn() {
 				return t.Foreground
 			}
 			return theme.Solid(t.Foreground, 60)
@@ -529,7 +640,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 
 	list.Style(sty.Scale(feedback.Lift.Get))
 	active := func(p *ui.Painter) bool {
-		return !p.Preferences().ReduceTransparency && b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
+		return !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -608,10 +719,14 @@ func (b *Tabs) paintLiftedLens(p *ui.Painter, list ui.Element, t theme.Theme, m 
 	return true
 }
 
-// materials returns the bar's material and the pane's. A nil bar is the
-// stylesheet's tray, which New paints itself.
 func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
-	switch cfg.skin {
+	return materialsFor(t, cfg.resolveSkin(), cfg.face)
+}
+
+// materialsFor returns the bar's material and the pane's for a resolved skin.
+// A nil bar is the stylesheet's tray, which New paints itself.
+func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material) {
+	switch s {
 	case skinFrost:
 		// The default: a frosted bar and a brighter frosted resting pane so the
 		// active tab contrasts clearly; on press it lifts into a crystal-clear lens.
@@ -631,8 +746,8 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 			Style: liquid.Regular, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
-		if cfg.face != nil {
-			return cfg.face(t)
+		if custom != nil {
+			return custom(t)
 		}
 	}
 	return nil, nil
@@ -866,7 +981,7 @@ func paneBox(r ui.Rect, s *state) ui.Rect {
 // bottom. The border the bar fuses with takes the other line, so none is drawn
 // along it.
 func (b *Tabs) drawTrayLines(p *ui.Painter, r ui.Rect, t theme.Theme, barR [4]float32) {
-	if b.cfg.skin != skinSolid || b.cfg.side == Floating {
+	if ui.Untrack(b.cfg.resolveSkin) != skinSolid || b.cfg.side == Floating {
 		return
 	}
 	corner.Clip(p, r, barR, func() {
@@ -914,21 +1029,28 @@ func paneRadii(box, bar ui.Rect, m metrics, s *state, side Side, capsule bool, s
 // held down, it blooms a few DIPs past the tab on every side, so that it stands
 // past the tray's edge — though never past the border a docked bar meets.
 func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool) {
+	barR := barRadii(b.cfg.side, m.radius)
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid && b.cfg.side == Floating {
+		face.DrawRadii(p, r, barR, 0, sty.Color{}, sty.Color{}, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+			{Spread: t.Hairline, C: t.Inner},
+		}, 1)
+		face.RingRadii(p, r, barR, t.Hairline, t.Edge)
+	}
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
 	}
-	barR := barRadii(b.cfg.side, m.radius)
-	b.drawTrayLines(p, r, t, barR)
 
 	box := paneBox(r, s)
 	radii := paneRadii(box, r, m, s, b.cfg.side, b.cfg.isCapsule(), 1)
 	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 
 	_, isLiquid := pane.(liquid.Material)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && b.cfg.skin != skinCustom
+	activeSkin := ui.Untrack(b.cfg.resolveSkin)
+	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
 	if !(lifted && (isLiquid || p.Accelerated())) {
 		paint := func() {
-			switch b.cfg.skin {
+			switch activeSkin {
 			case skinSolid:
 				// Solid skin keeps its tactile frosted-glass character (no
 				// backdrop refraction shader): a semi-translucent lifted body,
@@ -946,7 +1068,12 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 					corner.Clip(p, r, barR, drawShadow)
 				}
 				fillAlpha := 1 - 0.52*bloom
-				face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(fillAlpha), t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+				pillFill, pillRim := t.Control, t.ControlRim
+				if t.Dark {
+					pillFill = sty.Oklch(1, 0, 0).Alpha(0.14)
+					pillRim = t.Rim
+				}
+				face.DrawRadii(p, box, radii, t.Hairline, pillFill.Alpha(fillAlpha), t.Edge, []face.Line{{Y: t.Hairline, C: pillRim}}, 1)
 				if bloom > 0.01 {
 					topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
 					if t.Dark {
@@ -1014,7 +1141,7 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	}
 	fr := s.rects[s.focusIdx]
 	box = ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
-	if b.cfg.skin == skinSolid {
+	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		// A crisp line a DIP off the tab, as the design system draws focus.
 		off, width := float32(1), float32(2)
 		p.Border(ui.Rect{X: box.X - off - width, Y: box.Y - off - width,

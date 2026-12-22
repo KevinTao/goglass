@@ -39,6 +39,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -72,13 +73,26 @@ func Small(small bool) Option {
 	return optionFunc(func(cfg *config) { cfg.small = small })
 }
 
+// Skin selects the pane surface skin (Solid, Liquid, or Lens) and updates in
+// place without rebuilding the navigator when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
 // Solid draws the panes as the stylesheet does, on the card's glass. It is the
 // default, so it is only needed to take a navigator back from another face.
-func Solid(solid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -86,25 +100,25 @@ func Solid(solid bool) Option {
 // system's: what is behind them shows through, frosted and bent near their
 // edges, with the plugin's rim. Behaviour, sizes, type and accessibility are
 // unchanged.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the panes on goglass's own Liquid Glass, with the reference
 // implementation's optics.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -113,6 +127,7 @@ func Lens(lens bool) Option {
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
 		if m != nil {
+			cfg.skinFn = nil
 			cfg.skin = skinCustom
 			cfg.face = m
 		}
@@ -134,13 +149,17 @@ func Lazy(lazy bool) Option {
 
 // Height sets the navigator's height in DIPs, overriding the default height of
 // 420 DIPs (or 360 DIPs with Small).
-func Height(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.height = dips })
+// Accepts a static float32, *ui.Signal[float32], *ui.Memo[float32], or func() float32.
+func Height[V values.Float32Value](dips V) Option {
+	fn := values.Float32(dips)
+	return optionFunc(func(cfg *config) { cfg.height = fn })
 }
 
 // Name is what screen readers call the group of modules, "Modules" when empty.
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
 }
 
 // OnChange runs fn with the index of the module opened, each time another one
@@ -162,11 +181,29 @@ type config struct {
 	small    bool
 	stack    bool
 	lazy     bool
-	height   float32
+	height   func() float32
 	skin     skin
+	skinFn   func() theme.Skin
 	face     ui.Material
-	name     string
+	name     func() string
 	onChange func(int)
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 // Navigator is a built navigator. It is a ui.Element, so Width, Height and the
@@ -233,8 +270,10 @@ func metricsFor(cfg config) metrics {
 		m.height, m.gap, m.rail = 360, 8, 56
 		m.pad, m.icon, m.font, m.title = 16, 16, 12.5, 14
 	}
-	if cfg.height > 0 {
-		m.height = cfg.height
+	if cfg.height != nil {
+		if h := ui.Untrack(cfg.height); h > 0 {
+			m.height = h
+		}
 	}
 	return m
 }
@@ -244,11 +283,13 @@ func metricsFor(cfg config) metrics {
 //
 //	navigator.New(app.module, items, navigator.Lens(true))
 //
-// The index is clamped to the items, and moved to the first module that can be
-// opened when it names one that cannot.
+// Clicking a spine or using arrow keys automatically updates selected
+// (selected.Set(i)) before invoking OnChange. The index is clamped to the
+// items, and moved to the first module that can be opened when it names one
+// that cannot.
 func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 	c := ui.Current()
-	cfg := config{name: "Modules"}
+	cfg := config{name: func() string { return "Modules" }}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -262,7 +303,15 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 	m := metricsFor(cfg)
 	n := len(items)
 
-	root := ui.Row().Style(sty.Width(sty.Percent(100)), sty.Align(sty.Stretch), sty.Height(m.height))
+	heightFn := func() float32 {
+		if cfg.height != nil {
+			if h := cfg.height(); h > 0 {
+				return h
+			}
+		}
+		return m.height
+	}
+	root := ui.Row().Style(sty.Width(sty.Percent(100)), sty.Align(sty.Stretch), sty.Height(heightFn))
 	if !root.Valid() {
 		return Navigator{selected: selected}
 	}
@@ -445,12 +494,16 @@ func stripElement(readTheme func() theme.Theme, m metrics, cfg config, item Item
 	}
 
 	pane := ui.Row().Style(sty.Basis(m.rail), sty.Shrink(0), sty.Radius(func() float32 { return readTheme().Radius }), sty.Overflow(sty.Clip), sty.Align(sty.Stretch))
-	switch cfg.skin {
-	case skinSolid:
-		face.ApplyThemedPaneFrom(pane, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
-	default:
-		pane.Material(materialFor(cfg))
-	}
+	ui.Effect(func() {
+		t := readTheme()
+		sk := cfg.resolveSkin()
+		if sk == skinSolid {
+			pane.Material(face.Pane(t.Blur, t.Card))
+		} else {
+			pane.Material(materialFor(cfg, sk))
+		}
+		pane.Repaint()
+	})
 
 	// The tab is the spine, not the pane: a tab's children are presentational
 	// to assistive technology, so what the module shows is its sibling, which
@@ -588,8 +641,8 @@ func spine(readTheme func() theme.Theme, m metrics, name string) {
 
 // materialFor returns the pane's material for a face other than the design
 // system's, whose material card.Pane supplies.
-func materialFor(cfg config) ui.Material {
-	switch cfg.skin {
+func materialFor(cfg config, sk skin) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return glass.Glass{}
 	case skinLens:

@@ -318,7 +318,8 @@ goglass/
 
 ## 设计与规划
 
-[GoGlass 液态玻璃实现原理、组件设计与开发路线](docs/glass-lab/liquid-glass-roadmap.zh-CN.md) 汇总 liquid_glass_widgets 与 Liquidum 的对照分析、渲染与交互设计、实验数据、组件补全计划和验收方法。
+- [GoGlass GPU 渲染与玻璃性能最佳实践指南](docs/glass-performance-guide.zh-CN.md) — 参考 iOS Liquid Glass 分层规范，提供 GPU 成本分级、组件皮肤选型矩阵、长列表虚拟化与零模糊极速模式建议。
+- [GoGlass 液态玻璃实现原理、组件设计与开发路线](docs/glass-lab/liquid-glass-roadmap.zh-CN.md) — 汇总 liquid_glass_widgets 与 Liquidum 的对照分析、渲染与交互设计、实验数据、组件补全计划和验收方法。
 
 [开发顺序](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#plan) · [实验结论](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#evidence) · [组件清单](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#components) · [复测命令](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#reproduce)
 

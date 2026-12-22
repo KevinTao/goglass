@@ -31,6 +31,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -73,34 +74,43 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Solid draws the track and the knob as the stylesheet does. It is the default,
-// so it is only needed to take a switch back from another face.
-func Solid(solid bool) Option {
+// so it is only needed to take a switch back from another face. Supports
+// reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Liquid draws the track and the knob with mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Liquid draws the track and the knob with mygo's glass plugin. Supports
+// reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
-// Lens draws the track and the knob with goglass's own Liquid Glass.
-func Lens(lens bool) Option {
+// Lens draws the track and the knob with goglass's own Liquid Glass. Supports
+// reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the toggle switch's surface material family (Solid, Liquid, or
+// Lens) and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -113,13 +123,15 @@ type Face func(t theme.Theme, on bool) (track, knob ui.Material)
 func LiquidWith(face Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = face
 	})
 }
 
-// Label is what screen readers call the switch ("Switch" by default).
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Label is what screen readers call the switch ("Switch" by default). Supports
+// reactive ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
 // Tint is the color of the active track: theme.Progress by default. A
@@ -129,9 +141,9 @@ func Tint(color sty.Color) Option {
 }
 
 // Disabled leaves the switch out of the pointer's and the keys' way, at half
-// opacity.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// opacity. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // OnChange runs fn with the new state whenever the user toggles the switch.
@@ -150,13 +162,33 @@ const (
 
 type config struct {
 	size     Size
-	label    string
+	label    func() string
 	tint     sty.Color
-	disabled bool
+	disabled func() bool
 	skin     skin
+	skinFunc func() theme.Skin
 	face     Face
 	onChange func(bool)
 }
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
 
 // Switch is a built toggle switch. It embeds ui.Element, so OnChange, Focused,
 // Margin, Tooltip and the rest of mygo's API apply to it.
@@ -216,11 +248,13 @@ type state struct {
 	focus    float32
 }
 
-// New builds a toggle switch bound to on, with opts applied in order.
+// New builds a toggle switch bound to on, with opts applied in order. Clicking,
+// dragging, or pressing Space/Enter automatically writes the toggled value back
+// to on and invokes OnChange.
 func New(on *ui.Signal[bool], opts ...Option) Switch {
 	c := ui.Current()
 
-	cfg := config{size: MD, label: "Switch"}
+	cfg := config{size: MD, label: func() string { return "Switch" }}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -241,8 +275,8 @@ func New(on *ui.Signal[bool], opts ...Option) Switch {
 	el.Style(sty.Shrink(0), sty.Width(m.width), sty.Height(m.height), sty.Radius(m.height/2)).
 		FocusRing(false).
 		DimDisabled(false).
-		Disabled(cfg.disabled).Style(sty.Cursor(sty.CursorPointer))
-	if cfg.label != "" {
+		Disabled(cfg.isDisabled).Style(sty.Cursor(sty.CursorPointer))
+	if cfg.label != nil {
 		el.Label(cfg.label)
 	}
 
@@ -289,9 +323,12 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	fade := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-	if sw.cfg.disabled {
-		el.Style(sty.Opacity(.5))
-	}
+	el.Style(sty.Opacity(func() float32 {
+		if sw.cfg.isDisabled() {
+			return .5
+		}
+		return 1
+	}))
 	travel := max(m.width-2*m.inset-m.knobW, 1)
 	drag := ui.NewSignal(float32(-1))
 	rtl := ui.NewMemo(func() bool { return c.Direction() == ui.RightToLeft })
@@ -363,6 +400,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		t := readTheme()
 		active := mix.Get() >= .5
 		trackMat, knobMat = materials(t, sw.cfg, m, tintFor(t), active)
+		el.Repaint()
 	})
 	ui.Effect(func() {
 		readTheme()
@@ -386,7 +424,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color, on bool) (t
 	if on {
 		trackTint = tint
 	}
-	switch cfg.skin {
+	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: trackTint},
 			glass.Glass{Style: glass.Clear}

@@ -29,6 +29,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -126,10 +127,17 @@ type Node struct {
 	ID string
 	// Title is the primary label (e.g. "HK IPLC 01", "Local").
 	Title string
+	// TitleFunc, when non-nil, dynamically supplies the node title in place
+	// without rebuilding the node capsule.
+	TitleFunc func() string
 	// Subtitle is an optional muted secondary line (e.g. "VLESS", "Shanghai").
 	Subtitle string
+	// SubtitleFunc, when non-nil, dynamically supplies the node subtitle in place.
+	SubtitleFunc func() string
 	// Badge is an optional compact trailing pill (e.g. "Entry", "Exit", "42 ms").
 	Badge string
+	// BadgeFunc, when non-nil, dynamically supplies the node badge text in place.
+	BadgeFunc func() string
 	// BadgeTint optionally colors the badge; zero value uses the theme default.
 	BadgeTint sty.Color
 	// Icon is optional raw SVG bytes rendered as the node's leading glyph.
@@ -142,6 +150,37 @@ type Node struct {
 	Tooltip string
 	// Disabled dims the node and prevents click interaction.
 	Disabled bool
+	// DisabledFunc, when non-nil, dynamically controls whether this node is
+	// disabled in place.
+	DisabledFunc func() bool
+}
+
+func (nd Node) resolveTitle() string {
+	if nd.TitleFunc != nil {
+		return nd.TitleFunc()
+	}
+	return nd.Title
+}
+
+func (nd Node) resolveSubtitle() string {
+	if nd.SubtitleFunc != nil {
+		return nd.SubtitleFunc()
+	}
+	return nd.Subtitle
+}
+
+func (nd Node) resolveBadge() string {
+	if nd.BadgeFunc != nil {
+		return nd.BadgeFunc()
+	}
+	return nd.Badge
+}
+
+func (nd Node) isDisabled() bool {
+	if nd.DisabledFunc != nil {
+		return nd.DisabledFunc()
+	}
+	return nd.Disabled
 }
 
 // Edge optionally customizes the connector between adjacent nodes (i -> i+1).
@@ -171,40 +210,54 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
-// Solid draws node capsules in Solid Glass (default).
-func Solid(solid bool) Option {
+// Skin selects the surface skin (Solid, Liquid, or Lens) and updates in place
+// without rebuilding the route subtree when given a reactive value.
+func Skin[V theme.SkinValue](s V) Option {
+	fn := values.Skin(s)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Solid draws node capsules in Solid Glass (default).
+// Accepts a static bool or reactive ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	fn := values.BoolSkin(solid, theme.SkinSolid, theme.SkinSolid)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws node capsules on mygo's glass plugin.
-func Liquid(liquid bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liq V) Option {
+	fn := values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws node capsules with goglass's Liquid Glass.
-func Lens(lens bool) Option {
+// Accepts a static bool or reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	fn := values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFn = fn
+		cfg.face = nil
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // LiquidWith draws node capsules with a caller-provided material.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFn = nil
 		cfg.skin = skinCustom
 		cfg.face = m
 	})
@@ -229,14 +282,10 @@ func AutoVerticalBelow(width float32) Option {
 // MaxVisible limits how many nodes are directly shown in Horizontal mode.
 // When len(nodes) > n and n > 0, middle nodes collapse into a "+K" capsule.
 // Passing 0 (the default) disables collapsing and allows horizontal scrolling.
-func MaxVisible[V int | *ui.Signal[int]](n V) Option {
-	return optionFunc(func(cfg *config) {
-		if sig, ok := any(n).(*ui.Signal[int]); ok {
-			cfg.maxVisible = sig.Get
-		} else {
-			cfg.maxVisible = func() int { return any(n).(int) }
-		}
-	})
+// Accepts a static int, *ui.Signal[int], *ui.Memo[int], or func() int.
+func MaxVisible[V values.IntValue](n V) Option {
+	fn := values.Int(n)
+	return optionFunc(func(cfg *config) { cfg.maxVisible = fn })
 }
 
 // MinNodeWidth sets the minimum width in DIPs of each node capsule in
@@ -285,11 +334,14 @@ func ShowIndex(show bool) Option {
 }
 
 // Selected highlights the node at index (-1 for no selection).
+// Route is a controlled component: clicking a node invokes OnSelect without
+// automatically writing to index.
 func Selected(index *ui.Signal[int]) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
 
 // OnSelect runs fn with the clicked node's index in nodes.
+// To update the highlighted node, write back to the Selected signal inside fn.
 func OnSelect(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onSelect = fn })
 }
@@ -301,8 +353,10 @@ func OnExpand(fn func()) Option {
 }
 
 // Name sets the accessible name of the route container ("Route" by default).
-func Name(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.name = name })
+// Accepts a static string, *ui.Signal[string], *ui.Memo[string], or func() string.
+func Name[V ui.StringValue](name V) Option {
+	fn := values.String(name)
+	return optionFunc(func(cfg *config) { cfg.name = fn })
 }
 
 type skin uint8
@@ -329,9 +383,27 @@ type config struct {
 	selected          *ui.Signal[int]
 	onSelect          func(int)
 	onExpand          func()
-	name              string
+	name              func() string
 	skin              skin
+	skinFn            func() theme.Skin
 	face              ui.Material
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.face != nil {
+		return skinCustom
+	}
+	if cfg.skinFn != nil {
+		switch cfg.skinFn() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
 }
 
 type metrics struct {
@@ -494,7 +566,7 @@ func New(nodes []Node, opts ...Option) Route {
 		autoVerticalBelow: defaultAutoVerticalBelow,
 		animated:          true,
 		maxVisible:        func() int { return 0 },
-		name:              "Route",
+		name:              func() string { return "Route" },
 	}
 	for _, o := range opts {
 		if o != nil {
@@ -509,7 +581,14 @@ func New(nodes []Node, opts ...Option) Route {
 	}
 
 	root := ui.Column().Style(sty.Width(sty.Fill)).
-		Role(ui.RoleNavigation).Label(cfg.name).Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+		Role(ui.RoleNavigation).Label(func() string {
+		if cfg.name != nil {
+			if s := cfg.name(); s != "" {
+				return s
+			}
+		}
+		return "Route"
+	}).Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !root.Valid() {
 		return Route{Element: root}
 	}
@@ -793,15 +872,15 @@ func nodeKey(nd Node, idx int) string {
 }
 
 func nodeAccessLabel(nd Node) string {
-	label := nd.Title
+	label := nd.resolveTitle()
 	if label == "" {
 		label = nd.ID
 	}
-	if nd.Badge != "" {
+	if badge := nd.resolveBadge(); badge != "" {
 		if label != "" {
-			label += " (" + nd.Badge + ")"
+			label += " (" + badge + ")"
 		} else {
-			label = nd.Badge
+			label = badge
 		}
 	}
 	return label
@@ -819,7 +898,7 @@ type capsulePane struct {
 	cfg        config
 	m          metrics
 	isTerminal bool
-	selected   bool
+	isSelected func() bool
 }
 
 func (cp capsulePane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
@@ -828,7 +907,8 @@ func (cp capsulePane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) 
 	}
 	t := ui.Untrack(cp.readTheme)
 	accent := accentFor(cp.cfg, t)
-	if mat := capsuleMaterial(cp.cfg, cp.m, t, accent, cp.isTerminal, cp.selected, false); mat != nil {
+	sel := cp.isSelected != nil && ui.Untrack(cp.isSelected)
+	if mat := capsuleMaterial(cp.cfg, cp.m, t, accent, cp.isTerminal, sel, false); mat != nil {
 		mat.PaintMaterial(p, r, radii)
 		return
 	}
@@ -838,7 +918,8 @@ func (cp capsulePane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) 
 }
 
 func hasGlassSkin(cfg config) bool {
-	return cfg.skin == skinLiquid || cfg.skin == skinLens || (cfg.skin == skinCustom && cfg.face != nil)
+	sk := ui.Untrack(cfg.resolveSkin)
+	return sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil)
 }
 
 func drawNodeCapsule(
@@ -854,219 +935,230 @@ func drawNodeCapsule(
 	stretch bool,
 ) {
 	clickable := cfg.onSelect != nil && !nd.Disabled
-	ui.DynamicOn(func() bool { return cfg.selected != nil && cfg.selected.Get() == idx }, func(selected bool) {
-		isTerminal := nd.Kind == KindTerminal
-		key := nodeKey(nd, idx)
+	isSelected := func() bool { return cfg.selected != nil && cfg.selected.Get() == idx }
+	isTerminal := nd.Kind == KindTerminal
+	key := nodeKey(nd, idx)
 
-		var box ui.Element
-		if clickable {
-			box = ui.ButtonBase().Style(sty.Align(sty.Center), sty.Cursor(sty.CursorPointer)).
-				FocusRing(false).
-				Label(nodeAccessLabel(nd))
+	var box ui.Element
+	if clickable {
+		box = ui.ButtonBase().Style(sty.Align(sty.Center), sty.Cursor(sty.CursorPointer)).
+			FocusRing(false).
+			Label(func() string { return nodeAccessLabel(nd) })
+	} else {
+		box = ui.Box().Style(sty.Align(sty.Center)).
+			Role(ui.RoleGroup).
+			Label(func() string { return nodeAccessLabel(nd) })
+	}
+	box.Key(key).AccessSelected(isSelected).Style(sty.Padding(m.padY, m.padX), sty.Radius(m.radius))
+
+	if vertical {
+		box.Style(sty.Width(sty.Fill))
+		if cfg.maxNodeWidth > 0 {
+			box.Style(sty.MaxWidth(cfg.maxNodeWidth))
+		}
+	} else {
+		if m.minNodeW > 0 {
+			box.Style(sty.MinWidth(m.minNodeW))
+		}
+		if cfg.maxNodeWidth > 0 {
+			box.Style(sty.MaxWidth(cfg.maxNodeWidth))
+		}
+		if stretch {
+			box.Style(sty.Grow(1), sty.Shrink(1))
 		} else {
-			box = ui.Box().Style(sty.Align(sty.Center)).
-				Role(ui.RoleGroup).
-				Label(nodeAccessLabel(nd))
+			box.Style(sty.Shrink(0))
 		}
-		box.Key(key).AccessSelected(selected).Style(sty.Padding(m.padY, m.padX), sty.Radius(m.radius))
+	}
 
-		if vertical {
-			box.Style(sty.Width(sty.Fill))
-			if cfg.maxNodeWidth > 0 {
-				box.Style(sty.MaxWidth(cfg.maxNodeWidth))
-			}
-		} else {
-			if m.minNodeW > 0 {
-				box.Style(sty.MinWidth(m.minNodeW))
-			}
-			if cfg.maxNodeWidth > 0 {
-				box.Style(sty.MaxWidth(cfg.maxNodeWidth))
-			}
-			if stretch {
-				box.Style(sty.Grow(1), sty.Shrink(1))
-			} else {
-				box.Style(sty.Shrink(0))
-			}
+	if nd.Tooltip != "" {
+		box.Tooltip(nd.Tooltip)
+	}
+	box.Style(sty.Opacity(func() float32 {
+		if nd.isDisabled() {
+			return 0.5
 		}
+		return 1
+	}))
 
-		if nd.Tooltip != "" {
-			box.Tooltip(nd.Tooltip)
+	hover := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	box.OnHover(hover.Set).OnPress(pressed.Set)
+	hoverAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && clickable && !nd.isDisabled()) }, motion.Color)
+	ui.Effect(func() { readTheme(); cfg.resolveSkin(); isSelected(); hoverAmt.Get(); box.Repaint() })
+	track := glow.Track(box)
+	box.Style(sty.ZIndex(func() int {
+		if pressed.Get() {
+			return 2
 		}
-		if nd.Disabled {
-			box.Style(sty.Opacity(0.5))
-		}
+		return 1
+	}))
+	box.Material(capsulePane{
+		readTheme:  readTheme,
+		cfg:        cfg,
+		m:          m,
+		isTerminal: isTerminal,
+		isSelected: isSelected,
+	})
 
-		hover := ui.NewSignal(false)
-		pressed := ui.NewSignal(false)
-		box.OnHover(hover.Set).OnPress(pressed.Set)
-		hoverAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && clickable) }, motion.Color)
-		ui.Effect(func() { readTheme(); hoverAmt.Get(); box.Repaint() })
-		track := glow.Track(box)
-		box.Style(sty.ZIndex(func() int {
-			if pressed.Get() {
-				return 2
-			}
-			return 1
-		}))
-		box.Material(capsulePane{
-			readTheme:  readTheme,
-			cfg:        cfg,
-			m:          m,
-			isTerminal: isTerminal,
-			selected:   selected,
-		})
+	box.Style(sty.Dynamic(func() sty.Attr {
+		return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+	}))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		selected := ui.Untrack(isSelected)
 		hasGlass := hasGlassSkin(cfg)
+		accent := accentFor(cfg, t)
+		stCol := statusColor(t, accent, nd.Status)
+		hov := hoverAmt.Peek()
+		gs, gx, gy := track()
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		rad := min(m.radius, min(r.W, r.H)/2)
+		rt := p.Preferences().ReduceTransparency
 
-		box.Style(sty.Dynamic(func() sty.Attr {
-			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
-		}))
-		box.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			accent := accentFor(cfg, t)
-			stCol := statusColor(t, accent, nd.Status)
-			hov := hoverAmt.Peek()
-			gs, gx, gy := track()
-			if r.W <= 0 || r.H <= 0 {
-				return
+		fill := t.Card
+		if nd.Kind == KindOrigin {
+			fill = t.Control
+		}
+		if rt {
+			fill = opaqueCapsuleFill(t, nd.Kind)
+		}
+		if hov > 0.01 {
+			fill = fill.MixOklab(t.Hover, hov*0.55)
+		}
+		if selected {
+			mixAmt := float32(0.10)
+			if t.Dark {
+				mixAmt = 0.16
 			}
-			rad := min(m.radius, min(r.W, r.H)/2)
-			rt := p.Preferences().ReduceTransparency
-
-			fill := t.Card
-			if nd.Kind == KindOrigin {
-				fill = t.Control
-			}
-			if rt {
-				fill = opaqueCapsuleFill(t, nd.Kind)
-			}
-			if hov > 0.01 {
-				fill = fill.MixOklab(t.Hover, hov*0.55)
-			}
-			if selected {
-				mixAmt := float32(0.10)
-				if t.Dark {
-					mixAmt = 0.16
-				}
-				fill = fill.MixOklab(accent, mixAmt)
-			}
-
-			border := t.Edge
-			borderW := t.Hairline
-			switch {
-			case selected:
-				border = accent.Alpha(0.85)
-				borderW = max(t.Hairline*2, 1.25)
-			case nd.Status == StatusError:
-				border = t.Destructive.Alpha(0.68)
-				borderW = max(t.Hairline*1.5, 1)
-			case nd.Status == StatusWarning:
-				border = stCol.Alpha(0.60)
-				borderW = max(t.Hairline*1.5, 1)
-			case isTerminal:
-				border = accent.Alpha(0.62)
-				borderW = max(t.Hairline*1.5, 1)
-			}
-			if hov > 0.01 {
-				border = border.MixOklab(accent, hov*0.35)
-			}
-
-			rim := t.ControlRim
-			if isTerminal || selected {
-				rim = rim.MixOklab(accent, 0.25)
-			}
-
-			if !hasGlass || rt {
-				face.Draw(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)
-			} else {
-				// Subtle accent/status outline over Liquid/Lens glass.
-				if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
-					face.Draw(p, r, rad, borderW, sty.Transparent, border, nil, 1)
-				}
-			}
-
-			if gs > 0.004 {
-				glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
-			}
-
-			if selected {
-				face.Ring(p, r, rad, 1.5, accent.Alpha(0.32))
-			}
-		})
-
-		box.Children(func() {
-			row := ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(m.gap))
-			row.Children(func() {
-				// Optional hop index badge for intermediate hops.
-				if cfg.showIndex && nd.Kind == KindHop && hopNum > 0 {
-					ui.Box().Style(sty.Width(m.indexSize), sty.Height(m.indexSize), sty.Shrink(0), sty.Radius(m.indexSize/2), sty.Background(func() sty.Color {
-						t := readTheme()
-						if nd.Status == StatusActive || selected {
-							return accentFor(cfg, t).Alpha(0.14)
-						}
-						if nd.Status == StatusError {
-							return t.Destructive.Alpha(0.14)
-						}
-						return t.Secondary
-					}), sty.Align(sty.Center), sty.Justify(sty.Center)).
-						Children(func() {
-							ui.Text(strconv.Itoa(hopNum)).Style(sty.FontSize(m.badgeFont), sty.FontWeight(600), sty.TextColor(func() sty.Color {
-								t := readTheme()
-								if nd.Status == StatusActive || selected {
-									return accentFor(cfg, t)
-								}
-								if nd.Status == StatusError {
-									return t.Destructive
-								}
-								return t.MutedText
-							}), sty.SingleLine(true))
-						})
-				}
-
-				// Leading icon or status indicator dot.
-				if icon != nil {
-					ui.Icon(icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0), sty.TextColor(func() sty.Color {
-						t := readTheme()
-						if nd.Status == StatusError || nd.Status == StatusWarning || isTerminal {
-							return statusColor(t, accentFor(cfg, t), nd.Status)
-						}
-						if nd.Kind == KindOrigin {
-							return t.MutedText
-						}
-						return t.Foreground
-					}))
-				} else {
-					drawStatusDot(readTheme, m, cfg, nd.Kind, nd.Status)
-				}
-
-				// Title + optional Subtitle column (truncates cleanly with ellipsis).
-				textCol := ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(1.5))
-				textCol.Children(func() {
-					titleWeight := 600
-					if nd.Kind == KindOrigin {
-						titleWeight = 500
-					}
-					ui.Text(nd.Title).Style(sty.FontSize(m.titleFont), sty.FontWeight(titleWeight), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
-					if nd.Subtitle != "" {
-						ui.Text(nd.Subtitle).Style(sty.FontSize(m.subFont), sty.FontWeight(400), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
-					}
-				})
-
-				// Optional compact trailing badge.
-				if nd.Badge != "" {
-					drawNodeBadge(readTheme, m, nd.Badge, nd.BadgeTint)
-				}
-			})
-		})
-
-		// Signature goglass press-grow & pointer-follow drag deformation (like button).
-		if !nd.Disabled {
-			follow.Apply(c, box, box, follow.Options{})
+			fill = fill.MixOklab(accent, mixAmt)
 		}
 
-		if clickable {
-			box.OnClick(func() { cfg.onSelect(idx) })
+		border := t.Edge
+		borderW := t.Hairline
+		switch {
+		case selected:
+			border = accent.Alpha(0.85)
+			borderW = max(t.Hairline*2, 1.25)
+		case nd.Status == StatusError:
+			border = t.Destructive.Alpha(0.68)
+			borderW = max(t.Hairline*1.5, 1)
+		case nd.Status == StatusWarning:
+			border = stCol.Alpha(0.60)
+			borderW = max(t.Hairline*1.5, 1)
+		case isTerminal:
+			border = accent.Alpha(0.62)
+			borderW = max(t.Hairline*1.5, 1)
+		}
+		if hov > 0.01 {
+			border = border.MixOklab(accent, hov*0.35)
+		}
+
+		rim := t.ControlRim
+		if isTerminal || selected {
+			rim = rim.MixOklab(accent, 0.25)
+		}
+
+		if !hasGlass || rt {
+			face.Draw(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+		} else {
+			// Subtle accent/status outline over Liquid/Lens glass.
+			if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
+				face.Draw(p, r, rad, borderW, sty.Transparent, border, nil, 1)
+			}
+		}
+
+		if gs > 0.004 {
+			glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+
+		if selected {
+			face.Ring(p, r, rad, 1.5, accent.Alpha(0.32))
 		}
 	})
+
+	box.Children(func() {
+		row := ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(m.gap))
+		row.Children(func() {
+			// Optional hop index badge for intermediate hops.
+			if cfg.showIndex && nd.Kind == KindHop && hopNum > 0 {
+				ui.Box().Style(sty.Width(m.indexSize), sty.Height(m.indexSize), sty.Shrink(0), sty.Radius(m.indexSize/2), sty.Background(func() sty.Color {
+					t := readTheme()
+					if nd.Status == StatusActive || isSelected() {
+						return accentFor(cfg, t).Alpha(0.14)
+					}
+					if nd.Status == StatusError {
+						return t.Destructive.Alpha(0.14)
+					}
+					return t.Secondary
+				}), sty.Align(sty.Center), sty.Justify(sty.Center)).
+					Children(func() {
+						ui.Text(strconv.Itoa(hopNum)).Style(sty.FontSize(m.badgeFont), sty.FontWeight(600), sty.TextColor(func() sty.Color {
+							t := readTheme()
+							if nd.Status == StatusActive || isSelected() {
+								return accentFor(cfg, t)
+							}
+							if nd.Status == StatusError {
+								return t.Destructive
+							}
+							return t.MutedText
+						}), sty.SingleLine(true))
+					})
+			}
+
+			// Leading icon or status indicator dot.
+			if icon != nil {
+				ui.Icon(icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0), sty.TextColor(func() sty.Color {
+					t := readTheme()
+					if nd.Status == StatusError || nd.Status == StatusWarning || isTerminal {
+						return statusColor(t, accentFor(cfg, t), nd.Status)
+					}
+					if nd.Kind == KindOrigin {
+						return t.MutedText
+					}
+					return t.Foreground
+				}))
+			} else {
+				drawStatusDot(readTheme, m, cfg, nd.Kind, nd.Status)
+			}
+
+			// Title + optional Subtitle column (truncates cleanly with ellipsis).
+			textCol := ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(1.5))
+			textCol.Children(func() {
+				titleWeight := 600
+				if nd.Kind == KindOrigin {
+					titleWeight = 500
+				}
+				ui.Text(nd.resolveTitle).Style(sty.FontSize(m.titleFont), sty.FontWeight(titleWeight), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
+				if nd.Subtitle != "" || nd.SubtitleFunc != nil {
+					ui.Show(func() bool { return nd.resolveSubtitle() != "" }, func() {
+						ui.Text(nd.resolveSubtitle).Style(sty.FontSize(m.subFont), sty.FontWeight(400), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
+					})
+				}
+			})
+
+			// Optional compact trailing badge.
+			if nd.Badge != "" || nd.BadgeFunc != nil {
+				ui.Show(func() bool { return nd.resolveBadge() != "" }, func() {
+					drawNodeBadge(readTheme, m, nd.resolveBadge, nd.BadgeTint)
+				})
+			}
+		})
+	})
+
+	// Signature goglass press-grow & pointer-follow drag deformation (like button).
+	if !nd.Disabled {
+		follow.Apply(c, box, box, follow.Options{})
+	}
+
+	if clickable {
+		box.OnClick(func() {
+			if !ui.Untrack(nd.isDisabled) {
+				cfg.onSelect(idx)
+			}
+		})
+	}
 }
 
 func drawStatusDot(readTheme func() theme.Theme, m metrics, cfg config, kind Kind, st Status) {
@@ -1116,7 +1208,7 @@ func drawStatusDot(readTheme func() theme.Theme, m metrics, cfg config, kind Kin
 	})
 }
 
-func drawNodeBadge(readTheme func() theme.Theme, m metrics, label string, tint sty.Color) {
+func drawNodeBadge(readTheme func() theme.Theme, m metrics, label func() string, tint sty.Color) {
 	pill := ui.Box().Style(sty.Shrink(0), sty.Padding(m.badgePadY, m.badgePadX), sty.Radius(999), sty.Background(func() sty.Color {
 		t := readTheme()
 		if tint.A > 0 {
@@ -1157,7 +1249,7 @@ func drawCollapseCapsule(
 	pressed := ui.NewSignal(false)
 	btn.OnHover(hover.Set).OnPress(pressed.Set)
 	hoverAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
-	ui.Effect(func() { readTheme(); hoverAmt.Get(); btn.Repaint() })
+	ui.Effect(func() { readTheme(); cfg.resolveSkin(); hoverAmt.Get(); btn.Repaint() })
 	track := glow.Track(btn)
 	btn.Style(sty.ZIndex(func() int {
 		if pressed.Get() {
@@ -1170,13 +1262,13 @@ func drawCollapseCapsule(
 		cfg:       cfg,
 		m:         m,
 	})
-	hasGlass := hasGlassSkin(cfg)
 
 	btn.Style(sty.Dynamic(func() sty.Attr {
 		return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
 	}))
 	btn.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
+		hasGlass := hasGlassSkin(cfg)
 		accent := accentFor(cfg, t)
 		stCol := statusColor(t, accent, st)
 		hov := hoverAmt.Peek()
@@ -1586,7 +1678,7 @@ func capsuleMaterial(cfg config, m metrics, t theme.Theme, accent sty.Color, isT
 	} else if isTerminal {
 		tint = accent.Alpha(0.08)
 	}
-	switch cfg.skin {
+	switch ui.Untrack(cfg.resolveSkin) {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: tint}
 	case skinLens:

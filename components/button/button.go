@@ -172,8 +172,10 @@ func Loading[V ui.BoolValue](loading V) Option {
 
 // LoadingLabel replaces the button's label while Loading(true) is active.
 // An empty string keeps the button's regular label.
-func LoadingLabel(label string) Option {
-	return optionFunc(func(cfg *config) { cfg.loadingLabel = label })
+// LoadingLabel replaces the button's label while Loading is true. Supports
+// reactive ui.StringValue.
+func LoadingLabel[V ui.StringValue](label V) Option {
+	return optionFunc(func(cfg *config) { cfg.loadingLabel = values.String(label) })
 }
 
 // Name is the name screen readers give a button, for one shown as an icon
@@ -182,9 +184,10 @@ func Name(name string) Option {
 	return optionFunc(func(cfg *config) { cfg.name = name })
 }
 
-// Tooltip is the tip beside the button while the pointer rests on it.
-func Tooltip(text string) Option {
-	return optionFunc(func(cfg *config) { cfg.tooltip = text })
+// Tooltip is the tip beside the button while the pointer rests on it. Supports
+// reactive ui.StringValue.
+func Tooltip[V ui.StringValue](text V) Option {
+	return optionFunc(func(cfg *config) { cfg.tooltip = values.String(text) })
 }
 
 // Leading puts an icon before the label, and narrows the padding on that side
@@ -251,12 +254,13 @@ func PressScale(scale float32) Option {
 
 // Solid draws the button's face as the stylesheet does: a pane of clear glass
 // or ink with its hairline and lines of light. It is the default, so it is
-// only needed to take a button back from another face.
-func Solid(solid bool) Option {
+// only needed to take a button back from another face. Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -265,30 +269,38 @@ func Solid(solid bool) Option {
 // along its edges as through a lens, with the variant's color as the glass's
 // tint. Sizes, type, icons, states and accessibility are the same; the lines of
 // light and the hairline are the plugin's then, so Edge and EdgeEnds have no
-// effect.
+// effect. Supports reactive ui.BoolValue.
 //
 //	button.New("Save", button.Primary, button.MD, button.Liquid(true))
-func Liquid(liquid bool) Option {
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the button's face with goglass's own Liquid Glass, the reference
 // implementation's optics: clear refracting glass tinted by the variant.
+// Supports reactive ui.BoolValue.
 //
 //	button.New("Save", button.Primary, button.MD, button.Lens(true))
-func Lens(lens bool) Option {
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the button's surface material family (Solid, Liquid, or Lens)
+// and updates it in place without rebuilding the button when given a reactive
+// theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -307,6 +319,7 @@ func Lens(lens bool) Option {
 func LiquidWith(face LiquidFace) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.liquidFace = face
 	})
 }
@@ -315,9 +328,10 @@ func LiquidWith(face LiquidFace) Option {
 type LiquidFace func(t theme.Theme, v Variant, hovered bool) ui.Material
 
 // Strong lights a Glass button one step brighter: the button of a group that
-// asks to be pressed. It has no effect on the other variants.
-func Strong(strong bool) Option {
-	return optionFunc(func(cfg *config) { cfg.strong = strong })
+// asks to be pressed. It has no effect on the other variants. Supports reactive
+// ui.BoolValue.
+func Strong[V ui.BoolValue](strong V) Option {
+	return optionFunc(func(cfg *config) { cfg.strong = values.Bool(strong) })
 }
 
 // Circle rounds a button into a circle: its corners take half its height, so an
@@ -354,12 +368,12 @@ type config struct {
 	size            Size
 	label           func() string
 	name            string
-	tooltip         string
+	tooltip         func() string
 	disabled        func() bool
 	dynamicDisabled bool
 	loading         func() bool
-	loadingLabel    string
-	strong          bool
+	loadingLabel    func() string
+	strong          func() bool
 	leading         *ui.SVG
 	trailing        *ui.SVG
 	iconSize        float32
@@ -371,7 +385,39 @@ type config struct {
 	circle          bool
 	pill            bool
 	skin            skin
+	skinFunc        func() theme.Skin
 	liquidFace      LiquidFace
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isStrong() bool {
+	if cfg.strong != nil {
+		return cfg.strong()
+	}
+	return false
+}
+
+func (cfg config) getLoadingLabel() string {
+	if cfg.loadingLabel != nil {
+		return cfg.loadingLabel()
+	}
+	return ""
 }
 
 // Button is a built button. It is a ui.Element, so its state reads as any
@@ -635,8 +681,8 @@ func (b *Button) build(m metrics) {
 	} else if m.square {
 		el.Label(func() string {
 			if b.cfg.loading() {
-				if b.cfg.loadingLabel != "" {
-					return b.cfg.loadingLabel
+				if lbl := b.cfg.getLoadingLabel(); lbl != "" {
+					return lbl
 				}
 				if b.cfg.label() == "" {
 					return "Loading"
@@ -645,7 +691,7 @@ func (b *Button) build(m metrics) {
 			return b.cfg.label()
 		})
 	}
-	if b.cfg.tooltip != "" {
+	if b.cfg.tooltip != nil {
 		el.Tooltip(b.cfg.tooltip)
 	}
 	if b.cfg.onClick != nil {
@@ -658,7 +704,9 @@ func (b *Button) build(m metrics) {
 		getGlow = glow.Track(el)
 	}
 	opts := follow.Options{}
-	if b.cfg.skin == skinSolid {
+	if b.cfg.skinFunc != nil {
+		opts.NoGrow = b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
+	} else if b.cfg.skin == skinSolid {
 		b.paintSolid(readTheme, hover, focused, a, getGlow, &opts)
 		opts.NoGrow = b.cfg.pressScale < 1
 	} else {
@@ -854,6 +902,183 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 	return isInteractiveMaterial(b.surface.restore)
 }
 
+func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) bool {
+	el := b.Element
+	pressed := ui.NewSignal(false)
+	el.OnPress(pressed.Set)
+	press := ui.AnimateTo(func() float32 { return boolFloat(pressed.Get()) }, a)
+	look := func() style { return b.style(readTheme(), hover.Get(), press.Get(), focused()) }
+	fill := ui.AnimateColorTo(func() sty.Color { return look().fill }, a)
+	border := ui.AnimateColorTo(func() sty.Color { return look().borderColor }, a)
+	ink := ui.AnimateColorTo(func() sty.Color { return look().text }, a)
+	b.tint = func() sty.Color {
+		if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+			return fill.Peek()
+		}
+		return b.materialTint(b.surface.restore, ui.Untrack(readTheme), hover.Peek())
+	}
+	b.tintTrack = func() sty.Color {
+		if b.cfg.resolveSkin() == skinSolid {
+			return fill.Get()
+		}
+		t := readTheme()
+		if b.cfg.resolveSkin() == skinLens && paneVariant(b.cfg.variant) {
+			return b.lensTint(t)
+		}
+		lk := b.liquidLook(t, false)
+		return b.materialTint(lk.material, t, false)
+	}
+
+	var lastGlass glass.Glass
+	var hasLastGlass bool
+	var lastSkin skin
+	hasLastSkin := false
+	var lastBlur float32
+	hasLastBlur := false
+	ui.Effect(func() {
+		t := readTheme()
+		sk := b.cfg.resolveSkin()
+		b.cfg.isStrong()
+		if sk == skinSolid {
+			hasLastGlass = false
+			blur := float32(0)
+			if blurs(b.cfg.variant) {
+				blur = t.ControlBlur
+			}
+			if hasLastSkin && lastSkin == sk && hasLastBlur && lastBlur == blur {
+				return
+			}
+			lastSkin, hasLastSkin = sk, true
+			lastBlur, hasLastBlur = blur, true
+			if blur > 0 {
+				b.surface.restore = glass.Blur{Radius: blur}
+			} else {
+				b.surface.restore = nil
+			}
+			if !b.surface.custom.Peek() {
+				el.Material(b.surface.restore)
+			}
+			el.Repaint()
+			return
+		}
+		hasLastBlur = false
+		next := liquidglass.PreserveInteraction(b.liquidLook(t, false).material, b.surface.restore)
+		if g, ok := face.GlassValue(next); ok {
+			if hasLastSkin && lastSkin == sk && hasLastGlass && g == lastGlass {
+				return
+			}
+			lastGlass = g
+			hasLastGlass = true
+		} else {
+			hasLastGlass = false
+		}
+		lastSkin, hasLastSkin = sk, true
+		b.surface.restore = next
+		if !b.surface.custom.Peek() {
+			el.Material(b.surface.restore)
+		}
+		el.Repaint()
+	})
+
+	opts.OffsetY = func() float32 {
+		if b.cfg.resolveSkin() == skinSolid {
+			return press.Get()
+		}
+		return 0
+	}
+	if b.cfg.pressScale < 1 {
+		shrink := ui.AnimateTo(func() float32 {
+			if b.cfg.resolveSkin() == skinSolid && pressed.Get() {
+				return b.cfg.pressScale
+			}
+			return 1
+		}, motion.Press)
+		opts.Scale = shrink.Get
+	}
+	el.Style(
+		sty.TextColor(func() sty.Color {
+			if b.cfg.resolveSkin() == skinSolid {
+				return ink.Get()
+			}
+			return b.liquidLook(readTheme(), false).text
+		}),
+		sty.Dynamic(func() sty.Attr {
+			if b.surface.custom.Get() {
+				return sty.Shadow(sty.BoxShadow{})
+			}
+			if b.cfg.resolveSkin() == skinSolid {
+				return shadows(look().shadows)
+			}
+			return shadows(b.liquidLook(readTheme(), false).shadows)
+		}),
+		sty.Dynamic(func() sty.Attr {
+			if b.cfg.resolveSkin() == skinSolid {
+				if width := b.style(readTheme(), false, 0, false).border; width > 0 {
+					return sty.Of(sty.BorderWidth(width), sty.BorderColor(sty.Transparent))
+				}
+			}
+			return sty.Of(sty.BorderWidth(0), sty.BorderColor(sty.Transparent))
+		}),
+	)
+	if b.cfg.variant == Ghost {
+		el.Style(sty.Background(func() sty.Color {
+			if b.cfg.resolveSkin() != skinSolid && hover.Get() {
+				return readTheme().Muted
+			}
+			return sty.Color{}
+		}))
+	}
+	ui.Effect(func() {
+		fill.Get()
+		border.Get()
+		press.Get()
+		b.cfg.resolveSkin()
+		el.Repaint()
+	})
+	b.surface.draw = func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		rad := b.radiusFor(t)
+		if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+			s := b.style(t, hover.Peek(), press.Peek(), focused())
+			if b.cfg.edge != 1 {
+				for i := range s.insets {
+					s.insets[i].C = s.insets[i].C.Alpha(b.cfg.edge)
+				}
+			}
+			color := fill.Peek()
+			if blurs(b.cfg.variant) && t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				color = color.Over(bg)
+			}
+			face.Draw(p, r, rad, s.border, color, border.Peek(), s.insets, b.cfg.edgeEnds)
+			face.Ring(p, r, rad, t.Hairline, s.ring)
+			if getGlow != nil {
+				gs, gx, gy := getGlow()
+				inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
+				glow.Draw(p, inner, max(rad-s.border, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			}
+			return
+		}
+		if getGlow != nil {
+			gs, gx, gy := getGlow()
+			if gs <= .004 {
+				return
+			}
+			box, radius := r, rad
+			if f, ok := b.surface.restore.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
+				box, radius = f.GlowBox(p, r, radius)
+			}
+			glow.Draw(p, box, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+		}
+	}
+	el.Draw(b.surface.draw)
+	if b.cfg.pressScale < 1 {
+		return true
+	}
+	return isInteractiveMaterial(b.surface.restore)
+}
+
 func isInteractiveMaterial(m ui.Material) bool {
 	switch v := m.(type) {
 	case glass.Glass:
@@ -909,7 +1134,7 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 		look.text = t.Destructive
 	case Glass:
 		g := &glass.Glass{Style: glass.Clear, Interactive: true}
-		if b.cfg.strong {
+		if b.cfg.isStrong() {
 			g.Tint = theme.Solid(t.Foreground, 16)
 		}
 		look.material = g
@@ -922,7 +1147,7 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 		look.underline = hovered
 	}
 	if paneVariant(b.cfg.variant) {
-		switch b.cfg.skin {
+		switch b.cfg.resolveSkin() {
 		case skinLens:
 			look.material = b.lensMaterial(t).WithInteraction()
 		case skinCustom:
@@ -959,7 +1184,7 @@ func (b *Button) lensTint(t theme.Theme) sty.Color {
 	case Destructive:
 		return t.Destructive.Alpha(0.12)
 	case Glass:
-		if b.cfg.strong {
+		if b.cfg.isStrong() {
 			return theme.Solid(t.Foreground, 16)
 		}
 	}
@@ -1048,8 +1273,10 @@ func (b *Button) content(m metrics, hover *ui.Signal[bool]) {
 				b.cfg.content()
 			} else {
 				label := func() string {
-					if b.cfg.loading() && b.cfg.loadingLabel != "" {
-						return b.cfg.loadingLabel
+					if b.cfg.loading() {
+						if lbl := b.cfg.getLoadingLabel(); lbl != "" {
+							return lbl
+						}
 					}
 					return b.cfg.label()
 				}
@@ -1138,9 +1365,9 @@ func (b *Button) style(t theme.Theme, hovered bool, press float32, focused bool)
 		// brighter on the one button of a group that asks to be pressed.
 		tint := float32(0)
 		switch {
-		case b.cfg.strong && hovered:
+		case b.cfg.isStrong() && hovered:
 			tint = 22
-		case b.cfg.strong:
+		case b.cfg.isStrong():
 			tint = 16
 		case hovered:
 			tint = 12

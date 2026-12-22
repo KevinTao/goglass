@@ -53,11 +53,15 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 
 func (app *demo) sidebarRail(c *ui.Context) {
 	opts := []sidebar.Option{sidebar.SM, sidebar.Name("Components")}
-	switch app.skin.Peek() {
-	case skinLiquid:
-		opts = append(opts, sidebar.Liquid(true))
-	case skinLens:
-		opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace))
+	if !app.softwareLens {
+		opts = append(opts, sidebar.Skin(app.themeSkin))
+	} else {
+		switch app.skin.Peek() {
+		case skinLiquid:
+			opts = append(opts, sidebar.Liquid(true))
+		case skinLens:
+			opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace))
+		}
 	}
 	// The sidebar selects a row in display order. The page ID is shared by
 	// the content switch, the -page flag, and gallery snapshots.

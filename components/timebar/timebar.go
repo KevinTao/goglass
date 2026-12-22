@@ -76,6 +76,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -204,6 +205,7 @@ type config struct {
 	thickness float32
 	floating  bool
 	skin      skin
+	skinFunc  func() theme.Skin
 	face      Face
 	scroll    *ui.ScrollState
 	axis      Axis
@@ -211,48 +213,75 @@ type config struct {
 	onSeekID  func(string)
 	onDrag    func(DragEvent)
 	onWheel   func(ui.ScrollEvent) bool
-	label     string
+	label     func() string
 	format    func(time.Time) string
 	tint      sty.Color
-	disabled  bool
+	disabled  func() bool
 	today     bool
 	autoHide  bool
 }
 
+func (cfg config) resolveSkin() skin {
+	if cfg.skin == skinCustom {
+		return skinCustom
+	}
+	if cfg.skinFunc != nil {
+		switch cfg.skinFunc() {
+		case theme.SkinLiquid:
+			return skinLiquid
+		case theme.SkinLens:
+			return skinLens
+		default:
+			return skinSolid
+		}
+	}
+	return cfg.skin
+}
+
+func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
+
 // Solid draws the marks as the design system does: the ink of its text, toned
 // by how far each stands from the day under the pointer. It is the default, so
-// it is only needed to take a bar back from another face.
-func Solid(solid bool) Option {
+// it is only needed to take a bar back from another face. Supports reactive
+// ui.BoolValue.
+func Solid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Liquid draws the marks with mygo's glass plugin: each is a capsule of clear
 // glass, tinted in the day's ink, so that what is behind the rail reads
-// through it. Lengths, the days and accessibility are unchanged.
-func Liquid(liquid bool) Option {
+// through it. Lengths, the days and accessibility are unchanged. Supports
+// reactive ui.BoolValue.
+func Liquid[V ui.BoolValue](liquid V) Option {
+	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
-		if liquid {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
 // Lens draws the marks with goglass's own Liquid Glass, the reference
 // implementation's optics, tinted in the day's ink: a tiny lens on the page
-// rather than a line of it.
-func Lens(lens bool) Option {
+// rather than a line of it. Supports reactive ui.BoolValue.
+func Lens[V ui.BoolValue](lens V) Option {
+	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
+		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
+	})
+}
+
+// Skin selects the timebar's surface material family (Solid, Liquid, or Lens)
+// and updates it in place when given a reactive theme.SkinValue.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = read
+		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
 }
 
@@ -268,6 +297,7 @@ type Face struct {
 func LiquidWith(custom Face) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.skin = skinCustom
+		cfg.skinFunc = nil
 		cfg.face = custom
 	})
 }
@@ -307,9 +337,9 @@ func OnSeek(f func(day time.Time)) Option {
 	return optionFunc(func(cfg *config) { cfg.onSeek = f })
 }
 
-// Label is what screen readers call the bar.
-func Label(name string) Option {
-	return optionFunc(func(cfg *config) { cfg.label = name })
+// Label is what screen readers call the bar. Supports reactive ui.StringValue.
+func Label[V ui.StringValue](name V) Option {
+	return optionFunc(func(cfg *config) { cfg.label = values.String(name) })
 }
 
 // Format writes the day in the label and to assistive technology: the window's
@@ -336,9 +366,9 @@ func AutoHide(auto bool) Option {
 }
 
 // Disabled leaves the bar drawn but takes no input: no pointer, no keys, no
-// wheel, and half the opacity.
-func Disabled(disabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
+// wheel, and half the opacity. Supports reactive ui.BoolValue.
+func Disabled[V ui.BoolValue](disabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
 // TimeBar is a built bar. It is a ui.Element, so Style, Focused
@@ -526,7 +556,7 @@ func New(value *ui.Signal[time.Time], r Range, opts ...Option) TimeBar {
 }
 
 func options(size Size, opts []Option) config {
-	cfg := config{dock: Right, size: size, label: "Timeline", today: true}
+	cfg := config{dock: Right, size: size, label: func() string { return "Timeline" }, today: true}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -558,10 +588,16 @@ func (b *TimeBar) mount(c *ui.Context) {
 	el.FocusRing(false).
 		DimDisabled(false).Style(sty.ZIndex(1))
 	if b.days > 0 {
-		el.Focusable().Role(ui.RoleSlider).Label(cfg.label).Disabled(cfg.disabled)
-		if !cfg.disabled {
-			el.Style(sty.Cursor(sty.CursorPointer))
+		el.Focusable().Role(ui.RoleSlider).Disabled(cfg.isDisabled)
+		if cfg.label != nil {
+			el.Label(cfg.label)
 		}
+		el.Style(sty.Dynamic(func() sty.Attr {
+			if cfg.isDisabled() {
+				return sty.Cursor(sty.CursorDefault)
+			}
+			return sty.Cursor(sty.CursorPointer)
+		}))
 	} else {
 		el.IgnoreInput(true).AccessHidden(true)
 	}
@@ -597,11 +633,12 @@ func (b *TimeBar) listen(c *ui.Context) {
 	a.show = ui.NewSignal(false)
 	el.Style(sty.Opacity(func() float32 {
 		v := a.entry.Get() * a.fade.Get()
-		if b.cfg.disabled {
+		if b.cfg.isDisabled() {
 			return v * .5
 		}
 		return v
 	}))
+	ui.Effect(func() { b.cfg.resolveSkin(); el.Repaint() })
 	el.Children(func() {
 		ui.Show(a.show, func() { ui.Dynamic(func() { c.Preferences(); b.label(c, b.readTheme()) }) })
 	})
@@ -634,7 +671,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 		loop.Start()
 	})
 	el.OnKey(func(k ui.KeyEvent) bool {
-		if b.cfg.disabled {
+		if ui.Untrack(b.cfg.isDisabled) {
 			return false
 		}
 		loop.Start()
@@ -648,7 +685,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 		return b.key(k)
 	})
 	el.OnScroll(func(ev ui.ScrollEvent) bool {
-		if b.cfg.disabled {
+		if ui.Untrack(b.cfg.isDisabled) {
 			return false
 		}
 		if d := s.discrete; d != nil {
@@ -769,11 +806,12 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 		b.paintDiscrete(c, t, m)
 		return
 	}
-	held := s.held && !b.cfg.disabled
+	disabled := ui.Untrack(b.cfg.isDisabled)
+	held := s.held && !disabled
 	if !held {
 		s.scrub = false
 	}
-	over := s.hover && !b.cfg.disabled
+	over := s.hover && !disabled
 	main := s.pointer.X
 	if m.vertical {
 		main = s.pointer.Y
@@ -981,7 +1019,7 @@ func (b *TimeBar) paintChrome(c *ui.Context, over, held, previewing, activity bo
 	s.anim.swell.Animate(motion.Bool(previewing), swellAnim)
 	s.swell = s.anim.swell.Peek()
 
-	s.anim.focus.Animate(motion.Bool(el.FocusVisible() && !b.cfg.disabled), ui.Animation{
+	s.anim.focus.Animate(motion.Bool(el.FocusVisible() && !ui.Untrack(b.cfg.isDisabled)), ui.Animation{
 		Duration: transition, Ease: ui.EaseOut, NonMotion: true,
 	})
 	s.focus = s.anim.focus.Peek()
@@ -1148,7 +1186,7 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 		wave: s.wave, swell: s.swell, focus: s.focus, compact: s.discrete != nil,
 		tint: b.ink(t), today: today,
 		radius: min(float32(14), m.thickness/2),
-		skin:   b.cfg.skin, tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
+		skin:   ui.Untrack(b.cfg.resolveSkin), tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
 	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) { frame.draw(p, r) })
 }
@@ -1177,12 +1215,13 @@ func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
 	a := &b.st.anim
 	size := b.Element.Size()
 	pill := ui.Box().Style(sty.Position(sty.Absolute), sty.Padding(4, 8), sty.Radius(8), sty.Shadow(sty.BoxShadow{Y: 4, Blur: 12, Spread: -4, Color: t.Shade}), sty.Opacity(a.label.Get)).IgnoreInput(true).AccessHidden(true)
+	activeSkin := b.cfg.resolveSkin()
 	switch {
-	case b.cfg.skin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
+	case activeSkin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
 		pill.Material(b.cfg.face.Label)
-	case b.cfg.skin == skinLiquid:
+	case activeSkin == skinLiquid:
 		pill.Material(glass.Glass{Style: glass.Regular, Tint: t.Popover})
-	case b.cfg.skin == skinLens:
+	case activeSkin == skinLens:
 		pill.Material(liquid.Material{Style: liquid.Regular, Tint: t.Popover, Specular: true, Refraction: 12, Bezel: 6})
 	default:
 		pill.Style(sty.Background(face.FlatFill(c, t.Popover)), sty.BorderWidth(t.Hairline), sty.BorderColor(t.PopoverEdge))
@@ -1481,7 +1520,7 @@ func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color) {
 
 // input takes the keys and the wheel that choose a day.
 func (b *TimeBar) key(ev ui.KeyEvent) bool {
-	if b.cfg.disabled || b.value == nil {
+	if ui.Untrack(b.cfg.isDisabled) || b.value == nil {
 		return false
 	}
 	step := 1

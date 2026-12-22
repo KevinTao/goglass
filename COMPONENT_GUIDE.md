@@ -31,6 +31,8 @@
   }
   ```
 - 可变值用 `*ui.Signal[T]` 表达。组件挂载时注册事件，回调通过 `Set` 修改值。用 `ui.Watch` 观察指定值的变化，结构切换优先用 `ui.Show` 或 `ui.DynamicOn`。
+- **受控与自动写回 GoDoc 强制标注**：任何接收 `*ui.Signal[T]`（如 `selected`、`value`、`checked`、`active`）的组件，必须在 `New`（及包注释）中明确写明交互时**是否自动写回该 signal**（例如 `tabs.New` / `sidebar.New` / `listbox.New` 点击后自动写回 `selected`，而 `segmented.New` 为严格受控组件，仅触发 `OnSelect` 不自动写回）。
+- **保持 `nil` 切片向后兼容**：当 `New` 接收数据切片（如 `items []Item`、`rows []Row`）且允许业务传 `nil` 时，不要将 `New` 的切片参数直接改成泛型 `ui.ListValue[T]`（Go 中无类型 `nil` 无法推导类型参数），而是保留 `New` 签名并通过独立的响应式 Option（如 `Items[V ui.ListValue[Item]]`、`Rows[V ui.ListValue[Row]]`）接入动态数据源。
 
 ### 2.2 Functional Option 模式
 ```go
@@ -63,14 +65,14 @@ var Sizes = []Size{SM, MD, LG}
 
 | 类别 | 统一命名 | 说明 |
 | --- | --- | --- |
-| 材质皮肤 | `Solid(bool)`、`Liquid(bool)`、`Lens(bool)`、`LiquidWith(...)` | 所有有玻璃表面的组件必备 |
+| 材质皮肤 | `Solid[V ui.BoolValue]`、`Liquid[V ui.BoolValue]`、`Lens[V ui.BoolValue]`、`Skin[V theme.SkinValue]`、`LiquidWith(...)` | 所有有玻璃表面的组件必备，支持原地切换不重建子树 |
 | 胶囊形态 | `Pill(bool)` | 控制控件及其同心容器/高亮是否采用全胶囊圆角（`button`、`input`、`dropdown`、`menu`、`stepper`、`segmented`、`tabs`、`sidebar`、`pagination`、`badge`、`breadcrumb`、`toast`） |
 | 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值回退相应的主题语义色。进度高亮用 `t.Progress`，`timebar.Tint` 控制日期刻度的墨色，默认用 `t.Foreground` |
 | 动效开关 | `Animated(bool)` | 默认 `true`；受 `ReduceMotion` 约束 |
 | 交互回调 | `OnClick(func())`、`OnChange(func(T))`、`OnSelect(func(int))` | 统一 `On<Action>` 前缀 |
-| 选中与禁用 | `Selected(int)`、`Disabled(bool)` | 无选中时约定为 `-1` |
-| 方向与布局 | `Direction(Orientation)`、`Min*Width` / `Max*Width` | `Horizontal` / `Vertical` / `Auto` |
-| 无障碍名称 | `Name(string)` / `Label(string)` | 提供合理默认值（如 `"Route"`、`"Steps"`） |
+| 选中与禁用 | `Selected(...)`、`Disabled[V ui.BoolValue]`、`Invalid[V ui.BoolValue]` | 无选中时约定为 `-1`；状态开关必须支持响应式绑定 |
+| 方向与布局 | `Direction(Orientation)`、`Columns[V values.IntValue]`、`MaxHeight[V values.Float32Value]`、`RowHeight[V values.Float32Value]` | 容器与虚拟列表高频变动尺寸参数必须支持响应式绑定 |
+| 无障碍名称 | `Name(string)` / `Label[V ui.StringValue]` | 提供合理默认值（如 `"Route"`、`"Steps"`） |
 
 ---
 
@@ -132,6 +134,10 @@ const (
 - `popup.Groups(true)` 切换为 Liquidum GlassGroup 的宽融合对照：平滑并集宽度只按两侧外法线夹角和 `Merge` 取，不经过局部跨度/深度窗口、根部弯月面或 `NeckBias`。Gallery 的 Liquid Popup 页同时提供 `Groups fusion` 按钮和 tuning lab 开关；默认仍是原局部液桥。
 - `popup.IOSMorph()` 让触发器本身收缩并展开成菜单。传入 `popup.New` 或 `popup.NewAnchor` 即可使用。默认展开 420 ms、收起 560 ms，动画中途切换会沿当前轨迹折返。
 - 开启 `ReduceTransparency` 时，玻璃表面应呈现不透明填充和清晰边框，同时停止折射和背景模糊。`glass.Blur`、`glass.Glass` 和 `liquid.Material` 在绘制时处理降级。Solid 面板使用 `face.ApplyPane` 统一处理 `Blur` 或 `ControlBlur` 为 `0` 的路径，自绘的零模糊填充使用 `face.FlatFill`。两者都将主题填充合成到不透明的主题背景上。使用自定义材质时，应验证材质自身的降级，或切换到组件的 Solid 绘制。
+- **材质原地切换规范（`theme.Skin`）**：
+  - 组件不得在构建期通过一次性 `if cfg.skin == ...` 写死不可切换的渲染分支；应支持 `Skin[V theme.SkinValue]`（以及响应式的 `Solid` / `Liquid` / `Lens`）在 `ui.Effect` 中原地更新 `el.Material(...)` 与 `Draw` 路径。
+  - 切换材质时必须复用 `liquid.PreserveInteraction(next, prev)` 与 `face.GlassValue`，确保按压/悬停动画与节点身份不丢失。
+  - 严禁在列表项/卡片内引入额外 backdrop blur，遵循 [docs/glass-performance-guide.md](docs/glass-performance-guide.md) 的 GPU 预算约束。
 
 ---
 
@@ -237,8 +243,26 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 
 ---
 
-## 7. 响应式与元素 Key 规范
+## 7. 细粒度响应式 Props 与元素 Key 规范
 
+所有自带动画（弹簧滑块、悬浮光晕、按压形变）或内部状态（滚动位置、焦点、展开态）的组件，**必须支持常驻挂载与原地响应式更新**，避免业务层被迫使用外层 `ui.DynamicOn` 重建组件。
+
+### 7.1 高频变动 Props 响应式约定（复用 `internal/values`）
+- **字符串类**（标题、副标题、Badge、Meta、Placeholder、EmptyText、Tooltip 等）：使用 `[V ui.StringValue]` + `values.String(v)`，零改动兼容字面量 `string`、`*ui.Signal[string]`、`*ui.Memo[string]`、`func() string`。
+- **布尔状态类**（`Disabled`、`Loading`、`Selected`、`Strong`、`Invalid`、`ReadOnly`、`Collapsed`、`Dot`、`Indeterminate` 等）：使用 `[V ui.BoolValue]` + `values.Bool(v)`。
+- **数值与布局尺寸类**：
+  - 浮点进度/比例：使用 `[V ui.FloatValue]` + `values.Float(v)`；
+  - 整数计数/列数/总页数：使用 `[V values.IntValue]` + `values.Int(v)`；
+  - DIP 尺寸（`MaxHeight`、`RowHeight`、`FixedRowHeight`、`SectionHeaderOffset`、`MinColumnWidth`、`Width`、`Height`）：使用 `[V values.Float32Value]` + `values.Float32(v)`。
+- **结构体条目字段（`Item` / `Row` / `Node` / `Section`）**：Go 结构体字段不能直接泛型化，高频变动字段（如 `Badge`、`Label`、`Title`、`Disabled`）统一保留原静态字段并补充 `BadgeFunc func() string`、`LabelFunc func() string`、`DisabledFunc func() bool` 配套字段（非 nil 时优先生效），使单条目更新无需重建整组列表或打断滑块弹簧。
+- **容器与虚拟列表数据源**：通过 `Items[V ui.ListValue[Item]]` / `Rows[V ui.ListValue[Row]]` 接收动态数据源，在筛选、排序或局部更新时复用外层 `ScrollView` 与滚动/焦点状态。
+
+### 7.2 禁止误用粗粒度 `ui.Dynamic`
+- **严禁**在组件内部用粗粒度 `ui.Dynamic` 包裹 `ScrollView` 或带有 `SlideSpring` / 过渡动画的子节点。
+- 仅颜色、字体、圆角、尺寸、文案或显隐变化时，必须拆分为 `sty.Dynamic`、`ui.Effect`、`ui.Show`、`ui.Text(func() string)` 原地更新。
+- 仅在结构拓扑确实变化（如折叠展开子项、切换月份网格）时使用 `ui.DynamicOn` / `ui.For`。
+
+### 7.3 稳定 Key 与尺寸追踪
 - **稳定 `Key`**：动态列表中的节点或动画承载元素优先使用业务 ID，使用 `ui.For` 按业务 ID 保留节点。`sidebar.ItemIDs` 使用深度优先顺序，`accordion.ItemIDs`、`piechart.SliceIDs` 和折线图、柱状图的 `SeriesIDs` 使用对应切片顺序。组件状态随 ID 移动，选择和回调继续使用当前索引。缺省的位置键适合顺序稳定的数据。
 - 通过 `root.Size().Get()` 追踪布局尺寸，窗口大小使用 `ui.Current().Size().Get()`。用 `ui.DynamicOn` 观察断点是否变化，避免拖动窗口时重复创建控件。
 
@@ -287,6 +311,7 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
    - 交互回调、禁用拦截、边界空数据；
    - 无障碍树校验（`tt.AccessByRole(...)`）；
    - 动效验证：使用 `tt.Press` / `tt.Move` / `tt.Advance(...)` / `tt.Frame()` 校验动画中段状态、无垂直抖动、按压放大与拖拽偏移；
+   - 细粒度响应式回归：使用 `ui.NewTester` 验证动态修改响应式 prop（文案、Badge、禁用态、布局尺寸、数据源、皮肤切换）时**组件节点未发生重建**，正在进行的弹簧/过渡动画（`tt.Advance(50 * time.Millisecond)` 中间帧）**不被打断**，滚动位置与焦点保持不变；
    - 用 `tt.SetPreferences(...)` 独立验证 `ReduceMotion` 和 `ReduceTransparency`。对实心表面可分别使用深浅背景测量面板像素，确认零模糊分支也能遮盖背景。
 2. **生命周期与内存测试（`lifecycle_test.go`）**：
    - 验证数据缩减、切换或清空后缓存释放。支持业务 ID 时，覆盖等长重排、删除后重新加入，并检查回调索引和状态归属。
@@ -300,7 +325,9 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 提交新组件前逐项核对：
 
 - [ ] 包位于 `components/<name>`，结构体嵌入 `ui.Element`，用 `Option` 配置，有预设尺寸时提供 `Size`。
-- [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `LiquidWith`，遵循 `ReduceTransparency`，并记录组件特有的默认材质和自定义接口。
+- [ ] 高频变动 Props（文案、Badge、状态开关、布局尺寸、数据源）支持细粒度响应式绑定（`internal/values` / `*Func` 配套字段），100% 兼容静态字面量调用；内部无包裹 `ScrollView` 或动画节点的粗粒度 `ui.Dynamic`。
+- [ ] 接收 `*ui.Signal[T]` 的组件已在 `New` GoDoc 中明确标注是否自动写回 signal。
+- [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `Skin` / `LiquidWith` 原地切换（复用 `liquid.PreserveInteraction` 与 `face.GlassValue`），遵循 `ReduceTransparency` 与 GPU 性能预算，并记录组件特有的默认材质和自定义接口。
 - [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
 - [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
 - [ ] 连续动画在 `Draw` 内用 `p.RepaintNext()` 驱动，且严格遵循 `ReduceMotion`。

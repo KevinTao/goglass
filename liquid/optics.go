@@ -51,69 +51,65 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		return res
 	}
 
+	restBezel := m.Bezel
+	restBezelReason := "requested"
+	if restBezel <= 0 {
+		restBezel = 16
+		restBezelReason = "default (16 DIP)"
+	}
+	if cap := max(1, 0.22*shortSide); restBezel > cap {
+		restBezel = cap
+		restBezelReason = "short-side cap (22%)"
+	}
+	restRefract := m.Refraction
+	restRefractReason := "requested"
+	if restRefract <= 0 {
+		restRefract = 36
+		restRefractReason = "default (36 DIP)"
+	}
+	if cap := max(1, 0.28*shortSide); restRefract > cap {
+		restRefract = cap
+		restRefractReason = "short-side cap (28%)"
+	}
+
 	if m.lift > 0 || m.Magnify > 1.001 {
 		res.Lifted = true
 		lift := m.lift
 		if lift <= 0 {
 			lift = 1
 		}
-		bezel := m.Bezel
-		bezelReason := "requested"
-		if bezel <= 0 {
-			bezel = max(1, 0.16*shortSide)
-			bezelReason = "lifted default (16% short side)"
-		}
-		bezelCap := max(1, 0.18*shortSide)
-		if bezel > bezelCap {
-			bezel = bezelCap
+		liftedBezel := max(1, 0.16*shortSide)
+		bezelReason := "lifted default (16% short side)"
+		if cap := max(1, 0.18*shortSide); liftedBezel > cap {
+			liftedBezel = cap
 			bezelReason = "lifted cap (18% short side)"
 		}
-		refraction := m.Refraction
-		refractReason := "requested"
-		if refraction <= 0 {
-			refraction = max(1, 0.19*shortSide*lift)
-			refractReason = "lifted default (19% short side)"
-		}
-		refractCap := max(1, 0.22*shortSide)
-		if refraction > refractCap {
-			refraction = refractCap
+		liftedRefract := max(1, 0.19*shortSide)
+		refractReason := "lifted default (19% short side)"
+		if cap := max(1, 0.22*shortSide); liftedRefract > cap {
+			liftedRefract = cap
 			refractReason = "lifted cap (22% short side)"
 		}
-		res.Bezel, res.BezelLimit = bezel, bezelReason
-		res.Refraction, res.RefractionLimit = refraction, refractReason
+		// Blend continuously from resting bezel/refraction (lift=0) to lifted
+		// lens proportions (lift=1) so the handoff back to the resting pane
+		// at the end of a bloom/slide animation has zero optical discontinuity.
+		res.Bezel = restBezel + (liftedBezel-restBezel)*lift
+		res.BezelLimit = bezelReason
+		res.Refraction = restRefract + (liftedRefract-restRefract)*lift
+		res.RefractionLimit = refractReason
 	} else {
-		bezel := m.Bezel
-		bezelReason := "requested"
-		if bezel <= 0 {
-			bezel = 16
-			bezelReason = "default (16 DIP)"
-		}
-		bezelCap := max(1, 0.22*shortSide)
-		if bezel > bezelCap {
-			bezel = bezelCap
-			bezelReason = "short-side cap (22%)"
-		}
-		refraction := m.Refraction
-		refractReason := "requested"
-		if refraction <= 0 {
-			refraction = 36
-			refractReason = "default (36 DIP)"
-		}
-		refractCap := max(1, 0.28*shortSide)
-		if refraction > refractCap {
-			refraction = refractCap
-			refractReason = "short-side cap (28%)"
-		}
-		res.Bezel, res.BezelLimit = bezel, bezelReason
-		res.Refraction, res.RefractionLimit = refraction, refractReason
+		res.Bezel, res.BezelLimit = restBezel, restBezelReason
+		res.Refraction, res.RefractionLimit = restRefract, restRefractReason
 	}
 
 	tone := optics.ToneFor(m.Style == Clear, dark)
+	keep := max(1-m.lift, 0)
 	if m.lift > 0 {
-		keep := max(1-m.lift, 0)
-		tone.ShadowLift *= keep
-		tone.Rolloff *= keep
-		tone.TintWeight *= keep
+		clearTone := optics.ToneFor(true, dark)
+		tone.ShadowLift = (tone.ShadowLift + (clearTone.ShadowLift-tone.ShadowLift)*m.lift) * keep
+		tone.Rolloff = (tone.Rolloff + (clearTone.Rolloff-tone.Rolloff)*m.lift) * keep
+		tone.TintWeight = (tone.TintWeight + (clearTone.TintWeight-tone.TintWeight)*m.lift) * keep
+		tone.Body = tone.Body + (clearTone.Body-tone.Body)*m.lift
 	}
 	res.tone = tone
 
@@ -136,13 +132,15 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 	adaptiveRim := m.AdaptiveRim
 	nestedLift := float32(0)
 	blur := float32(0)
-	if m.Style == Regular {
+	if m.Style == Regular && m.lift == 0 {
 		blur = frostBlur
 	}
 	if m.Nested {
-		res.Bezel = max(4, res.Bezel*0.72)
+		bezelScale := 1 - 0.28*keep
+		refractScale := 1 - 0.35*keep
+		res.Bezel = max(4, res.Bezel*bezelScale)
 		res.BezelLimit += " -> nested 0.72x"
-		res.Refraction = max(4, res.Refraction*0.65)
+		res.Refraction = max(4, res.Refraction*refractScale)
 		res.RefractionLimit += " -> nested 0.65x"
 		blur *= 0.68
 		if rim > 0 {
@@ -150,12 +148,12 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 			if dark {
 				boost = 0.08
 			}
-			rim = min(rim+boost, 1)
+			rim = min(rim+boost*keep, 1)
 		}
 		adaptiveRim = true
-		nestedLift = 0.045
+		nestedLift = 0.045 * keep
 		if dark {
-			nestedLift = 0.055
+			nestedLift = 0.055 * keep
 		}
 	}
 
