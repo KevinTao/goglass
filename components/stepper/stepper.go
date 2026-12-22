@@ -2,9 +2,10 @@
 // decrement (−), formatted value readout, and increment (+) controls — for
 // mygo's native UI.
 //
-//	stepper.New(c, &app.copies, 1, 99,
+//	copies := ui.NewSignal(1.0)
+//	stepper.New(copies, 1, 99,
 //		stepper.Step(1),
-//		stepper.OnChange(func(v float64) { ... }),
+//		stepper.OnChange(setCopies),
 //	)
 package stepper
 
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -148,19 +150,17 @@ type config struct {
 // Stepper is a built numeric stepper element.
 type Stepper struct {
 	ui.Element
-	changed bool
 }
-
-// Changed reports whether the value changed in this frame.
-func (s Stepper) Changed() bool { return s.changed }
 
 var (
 	minusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>`))
 	plusIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`))
 )
 
-// New builds a glass numeric stepper bound to *value within [lo, hi].
-func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Stepper {
+// New builds a glass numeric stepper bound to value within [lo, hi].
+func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
+	c := ui.Current()
+
 	cfg := config{size: MD, step: 1}
 	for _, o := range opts {
 		if o != nil {
@@ -174,133 +174,97 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Stepper 
 		cfg.step = 1
 	}
 
-	var cur float64
-	if value != nil {
-		cur = clamp(*value, lo, hi)
-		*value = cur
-	} else {
-		cur = lo
+	if value == nil {
+		value = ui.NewSignal(lo)
+		cfg.disabled = true
 	}
-
-	t := theme.Resolve(c)
+	cur := func() float64 { return clamp(value.Get(), lo, hi) }
+	if v := ui.Untrack(cur); v != value.Peek() {
+		value.Set(v)
+	}
+	readTheme := theme.Track(c)
 	height, btnW, valMinW, fontSize, iconSize := sizeMetrics(cfg.size)
-	radius := t.Radius
-	if cfg.pill {
-		radius = height / 2
+	radiusFor := func(t theme.Theme) float32 {
+		if cfg.pill {
+			return height / 2
+		}
+		return t.Radius
 	}
 
-	el := ui.Row(c).Height(height).AlignItems(ui.Center).Radius(radius).Clip().
-		TextColor(t.Foreground)
+	el := ui.Row().Style(sty.Height(height), sty.Align(sty.Center), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if cfg.label != "" {
 		el.Label(cfg.label)
 	}
-	en := el.AnimateTo("gg:step-en", motion.Bool(!cfg.disabled), motion.Color)
-	if en < 1 {
-		el.Opacity(0.5 + 0.5*en)
+	if cfg.disabled {
+		el.Style(sty.Opacity(.5))
 	}
-
 	mat := materialFor(cfg)
 	if mat != nil {
 		el.Material(mat)
 	} else {
-		face.ApplyPane(c, el, t.ControlBlur, t.Control)
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
+		ui.Effect(func() { readTheme(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, radius, t.Hairline, ui.Color{}, t.Border, []face.Line{
+			t := ui.Untrack(readTheme)
+			face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
 			}, 1)
 		})
 	}
 
-	decDisabled := cfg.disabled || cur <= lo+1e-9
-	incDisabled := cfg.disabled || cur >= hi-1e-9
-	changed := false
-
-	applyDelta := func(delta float64) {
-		if value == nil || cfg.disabled {
-			return
-		}
-		next := clamp(roundToStep(cur+delta, cfg.step), lo, hi)
-		if math.Abs(next-cur) > 1e-12 {
-			*value = next
-			cur = next
-			changed = true
-		}
+	control := func(label string, icon *ui.SVG, delta float32, leftBorder, rightBorder bool, disabled func() bool) {
+		btn := ui.ButtonBase().Style(
+			sty.Width(btnW), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer),
+			sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				var left, right float32
+				if leftBorder {
+					left = t.Hairline
+				}
+				if rightBorder {
+					right = t.Hairline
+				}
+				return sty.Of(
+					sty.BorderWidth(0, right, 0, left),
+					sty.BorderColor(t.Border),
+					sty.TextColor(t.Foreground),
+					sty.Disabled(sty.TextColor(t.MutedText.Alpha(.45))),
+				)
+			}),
+		).Label(label).Disabled(disabled)
+		hover := ui.NewSignal(false)
+		btn.OnHover(hover.Set)
+		hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !disabled()) }, motion.Color)
+		btn.Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hov.Get()) }))
+		sc := motion.PressScale(btn, .9)
+		btn.Children(func() { ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.Scale(sc.Get)) })
+		btn.OnClick(func() {
+			next := clamp(roundToStep(cur()+float64(delta)*cfg.step, cfg.step), lo, hi)
+			if math.Abs(next-cur()) <= 1e-12 {
+				return
+			}
+			value.Set(next)
+			el.SetChanged()
+			if cfg.onChange != nil {
+				cfg.onChange(next)
+			}
+		})
 	}
-
 	el.Children(func() {
-		// Decrement button
-		dec := ui.ButtonBase(c).Width(btnW).FillHeight().
-			AlignItems(ui.Center).Justify(ui.Center).
-			FocusRing(false).Label("Decrease").
-			BorderWidth(0, t.Hairline, 0, 0).BorderColor(t.Border)
-		decHov := dec.AnimateTo("gg:step-dec-hov", motion.Bool(!decDisabled && dec.Hovered()), motion.Color)
-		decSc := motion.PressScale(dec, "gg:step-dec-press", !decDisabled && dec.Pressed(), 0.90)
-		if decDisabled {
-			dec.Disabled(true).TextColor(t.MutedText.Alpha(0.45))
-		} else {
-			dec.Cursor(ui.CursorPointer).TextColor(t.Foreground)
-			if decHov > 0.01 {
-				dec.Background(t.Hover.Alpha(decHov))
-			}
-		}
-		dec.Children(func() {
-			ic := ui.Icon(c, minusIcon).Size(iconSize, iconSize)
-			if decSc != 1 {
-				ic.Scale(decSc, decSc)
+		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.disabled || cur() <= lo+1e-9 })
+		pop := ui.NewAnimated(1, motion.Toggle)
+		ui.Watch(cur, func(v, prev float64) {
+			if v != prev {
+				pop.Jump(1.1)
+				pop.Set(1)
 			}
 		})
-		if !decDisabled && dec.Clicked() {
-			applyDelta(-cfg.step)
-		}
-
-		// Value display with subtle pop when value changes
-		text := formatValue(cur, cfg.step, cfg.format)
-		valBox := ui.Row(c).MinWidth(valMinW).Padding(0, 10).FillHeight().
-			AlignItems(ui.Center).Justify(ui.Center)
-		lastVal := ui.Local(valBox, "gg:step-last", func() float64 { return cur })
-		if lastVal != nil && math.Abs(*lastVal-cur) > 1e-12 {
-			*lastVal = cur
-			valBox.Jump("gg:step-pop", 0)
-		}
-		pop := valBox.AnimateTo("gg:step-pop", 1, motion.Toggle)
-		valBox.Children(func() {
-			txt := ui.Text(c, text).FontSize(fontSize).FontWeight(500).TextColor(t.Foreground)
-			if pop < 0.999 {
-				s := 1 + 0.1*(1-pop)
-				txt.Scale(s, s)
-			}
+		ui.Row().Style(sty.MinWidth(valMinW), sty.Padding(0, 10), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+			ui.Text(func() string { return formatValue(cur(), cfg.step, cfg.format) }).Style(sty.FontSize(fontSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.Scale(pop.Get))
 		})
-
-		// Increment button
-		inc := ui.ButtonBase(c).Width(btnW).FillHeight().
-			AlignItems(ui.Center).Justify(ui.Center).
-			FocusRing(false).Label("Increase").
-			BorderWidth(0, 0, 0, t.Hairline).BorderColor(t.Border)
-		incHov := inc.AnimateTo("gg:step-inc-hov", motion.Bool(!incDisabled && inc.Hovered()), motion.Color)
-		incSc := motion.PressScale(inc, "gg:step-inc-press", !incDisabled && inc.Pressed(), 0.90)
-		if incDisabled {
-			inc.Disabled(true).TextColor(t.MutedText.Alpha(0.45))
-		} else {
-			inc.Cursor(ui.CursorPointer).TextColor(t.Foreground)
-			if incHov > 0.01 {
-				inc.Background(t.Hover.Alpha(incHov))
-			}
-		}
-		inc.Children(func() {
-			ic := ui.Icon(c, plusIcon).Size(iconSize, iconSize)
-			if incSc != 1 {
-				ic.Scale(incSc, incSc)
-			}
-		})
-		if !incDisabled && inc.Clicked() {
-			applyDelta(cfg.step)
-		}
+		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.disabled || cur() >= hi-1e-9 })
 	})
-
-	if changed && cfg.onChange != nil {
-		cfg.onChange(cur)
-	}
-	return Stepper{Element: el, changed: changed}
+	return Stepper{Element: el}
 }
 
 func sizeMetrics(s Size) (height, btnW, valMinW, fontSize, iconSize float32) {

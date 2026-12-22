@@ -1,8 +1,8 @@
 // Package checkbox draws Solid Glass's checkbox — a rounded square of glass
 // with a spring-animated check or indeterminate mark — for mygo's native UI.
 //
-//	agree := false
-//	checkbox.New(c, &agree, checkbox.Label("Accept terms"))
+//	agree := ui.NewSignal(false)
+//	checkbox.New(agree, checkbox.Label("Accept terms"))
 //
 // Behaviour — clicking, Space, focus and assistive technology's checkbox role —
 // comes from ui.CheckboxBase. The box has the same three faces as every other
@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -79,7 +80,7 @@ func Indeterminate(mixed bool) Option {
 }
 
 // Tint sets the checked fill color (theme.Progress by default).
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -155,7 +156,7 @@ type config struct {
 	description   string
 	name          string
 	indeterminate bool
-	tint          ui.Color
+	tint          sty.Color
 	disabled      bool
 	invalid       bool
 	skin          skin
@@ -166,7 +167,7 @@ type config struct {
 // Checkbox is a built checkbox element.
 type Checkbox struct {
 	ui.Element
-	checked *bool
+	checked *ui.Signal[bool]
 }
 
 // Checked reports whether the checkbox is currently checked.
@@ -174,7 +175,7 @@ func (cb Checkbox) Checked() bool {
 	if cb.checked == nil {
 		return false
 	}
-	return *cb.checked
+	return cb.checked.Get()
 }
 
 type metrics struct {
@@ -197,8 +198,10 @@ var (
 	minusIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>`))
 )
 
-// New builds a checkbox bound to *checked.
-func New(c *ui.Context, checked *bool, opts ...Option) Checkbox {
+// New builds a checkbox bound to checked.
+func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
+	c := ui.Current()
+
 	cfg := config{size: MD}
 	for _, o := range opts {
 		if o != nil {
@@ -209,29 +212,28 @@ func New(c *ui.Context, checked *bool, opts ...Option) Checkbox {
 		return Checkbox{}
 	}
 
-	el := ui.CheckboxBase(c, checked)
+	readTheme := theme.Track(c)
+	el := ui.CheckboxBase(checked)
 	if !el.Valid() {
 		return Checkbox{Element: el, checked: checked}
 	}
 
-	t := theme.Resolve(c)
 	m := metricsFor(cfg.size)
-	tint := cfg.tint
-	if tint == ui.Transparent {
-		tint = t.Progress
+	tintFor := func(t theme.Theme) sty.Color {
+		if cfg.tint.A != 0 {
+			return cfg.tint
+		}
+		return t.Progress
 	}
 
-	align := ui.Center
+	align := sty.Center
 	if cfg.description != "" {
-		align = ui.Start
+		align = sty.Start
 	}
-	el.Shrink(0).
-		Gap(m.gap).
-		AlignItems(align).
+	el.Style(sty.Shrink(0), sty.Gap(m.gap), sty.Align(align)).
 		FocusRing(false).
 		DimDisabled(false).
-		Disabled(cfg.disabled).
-		Cursor(ui.CursorPointer)
+		Disabled(cfg.disabled).Style(sty.Cursor(sty.CursorPointer))
 	if cfg.invalid {
 		el.Invalid(true)
 	}
@@ -243,35 +245,70 @@ func New(c *ui.Context, checked *bool, opts ...Option) Checkbox {
 		el.Label(accName)
 	}
 
-	enabled := el.AnimateTo("gg:cb-on", boolFloat(!cfg.disabled), motion.Color)
-	if enabled < 1 {
-		el.Opacity(0.5 + 0.5*enabled)
+	if cfg.disabled {
+		el.Style(sty.Opacity(.5))
 	}
-
-	active := *checked || cfg.indeterminate
-	fillMix := el.AnimateTo("gg:cb-active", boolFloat(active), motion.Color)
-	markScale := el.AnimateTo("gg:cb-mark", boolFloat(active), motion.Toggle)
-	focus := el.AnimateTo("gg:cb-focus", boolFloat(el.FocusVisible() && !cfg.disabled), motion.Color)
-	hovered := el.Hovered() && !cfg.disabled
-	button, held := el.PressedButton()
-	pressed := held && button == 0 && !cfg.disabled
-	boxScale := motion.PressScale(el, "gg:cb-press", pressed, 0.92)
-	gs, gx, gy := glow.Apply(el, pressed)
-
-	mat := boxMaterial(t, cfg, m, tint, active)
+	active := func() bool { return checked.Get() || cfg.indeterminate }
+	target := func() float32 { return boolFloat(active()) }
+	mixAnim := ui.AnimateTo(target, motion.Color)
+	mark := ui.AnimateTo(target, motion.Toggle)
+	ring := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible() && !cfg.disabled) }, motion.Color)
+	hover := ui.NewSignal(false)
+	el.OnHover(hover.Set)
+	press := motion.PressScale(el, .92)
+	glowAt := glow.Track(el)
 	el.Children(func() {
-		box := ui.Box(c).Size(m.box, m.box).Shrink(0).Radius(m.radius).
-			AlignItems(ui.Center).Justify(ui.Center)
-		if boxScale != 1 {
-			box.Scale(boxScale, boxScale)
-		}
+		box := ui.Box().Style(sty.Width(m.box), sty.Height(m.box), sty.Shrink(0), sty.Radius(m.radius), sty.Align(sty.Center), sty.Justify(sty.Center))
+		box.Style(sty.Scale(press.Get))
 		if cfg.description != "" {
-			box.Margin(2, 0, 0, 0)
+			box.Style(sty.Margin(2, 0, 0, 0))
 		}
-		if mat != nil {
+		var mat ui.Material
+		var lensBase *liquid.Material
+		if cfg.skin == skinLens {
+			lm := liquid.Material{
+				Style: liquid.Clear,
+				Refraction: m.box * 0.6, Bezel: m.box * 0.35, Specular: true, Interactive: true,
+			}.WithInteraction()
+			lensBase = &lm
+		}
+		var lastGlass glass.Glass
+		var hasLastGlass bool
+		ui.Effect(func() {
+			t := readTheme()
+			on := active()
+			if lensBase != nil {
+				lm := *lensBase
+				if on {
+					lm.Tint = tintFor(t)
+				} else {
+					lm.Tint = sty.Color{}
+				}
+				mat = lm
+				box.Material(mat)
+				return
+			}
+			next := liquid.PreserveInteraction(boxMaterial(t, cfg, m, tintFor(t), on), mat)
+			if g, ok := face.GlassValue(next); ok {
+				if hasLastGlass && g == lastGlass {
+					return
+				}
+				lastGlass = g
+				hasLastGlass = true
+			} else {
+				hasLastGlass = false
+			}
+			mat = next
 			box.Material(mat)
-		}
+		})
+		ui.Effect(func() { readTheme(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); box.Repaint() })
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			tint := tintFor(t)
+			hovered := hover.Peek() && !cfg.disabled
+			fillMix := mixAnim.Peek()
+			active := active()
+			gs, gx, gy := glowAt()
 			if mat == nil || p.Preferences().ReduceTransparency {
 				offFill := t.Field
 				if hovered && !active {
@@ -288,53 +325,53 @@ func New(c *ui.Context, checked *bool, opts ...Option) Checkbox {
 				top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
 				face.Draw(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, 1)
 			} else if cfg.invalid {
-				p.Stroke(r, t.Destructive, m.radius, t.Hairline)
+				p.Border(r, t.Destructive, t.Hairline, m.radius)
 			}
 			if gs > 0.004 {
 				glow.Draw(p, r, m.radius, r.X+gx, r.Y+gy, gs, t.Dark)
 			}
 		})
-		if focus > 0.01 {
+		{
 			box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				focus := ring.Peek()
+				if focus <= .01 {
+					return
+				}
+				t := ui.Untrack(readTheme)
 				off, w := float32(1), float32(2)
-				p.Stroke(ui.Rect{X: r.X - off - w, Y: r.Y - off - w, W: r.W + 2*(off+w), H: r.H + 2*(off+w)},
-					t.FocusLine.Alpha(focus), m.radius+off+w, w)
-				p.Stroke(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off},
-					t.Background.Alpha(focus), m.radius+off, off)
+				p.Border(ui.Rect{X: r.X - off - w, Y: r.Y - off - w, W: r.W + 2*(off+w), H: r.H + 2*(off+w)}, t.FocusLine.Alpha(focus), w, m.radius+off+w)
+				p.Border(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off}, t.Background.Alpha(focus), off, m.radius+off)
 			})
 		}
-		if markScale > 0.05 {
+		{
 			ico := checkIcon
 			if cfg.indeterminate {
 				ico = minusIcon
 			}
 			box.Children(func() {
-				ui.Icon(c, ico).Size(m.icon, m.icon).
-					TextColor(t.PrimaryText).
-					Scale(markScale, markScale).
-					Opacity(clamp(markScale, 0, 1))
+				ui.Icon(ico).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().PrimaryText }), sty.Scale(mark.Get), sty.Opacity(func() float32 { return clamp(mark.Get(), 0, 1) }))
 			})
 		}
 		if cfg.label != "" || cfg.description != "" {
-			ui.Column(c).Gap(2).Children(func() {
+			ui.Column().Style(sty.Gap(2)).Children(func() {
 				if cfg.label != "" {
-					ui.Text(c, cfg.label).FontSize(m.font).FontWeight(500).TextColor(t.Foreground).SingleLine()
+					ui.Text(cfg.label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 				}
 				if cfg.description != "" {
-					ui.Text(c, cfg.description).FontSize(max(m.font-1.5, 11.5)).TextColor(t.MutedText)
+					ui.Text(cfg.description).Style(sty.FontSize(max(m.font-1.5, 11.5)), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 				}
 			})
 		}
 	})
 
-	if el.Changed() && cfg.onChange != nil {
-		cfg.onChange(*checked)
+	if cfg.onChange != nil {
+		el.OnChange(func() { cfg.onChange(checked.Peek()) })
 	}
 	return Checkbox{Element: el, checked: checked}
 }
 
-func boxMaterial(t theme.Theme, cfg config, m metrics, tint ui.Color, active bool) ui.Material {
-	var matTint ui.Color
+func boxMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, active bool) ui.Material {
+	var matTint sty.Color
 	if active {
 		matTint = tint
 	}

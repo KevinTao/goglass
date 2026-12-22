@@ -11,11 +11,11 @@ import (
 // pane has one: held, it blooms; dragged, it stretches and leans after the
 // pointer; let go, it settles on the value with no stretch left.
 func TestKnobBloomsStretchesAndSettles(t *testing.T) {
-	v := 0.0
+	v := ui.NewSignal(0.0)
 	var st *state
-	view := func(c *ui.Context) {
-		s := New(c, &v, 0, 100, Label("Volume"))
-		st = ui.Local(s.Element, "gg:slider", func() state { return state{} })
+	view := func() {
+		s := New(v, 0, 100, Label("Volume"))
+		st = s.st
 	}
 	tt := ui.NewTester(view, 300, 64)
 	info, ok := tt.AccessByRole(ui.RoleSlider, "Volume")
@@ -32,7 +32,7 @@ func TestKnobBloomsStretchesAndSettles(t *testing.T) {
 	}
 	restFill := st.fill.A
 
-	tt.Press(left, y)
+	tt.Press(ui.Point{X: left, Y: y}, 0)
 	if !st.held {
 		t.Fatal("the slider did not take the press")
 	}
@@ -47,7 +47,7 @@ func TestKnobBloomsStretchesAndSettles(t *testing.T) {
 		t.Errorf("the knob's fill is %v under the press, from %v at rest; want it thinner", st.fill.A, restFill)
 	}
 
-	tt.Move(right, y)
+	tt.MoveTo(ui.Point{X: right, Y: y})
 	tt.Advance(48 * time.Millisecond)
 	if st.stretch <= 0 {
 		t.Errorf("the dragged knob is not stretched: %v", st.stretch)
@@ -56,7 +56,7 @@ func TestKnobBloomsStretchesAndSettles(t *testing.T) {
 		t.Errorf("the dragged knob does not lean after the pointer: %v", st.lead)
 	}
 
-	tt.Release(right, y)
+	tt.Release(ui.Point{X: right, Y: y})
 	tt.Advance(time.Second)
 	if st.bloom > 0.01 || st.stretch > 0.01 || abs(st.lead) > 0.05 {
 		t.Errorf("the released knob has bloom %v, stretch %v and lead %v; want it still",

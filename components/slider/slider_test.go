@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/progress"
@@ -17,10 +18,10 @@ import (
 // TestAccess checks what assistive technology reads of a slider: its role, its
 // range and value, and its name.
 func TestAccess(t *testing.T) {
-	v := 25.0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100, slider.Label("Volume")).Width(200)
+	v := ui.NewSignal(25.0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100, slider.Label("Volume")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 100)
@@ -36,12 +37,12 @@ func TestAccess(t *testing.T) {
 // TestDrag checks that dragging across the track sets the value, and that the
 // value is reported once it settles.
 func TestDrag(t *testing.T) {
-	v := 25.0
+	v := ui.NewSignal(25.0)
 	var changes []float64
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100,
-				slider.Label("Volume"), slider.OnChange(func(v float64) { changes = append(changes, v) })).Width(240)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100,
+				slider.Label("Volume"), slider.OnChange(func(v float64) { changes = append(changes, v) })).Style(sty.Width(240))
 		})
 	}
 	tt := ui.NewTester(view, 320, 100)
@@ -54,31 +55,31 @@ func TestDrag(t *testing.T) {
 	y := r.Y + r.H/2
 	x := func(frac float64) float32 { return r.X + pad + (r.W-2*pad)*float32(frac) }
 
-	tt.Press(x(0.25), y)
+	tt.Press(ui.Point{X: x(0.25), Y: y}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Move(x(0.75), y)
+	tt.MoveTo(ui.Point{X: x(0.75), Y: y})
 	tt.Advance(100 * time.Millisecond)
-	tt.Release(x(0.75), y)
+	tt.Release(ui.Point{X: x(0.75), Y: y})
 	tt.Advance(500 * time.Millisecond)
 
-	if math.Abs(v-75) > 1 {
-		t.Errorf("dragging to three quarters left the value at %v; want about 75", v)
+	if math.Abs(v.Peek()-75) > 1 {
+		t.Errorf("dragging to three quarters left the value at %v; want about 75", v.Peek())
 	}
 	if len(changes) == 0 {
 		t.Fatal("OnChange did not run")
 	}
-	if got := changes[len(changes)-1]; math.Abs(got-v) > 0.001 {
-		t.Errorf("the last change was %v, the value %v", got, v)
+	if got := changes[len(changes)-1]; math.Abs(got-v.Peek()) > 0.001 {
+		t.Errorf("the last change was %v, the value %v", got, v.Peek())
 	}
 }
 
 // TestKeyboard checks the keys: Tab reaches the slider, the arrows move it by a
 // hundredth of the range, and Home and End go to the ends.
 func TestKeyboard(t *testing.T) {
-	v := 50.0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100, slider.Label("Volume")).Width(200)
+	v := ui.NewSignal(50.0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100, slider.Label("Volume")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 100)
@@ -88,31 +89,31 @@ func TestKeyboard(t *testing.T) {
 		t.Fatal("the slider did not take the keyboard focus")
 	}
 	tt.Key(0, ui.KeyRight)
-	if math.Abs(v-51) > 0.001 {
-		t.Errorf("Right left the value at %v; want 51", v)
+	if math.Abs(v.Peek()-51) > 0.001 {
+		t.Errorf("Right left the value at %v; want 51", v.Peek())
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyLeft)
-	if math.Abs(v-49) > 0.001 {
-		t.Errorf("two Lefts left the value at %v; want 49", v)
+	if math.Abs(v.Peek()-49) > 0.001 {
+		t.Errorf("two Lefts left the value at %v; want 49", v.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if v != 100 {
-		t.Errorf("End left the value at %v; want 100", v)
+	if v.Peek() != 100 {
+		t.Errorf("End left the value at %v; want 100", v.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
-	if v != 0 {
-		t.Errorf("Home left the value at %v; want 0", v)
+	if v.Peek() != 0 {
+		t.Errorf("Home left the value at %v; want 0", v.Peek())
 	}
 }
 
 // TestStep checks that a stepped slider snaps the pointer's value to its steps,
 // dragging and clicking alike, and moves by a step with the arrows.
 func TestStep(t *testing.T) {
-	v := 0.0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100, slider.Step(10), slider.Label("Level")).Width(220)
+	v := ui.NewSignal(0.0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100, slider.Step(10), slider.Label("Level")).Style(sty.Width(220))
 		})
 	}
 	tt := ui.NewTester(view, 300, 100)
@@ -124,57 +125,57 @@ func TestStep(t *testing.T) {
 	pad := padForTest(slider.MD)
 	y := r.Y + r.H/2
 	x := func(frac float64) float32 { return r.X + pad + (r.W-2*pad)*float32(frac) }
-	tt.ClickAt(x(0.53), y)
+	tt.ClickAt(ui.Point{X: x(0.53), Y: y})
 	tt.Advance(300 * time.Millisecond)
-	if math.Abs(v-50) > 0.001 {
-		t.Errorf("clicking at 53%% chose %v; want the step at 50", v)
+	if math.Abs(v.Peek()-50) > 0.001 {
+		t.Errorf("clicking at 53%% chose %v; want the step at 50", v.Peek())
 	}
 
 	// A drag steps at every move, not only where the pointer is released.
-	tt.Press(x(0.24), y)
+	tt.Press(ui.Point{X: x(0.24), Y: y}, 0)
 	tt.Advance(100 * time.Millisecond)
-	if math.Abs(v-20) > 0.001 {
-		t.Errorf("pressing at 24%% chose %v; want the step at 20", v)
+	if math.Abs(v.Peek()-20) > 0.001 {
+		t.Errorf("pressing at 24%% chose %v; want the step at 20", v.Peek())
 	}
-	tt.Move(x(0.57), y)
+	tt.MoveTo(ui.Point{X: x(0.57), Y: y})
 	tt.Advance(150 * time.Millisecond)
-	if math.Abs(v-60) > 0.001 {
-		t.Errorf("dragging to 57%% chose %v; want the step at 60", v)
+	if math.Abs(v.Peek()-60) > 0.001 {
+		t.Errorf("dragging to 57%% chose %v; want the step at 60", v.Peek())
 	}
-	tt.Release(x(0.57), y)
+	tt.Release(ui.Point{X: x(0.57), Y: y})
 	tt.Advance(300 * time.Millisecond)
-	if math.Abs(v-60) > 0.001 {
-		t.Errorf("releasing at 57%% left %v; want the step at 60", v)
+	if math.Abs(v.Peek()-60) > 0.001 {
+		t.Errorf("releasing at 57%% left %v; want the step at 60", v.Peek())
 	}
 
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
-	if math.Abs(v-70) > 0.001 {
-		t.Errorf("Right from 60 chose %v; want 70", v)
+	if math.Abs(v.Peek()-70) > 0.001 {
+		t.Errorf("Right from 60 chose %v; want 70", v.Peek())
 	}
 }
 
 // TestStepStartsAtTheNearest checks that a value off the steps starts at the
 // nearest one, including both ends of the range.
 func TestStepStartsAtTheNearest(t *testing.T) {
-	v := 37.0
-	_ = ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100, slider.Step(10), slider.Label("Level")).Width(220)
+	v := ui.NewSignal(37.0)
+	_ = ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100, slider.Step(10), slider.Label("Level")).Style(sty.Width(220))
 		})
 	}, 300, 100)
-	if v != 40 {
-		t.Errorf("the value started at %v; want the nearest step, 40", v)
+	if v.Peek() != 40 {
+		t.Errorf("the value started at %v; want the nearest step, 40", v.Peek())
 	}
 }
 
 // TestDisabled checks that a disabled slider takes neither the pointer nor the
 // keyboard focus.
 func TestDisabled(t *testing.T) {
-	v := 30.0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100, slider.Disabled(true), slider.Label("Off")).Width(220)
+	v := ui.NewSignal(30.0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100, slider.Disabled(true), slider.Label("Off")).Style(sty.Width(220))
 		})
 	}
 	tt := ui.NewTester(view, 300, 100)
@@ -186,10 +187,10 @@ func TestDisabled(t *testing.T) {
 	}
 	r := info.Bounds
 	pad := padForTest(slider.MD)
-	tt.ClickAt(r.X+pad+(r.W-2*pad)*0.7, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + pad + (r.W-2*pad)*0.7, Y: r.Y + r.H/2})
 	tt.Advance(300 * time.Millisecond)
-	if v != 30 {
-		t.Errorf("clicking a disabled slider set it to %v; want 30", v)
+	if v.Peek() != 30 {
+		t.Errorf("clicking a disabled slider set it to %v; want 30", v.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	if tt.Focused("Off") {
@@ -199,12 +200,12 @@ func TestDisabled(t *testing.T) {
 
 // TestSizes checks the three heights.
 func TestSizes(t *testing.T) {
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(10).Children(func() {
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(10)).Children(func() {
 			for i, size := range slider.Sizes {
 				name := []string{"Small", "Medium", "Large"}[i]
-				v := 0.5
-				slider.New(c, &v, 0, 1, size, slider.Label(name)).Width(200)
+				v := ui.NewSignal(0.5)
+				slider.New(v, 0, 1, size, slider.Label(name)).Style(sty.Width(200))
 			}
 		})
 	}
@@ -236,11 +237,11 @@ func TestFaces(t *testing.T) {
 	}
 	for _, face := range faces {
 		t.Run(face.name, func(t *testing.T) {
-			v := 0.2
-			view := func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
+			v := ui.NewSignal(0.2)
+			view := func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 					opts := append([]slider.Option{slider.Label(face.name)}, face.opts...)
-					slider.New(c, &v, 0, 1, opts...).Width(220)
+					slider.New(v, 0, 1, opts...).Style(sty.Width(220))
 				})
 			}
 			tt := ui.NewTester(view, 300, 100)
@@ -254,12 +255,12 @@ func TestFaces(t *testing.T) {
 			r := info.Bounds
 			pad := padForTest(slider.MD)
 			y := r.Y + r.H/2
-			tt.Press(r.X+pad+(r.W-2*pad)*0.2, y)
-			tt.Move(r.X+pad+(r.W-2*pad)*0.8, y)
-			tt.Release(r.X+pad+(r.W-2*pad)*0.8, y)
+			tt.Press(ui.Point{X: r.X + pad + (r.W-2*pad)*0.2, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: r.X + pad + (r.W-2*pad)*0.8, Y: y})
+			tt.Release(ui.Point{X: r.X + pad + (r.W-2*pad)*0.8, Y: y})
 			tt.Advance(500 * time.Millisecond)
-			if math.Abs(v-0.8) > 0.02 {
-				t.Errorf("dragging to 80%% left the value at %v", v)
+			if math.Abs(v.Peek()-0.8) > 0.02 {
+				t.Errorf("dragging to 80%% left the value at %v", v.Peek())
 			}
 		})
 	}
@@ -284,13 +285,13 @@ func TestKnobColorMatchesProgress(t *testing.T) {
 					[]progress.Option{progress.Tint(appearance.theme.Destructive)}},
 			} {
 				t.Run(tint.name, func(t *testing.T) {
-					v := 0.5
-					tt := ui.NewTester(func(c *ui.Context) {
-						ui.Themed(c, appearance.theme.UI()).Fill().Padding(20).Gap(20).Children(func() {
+					v := ui.NewSignal(0.5)
+					tt := ui.NewTester(func() {
+						ui.Themed(appearance.theme.UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(20)).Children(func() {
 							sopts := append([]slider.Option{slider.Label("Volume")}, tint.slider...)
-							slider.New(c, &v, 0, 1, sopts...).Width(240)
+							slider.New(v, 0, 1, sopts...).Style(sty.Width(240))
 							popts := append([]progress.Option{progress.Label("Done")}, tint.progress...)
-							progress.New(c, 1, popts...).Width(240)
+							progress.New(1, popts...).Style(sty.Width(240))
 						})
 					}, 300, 150)
 					s, ok := tt.AccessByRole(ui.RoleSlider, "Volume")
@@ -351,18 +352,18 @@ func padForTest(s slider.Size) float32 {
 // TestProgrammaticUpdateDoesNotFireOnChange checks that updating the bound
 // value from application code does not trigger OnChange.
 func TestProgrammaticUpdateDoesNotFireOnChange(t *testing.T) {
-	v := 20.0
+	v := ui.NewSignal(20.0)
 	changes := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			slider.New(c, &v, 0, 100,
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			slider.New(v, 0, 100,
 				slider.Label("Volume"),
-				slider.OnChange(func(float64) { changes++ })).Width(200)
+				slider.OnChange(func(float64) { changes++ })).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 100)
 	tt.Advance(100 * time.Millisecond)
-	v = 80.0
+	v.Set(80.0)
 	tt.Advance(200 * time.Millisecond)
 	if changes != 0 {
 		t.Errorf("OnChange ran %d times on programmatic value update; want 0", changes)
@@ -371,16 +372,16 @@ func TestProgrammaticUpdateDoesNotFireOnChange(t *testing.T) {
 
 // TestTicksAndValueTooltip checks Ticks, ValueTooltip and Format on a slider.
 func TestTicksAndValueTooltip(t *testing.T) {
-	v := 50.0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(40).Children(func() {
-			slider.New(c, &v, 0, 100,
+	v := ui.NewSignal(50.0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(40)).Children(func() {
+			slider.New(v, 0, 100,
 				slider.Step(25),
 				slider.Ticks(true),
 				slider.ValueTooltip(true),
 				slider.Format(func(x float64) string { return "50%" }),
 				slider.Label("Volume"),
-			).Width(200)
+			).Style(sty.Width(200))
 		})
 	}, 320, 140)
 	tt.Advance(100 * time.Millisecond)
@@ -388,35 +389,35 @@ func TestTicksAndValueTooltip(t *testing.T) {
 	if !ok {
 		t.Fatal("no slider")
 	}
-	tt.Press(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Press(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2}, 0)
 	tt.Advance(200 * time.Millisecond)
 	if !tt.HasText("50%") {
 		t.Errorf("expected formatted value tooltip 50%%, got %v", tt.Texts())
 	}
-	tt.Release(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Release(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 }
 
 // TestPressedKnobMorphsIntoTransparentGlassCapsule verifies that pressing and
 // holding a slider elongates the knob into a transparent horizontal capsule
 // through which the filled track and groove remain visible.
 func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
-	v := 0.5
+	v := ui.NewSignal(0.5)
 	th := theme.Dark()
 	face := func(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
 		return liquid.Material{
-				SoftwareLens: true, Style: liquid.Regular,
-				Refraction: 5, Bezel: 3, Specular: true,
-			}, liquid.Material{
-				SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
-				Refraction: 5, Bezel: 3, Specular: true,
-			}, liquid.Material{
-				SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
-				Refraction: 9, Bezel: 6, Specular: true,
-			}
+			SoftwareLens: true, Style: liquid.Regular,
+			Refraction: 5, Bezel: 3, Specular: true,
+		}, liquid.Material{
+			SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
+			Refraction: 5, Bezel: 3, Specular: true,
+		}, liquid.Material{
+			SoftwareLens: true, Style: liquid.Clear, Tint: t.Progress,
+			Refraction: 9, Bezel: 6, Specular: true,
+		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, th.UI()).Fill().Background(th.Background).Padding(24).Children(func() {
-			slider.New(c, &v, 0, 1, slider.MD, slider.Label("Vol"), slider.LiquidWith(face)).Width(240)
+	tt := ui.NewTester(func() {
+		ui.Themed(th.UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(th.Background), sty.Padding(24)).Children(func() {
+			slider.New(v, 0, 1, slider.MD, slider.Label("Vol"), slider.LiquidWith(face)).Style(sty.Width(240))
 		})
 	}, 288, 84)
 	tt.SetScale(1)
@@ -431,10 +432,10 @@ func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
 	cy := r.Y + r.H/2
 
 	restImg := tt.Image()
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Advance(260 * time.Millisecond)
 	heldImg := tt.Image()
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 
 	// Above the track inside the knob (cy-7): at rest it is opaque blue tint;
 	// while held it clears to transparent dark glass showing the dark backdrop.
@@ -454,10 +455,10 @@ func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
 
 	// Solid skin keeps a tinted translucent solid-glass wash when held, distinct
 	// from Lens's crystal-clear refractive capsule.
-	vSolid := 0.5
-	ttSolid := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, th.UI()).Fill().Background(th.Background).Padding(24).Children(func() {
-			slider.New(c, &vSolid, 0, 1, slider.MD, slider.Label("VolSolid"), slider.Solid(true)).Width(240)
+	vSolid := ui.NewSignal(0.5)
+	ttSolid := ui.NewTester(func() {
+		ui.Themed(th.UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(th.Background), sty.Padding(24)).Children(func() {
+			slider.New(vSolid, 0, 1, slider.MD, slider.Label("VolSolid"), slider.Solid(true)).Style(sty.Width(240))
 		})
 	}, 288, 84)
 	ttSolid.SetScale(1)
@@ -467,10 +468,10 @@ func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
 	}
 	scx := sInfo.Bounds.X + pad + (sInfo.Bounds.W-2*pad)*0.5
 	scy := sInfo.Bounds.Y + sInfo.Bounds.H/2
-	ttSolid.Press(scx, scy)
+	ttSolid.Press(ui.Point{X: scx, Y: scy}, 0)
 	ttSolid.Advance(260 * time.Millisecond)
 	solidHeldTop := ttSolid.Image().RGBAAt(int(scx), int(scy-6))
-	ttSolid.Release(scx, scy)
+	ttSolid.Release(ui.Point{X: scx, Y: scy})
 	if int(solidHeldTop.B) <= int(heldTop.B)+10 {
 		t.Errorf("expected Solid pressed knob to keep a distinct tinted glass wash vs Lens clear glass: solid=%v lens=%v",
 			solidHeldTop, heldTop)

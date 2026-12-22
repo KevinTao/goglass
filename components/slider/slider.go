@@ -1,8 +1,8 @@
 // Package slider draws a slider — a track of glass with a knob that follows the
 // value — for mygo's native UI.
 //
-//	v := 0.62
-//	slider.New(c, &v, 0, 1, slider.Label("Volume")).Width(240)
+//	v := ui.NewSignal(0.62)
+//	slider.New(v, 0, 1, slider.Label("Volume")).Style(sty.Width(240))
 //
 // The slider has the three faces the tab bar has: the stylesheet's groove and
 // its glass knob, the default; slider.Liquid(true) draws the track and the
@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -92,7 +93,7 @@ func Solid(solid bool) Option {
 // fill tinted in the slider's color. Behaviour, sizes and accessibility are
 // unchanged.
 //
-//	slider.New(c, &v, 0, 1, slider.Liquid(true))
+//	slider.New(v, 0, 1, slider.Liquid(true))
 func Liquid(liquid bool) Option {
 	return optionFunc(func(cfg *config) {
 		if liquid {
@@ -107,7 +108,7 @@ func Liquid(liquid bool) Option {
 // reference implementation's optics: a frosted track, a clearer fill lying in
 // it, and a knob of the clearest glass on top, in the fill's tint.
 //
-//	slider.New(c, &v, 0, 1, slider.Lens(true))
+//	slider.New(v, 0, 1, slider.Lens(true))
 func Lens(lens bool) Option {
 	return optionFunc(func(cfg *config) {
 		if lens {
@@ -128,7 +129,7 @@ type Face func(t theme.Theme) (track, fill, knob ui.Material)
 // offline snapshot asks for, a tuned glass plugin, or a material that follows
 // the window's own appearance.
 //
-//	slider.New(c, &v, 0, 1, slider.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
+//	slider.New(v, 0, 1, slider.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material, ui.Material) {
 //		return liquid.Material{Style: liquid.Regular}, liquid.Material{Style: liquid.Clear, Tint: t.Primary}, liquid.Material{Style: liquid.Clear}
 //	}))
 func LiquidWith(face Face) Option {
@@ -145,7 +146,7 @@ func Label(name string) Option {
 
 // Tint is the color of the fill and the knob: the progress bar's azure by
 // default, or a product's own. A Transparent tint keeps the default.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -198,7 +199,7 @@ const (
 type config struct {
 	size         Size
 	label        string
-	tint         ui.Color
+	tint         sty.Color
 	step         float64
 	disabled     bool
 	ticks        bool
@@ -209,12 +210,12 @@ type config struct {
 	onChange     func(float64)
 }
 
-// Slider is a built slider. It is a ui.Element — the slider — so Width, Grow,
-// Changed, Focused and the rest of mygo's API still apply to it.
+// Slider embeds the native element that owns the slider's focus and events.
 type Slider struct {
+	st *state
 	ui.Element
 	cfg   config
-	value *float64
+	value *ui.Signal[float64]
 	lo    float64
 	hi    float64
 	step  float64
@@ -225,7 +226,7 @@ func (s Slider) Value() float64 {
 	if s.value == nil {
 		return 0
 	}
-	return *s.value
+	return s.value.Get()
 }
 
 // metrics are the distances a size is laid out by, in DIPs.
@@ -262,8 +263,9 @@ const (
 )
 
 // New builds a slider of value between lo and hi, with opts applied in order.
-// Use c.Key(id) before construction when the slider needs a stable key.
-func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Slider {
+func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Slider {
+	c := ui.Current()
+
 	cfg := config{size: MD, label: "Slider"}
 	for _, o := range opts {
 		if o != nil {
@@ -278,49 +280,38 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Slider {
 	}
 	step := cfg.step
 	if step > 0 {
-		*value = snapToStep(*value, lo, hi, step)
+		ui.Watch(value.Get, func(v, _ float64) {
+			if next := snapToStep(v, lo, hi, step); next != v && !math.IsNaN(next) {
+				value.Set(next)
+			}
+		})
 	}
 
-	el := ui.SliderBase(c, value, lo, hi)
+	readTheme := theme.Track(c)
+	el := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: max(0, step)})
 	if !el.Valid() {
 		return Slider{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
 	}
-	t := theme.Resolve(c)
 	m := metricsFor(cfg.size)
-	el.Height(m.height).
-		PaddingX(m.pad).
+	el.Style(sty.Height(m.height), sty.PaddingX(m.pad)).
 		FocusRing(false).
 		DimDisabled(false).
 		Disabled(cfg.disabled).
 		Label(cfg.label)
-	if step > 0 {
-		el.Step(step)
-	}
 
-	tint := cfg.tint
-	if tint == ui.Transparent {
-		tint = t.Progress
-	}
-	track, fill, knob := materials(t, cfg, m, tint)
-	fromRight := c.Direction() == ui.RightToLeft
+	s := new(state)
+	sl := &Slider{st: s, Element: el, cfg: cfg, value: value, lo: lo, hi: hi, step: step}
+	sl.paint(c, readTheme, m, s)
 
-	s := ui.Local(el, "gg:slider", func() state { return state{} })
-	if s == nil {
-		return Slider{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
-	}
-
-	sl := &Slider{Element: el, cfg: cfg, value: value, lo: lo, hi: hi, step: step}
-	sl.paint(c, t, m, s, fromRight, tint, track, fill, knob)
-
-	if el.Changed() && cfg.onChange != nil {
-		cfg.onChange(*value)
+	if cfg.onChange != nil {
+		el.OnChange(func() { cfg.onChange(value.Peek()) })
 	}
 	return *sl
 }
 
 // materials returns the track's, the fill's and the knob's materials. A nil
 // material is drawn as the stylesheet draws that part.
-func materials(t theme.Theme, cfg config, m metrics, tint ui.Color) (track, fill, knob ui.Material) {
+func materials(t theme.Theme, cfg config, m metrics, tint sty.Color) (track, fill, knob ui.Material) {
 	switch cfg.skin {
 	case skinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: t.Muted},
@@ -348,7 +339,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint ui.Color) (track, fill
 // knobInk is the knob's own fill: the tint the fill wears, at the solid pane's
 // opacity, thinned while the pointer holds it. The knob and the filled track
 // wear one ink.
-func knobInk(t theme.Theme, tint ui.Color) ui.Color {
+func knobInk(t theme.Theme, tint sty.Color) sty.Color {
 	return tint.Alpha(t.PrimarySolid)
 }
 
@@ -366,91 +357,105 @@ type state struct {
 	glowX   float32
 	glowY   float32
 	focus   float32
-	opaque  float32  // the knob's solid base, 1 at rest and 0 while held
-	fill    ui.Color // the knob's own fill, thinned while held
+	opaque  float32   // the knob's solid base, 1 at rest and 0 while held
+	fill    sty.Color // the knob's own fill, thinned while held
 }
 
 // paint follows the value, the press and the focus, then sets the draw
 // callback that paints the track, the fill and the knob.
-func (b *Slider) paint(c *ui.Context, t theme.Theme, m metrics, s *state, fromRight bool, tint ui.Color, track, fill, knob ui.Material) {
+func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s *state) {
 	el := b.Element
-	now := c.Now()
-
-	// The stylesheet fades a disabled control to half its opacity over the
-	// transition; mygo dims it at once, so it is dimmed here instead.
-	on := el.AnimateTo("gg:slider-on", boolFloat(!b.cfg.disabled),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut})
-	if on < 1 {
-		el.Opacity(0.5 + 0.5*on)
+	tintFor := func(t theme.Theme) sty.Color {
+		if b.cfg.tint.A != 0 {
+			return b.cfg.tint
+		}
+		return t.Progress
 	}
-
-	held := false
-	if button, pressed := el.PressedButton(); pressed && button == 0 {
-		held = true
-	}
-	if held && !s.held {
-		s.bloomAt = now.Add(motion.BloomDelay)
-	}
-	s.held = held
-
-	// The knob follows the value. A drag rides close behind the pointer; a
-	// value chosen by a click or a key settles with a longer spring.
-	spring := settleSpring
-	if held {
-		spring = motion.Track
-	}
-	s.frac = el.AnimateTo("gg:slider-frac", fraction(*b.value, b.lo, b.hi, fromRight), spring)
-
-	// The knob is a solid pane at rest and a piece of clear glass while it is
-	// held: the base fades and its own fill thins, so the track shows through
-	// the lens as the pointer drags it. Its ink is the fill's tint.
+	var track, fill, knob ui.Material
+	ui.Effect(func() {
+		t := readTheme()
+		track, fill, knob = materials(t, b.cfg, m, tintFor(t))
+	})
+	held := ui.NewSignal(false)
+	expanded := ui.NewSignal(false)
+	var cancel func()
+	el.OnPress(func(down bool) {
+		held.Set(down)
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		if down {
+			cancel = c.After(motion.BloomDelay, func() { expanded.Set(true) })
+		} else {
+			expanded.Set(false)
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	bloom := motion.PressBloom(expanded.Get)
+	glowAt := glow.Track(el)
 	fade := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	solid, ink := float32(1), knobInk(t, tint)
-	if held {
-		solid, ink = 0, thinned(ink, 0.28)
+	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
+	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
+	if b.cfg.disabled {
+		el.Style(sty.Opacity(.5))
 	}
-	s.opaque = el.AnimateTo("gg:slider-opaque", solid, fade)
-	s.fill = el.AnimateColor("gg:slider-knob", ink, fade)
-
-	if c.Preferences().ReduceMotion {
-		s.bloom, s.stretch, s.lead = 0, 0, 0
-	} else {
-		s.bloom = motion.PressBloom(el, "gg:slider-bloom", held && !now.Before(s.bloomAt))
-
-		// How fast the knob is moving, across the track, adds to its
-		// stretch and its lean: a soft body dragged along, not a dot.
-		bounds := el.LayoutBounds()
-		width := max(bounds.W-2*m.pad, 0)
-		speed := el.Velocity("gg:slider-frac") * width
-		s.stretch, s.lead = motion.VelocityDeform(speed, motion.KnobDeform)
-	}
-
-	s.glow, s.glowX, s.glowY = glow.Apply(el, held)
-	s.focus = el.AnimateTo("gg:slider-focus", boolFloat(el.FocusVisible()),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-
+	target := func() float32 { return fraction(b.value.Get(), b.lo, b.hi, c.Direction() == ui.RightToLeft) }
+	frac := ui.NewAnimated(ui.Untrack(target), settleSpring)
+	ui.Watch(target, func(v, _ float32) {
+		spring := settleSpring
+		if held.Peek() {
+			spring = motion.Track
+		}
+		frac.Animate(v, spring)
+	})
+	ink := ui.AnimateColorTo(func() sty.Color {
+		t := readTheme()
+		color := knobInk(t, tintFor(t))
+		if held.Get() {
+			return thinned(color, .28)
+		}
+		return color
+	}, fade)
+	size := el.Size()
+	var fromRight bool
+	ui.Effect(func() {
+		readTheme()
+		fromRight = c.Direction() == ui.RightToLeft
+		s.held = held.Get()
+		s.frac, s.opaque, s.fill = frac.Get(), opaque.Get(), ink.Get()
+		s.bloom, s.focus = bloom.Get(), focus.Get()
+		s.stretch, s.lead = motion.VelocityDeform(frac.Velocity()*max(size.Get().Width-2*m.pad, 0), motion.KnobDeform)
+		if c.Preferences().ReduceMotion {
+			s.bloom, s.stretch, s.lead = 0, 0, 0
+		}
+		el.Repaint()
+	})
 	if b.cfg.valueTooltip {
-		tip := el.AnimateTo("gg:slider-tip", boolFloat((held || el.FocusVisible()) && !b.cfg.disabled),
-			ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
-		bounds := el.LayoutBounds()
-		if tip > 0.01 && bounds.W > 0 {
-			cx := m.pad + max(bounds.W-2*m.pad, 0)*clamp(s.frac, 0, 1)
-			text := formatValue(*b.value, b.cfg.format)
-			el.Children(func() {
-				ui.Box(c).Absolute().Left(cx).Top(-26).TranslatePercent(-50, 0).
-					Padding(2, 7).Radius(6).
-					Background(t.Popover).Border(t.Hairline, t.PopoverEdge).
-					Shadow(0, 4, 12, -4, t.Shade).
-					Opacity(tip).IgnoreInput(true).AccessHidden(true).
+		tip := ui.AnimateTo(func() float32 { return boolFloat((held.Get() || el.FocusVisible()) && !b.cfg.disabled) }, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+		el.Children(func() {
+			ui.Show(func() bool { return tip.Get() > .01 }, func() {
+				cx := func() float32 { return m.pad + max(size.Get().Width-2*m.pad, 0)*clamp(frac.Get(), 0, 1) }
+				text := func() string { return formatValue(b.value.Get(), b.cfg.format) }
+
+				ui.Box().Style(sty.Position(sty.Absolute), sty.Left(cx), sty.Top(-26), sty.TranslatePercent(-50, 0), sty.Padding(2, 7), sty.Radius(6), sty.Dynamic(func() sty.Attr {
+					t := readTheme()
+					return sty.Of(sty.Background(t.Popover), sty.BorderWidth(t.Hairline), sty.BorderColor(t.PopoverEdge), sty.Shadow(sty.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: -4, Color: t.Shade}))
+				}), sty.Opacity(tip.Get)).IgnoreInput(true).AccessHidden(true).
 					Children(func() {
-						ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(t.Foreground).SingleLine()
+						ui.Text(text).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					})
 			})
-		}
+		})
 	}
-
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, fromRight, tint, track, fill, knob)
+		t := ui.Untrack(readTheme)
+		s.glow, s.glowX, s.glowY = glowAt()
+		b.draw(p, r, t, m, s, fromRight, tintFor(t), track, fill, knob)
 	})
 }
 
@@ -471,7 +476,7 @@ func fraction(value, lo, hi float64, fromRight bool) float32 {
 // the slider's draw pass, so that a knob of glass reads the track and the
 // fill under it.
 func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state,
-	fromRight bool, tint ui.Color, track, fill, knob ui.Material,
+	fromRight bool, tint sty.Color, track, fill, knob ui.Material,
 ) {
 	if r.W <= 0 || r.H <= 0 {
 		return
@@ -601,13 +606,13 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 				p.FillGradient(box, ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
-						{Color: ui.RGB(255, 255, 255).Alpha(topSheen), At: 0},
-						{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24), At: 0.36},
-						{Color: ui.Transparent, At: 0.62},
-						{Color: ui.RGB(255, 255, 255).Alpha(botBounce), At: 1},
+						{Color: sty.RGB(255, 255, 255).Alpha(topSheen), At: 0},
+						{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24), At: 0.36},
+						{Color: sty.Transparent, At: 0.62},
+						{Color: sty.RGB(255, 255, 255).Alpha(botBounce), At: 1},
 					},
 				}, knobRadius)
-				p.Stroke(box, t.Rim.Alpha(rimAlpha), knobRadius, max(t.Hairline, 1/p.Scale()))
+				p.Border(box, t.Rim.Alpha(rimAlpha), max(t.Hairline, 1/p.Scale()), knobRadius)
 				return
 
 			case skinLiquid:
@@ -624,9 +629,9 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 				p.FillGradient(box, ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
-						{Color: ui.RGB(255, 255, 255).Alpha(sheen), At: 0},
-						{Color: ui.RGB(255, 255, 255).Alpha(sheen * 0.20), At: 0.40},
-						{Color: ui.Transparent, At: 0.78},
+						{Color: sty.RGB(255, 255, 255).Alpha(sheen), At: 0},
+						{Color: sty.RGB(255, 255, 255).Alpha(sheen * 0.20), At: 0.40},
+						{Color: sty.Transparent, At: 0.78},
 					},
 				}, knobRadius)
 				return
@@ -645,10 +650,10 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 				p.FillGradient(box, ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
-						{Color: ui.RGB(255, 255, 255).Alpha(topSheen), At: 0},
-						{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.22), At: 0.36},
-						{Color: ui.Transparent, At: 0.68},
-						{Color: ui.RGB(255, 255, 255).Alpha(botBounce), At: 1},
+						{Color: sty.RGB(255, 255, 255).Alpha(topSheen), At: 0},
+						{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.22), At: 0.36},
+						{Color: sty.Transparent, At: 0.68},
+						{Color: sty.RGB(255, 255, 255).Alpha(botBounce), At: 1},
 					},
 				}, knobRadius)
 				return
@@ -667,7 +672,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	}
 	lean := clamp(-s.lead*1.5, -18, 18)
 	if lean != 0 {
-		p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paint)
+		p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paint)
 	} else {
 		paint()
 	}
@@ -685,12 +690,11 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	solid := b.cfg.skin == skinSolid ||
 		(b.cfg.skin == skinCustom && track == nil && fill == nil && knob == nil)
 	if solid {
-		p.Stroke(ring, t.FocusLine.Alpha(s.focus), knobRadius+off+width, width)
-		p.Stroke(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
-			t.Background.Alpha(s.focus), knobRadius+off, off)
+		p.Border(ring, t.FocusLine.Alpha(s.focus), width, knobRadius+off+width)
+		p.Border(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off}, t.Background.Alpha(s.focus), off, knobRadius+off)
 		return
 	}
-	p.Stroke(ring, t.Ring.Alpha(0.55*s.focus), knobRadius+off+width, width)
+	p.Border(ring, t.Ring.Alpha(0.55*s.focus), width, knobRadius+off+width)
 }
 
 // effectiveKnobSkin resolves which of the three visual families (Solid, Liquid,
@@ -729,7 +733,7 @@ func liftedKnobMaterial(s skin, base ui.Material, lift, knobH float32) liquid.Ma
 			AdaptiveRim:  true,
 			SoftwareLens: softLens,
 		}, lift)
-		lm.Tint = ui.Transparent
+		lm.Tint = sty.Transparent
 		lm.Bezel = max(2, knobH*0.20)
 		lm.Refraction = max(1.5, knobH*0.20*lift)
 		return lm
@@ -747,14 +751,14 @@ func liftedKnobMaterial(s skin, base ui.Material, lift, knobH float32) liquid.Ma
 		AdaptiveRim:  true,
 		SoftwareLens: softLens,
 	}, lift)
-	lm.Tint = ui.Transparent
+	lm.Tint = sty.Transparent
 	lm.Bezel = max(2, knobH*0.24)
 	lm.Refraction = max(2, knobH*0.26*lift)
 	return lm
 }
 
 // thinned returns c with its alpha scaled by f, for a pane that turns clearer.
-func thinned(c ui.Color, f float32) ui.Color {
+func thinned(c sty.Color, f float32) sty.Color {
 	return c.Alpha(f)
 }
 

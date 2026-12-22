@@ -1,8 +1,8 @@
 // Package radio draws Solid Glass's radio group — circular glass rings with a
 // spring-animated selection dot — for mygo's native UI.
 //
-//	plan := 0
-//	radio.New(c, &plan, radio.Labels("Starter", "Pro", "Enterprise"), radio.Name("Plan"))
+//	plan := ui.NewSignal(0)
+//	radio.New(plan, radio.Labels("Starter", "Pro", "Enterprise"), radio.Name("Plan"))
 //
 // Behaviour — clicking, arrow keys inside one stop of Tab, Space, and assistive
 // technology's radio group role — builds on ui.RadioBase.
@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -84,7 +85,7 @@ func Name(name string) Option {
 }
 
 // Tint sets the active ring/dot color (theme.Progress by default).
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -153,7 +154,7 @@ type config struct {
 	size       Size
 	horizontal bool
 	name       string
-	tint       ui.Color
+	tint       sty.Color
 	disabled   bool
 	skin       skin
 	face       Face
@@ -163,7 +164,7 @@ type config struct {
 // Group is a built radio group.
 type Group struct {
 	ui.Element
-	selected *int
+	selected *ui.Signal[int]
 }
 
 // Selected returns the currently chosen index.
@@ -171,7 +172,7 @@ func (g Group) Selected() int {
 	if g.selected == nil {
 		return -1
 	}
-	return *g.selected
+	return g.selected.Get()
 }
 
 type metrics struct {
@@ -189,8 +190,10 @@ func metricsFor(s Size) metrics {
 	}
 }
 
-// New builds a radio group selecting an index in items into *selected.
-func New(c *ui.Context, selected *int, items []Item, opts ...Option) Group {
+// New builds a radio group selecting an index in items into selected.
+func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
+	c := ui.Current()
+
 	cfg := config{size: MD, name: "Options"}
 	for _, o := range opts {
 		if o != nil {
@@ -201,43 +204,41 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Group {
 		return Group{}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := metricsFor(cfg.size)
-	tint := cfg.tint
-	if tint == ui.Transparent {
-		tint = t.Progress
+	tintFor := func(t theme.Theme) sty.Color {
+		if cfg.tint.A != 0 {
+			return cfg.tint
+		}
+		return t.Progress
 	}
 
 	var group ui.Element
 	if cfg.horizontal {
-		group = ui.Row(c).Wrap().Gap(m.itemGap * 1.5).AlignItems(ui.Start).FocusGroup(ui.Horizontal)
+		group = ui.Row().Style(sty.Wrap(true), sty.Gap(m.itemGap*1.5), sty.Align(sty.Start)).FocusGroup(ui.Horizontal)
 	} else {
-		group = ui.Column(c).Gap(m.itemGap).AlignItems(ui.Start).FocusGroup(ui.Vertical)
+		group = ui.Column().Style(sty.Gap(m.itemGap), sty.Align(sty.Start)).FocusGroup(ui.Vertical)
 	}
 	if !group.Valid() {
 		return Group{Element: group, selected: selected}
 	}
 	group.Role(ui.RoleRadioGroup).Label(cfg.name)
 
-	changed := false
 	group.Children(func() {
 		for i, item := range items {
 			disabled := cfg.disabled || item.Disabled
-			row := ui.RadioBase(c, selected, i)
+			row := ui.RadioBase(selected, i)
 			if !row.Valid() {
 				continue
 			}
-			align := ui.Center
+			align := sty.Center
 			if item.Description != "" {
-				align = ui.Start
+				align = sty.Start
 			}
-			row.Shrink(0).
-				Gap(m.gap).
-				AlignItems(align).
+			row.Style(sty.Shrink(0), sty.Gap(m.gap), sty.Align(align)).
 				FocusRing(false).
 				DimDisabled(false).
-				Disabled(disabled).
-				Cursor(ui.CursorPointer)
+				Disabled(disabled).Style(sty.Cursor(sty.CursorPointer))
 			accName := item.Label
 			if accName == "" {
 				accName = item.Name
@@ -246,32 +247,70 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Group {
 				row.Label(accName)
 			}
 
-			enabled := row.AnimateTo("gg:rad-on", boolFloat(!disabled), motion.Color)
-			if enabled < 1 {
-				row.Opacity(0.5 + 0.5*enabled)
+			if disabled {
+				row.Style(sty.Opacity(.5))
 			}
-
-			chosen := *selected == i
-			mix := row.AnimateTo("gg:rad-chosen", boolFloat(chosen), motion.Color)
-			dotScale := row.AnimateTo("gg:rad-dot", boolFloat(chosen), motion.Toggle)
-			focus := row.AnimateTo("gg:rad-focus", boolFloat(row.FocusVisible() && !disabled), motion.Color)
-			hovered := row.Hovered() && !disabled
-			ringScale := motion.PressScale(row, "gg:rad-press", row.Pressed() && !disabled, 0.92)
-			mat := ringMaterial(t, cfg, m, tint, chosen)
+			active := func() bool { return selected.Get() == i }
+			target := func() float32 { return boolFloat(active()) }
+			mixAnim := ui.AnimateTo(target, motion.Color)
+			mark := ui.AnimateTo(target, motion.Toggle)
+			ring := ui.AnimateTo(func() float32 { return boolFloat(row.FocusVisible() && !disabled) }, motion.Color)
+			hover := ui.NewSignal(false)
+			row.OnHover(hover.Set)
+			press := motion.PressScale(row, .92)
 
 			row.Children(func() {
-				circle := ui.Box(c).Size(m.ring, m.ring).Shrink(0).Radius(m.ring / 2).
-					AlignItems(ui.Center).Justify(ui.Center)
-				if ringScale != 1 {
-					circle.Scale(ringScale, ringScale)
-				}
+				circle := ui.Box().Style(sty.Width(m.ring), sty.Height(m.ring), sty.Shrink(0), sty.Radius(m.ring/2), sty.Align(sty.Center), sty.Justify(sty.Center))
+				circle.Style(sty.Scale(press.Get))
 				if item.Description != "" {
-					circle.Margin(2, 0, 0, 0)
+					circle.Style(sty.Margin(2, 0, 0, 0))
 				}
-				if mat != nil {
+				var mat ui.Material
+				var lensBase *liquid.Material
+				if cfg.skin == skinLens {
+					lm := liquid.Material{
+						Style: liquid.Clear,
+						Refraction: m.ring * 0.6, Bezel: m.ring * 0.35, Specular: true, Interactive: true,
+					}.WithInteraction()
+					lensBase = &lm
+				}
+				var lastGlass glass.Glass
+				var hasLastGlass bool
+				ui.Effect(func() {
+					t := readTheme()
+					on := active()
+					if lensBase != nil {
+						lm := *lensBase
+						if on {
+							lm.Tint = tintFor(t)
+						} else {
+							lm.Tint = sty.Color{}
+						}
+						mat = lm
+						circle.Material(mat)
+						return
+					}
+					next := liquid.PreserveInteraction(ringMaterial(t, cfg, m, tintFor(t), on), mat)
+					if g, ok := face.GlassValue(next); ok {
+						if hasLastGlass && g == lastGlass {
+							return
+						}
+						lastGlass = g
+						hasLastGlass = true
+					} else {
+						hasLastGlass = false
+					}
+					mat = next
 					circle.Material(mat)
-				}
+				})
+				ui.Effect(func() { readTheme(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); circle.Repaint() })
 				circle.Draw(func(p *ui.Painter, r ui.Rect) {
+					t := ui.Untrack(readTheme)
+					tint := tintFor(t)
+					hovered := hover.Peek() && !disabled
+					mix := mixAnim.Peek()
+					chosen := active()
+					dotScale := mark.Peek()
 					rad := m.ring / 2
 					if mat == nil || p.Preferences().ReduceTransparency {
 						offFill := t.Field
@@ -293,44 +332,43 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Group {
 						}, t.PrimaryText.Alpha(clamp(dotScale, 0, 1)), d/2)
 					}
 				})
-				if focus > 0.01 {
+				{
 					circle.DrawOver(func(p *ui.Painter, r ui.Rect) {
+						focus := ring.Peek()
+						if focus <= .01 {
+							return
+						}
+						t := ui.Untrack(readTheme)
 						off, w := float32(1), float32(2)
 						rad := m.ring / 2
-						p.Stroke(ui.Rect{X: r.X - off - w, Y: r.Y - off - w, W: r.W + 2*(off+w), H: r.H + 2*(off+w)},
-							t.FocusLine.Alpha(focus), rad+off+w, w)
-						p.Stroke(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off},
-							t.Background.Alpha(focus), rad+off, off)
+						p.Border(ui.Rect{X: r.X - off - w, Y: r.Y - off - w, W: r.W + 2*(off+w), H: r.H + 2*(off+w)}, t.FocusLine.Alpha(focus), w, rad+off+w)
+						p.Border(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off}, t.Background.Alpha(focus), off, rad+off)
 					})
 				}
 				if item.Label != "" || item.Description != "" {
-					ui.Column(c).Gap(2).Children(func() {
+					ui.Column().Style(sty.Gap(2)).Children(func() {
 						if item.Label != "" {
-							ui.Text(c, item.Label).FontSize(m.font).FontWeight(500).TextColor(t.Foreground).SingleLine()
+							ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 						}
 						if item.Description != "" {
-							ui.Text(c, item.Description).FontSize(max(m.font-1.5, 11.5)).TextColor(t.MutedText)
+							ui.Text(item.Description).Style(sty.FontSize(max(m.font-1.5, 11.5)), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 						}
 					})
 				}
 			})
-			if row.Changed() {
-				changed = true
-			}
+			row.OnChange(func() {
+				group.SetChanged()
+				if cfg.onChange != nil {
+					cfg.onChange(selected.Peek())
+				}
+			})
 		}
 	})
-
-	if changed {
-		group.SetChanged()
-		if cfg.onChange != nil {
-			cfg.onChange(*selected)
-		}
-	}
 	return Group{Element: group, selected: selected}
 }
 
-func ringMaterial(t theme.Theme, cfg config, m metrics, tint ui.Color, chosen bool) ui.Material {
-	var matTint ui.Color
+func ringMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, chosen bool) ui.Material {
+	var matTint sty.Color
 	if chosen {
 		matTint = tint
 	}

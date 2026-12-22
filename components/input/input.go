@@ -3,9 +3,9 @@
 // it is being typed into, a brighter hairline where that was. The design system
 // draws no ring round a focused field.
 //
-//	email := ""
-//	input.New(c, &email, input.Placeholder("you@example.com"), input.Name("Email"))
-//	if input.New(c, &email).Submitted() { … }
+//	email := ui.NewSignal("")
+//	input.New(email, input.Placeholder("you@example.com"), input.Name("Email"))
+//	input.New(email, input.OnSubmit(send))
 //
 // Behaviour — the caret, selection, undo, input methods and the clipboard —
 // comes from ui.TextInputBase, so a field behaves as mygo's own does. Pressed,
@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -58,25 +60,11 @@ func (s Size) String() string {
 // apply makes a Size an Option.
 func (s Size) apply(c *config) { c.size = s }
 
-// Input is a built field. It is a ui.Element, so Width, Grow and the rest of
-// mygo's layout API apply to it, and Changed, Submitted, Focused and
-// TextSelection forward to the underlying text input even when adornments are
-// present.
+// Input is a built field. It is a ui.Element with a styled shell. Focused and
+// TextSelection read the editor even when adornments are present.
 type Input struct {
 	ui.Element
-	field   ui.Element
-	cleared bool
-}
-
-// Changed reports whether the field's text changed in this frame (including via
-// the clear button).
-func (in Input) Changed() bool {
-	return in.cleared || in.field.Changed()
-}
-
-// Submitted reports whether the user pressed Return in the field.
-func (in Input) Submitted() bool {
-	return in.field.Submitted()
+	field *ui.TextInputElement
 }
 
 // Focused reports whether the field has keyboard focus.
@@ -87,7 +75,7 @@ func (in Input) Focused() bool {
 // Control returns the editable element for focus and accessibility relations,
 // including when the visible field also contains icons or a clear button.
 func (in Input) Control() ui.Element {
-	return in.field
+	return in.field.Element
 }
 
 // TextSelection returns the field's current text selection range.
@@ -103,8 +91,8 @@ type optionFunc func(*config)
 func (f optionFunc) apply(c *config) { f(c) }
 
 // Placeholder is the text the field shows while it is empty.
-func Placeholder(text string) Option {
-	return optionFunc(func(c *config) { c.placeholder = text })
+func Placeholder[V ui.StringValue](text V) Option {
+	return optionFunc(func(c *config) { c.placeholder = values.String(text) })
 }
 
 // Name is what screen readers call the field, for one whose label is drawn
@@ -164,8 +152,8 @@ func ReadOnly(readOnly bool) Option {
 
 // Invalid draws the field in the color of failure, with the quiet ring the
 // design system gives an invalid field.
-func Invalid(invalid bool) Option {
-	return optionFunc(func(c *config) { c.invalid = invalid })
+func Invalid[V ui.BoolValue](invalid V) Option {
+	return optionFunc(func(c *config) { c.invalid = values.Bool(invalid); c.dynamicInvalid = values.Dynamic(invalid) })
 }
 
 // Solid draws the field's pane as the stylesheet does: clear glass with a line
@@ -228,18 +216,20 @@ const (
 )
 
 type config struct {
-	size                        Size
-	placeholder                 string
-	name                        string
-	leading, trailing           *ui.SVG
-	password, passwordToggle    bool
-	clearable                   bool
-	disabled, invalid, readOnly bool
-	pill                        bool
-	skin                        skin
-	liquidWith                  ui.Material
-	onChange                    func(string)
-	onSubmit                    func(string)
+	size                     Size
+	placeholder              func() string
+	name                     string
+	leading, trailing        *ui.SVG
+	password, passwordToggle bool
+	clearable                bool
+	disabled, readOnly       bool
+	invalid                  func() bool
+	dynamicInvalid           bool
+	pill                     bool
+	skin                     skin
+	liquidWith               ui.Material
+	onChange                 func(string)
+	onSubmit                 func(string)
 }
 
 type metrics struct {
@@ -271,122 +261,122 @@ var (
 	eyeOffIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>`))
 )
 
-// New builds a field editing *value.
-func New(c *ui.Context, value *string, opts ...Option) Input {
-	cfg := config{size: MD}
+// New builds a field editing value.
+func New(value *ui.Signal[string], opts ...Option) Input {
+	c := ui.Current()
+
+	cfg := config{invalid: values.Bool(false), placeholder: values.String(""), size: MD}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
 		}
 	}
 
-	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t.ControlRadius)
+	readTheme := theme.Track(c)
+	m := metricsFor(cfg.size, ui.Untrack(readTheme).ControlRadius)
 	if cfg.pill {
 		m.radius = m.height / 2
 		m.padX += 4
 	}
-	adorned := cfg.leading != nil || cfg.trailing != nil || cfg.clearable || (cfg.password && cfg.passwordToggle)
-
-	var el, field ui.Element
-	cleared := false
-	if !adorned {
-		el = ui.TextInputBase(c, value)
-		field = el
-		if !el.Valid() {
-			return Input{Element: el, field: field}
+	radiusFor := func(t theme.Theme) float32 {
+		if cfg.pill {
+			return m.height / 2
 		}
-		styleField(field, t, m, cfg, cfg.password, true)
-	} else {
-		el = ui.Row(c).Height(m.height).Radius(m.radius).Padding(0, m.padX).Gap(m.gap).
-			AlignItems(ui.Center).FocusRing(false).DimDisabled(false)
-		if !el.Valid() {
-			return Input{Element: el}
+		return metricsFor(cfg.size, t.ControlRadius).radius
+	}
+	if value == nil {
+		value = ui.NewSignal("")
+	}
+	el := ui.Row().Style(sty.Height(m.height), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Padding(0, m.padX), sty.Gap(m.gap), sty.Align(sty.Center)).FocusRing(false).DimDisabled(false)
+	var ed *ui.TextInputElement
+	el.Children(func() {
+		if cfg.leading != nil {
+			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 		}
-		reveal := ui.Local(el, "gg:input-reveal", func() bool { return false })
-		masked := cfg.password && (reveal == nil || !*reveal)
-		el.Children(func() {
-			if cfg.leading != nil {
-				ui.Icon(c, cfg.leading).Size(m.icon, m.icon).TextColor(t.MutedText)
-			}
-			field = ui.TextInputBase(c, value)
-			if field.Valid() {
-				field.Grow(1).FillHeight().Background(ui.Transparent).Border(0, ui.Transparent)
-				styleField(field, t, m, cfg, masked, false)
-			}
-			if cfg.clearable && !cfg.disabled && !cfg.readOnly && value != nil && *value != "" {
-				btn := ui.ButtonBase(c).Size(m.icon+2, m.icon+2).Shrink(0).Radius(999).
-					AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).FocusRing(false).Label("Clear").
-					TextColor(t.MutedText)
-				if btn.Hovered() {
-					btn.TextColor(t.Foreground)
+		reveal := ui.NewSignal(false)
+		ed = ui.TextInputBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.readOnly)
+		ed.Style(sty.Grow(1), sty.Height(sty.Fill), sty.Padding(m.padY, 0), sty.FontSize(m.font), sty.Dynamic(func() sty.Attr {
+			t := readTheme()
+			return sty.Of(sty.TextColor(t.Foreground), sty.PlaceholderColor(t.MutedText), sty.CaretColor(t.Foreground))
+		}))
+		if cfg.password {
+			ed.Password(func() bool { return !reveal.Get() })
+		}
+		if cfg.onSubmit != nil {
+			ed.OnSubmit(func() { cfg.onSubmit(value.Peek()) })
+		}
+		button := func() ui.Element {
+			hovered := ui.NewSignal(false)
+			return ui.ButtonBase().Style(sty.Width(m.icon+2), sty.Height(m.icon+2), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer), sty.TextColor(func() sty.Color {
+				t := readTheme()
+				if hovered.Get() {
+					return t.Foreground
 				}
-				btn.Children(func() {
-					ui.Icon(c, clearIcon).Size(m.icon-2, m.icon-2)
-				})
-				if btn.Clicked() {
-					*value = ""
-					cleared = true
-					el.SetChanged()
-					if field.Valid() {
-						field.Focus()
-					}
+				return t.MutedText
+			})).FocusRing(false).OnHover(hovered.Set)
+		}
+		if cfg.clearable && !cfg.disabled && !cfg.readOnly {
+			ui.Show(func() bool { return value.Get() != "" }, func() {
+				btn := button().Label("Clear")
+				btn.Children(func() { ui.Icon(clearIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) })
+				btn.OnClick(func() { value.Set(""); ed.SetChanged(); ed.Focus() })
+			})
+		}
+		if cfg.password && cfg.passwordToggle && !cfg.disabled {
+			btn := button().Label(func() string {
+				if reveal.Get() {
+					return "Hide password"
 				}
-			}
-			if cfg.password && cfg.passwordToggle && !cfg.disabled && reveal != nil {
-				label := "Show password"
-				ico := eyeIcon
-				if *reveal {
-					label = "Hide password"
-					ico = eyeOffIcon
-				}
-				btn := ui.ButtonBase(c).Size(m.icon+2, m.icon+2).Shrink(0).Radius(999).
-					AlignItems(ui.Center).Justify(ui.Center).
-					Cursor(ui.CursorPointer).FocusRing(false).Label(label).
-					TextColor(t.MutedText)
-				if btn.Hovered() {
-					btn.TextColor(t.Foreground)
-				}
-				btn.Children(func() {
-					ui.Icon(c, ico).Size(m.icon-2, m.icon-2)
-				})
-				if btn.Clicked() {
-					*reveal = !*reveal
-				}
-			}
-			if cfg.trailing != nil {
-				ui.Icon(c, cfg.trailing).Size(m.icon, m.icon).TextColor(t.MutedText)
-			}
-		})
+				return "Show password"
+			})
+			btn.Children(func() {
+				ui.Show(reveal, func() { ui.Icon(eyeOffIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) }, func() { ui.Icon(eyeIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2)) })
+			})
+			btn.OnClick(func() { reveal.Set(!reveal.Peek()); ed.Focus() })
+		}
+		if cfg.trailing != nil {
+			ui.Icon(cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		}
+	})
+	field := ed.Element
+
+	field.FocusRing(false).DimDisabled(false).Disabled(cfg.disabled).Invalid(cfg.invalid)
+	if cfg.name != "" {
+		field.Label(cfg.name)
+	}
+	field.OnChange(func() {
+		el.SetChanged()
+		if cfg.onChange != nil {
+			cfg.onChange(value.Peek())
+		}
+	})
+	border := ui.AnimateColorTo(func() sty.Color {
+		t := readTheme()
+		switch {
+		case cfg.invalid():
+			return t.Destructive
+		case !cfg.disabled && field.Focused():
+			return t.FocusLine
+		case cfg.skin != skinSolid:
+			return sty.Transparent
+		default:
+			return t.FieldEdge
+		}
+	}, ui.Animation{Duration: transition, Ease: ui.EaseOut})
+	if cfg.disabled {
+		el.Style(sty.Opacity(opacity))
+	}
+	glowAt := glow.Track(field)
+	ui.Effect(func() { readTheme(); border.Get(); el.Repaint() })
+	drawGlow := func(p *ui.Painter, t theme.Theme, rad float32, r, inner ui.Rect) {
+		gs, gx, gy := glowAt()
+		if gs > 0.004 && !cfg.disabled {
+			f, b := field.LayoutBounds(), el.LayoutBounds()
+			glow.Draw(p, inner, max(rad-t.Hairline, 0), r.X+gx+f.X-b.X, r.Y+gy+f.Y-b.Y, gs, t.Dark)
+		}
 	}
 
-	radius := m.radius
-	focused := field.Valid() && field.Focused() && !cfg.disabled
-	border := t.FieldEdge
-	switch {
-	case cfg.invalid:
-		border = t.Destructive
-	case focused:
-		border = t.FocusLine
-	case cfg.skin != skinSolid:
-		border = ui.Transparent
-	}
-	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	border = el.AnimateColor("gg:border", border, a)
-	on := el.AnimateTo("gg:on", boolFloat(!cfg.disabled), a)
-	if on < 1 {
-		el.Opacity(opacity + (1-opacity)*on)
-	}
-
-	pressSrc := el
-	if adorned && field.Valid() {
-		pressSrc = field
-	}
-	button, held := pressSrc.PressedButton()
-	gs, gx, gy := glow.Apply(el, held && button == 0 && !cfg.disabled)
-	// The room inside the hairline, where the glow is lit.
-	inside := func(r ui.Rect) ui.Rect {
+	inside := func(t theme.Theme, r ui.Rect) ui.Rect {
 		return ui.Rect{X: r.X + t.Hairline, Y: r.Y + t.Hairline,
 			W: max(r.W-2*t.Hairline, 0), H: max(r.H-2*t.Hairline, 0)}
 	}
@@ -404,95 +394,66 @@ func New(c *ui.Context, value *string, opts ...Option) Input {
 		default:
 			mat = glass.Glass{}
 		}
-		el.Material(mat).Border(t.Hairline, border)
-		if gs > 0.004 {
-			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				inner := inside(r)
-				glow.Draw(p, inner, max(radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
-			})
-		}
-	} else {
-		if t.ControlBlur > 0 {
-			el.Material(glass.Blur{Radius: t.ControlBlur})
-		}
-		// Reserve the hairline in layout. The face paints it around the fill.
-		el.Border(t.Hairline, ui.Transparent)
-		fill := t.Field
-		if cfg.disabled {
-			fill = t.Input.Alpha(0.5)
-		}
-		if t.ControlBlur <= 0 {
-			fill = face.FlatFill(c, fill)
-		}
-		rim := t.FieldRim
+		el.Material(mat).Style(sty.Dynamic(func() sty.Attr { return sty.BorderWidth(readTheme().Hairline) }), sty.BorderColor(border.Get))
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, radius, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)
-			if gs > 0.004 {
-				inner := inside(r)
-				glow.Draw(p, inner, max(radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			t := ui.Untrack(readTheme)
+			drawGlow(p, t, radiusFor(t), r, inside(t, r))
+		})
+	} else {
+		ui.Effect(func() {
+			t := readTheme()
+			if t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				el.Material(nil)
 			}
 		})
-	}
-	invalidRing := el.AnimateTo("gg:invalid", boolFloat(cfg.invalid),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-	if invalidRing > 0.01 {
-		color := theme.Solid(t.Destructive, 20).Alpha(invalidRing)
-		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			d := float32(ringW)
-			p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, radius+d, d)
+		// Reserve the hairline in layout. The face paints it around the fill.
+		el.Style(sty.Dynamic(func() sty.Attr {
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			rad := radiusFor(t)
+			color := t.Field
+			if cfg.disabled {
+				color = t.Input.Alpha(0.5)
+			}
+			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				color = color.Over(bg)
+			}
+			face.Draw(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+			drawGlow(p, t, rad, r, inside(t, r))
 		})
 	}
+	invalid := func() float32 {
+		if cfg.invalid() {
+			return 1
+		}
+		return 0
+	}
+	if cfg.dynamicInvalid {
+		invalid = ui.AnimateTo(invalid, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}).Get
+		ui.Effect(func() { invalid(); el.Repaint() })
+	}
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		alpha := invalid()
+		if alpha <= .01 {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		color := theme.Solid(t.Destructive, 20).Alpha(alpha)
+		d := float32(ringW)
+		p.Border(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, d, radiusFor(t)+d)
+	})
 	// A field follows the pointer a little while it is pressed and dragged;
 	// the movement is kept small so that selecting text still reads as
 	// selecting text.
 	if !cfg.disabled {
-		follow.Apply(c, el, pressSrc, follow.Options{Max: 1.2, Deform: 0.035})
+		follow.Apply(c, el, field, follow.Options{Max: 1.2, Deform: 0.035})
 	}
 
-	in := Input{Element: el, field: field, cleared: cleared}
-	if in.Changed() && cfg.onChange != nil && value != nil {
-		cfg.onChange(*value)
-	}
-	if in.Submitted() && cfg.onSubmit != nil && value != nil {
-		cfg.onSubmit(*value)
-	}
-	return in
-}
-
-func styleField(field ui.Element, t theme.Theme, m metrics, cfg config, masked, standalone bool) {
-	if standalone {
-		field.Height(m.height).Radius(m.radius).Padding(m.padY, m.padX)
-	} else {
-		field.Padding(m.padY, 0)
-	}
-	field.TextColor(t.Foreground).
-		Placeholder(cfg.placeholder).
-		PlaceholderColor(t.MutedText).
-		CaretColor(t.Foreground).
-		FontSize(m.font).
-		FocusRing(false).
-		DimDisabled(false)
-	if cfg.name != "" {
-		field.Label(cfg.name)
-	}
-	if masked {
-		field.Password()
-	}
-	if cfg.readOnly {
-		field.ReadOnly(true)
-	}
-	if cfg.invalid {
-		field.Invalid(true)
-	}
-	if cfg.disabled {
-		field.Disabled(true)
-	}
-}
-
-// boolFloat is 1 where b is true, 0 where it is false, for an animation.
-func boolFloat(b bool) float32 {
-	if b {
-		return 1
-	}
-	return 0
+	return Input{Element: el, field: ed}
 }

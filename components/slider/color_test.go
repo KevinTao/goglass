@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/plugins/glass"
-	"github.com/egoist/mygo/ui"
+	sty "github.com/egoist/mygo/style"
 
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -21,7 +21,7 @@ func TestKnobTakesTheFillTint(t *testing.T) {
 			tk := appearance.t
 			for _, tint := range []struct {
 				name string
-				c    ui.Color
+				c    sty.Color
 			}{{"the progress azure", tk.Progress}, {"a product's", tk.Destructive}} {
 				ink := knobInk(tk, tint.c)
 				if ink.R != tint.c.R || ink.G != tint.c.G || ink.B != tint.c.B {
@@ -35,7 +35,7 @@ func TestKnobTakesTheFillTint(t *testing.T) {
 					skin skin
 				}{{"Liquid", skinLiquid}, {"Lens", skinLens}} {
 					_, _, knob := materials(tk, config{skin: face.skin}, metricsFor(MD), tint.c)
-					var got ui.Color
+					var got sty.Color
 					switch m := knob.(type) {
 					case glass.Glass:
 						got = m.Tint

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/datepicker"
@@ -21,11 +22,11 @@ func TestDatePickerBoundsKeyboardAndCommit(t *testing.T) {
 	}
 	day := func(month time.Month, d int) time.Time { return time.Date(2024, month, d, 0, 0, 0, 0, loc) }
 	start, last := day(time.January, 31), day(time.March, 2)
-	value := start
+	value := ui.NewSignal(start)
 	var changes []time.Time
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			datepicker.New(c, &value, datepicker.Name("Report date"), datepicker.Location(loc),
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12)).Children(func() {
+			datepicker.New(value, datepicker.Name("Report date"), datepicker.Location(loc),
 				datepicker.Min(day(time.January, 29)), datepicker.Max(last),
 				datepicker.OnChange(func(chosen time.Time) { changes = append(changes, chosen) }))
 		})
@@ -42,31 +43,31 @@ func TestDatePickerBoundsKeyboardAndCommit(t *testing.T) {
 	if !ok || !blocked.Disabled {
 		t.Fatal("day below the lower bound should be disabled")
 	}
-	tt.ClickAt(blocked.Bounds.X+blocked.Bounds.W/2, blocked.Bounds.Y+blocked.Bounds.H/2)
-	if value != start || len(changes) != 0 {
+	tt.ClickAt(ui.Point{X: blocked.Bounds.X + blocked.Bounds.W/2, Y: blocked.Bounds.Y + blocked.Bounds.H/2})
+	if value.Peek() != start || len(changes) != 0 {
 		t.Fatal("click on an out-of-range day committed a value")
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyEnter)
-	if value != day(time.January, 29) || len(changes) != 1 {
-		t.Fatalf("keyboard must stop at inclusive lower bound, got %v and %d changes", value, len(changes))
+	if value.Peek() != day(time.January, 29) || len(changes) != 1 {
+		t.Fatalf("keyboard must stop at inclusive lower bound, got %v and %d changes", value.Peek(), len(changes))
 	}
 
 	click("Report date")
 	tt.Key(0, ui.KeyPageDown)
 	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused("Report date") || value != day(time.January, 29) || len(changes) != 1 {
+	if !tt.Focused("Report date") || value.Peek() != day(time.January, 29) || len(changes) != 1 {
 		t.Fatal("Escape should close, restore focus and preserve the committed day")
 	}
 	click("Report date")
 	tt.Key(0, ui.KeyPageDown)
-	if value != day(time.January, 29) || len(changes) != 1 {
+	if value.Peek() != day(time.January, 29) || len(changes) != 1 {
 		t.Fatal("browsing a different month committed the preview")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if value != day(time.February, 29) || len(changes) != 2 {
-		t.Fatalf("expected leap day after confirmation, got %v and %d changes", value, len(changes))
+	if value.Peek() != day(time.February, 29) || len(changes) != 2 {
+		t.Fatalf("expected leap day after confirmation, got %v and %d changes", value.Peek(), len(changes))
 	}
 
 	click("Report date")
@@ -76,8 +77,8 @@ func TestDatePickerBoundsKeyboardAndCommit(t *testing.T) {
 		t.Fatal("day above the upper bound should be disabled")
 	}
 	click(dayLabel(last))
-	if value != last || len(changes) != 3 || value.Location() != loc {
-		t.Fatalf("wanted upper bound in the configured location, got %v and %d changes", value, len(changes))
+	if value.Peek() != last || len(changes) != 3 || value.Peek().Location() != loc {
+		t.Fatalf("wanted upper bound in the configured location, got %v and %d changes", value.Peek(), len(changes))
 	}
 	click("Report date")
 	tt.Key(0, ui.KeyEnter)
@@ -90,12 +91,12 @@ func TestDatePickerBoundsUseConfiguredLocation(t *testing.T) {
 	loc := time.FixedZone("west of UTC", -8*60*60)
 	// These instants are both still March 1 at the picker's location.
 	bound := time.Date(2024, time.March, 2, 1, 0, 0, 0, time.UTC)
-	var value time.Time
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		datepicker.New(c, &value, datepicker.Name("Report date"), datepicker.Location(loc), datepicker.Min(bound), datepicker.Max(bound))
+	value := ui.NewSignal(time.Time{})
+	tt := ui.NewTesterWith(func() {
+		datepicker.New(value, datepicker.Name("Report date"), datepicker.Location(loc), datepicker.Min(bound), datepicker.Max(bound))
 	}, 410, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetLocale("en-US")
-	if !value.IsZero() {
+	if !value.Peek().IsZero() {
 		t.Fatal("building an empty picker wrote a default date")
 	}
 	if err := tt.Click("Report date"); err != nil {
@@ -103,7 +104,7 @@ func TestDatePickerBoundsUseConfiguredLocation(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	want := time.Date(2024, time.March, 1, 0, 0, 0, 0, loc)
-	if value != want {
-		t.Fatalf("selected %v, want %v", value, want)
+	if value.Peek() != want {
+		t.Fatalf("selected %v, want %v", value.Peek(), want)
 	}
 }

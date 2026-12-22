@@ -4,12 +4,10 @@
 //
 // Anchored to an element:
 //
-//	btn := button.New(c, "Info", button.Glass)
-//	if btn.Clicked() {
-//		app.tipOpen = !app.tipOpen
-//	}
-//	bubble.New(c, btn.Element, &app.tipOpen, func() {
-//		ui.Text(c, "Your traffic is routed through the selected proxy node.")
+//	btn := button.New("Info", button.Glass)
+//	btn.OnClick(func() { app.tipOpen.Set(!app.tipOpen.Peek()) })
+//	bubble.New(btn.Element, app.tipOpen, func() {
+//		ui.Text("Your traffic is routed through the selected proxy node.")
 //	},
 //		bubble.Title("Connection status"),
 //		bubble.Top,
@@ -18,14 +16,15 @@
 //
 // Or emerging from an explicit window position (x, y):
 //
-//	bubble.NewAt(c, &app.bubbleOpen, x, y, func() {
-//		ui.Text(c, "Anchored right at the clicked point.")
+//	bubble.NewAt(app.bubbleOpen, x, y, func() {
+//		ui.Text("Anchored right at the clicked point.")
 //	}, bubble.Title("Quick note"), bubble.Bottom)
 package bubble
 
 import (
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/callout"
@@ -187,7 +186,7 @@ func Radius(dips float32) Option {
 }
 
 // Tint colors the bubble's glass surface.
-func Tint(c ui.Color) Option {
+func Tint(c sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = c })
 }
 
@@ -300,7 +299,7 @@ type config struct {
 	hasArrow         bool
 	radius           float32
 	hasRadius        bool
-	tint             ui.Color
+	tint             sty.Color
 	name             string
 	dismissOnOutside bool
 	onDismiss        func()
@@ -317,23 +316,13 @@ type config struct {
 // closed).
 type Bubble struct {
 	ui.Element
-	dismissed bool
-	progress  float32
+	anim *callout.Animation
 }
 
-// Dismissed reports whether the bubble was dismissed during this frame.
-func (b Bubble) Dismissed() bool { return b.dismissed }
-
-// Progress returns the current spring travel progress (0 = closed, 1 = open).
-func (b Bubble) Progress() float32 { return b.progress }
+// Progress returns the current spring travel (0 closed, 1 open).
+func (b *Bubble) Progress() float32 { return b.anim.Progress() }
 
 var closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
-
-type bubbleState struct {
-	lastTarget ui.Rect
-	lastOpen   bool
-	openedNow  bool
-}
 
 func defaultConfig() config {
 	return config{
@@ -353,11 +342,13 @@ func defaultConfig() config {
 	}
 }
 
-// New shows a floating speech-bubble dialog anchored to anchor while *open is
+// New shows a floating speech-bubble dialog anchored to anchor while open is
 // true, with its pointer triangle aimed at anchor's edge.
-func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...Option) Bubble {
+func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Option) *Bubble {
+	c := ui.Current()
+
 	if open == nil || !anchor.Valid() {
-		return Bubble{}
+		return &Bubble{}
 	}
 	cfg := defaultConfig()
 	for _, o := range opts {
@@ -365,19 +356,16 @@ func New(c *ui.Context, anchor ui.Element, open *bool, content func(), opts ...O
 			o.apply(&cfg)
 		}
 	}
-	st := ui.Local(anchor, "gg:bubble-state", func() bubbleState { return bubbleState{} })
-	if st == nil {
-		return Bubble{}
-	}
-	anchorRect := anchor.LayoutBounds()
-	return buildBubble(c, anchor, anchor, st, open, anchorRect, content, cfg)
+	return buildBubble(c, open, func() ui.Rect { anchor.Size().Get(); return anchor.LayoutBounds() }, anchor, content, cfg)
 }
 
 // NewAt shows a floating speech-bubble dialog emerging from an explicit window
-// coordinate (x, y) while *open is true.
-func NewAt(c *ui.Context, open *bool, x, y float32, content func(), opts ...Option) Bubble {
+// coordinate (x, y) while open is true.
+func NewAt(open *ui.Signal[bool], x, y float32, content func(), opts ...Option) *Bubble {
+	c := ui.Current()
+
 	if open == nil {
-		return Bubble{}
+		return &Bubble{}
 	}
 	cfg := defaultConfig()
 	for _, o := range opts {
@@ -385,214 +373,112 @@ func NewAt(c *ui.Context, open *bool, x, y float32, content func(), opts ...Opti
 			o.apply(&cfg)
 		}
 	}
-	host := ui.Box(c).Size(0, 0).Shrink(0).IgnoreInput(true).AccessHidden(true)
-	if !host.Valid() {
-		return Bubble{}
-	}
-	st := ui.Local(host, "gg:bubble-state", func() bubbleState { return bubbleState{} })
-	if st == nil {
-		return Bubble{}
-	}
-	return buildBubble(c, host, ui.Element{}, st, open, ui.Rect{X: x, Y: y}, content, cfg)
+	return buildBubble(c, open, func() ui.Rect { return ui.Rect{X: x, Y: y} }, ui.Element{}, content, cfg)
 }
-
-func buildBubble(
-	c *ui.Context,
-	host ui.Element,
-	anchorEl ui.Element,
-	st *bubbleState,
-	open *bool,
-	anchorRect ui.Rect,
-	content func(),
-	cfg config,
-) Bubble {
-	if *open && !st.lastOpen {
-		st.openedNow = true
-	}
-	st.lastOpen = *open
-
-	m, _ := callout.Animate(host, "gg:bubble", *open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
-	if !*open && m.Travel <= 0.008 && m.Size <= 0.008 {
-		st.openedNow = false
-		return Bubble{progress: 0}
-	}
-
-	t := theme.Resolve(c)
-	targetRadius := t.Radius * 1.3
-	if cfg.hasRadius {
-		targetRadius = cfg.radius
+func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, anchorEl ui.Element, content func(), cfg config) *Bubble {
+	readTheme := theme.Track(c)
+	targetRadiusFor := func(t theme.Theme) float32 {
+		if cfg.hasRadius {
+			return cfg.radius
+		}
+		return t.Radius * 1.3
 	}
 	arrowW, arrowH := cfg.arrowW, cfg.arrowH
 	if !cfg.hasArrow {
 		arrowW, arrowH = callout.DefaultArrowW, callout.DefaultArrowH
 	}
 
-	winW, winH := c.Size()
-	estW := cfg.width
-	if estW <= 0 {
-		estW = 280
+	anim := callout.Animate(open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
+	out := &Bubble{anim: anim}
+	dismiss := func() {
+		if open.Peek() {
+			open.Set(false)
+			if cfg.onDismiss != nil {
+				cfg.onDismiss()
+			}
+		}
 	}
-	estH := float32(120)
-	if st.lastTarget.W > 0 && st.lastTarget.H > 0 {
-		estW, estH = st.lastTarget.W, st.lastTarget.H
-	}
+	ui.Show(anim.Visible, func() {
+		ui.Overlay(func() {
+			canvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
 
-	pl := callout.ResolvePlacement(
-		anchorRect,
-		estW, estH,
-		winW, winH,
-		cfg.side.toCallout(), callout.SideTop,
-		cfg.align.toCallout(),
-		cfg.gap, arrowW, arrowH, targetRadius, callout.DefaultWindowMargin,
-	)
+			panel := ui.Column().Style(sty.Position(sty.Absolute), sty.Padding(cfg.padding), sty.Gap(10), sty.Radius(func() float32 { return targetRadiusFor(readTheme()) }), sty.TextColor(func() sty.Color { return readTheme().Foreground })).
+				FocusRing(false).
+				Role(ui.RoleDialog)
 
-	var panel ui.Element
-	dismissed := false
-	openBefore := *open
+			if cfg.width > 0 {
+				panel.Style(sty.Width(cfg.width))
+			}
+			if cfg.maxWidth > 0 {
+				panel.Style(sty.MaxWidth(cfg.maxWidth))
+			}
+			accName := cfg.title
+			if accName == "" {
+				accName = cfg.name
+			}
+			if accName != "" {
+				panel.Label(accName)
+			}
 
-	ui.Overlay(c, func() {
-		canvas := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-
-		panel = ui.Column(c).
-			Absolute().
-			Left(pl.Body.X).
-			Top(pl.Body.Y).
-			Padding(cfg.padding).
-			Gap(10).
-			Radius(targetRadius).
-			TextColor(t.Foreground).
-			FocusRing(false).
-			Role(ui.RoleDialog)
-
-		if cfg.width > 0 {
-			panel.Width(cfg.width)
-		}
-		if cfg.maxWidth > 0 {
-			panel.MaxWidth(cfg.maxWidth)
-		}
-		accName := cfg.title
-		if accName == "" {
-			accName = cfg.name
-		}
-		if accName != "" {
-			panel.Label(accName)
-		}
-
-		measured := panel.LayoutBounds()
-		if measured.W > 0 && measured.H > 0 {
-			st.lastTarget = measured
-			pl = callout.ResolvePlacement(
-				anchorRect,
-				measured.W, measured.H,
-				winW, winH,
-				cfg.side.toCallout(), callout.SideTop,
-				cfg.align.toCallout(),
-				cfg.gap, arrowW, arrowH, targetRadius, callout.DefaultWindowMargin,
-			)
-			panel.Left(pl.Body.X).Top(pl.Body.Y)
-		}
-
-		fr := callout.MorphFrame(pl, targetRadius, m)
-		dx := (fr.Body.X + fr.Body.W/2) - (pl.Body.X + pl.Body.W/2)
-		dy := (fr.Body.Y + fr.Body.H/2) - (pl.Body.Y + pl.Body.H/2)
-		panel.Translate(dx, dy)
-		if fr.Body != pl.Body {
-			insetX := max(0, (pl.Body.W-fr.Body.W)/2)
-			insetY := max(0, (pl.Body.H-fr.Body.H)/2)
-			panel.ClipInset(insetY, insetX, insetY, insetX, fr.Radius)
-		}
-
-		inert := !*open || m.ContentAlpha < 0.45
-		panel.Opacity(m.ContentAlpha).IgnoreInput(inert).AccessHidden(inert)
-
-		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-			callout.Paint(p, t, pl.Side, fr, callout.SurfaceOptions{
-				Skin:         cfg.skin,
-				CustomMat:    cfg.customMat,
-				HasCustomMat: cfg.hasCustomMat,
-				Tint:         cfg.tint,
-				SoftwareLens: cfg.softwareLens,
-				ShadowAlpha:  m.ShadowAlpha,
-				Opacity:      1,
-			})
-		})
-
-		panel.Children(func() {
-			if cfg.title != "" || cfg.description != "" || cfg.closable {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Grow(1).Gap(3).Children(func() {
-						if cfg.title != "" {
-							ui.Text(c, cfg.title).
-								FontSize(14.5).
-								FontWeight(600).
-								LineHeight(1.3).
-								TextColor(t.Foreground)
-						}
-						if cfg.description != "" {
-							ui.Text(c, cfg.description).
-								FontSize(12.5).
-								LineHeight(1.4).
-								TextColor(t.MutedText)
+			out.Element = panel
+			ui.OnCleanup(func() { out.Element = ui.Element{} })
+			surface := callout.SurfaceOptions{Skin: cfg.skin, CustomMat: cfg.customMat, HasCustomMat: cfg.hasCustomMat, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
+			t0 := ui.Untrack(readTheme)
+			anim.Bind(c, t0, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor(t0), surface)
+			panel.Children(func() {
+				if cfg.title != "" || cfg.description != "" || cfg.closable {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Start)).Children(func() {
+						ui.Column().Style(sty.Grow(1), sty.Gap(3)).Children(func() {
+							if cfg.title != "" {
+								ui.Text(cfg.title).Style(sty.FontSize(14.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							}
+							if cfg.description != "" {
+								ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							}
+						})
+						if cfg.closable {
+							closeHovered := ui.NewSignal(false)
+							closeBtn := ui.ButtonBase().Style(sty.Width(24), sty.Height(24), sty.Radius(12), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).
+								FocusRing(false).
+								Label("Close").
+								OnHover(closeHovered.Set)
+							closeBtn.Style(sty.Background(func() sty.Color {
+								if closeHovered.Get() {
+									return readTheme().Hover
+								}
+								return sty.Transparent
+							}))
+							closeBtn.Children(func() {
+								ui.Icon(closeIcon).Style(sty.Width(13), sty.Height(13), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							})
+							closeBtn.OnClick(dismiss)
 						}
 					})
-					if cfg.closable {
-						closeBtn := ui.ButtonBase(c).
-							Size(24, 24).
-							Radius(12).
-							Shrink(0).
-							AlignItems(ui.Center).
-							Justify(ui.Center).
-							Cursor(ui.CursorPointer).
-							FocusRing(false).
-							Label("Close")
-						if closeBtn.Hovered() {
-							closeBtn.Background(t.Hover)
-						}
-						closeBtn.Children(func() {
-							ui.Icon(c, closeIcon).Size(13, 13).TextColor(t.MutedText)
-						})
-						if closeBtn.Clicked() {
-							*open = false
-							dismissed = true
-						}
+				}
+
+				if content != nil {
+					content()
+				}
+
+				if cfg.footer != nil {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Dynamic(func() sty.Attr {
+						t := readTheme()
+						return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 12)))
+					})).AccessHidden(true)
+					ui.Row().Style(sty.Width(sty.Fill), sty.Gap(8), sty.Justify(sty.End), sty.Align(sty.Center)).Children(cfg.footer)
+				}
+			})
+
+			panel.OverlayShortcut(0, ui.KeyEscape, dismiss)
+			if cfg.dismissOnOutside {
+				panel.OnPressOutside(func() {
+					if anchorEl.Valid() && anchorEl.FocusWithin() {
+						return
 					}
+					dismiss()
 				})
 			}
-
-			if content != nil {
-				content()
-			}
-
-			if cfg.footer != nil {
-				ui.Box(c).FillWidth().Height(t.Hairline).
-					Background(theme.Solid(t.Foreground, 12)).
-					AccessHidden(true)
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(cfg.footer)
-			}
 		})
-
-		if *open && !inert {
-			if panel.OverlayShortcut(0, ui.KeyEscape) {
-				*open = false
-				dismissed = true
-			} else if cfg.dismissOnOutside && !st.openedNow && panel.PressedOutside() {
-				onAnchor := anchorEl.Valid() && !anchorEl.PressedOutside()
-				if !onAnchor {
-					*open = false
-					dismissed = true
-				}
-			}
-		}
 	})
-
-	st.openedNow = false
-	if openBefore && !*open && dismissed && cfg.onDismiss != nil {
-		cfg.onDismiss()
-	}
-
-	return Bubble{
-		Element:   panel,
-		dismissed: dismissed,
-		progress:  m.Travel,
-	}
+	return out
 }

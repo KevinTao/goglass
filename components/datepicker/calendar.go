@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
@@ -59,105 +60,133 @@ func moveMonth(day time.Time, delta int) time.Time {
 	return month.AddDate(0, 0, min(day.Day(), monthEnd(month).Day())-1)
 }
 
-func buildCalendar(c *ui.Context, st *pickerState, selected time.Time, limits bounds, loc *time.Location, choose func(time.Time)) {
-	t := theme.Resolve(c)
-	grid := ui.Column(c).FillWidth().Gap(2).Role(ui.RoleGrid).Focusable().AutoFocus()
-	cursor := st.cursor
-	if grid.Focused() {
+func buildCalendar(c *ui.Context, selected time.Time, limits bounds, loc *time.Location, choose func(time.Time)) {
+	readTheme := theme.Track(c)
+	grid := ui.Column().Style(sty.Width(sty.Fill), sty.Gap(2)).Role(ui.RoleGrid).Focusable().AutoFocus()
+	startDay := selected
+	if startDay.IsZero() {
+		startDay = civilDay(c.Now(), loc)
+	}
+	current := ui.NewSignal(limits.clamp(startDay))
+	grid.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		cursor := current.Peek()
+
 		back, forward := ui.KeyLeft, ui.KeyRight
 		if c.Direction() == ui.RightToLeft {
 			back, forward = forward, back
 		}
 		next := cursor
-		switch {
-		case grid.Shortcut(0, back):
+		switch ev.Key {
+		case back:
 			next = cursor.AddDate(0, 0, -1)
-		case grid.Shortcut(0, forward):
+		case forward:
 			next = cursor.AddDate(0, 0, 1)
-		case grid.Shortcut(0, ui.KeyUp):
+		case ui.KeyUp:
 			next = cursor.AddDate(0, 0, -7)
-		case grid.Shortcut(0, ui.KeyDown):
+		case ui.KeyDown:
 			next = cursor.AddDate(0, 0, 7)
-		case grid.Shortcut(0, ui.KeyPageUp):
+		case ui.KeyPageUp:
 			next = moveMonth(cursor, -1)
-		case grid.Shortcut(0, ui.KeyPageDown):
+		case ui.KeyPageDown:
 			next = moveMonth(cursor, 1)
-		case grid.Shortcut(0, ui.KeyHome):
+		case ui.KeyHome:
 			next = monthStart(cursor)
-		case grid.Shortcut(0, ui.KeyEnd):
+		case ui.KeyEnd:
 			next = monthEnd(cursor)
-		case grid.Shortcut(0, ui.KeyEnter), grid.Shortcut(0, ui.KeySpace):
+		case ui.KeyEnter, ui.KeySpace:
 			choose(cursor)
+		default:
+			return false
 		}
-		cursor = limits.clamp(next)
-		st.cursor = cursor
-	}
-
-	month := monthStart(cursor)
-	title := formatDate(c, month, "yMMMM")
-	grid.Label(title)
-	first := c.Region().FirstWeekday
-	start := month.AddDate(0, 0, -((int(month.Weekday()) - int(first) + 7) % 7))
+		current.Set(limits.clamp(next))
+		return true
+	})
+	monthValue := ui.NewMemo(func() time.Time { return monthStart(current.Get()) })
 	grid.Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			previous, next := "‹", "›"
-			if c.Direction() == ui.RightToLeft {
-				previous, next = next, previous
-			}
-			if button.New(c, previous, button.Ghost, button.SM, button.Name("Previous month"),
-				button.Disabled(!limits.min.IsZero() && !month.After(monthStart(limits.min)))).KeepFocus().Clicked() {
-				st.cursor = limits.clamp(moveMonth(cursor, -1))
-			}
-			ui.Text(c, title).TextAlign(ui.Center).Grow(1).MinWidth(0).FontWeight(600)
-			if button.New(c, next, button.Ghost, button.SM, button.Name("Next month"),
-				button.Disabled(!limits.max.IsZero() && !month.Before(monthStart(limits.max)))).KeepFocus().Clicked() {
-				st.cursor = limits.clamp(moveMonth(cursor, 1))
-			}
-		})
-		names := i18n.Weekdays(c.Locale(), i18n.Short, true)
-		ui.Row(c).FillWidth().Role(ui.RoleRow).Children(func() {
-			for i := range 7 {
-				ui.Text(c, names[(int(first)+i)%7]).Grow(1).Basis(0).MinWidth(0).
-					Role(ui.RoleColumnHeader).TextAlign(ui.Center).FontSize(11).TextColor(t.MutedText)
-			}
-		})
-		for week := range 6 {
-			ui.Row(c).FillWidth().Role(ui.RoleRow).Children(func() {
+		ui.DynamicOn(monthValue.Get, func(month time.Time) {
+			title := formatDate(c, month, "yMMMM")
+			grid.Label(title)
+			first := c.Region().Get().FirstWeekday
+
+			start := month.AddDate(0, 0, -((int(month.Weekday()) - int(first) + 7) % 7))
+
+			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(6), sty.Align(sty.Center)).Children(func() {
+				previous, next := "‹", "›"
+				if c.Direction() == ui.RightToLeft {
+					previous, next = next, previous
+				}
+				button.New(previous, button.Ghost, button.SM, button.Name("Previous month"),
+					button.Disabled(!limits.min.IsZero() && !month.After(monthStart(limits.min)))).KeepFocus().OnClick(func() { current.Set(limits.clamp(moveMonth(current.Peek(), -1))) })
+				ui.Text(title).Style(sty.TextAlign(sty.Center), sty.Grow(1), sty.MinWidth(0), sty.FontWeight(600))
+				button.New(next, button.Ghost, button.SM, button.Name("Next month"),
+					button.Disabled(!limits.max.IsZero() && !month.Before(monthStart(limits.max)))).KeepFocus().OnClick(func() { current.Set(limits.clamp(moveMonth(current.Peek(), 1))) })
+			})
+			names := i18n.Weekdays(c.Locale(), i18n.Short, true)
+			ui.Row().Style(sty.Width(sty.Fill)).Role(ui.RoleRow).Children(func() {
 				for i := range 7 {
-					day := start.AddDate(0, 0, 7*week+i)
-					_, exists := localDay(day, loc)
-					enabled := exists && limits.contains(day)
-					cell := ui.Box(c).Grow(1).Basis(0).MinWidth(0).Height(28).AlignItems(ui.Center).Justify(ui.Center).KeepFocus().
-						Radius(t.ControlRadius).Role(ui.RoleButton).Label(formatDate(c, day, "yMMMMd")).
-						Checked(day.Equal(selected)).Disabled(!enabled)
-					text := t.Foreground
-					switch {
-					case !enabled:
-						text = t.MutedText.Alpha(.5)
-					case day.Equal(selected):
-						cell.Background(t.Primary)
-						text = t.PrimaryText
-					case day.Month() != month.Month():
-						text = t.MutedText
-					}
-					if enabled && !day.Equal(selected) && (day.Equal(cursor) || cell.Hovered()) {
-						cell.Background(t.Hover)
-					}
-					if day.Equal(cursor) {
-						grid.ActiveDescendant(cell)
-						if grid.FocusVisible() {
-							cell.Border(t.Hairline, t.FocusLine)
-						}
-					}
-					cell.Children(func() {
-						ui.Text(c, i18n.FormatNumber(c.Locale(), day.Day(), i18n.NumberOptions{})).
-							FontSize(12).TextColor(text)
-					})
-					if cell.Clicked() {
-						choose(day)
-					}
+					ui.Text(names[(int(first)+i)%7]).Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0)).
+						Role(ui.RoleColumnHeader).Style(sty.TextAlign(sty.Center), sty.FontSize(11), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 				}
 			})
-		}
+			for week := range 6 {
+				ui.Row().Style(sty.Width(sty.Fill)).Role(ui.RoleRow).Children(func() {
+					for i := range 7 {
+						day := start.AddDate(0, 0, 7*week+i)
+						_, exists := localDay(day, loc)
+						enabled := exists && limits.contains(day)
+						cell := ui.Box().Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0), sty.Height(28), sty.Align(sty.Center), sty.Justify(sty.Center)).KeepFocus().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).Role(ui.RoleButton).Label(formatDate(c, day, "yMMMMd")).
+							Checked(day.Equal(selected)).Disabled(!enabled)
+						hovered := ui.NewSignal(false)
+						if enabled && !day.Equal(selected) {
+							cell.OnHover(hovered.Set)
+						}
+						cell.Style(sty.Background(func() sty.Color {
+							t := readTheme()
+							if !enabled {
+								return sty.Transparent
+							}
+							if day.Equal(selected) {
+								return t.Primary
+							}
+							if hovered.Get() || current.Get().Equal(day) {
+								return t.Hover
+							}
+							return sty.Transparent
+						}))
+						ui.Effect(func() {
+							if current.Get().Equal(day) {
+								grid.ActiveDescendant(cell)
+							}
+						})
+						cell.Style(sty.Dynamic(func() sty.Attr {
+							if current.Get().Equal(day) && grid.FocusVisible() {
+								t := readTheme()
+								return sty.Of(sty.BorderWidth(t.Hairline), sty.BorderColor(t.FocusLine))
+							}
+							return sty.Attr{}
+						}))
+						cell.Children(func() {
+							ui.Text(i18n.FormatNumber(c.Locale(), day.Day(), i18n.NumberOptions{})).Style(sty.FontSize(12), sty.TextColor(func() sty.Color {
+								t := readTheme()
+								switch {
+								case !enabled:
+									return t.MutedText.Alpha(.5)
+								case day.Equal(selected):
+									return t.PrimaryText
+								case day.Month() != month.Month():
+									return t.MutedText
+								default:
+									return t.Foreground
+								}
+							}))
+						})
+						cell.OnClick(func() { choose(day) })
+					}
+				})
+			}
+		})
 	})
 }

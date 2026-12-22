@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/checkbox"
@@ -11,12 +12,12 @@ import (
 )
 
 func TestClickAndOnChange(t *testing.T) {
-	checked := false
+	checked := ui.NewSignal(false)
 	changes := 0
 	last := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			checkbox.New(c, &checked, checkbox.Label("Accept terms"),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			checkbox.New(checked, checkbox.Label("Accept terms"),
 				checkbox.Description("Required to continue."),
 				checkbox.OnChange(func(v bool) {
 					changes++
@@ -36,31 +37,31 @@ func TestClickAndOnChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(200 * time.Millisecond)
-	if !checked || !last || changes != 1 {
-		t.Errorf("checked=%v last=%v changes=%d; want true, true, 1", checked, last, changes)
+	if !checked.Peek() || !last || changes != 1 {
+		t.Errorf("checked=%v last=%v changes=%d; want true, true, 1", checked.Peek(), last, changes)
 	}
 }
 
 func TestKeyboardAndDisabled(t *testing.T) {
-	a, b := false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
-			checkbox.New(c, &a, checkbox.Label("Active"))
-			checkbox.New(c, &b, checkbox.Label("Locked"), checkbox.Disabled(true))
+	a, b := ui.NewSignal(false), ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(8)).Children(func() {
+			checkbox.New(a, checkbox.Label("Active"))
+			checkbox.New(b, checkbox.Label("Locked"), checkbox.Disabled(true))
 		})
 	}, 240, 120)
 
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if !a {
+	if !a.Peek() {
 		t.Error("Space did not check active checkbox")
 	}
 	if info, ok := tt.AccessByRole(ui.RoleCheckBox, "Locked"); !ok || !info.Disabled {
 		t.Fatalf("expected disabled checkbox, got %+v", info)
 	} else {
-		tt.ClickAt(info.Bounds.X+8, info.Bounds.Y+8)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + 8, Y: info.Bounds.Y + 8})
 	}
-	if b {
+	if b.Peek() {
 		t.Error("disabled checkbox toggled on click")
 	}
 }
@@ -76,12 +77,12 @@ func TestFacesSizesAndIndeterminate(t *testing.T) {
 		{"custom", []checkbox.Option{checkbox.LiquidWith(func(t theme.Theme, active bool) ui.Material { return nil })}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
+			v := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(8)).Children(func() {
 					for _, sz := range checkbox.Sizes {
 						opts := append([]checkbox.Option{sz, checkbox.Label(tc.name), checkbox.Indeterminate(true)}, tc.opts...)
-						checkbox.New(c, &v, opts...)
+						checkbox.New(v, opts...)
 					}
 				})
 			}, 240, 160)

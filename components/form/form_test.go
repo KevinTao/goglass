@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/form"
@@ -14,28 +15,25 @@ func TestFormLabelsErrorsAndResponsiveLayout(t *testing.T) {
 	const caption = "Service label (required)"
 	const hint = "Appears in deployment notices."
 	const message = "Enter a distinctive label for the service so the people receiving an alert can identify which deployment it refers to."
-	var value, second string
+	value, second := ui.NewSignal(""), ui.NewSignal("")
 	var built form.Form
-	var requestFocus bool
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		built = form.New(c, func(f *form.Form) {
+
+	tt := ui.NewTesterWith(func() {
+		built = form.New(func(f *form.Form) {
 			f.Section("Notifications", func() {
 				f.Field("Service label", func() ui.Element {
-					in := input.New(c, &value, input.Clearable(true), input.Invalid(true))
-					in.FillWidth()
+					in := input.New(value, input.Clearable(true), input.Invalid(true))
+					in.Style(sty.Width(sty.Fill))
 					return in.Control()
 				}, form.ID("service"), form.Required(true), form.Description(hint), form.Error(message))
 				f.Field("Contact", func() ui.Element {
-					in := input.New(c, &second)
-					in.FillWidth()
+					in := input.New(second)
+					in.Style(sty.Width(sty.Fill))
 					return in.Control()
 				}, form.ID("contact"), form.Error("Enter a contact address."))
 			})
 		}, form.Name("Alert form"))
-		if requestFocus {
-			built.FocusFirstInvalid()
-			requestFocus = false
-		}
+
 	}, 680, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	if _, ok := tt.AccessByRole(ui.RoleGroup, "Notifications"); !ok {
@@ -56,7 +54,7 @@ func TestFormLabelsErrorsAndResponsiveLayout(t *testing.T) {
 		t.Fatal("clicking the label did not focus the input")
 	}
 	tt.Type("gateway")
-	tt.SetSize(330, 420)
+	tt.Resize(float32(330), float32(420))
 	field, ok = tt.AccessByRole(ui.RoleTextField, caption)
 	label, labelOK := tt.AccessByRole(ui.RoleText, caption)
 	if !ok || !labelOK || label.Bounds.Y >= field.Bounds.Y || !field.Focused || field.Value != "gateway" {
@@ -69,7 +67,7 @@ func TestFormLabelsErrorsAndResponsiveLayout(t *testing.T) {
 	if err := tt.Click("Contact"); err != nil {
 		t.Fatal(err)
 	}
-	requestFocus = true
+	built.FocusFirstInvalid()
 	tt.Frame()
 	if !tt.Focused(caption) {
 		t.Fatal("failed submission should focus the first invalid field")
@@ -77,15 +75,15 @@ func TestFormLabelsErrorsAndResponsiveLayout(t *testing.T) {
 }
 
 func TestFocusFirstInvalidSkipsDisabledControl(t *testing.T) {
-	var unavailable, email string
+	unavailable, email := ui.NewSignal(""), ui.NewSignal("")
 	focused := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		fields := form.New(c, func(f *form.Form) {
+	tt := ui.NewTester(func() {
+		fields := form.New(func(f *form.Form) {
 			f.Field("Unavailable", func() ui.Element {
-				return ui.TextInput(c, &unavailable).Disabled(true)
+				return ui.TextInput(unavailable).Disabled(true)
 			}, form.Error("Unavailable."))
 			f.Field("Email", func() ui.Element {
-				return ui.TextInput(c, &email)
+				return ui.TextInput(email).Element
 			}, form.Error("Required."))
 		})
 		focused = fields.FocusFirstInvalid()

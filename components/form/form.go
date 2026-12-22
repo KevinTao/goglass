@@ -1,10 +1,11 @@
 // Package form lays out configurable field sections and associates labels,
 // help and errors with their controls. The caller owns values and validation.
 //
-//	fields := form.New(c, func(f *form.Form) {
+//	email := ui.NewSignal("")
+//	fields := form.New(func(f *form.Form) {
 //		f.Field("Email address", func() ui.Element {
-//			in := input.New(c, &email, input.Invalid(emailError != ""))
-//			in.FillWidth()
+//			in := input.New(email, input.Invalid(emailError != ""))
+//			in.Style(sty.Width(sty.Fill))
 //			return in.Control()
 //		}, form.Required(true), form.Error(emailError))
 //	})
@@ -14,18 +15,26 @@
 package form
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
 
 // Form is a layout container and the focus targets of the fields it built.
 type Form struct {
 	ui.Element
-	c            *ui.Context
-	theme        theme.Theme
-	wide         bool
-	firstInvalid ui.Element
+	c         *ui.Context
+	readTheme func() theme.Theme
+	readUI    func() *ui.Theme
+	wide      func() bool
+	invalid   []validationTarget
+}
+
+type validationTarget struct {
+	ui.Element
+	invalid func() bool
 }
 
 // Option configures a Form.
@@ -53,7 +62,9 @@ func StackBelow(width float32) Option {
 
 // New builds a responsive form. Call Field and Section within build.
 // A form uses its own available width, including when it is inside a dialog.
-func New(c *ui.Context, build func(*Form), opts ...Option) Form {
+func New(build func(*Form), opts ...Option) Form {
+	c := ui.Current()
+
 	cfg := config{name: "Form", stackBelow: 520}
 	for _, opt := range opts {
 		if opt != nil {
@@ -61,33 +72,29 @@ func New(c *ui.Context, build func(*Form), opts ...Option) Form {
 		}
 	}
 
+	readTheme := theme.Track(c)
+	readUI := theme.TrackUI(c)
 	f := Form{
-		Element: ui.Column(c).FillWidth().MinWidth(0).Gap(c.Theme().Space(4)).Role(ui.RoleGroup).Label(cfg.name),
-		c:       c,
-		theme:   theme.Resolve(c),
+		Element:   ui.Column().Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.Gap(func() float32 { return readUI().Space(4) })).Role(ui.RoleGroup).Label(cfg.name),
+		c:         c,
+		readTheme: readTheme,
+		readUI:    readUI,
 	}
-	f.wide = cfg.stackBelow > 0 && f.LayoutBounds().W >= cfg.stackBelow
+	size := f.Element.Size()
+	f.wide = func() bool { return cfg.stackBelow > 0 && size.Get().Width >= cfg.stackBelow }
 	if build != nil {
 		f.Element.Children(func() { build(&f) })
 	}
-	if cfg.stackBelow > 0 {
-		wide := f.wide
-		f.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-			if r.W > 0 && (r.W >= cfg.stackBelow) != wide {
-				c.Invalidate()
-			}
-		})
-	}
+
 	return f
 }
 
 // Section groups related fields beneath a heading.
 func (f *Form) Section(title string, build func()) ui.Element {
-	c := f.c
-	return ui.Column(c).FillWidth().MinWidth(0).Gap(c.Theme().Space(3)).
+	return ui.Column().Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.Gap(func() float32 { return f.readUI().Space(3) })).
 		Role(ui.RoleGroup).Label(title).Children(func() {
 		if title != "" {
-			ui.Text(c, title).Role(ui.RoleHeading).FontSize(14).FontWeight(600).TextColor(f.theme.Foreground)
+			ui.Text(title).Role(ui.RoleHeading).Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(func() sty.Color { return f.readTheme().Foreground }))
 		}
 		if build != nil {
 			build()
@@ -99,8 +106,9 @@ func (f *Form) Section(title string, build func()) ui.Element {
 type FieldOption interface{ applyField(*fieldConfig) }
 
 type fieldConfig struct {
-	id, help, error string
-	required        bool
+	id, help string
+	error    func() string
+	required bool
 }
 
 type fieldOptionFunc func(*fieldConfig)
@@ -118,8 +126,8 @@ func Description(help string) FieldOption {
 }
 
 // Error shows an error below the field and marks its control invalid.
-func Error(message string) FieldOption {
-	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.error = message })
+func Error[V ui.StringValue](message V) FieldOption {
+	return fieldOptionFunc(func(cfg *fieldConfig) { cfg.error = values.String(message) })
 }
 
 // Required indicates that a value is required. The caller checks its value.
@@ -137,43 +145,49 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 		}
 	}
 
-	c := f.c
+	row := ui.Row().Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.Align(sty.Start), sty.Gap(func() float32 { return f.readUI().Space(3) }))
 	if cfg.id != "" {
-		c.Key("gg:form-field:" + cfg.id)
+		row.Key(cfg.id)
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(c.Theme().Space(3))
-	if !f.wide {
-		row.Column().Gap(c.Theme().Space(1))
-	}
+	row.Style(sty.Dynamic(func() sty.Attr {
+		if f.wide() {
+			return sty.Attr{}
+		}
+		return sty.Of(sty.Direction(sty.Vertical), sty.Gap(f.readUI().Space(1)))
+	}))
 	row.Children(func() {
 		if cfg.required {
 			label += " (required)"
 		}
-		caption := ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(f.theme.Foreground).MinWidth(0)
-		body := ui.Column(c).MinWidth(0).Gap(c.Theme().Space(1))
-		if f.wide {
-			caption.Width(160).Shrink(0)
-			body.Grow(1)
-		} else {
-			caption.FillWidth()
-			body.FillWidth()
-		}
+		caption := ui.Text(label).Style(sty.FontSize(13), sty.FontWeight(500), sty.TextColor(func() sty.Color { return f.readTheme().Foreground }), sty.MinWidth(0))
+		body := ui.Column().Style(sty.MinWidth(0), sty.Gap(func() float32 { return f.readUI().Space(1) }))
+		caption.Style(sty.Width(sty.Fill), sty.When(f.wide, sty.Width(160), sty.Shrink(0)))
+		body.Style(sty.Dynamic(func() sty.Attr {
+			if f.wide() {
+				return sty.Grow(1)
+			}
+			return sty.Width(sty.Fill)
+		}))
 		body.Children(func() {
 			var control ui.Element
 			if build != nil {
 				control = build()
-				control.LabelledBy(caption)
+				control.Label(label).LabelledBy(caption)
+				caption.OnClick(func() { control.Focus() })
 			}
 			if cfg.help != "" {
-				hint := ui.Text(c, cfg.help).FillWidth().MinWidth(0).FontSize(12).TextColor(f.theme.MutedText)
+				hint := ui.Text(cfg.help).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.FontSize(12), sty.TextColor(func() sty.Color { return f.readTheme().MutedText }))
 				control.DescribedBy(hint)
 			}
-			if cfg.error != "" {
-				message := ui.Text(c, cfg.error).FillWidth().MinWidth(0).FontSize(12).TextColor(f.theme.Destructive)
-				control.Invalid(true).ErrorMessage(message)
-				if !f.firstInvalid.Valid() && control.Valid() && !control.IsDisabled() {
-					f.firstInvalid = control
-				}
+			if cfg.error != nil {
+				invalid := func() bool { return cfg.error() != "" }
+				control.Invalid(invalid)
+				f.invalid = append(f.invalid, validationTarget{control, invalid})
+				ui.Show(invalid, func() {
+					message := ui.Text(cfg.error).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.FontSize(12), sty.TextColor(func() sty.Color { return f.readTheme().Destructive }))
+					control.ErrorMessage(message)
+				})
+
 			}
 		})
 	})
@@ -181,12 +195,15 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 }
 
 // FocusFirstInvalid focuses the first enabled field with an error in build
-// order and scrolls it into view. Call it after a failed submission, in the
-// frame that builds those errors. Returns false if no field can take focus.
+// order and scrolls it into view. Call it after a failed submission. Returns false if no field can take focus.
 func (f Form) FocusFirstInvalid() bool {
-	if !f.firstInvalid.Valid() {
-		return false
+	for _, field := range f.invalid {
+		if field.Valid() && field.invalid() {
+			field.Focus()
+			if field.Focused() {
+				return true
+			}
+		}
 	}
-	f.firstInvalid.Focus()
-	return true
+	return false
 }

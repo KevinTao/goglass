@@ -4,23 +4,24 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/textarea"
 )
 
 func TestTypingAndMaxLength(t *testing.T) {
-	val := ""
+	val := ui.NewSignal("")
 	last := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			textarea.New(c, &val,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			textarea.New(val,
 				textarea.Name("Notes"),
 				textarea.Placeholder("Write a note…"),
 				textarea.Rows(3),
 				textarea.MaxLength(10),
 				textarea.OnChange(func(s string) { last = s }),
-			).Width(280)
+			).Style(sty.Width(280))
 		})
 	}, 340, 180)
 	if !tt.HasText("0 / 10") {
@@ -31,8 +32,8 @@ func TestTypingAndMaxLength(t *testing.T) {
 	}
 	tt.Type("hello world!")
 	tt.Frame()
-	if len(val) > 10 {
-		t.Errorf("value %q exceeded MaxLength 10", val)
+	if len(val.Peek()) > 10 {
+		t.Errorf("value %q exceeded MaxLength 10", val.Peek())
 	}
 	if last == "" {
 		t.Error("OnChange did not run")
@@ -49,10 +50,10 @@ func TestFaces(t *testing.T) {
 		{"lens", []textarea.Option{textarea.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := "line 1\nline 2"
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					textarea.New(c, &v, append([]textarea.Option{textarea.Name(tc.name)}, tc.opts...)...).Width(240)
+			v := ui.NewSignal("line 1\nline 2")
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					textarea.New(v, append([]textarea.Option{textarea.Name(tc.name)}, tc.opts...)...).Style(sty.Width(240))
 				})
 			}, 300, 160)
 			tt.Advance(150 * time.Millisecond)

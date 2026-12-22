@@ -5,16 +5,17 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/input"
 )
 
 func TestTyping(t *testing.T) {
-	value := ""
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			input.New(c, &value, input.Placeholder("you@example.com"), input.Name("Email"))
+	value := ui.NewSignal("")
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			input.New(value, input.Placeholder("you@example.com"), input.Name("Email"))
 		})
 	}
 	tt := ui.NewTester(view, 360, 100)
@@ -25,18 +26,18 @@ func TestTyping(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("ada@example.com")
-	if value != "ada@example.com" {
-		t.Errorf("the field holds %q", value)
+	if value.Peek() != "ada@example.com" {
+		t.Errorf("the field holds %q", value.Peek())
 	}
 }
 
 func TestStates(t *testing.T) {
-	value := "read me"
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
-			input.New(c, &value, input.Name("Disabled"), input.Disabled(true))
-			input.New(c, &value, input.Name("Wrong"), input.Invalid(true))
-			input.New(c, &value, input.Name("Liquid"), input.Liquid(true))
+	value := ui.NewSignal("read me")
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(8)).Children(func() {
+			input.New(value, input.Name("Disabled"), input.Disabled(true))
+			input.New(value, input.Name("Wrong"), input.Invalid(true))
+			input.New(value, input.Name("Liquid"), input.Liquid(true))
 		})
 	}
 	tt := ui.NewTester(view, 360, 200)
@@ -55,11 +56,11 @@ func TestStates(t *testing.T) {
 // TestFieldFace checks the field's pane: the design system's field fill over the
 // page, inside a hairline.
 func TestFieldFace(t *testing.T) {
-	page := ui.RGB(200, 210, 220)
-	value := ""
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			input.New(c, &value, input.Name("Empty"))
+	page := sty.RGB(200, 210, 220)
+	value := ui.NewSignal("")
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			input.New(value, input.Name("Empty"))
 		})
 	}
 	tt := ui.NewTester(view, 320, 80)
@@ -83,12 +84,12 @@ func TestFieldFace(t *testing.T) {
 }
 
 func TestClearingPlaceholder(t *testing.T) {
-	value, hint := "", "Email address"
-	tt := ui.NewTester(func(c *ui.Context) {
-		input.New(c, &value, input.Name("email"), input.Placeholder(hint))
+	value, hint := ui.NewSignal(""), ui.NewSignal("Email address")
+	tt := ui.NewTester(func() {
+		input.New(value, input.Name("email"), input.Placeholder(hint))
 	}, 240, 80)
-	for _, want := range []string{hint, "", "New hint"} {
-		hint = want
+	for _, want := range []string{hint.Peek(), "", "New hint"} {
+		hint.Set(want)
 		tt.Frame()
 		a, ok := tt.AccessByRole(ui.RoleTextField, "email")
 		if !ok || a.Placeholder != want {
@@ -100,11 +101,12 @@ func TestClearingPlaceholder(t *testing.T) {
 func TestFocusHairline(t *testing.T) {
 	for _, liquid := range []bool{false, true} {
 		for _, keyboard := range []bool{false, true} {
-			value := ""
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(ui.RGB(200, 210, 220)).Padding(10).Children(func() {
-					input.New(c, &value, input.Name("field"), input.Liquid(liquid))
-					input.New(c, &value, input.Name("next"))
+			value := ui.NewSignal("")
+			var shell input.Input
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(200, 210, 220)), sty.Padding(10)).Children(func() {
+					shell = input.New(value, input.Name("field"), input.Liquid(liquid))
+					input.New(value, input.Name("next"))
 				})
 			}, 240, 100)
 			tt.SetScale(1)
@@ -112,7 +114,7 @@ func TestFocusHairline(t *testing.T) {
 			if !ok {
 				t.Fatal("missing field")
 			}
-			edge := func() uint8 { return tt.Image().RGBAAt(int(a.Bounds.X), int(a.Bounds.Y+a.Bounds.H/2)).R }
+			edge := func() uint8 { return tt.Image().RGBAAt(int(shell.LayoutBounds().X), int(a.Bounds.Y+a.Bounds.H/2)).R }
 			idle := edge()
 			if keyboard {
 				tt.Key(0, ui.KeyTab)
@@ -137,10 +139,10 @@ func TestFocusHairline(t *testing.T) {
 // TestFollowsThePointer checks that a field pressed and dragged follows the
 // pointer just enough to read as glass, and settles back.
 func TestFollowsThePointer(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			input.New(c, &value, input.Name("Email"), input.Placeholder("you@example.com"))
+	value := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			input.New(value, input.Name("Email"), input.Placeholder("you@example.com"))
 		})
 	}, 420, 120)
 	tt.SetScale(1)
@@ -150,10 +152,10 @@ func TestFollowsThePointer(t *testing.T) {
 		t.Fatal("no field")
 	}
 	x, y := before.Bounds.X+before.Bounds.W/2, before.Bounds.Y+before.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+30*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + 30*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	after, _ := tt.AccessByRole(ui.RoleTextField, "Email")
@@ -164,7 +166,7 @@ func TestFollowsThePointer(t *testing.T) {
 	if after.Bounds.W <= before.Bounds.W+0.2 {
 		t.Errorf("the field is %v wide after the drag; want it stretched from %v", after.Bounds.W, before.Bounds.W)
 	}
-	tt.Release(x+30, y)
+	tt.Release(ui.Point{X: x + 30, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	settled, _ := tt.AccessByRole(ui.RoleTextField, "Email")
 	if math.Abs(float64(settled.Bounds.X+settled.Bounds.W/2-beforeCenter)) > 0.75 {
@@ -175,12 +177,11 @@ func TestFollowsThePointer(t *testing.T) {
 // TestDraggingStillSelectsText checks that the little follow a field makes does
 // not take over the drag: pressing and moving still selects text.
 func TestDraggingStillSelectsText(t *testing.T) {
-	value := "hello world"
-	start, end := 0, 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			field := input.New(c, &value, input.Name("Email"))
-			start, end = field.TextSelection()
+	value := ui.NewSignal("hello world")
+	var field input.Input
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			field = input.New(value, input.Name("Email"))
 		})
 	}
 	tt := ui.NewTester(view, 420, 120)
@@ -191,25 +192,26 @@ func TestDraggingStillSelectsText(t *testing.T) {
 		t.Fatal("no field")
 	}
 	x, y := a.Bounds.X+12, a.Bounds.Y+a.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 3; i++ {
-		tt.Move(x+40*float32(i)/3, y)
+		tt.MoveTo(ui.Point{X: x + 40*float32(i)/3, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
+	start, end := field.TextSelection()
 	if start == end {
 		t.Errorf("dragging left the caret at %d; want a selected range", start)
 	}
-	tt.Release(x+40, y)
+	tt.Release(ui.Point{X: x + 40, Y: y})
 	tt.Frame()
 }
 
 // TestPressedFieldLightsThePointer checks the highlight on a pressed field.
 func TestPressedFieldLightsThePointer(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			input.New(c, &value, input.Name("Email"), input.Placeholder("you@example.com"))
+	value := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			input.New(value, input.Name("Email"), input.Placeholder("you@example.com"))
 		})
 	}, 420, 120)
 	tt.SetScale(1)
@@ -224,7 +226,7 @@ func TestPressedFieldLightsThePointer(t *testing.T) {
 		return img.Pix[i]
 	}
 	rest := at(info.Bounds)
-	tt.Press(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Press(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2}, 0)
 	tt.Advance(200 * time.Millisecond)
 	pressed, _ := tt.AccessByRole(ui.RoleTextField, "Email")
 	if lit := at(pressed.Bounds); lit <= rest+2 {
@@ -235,10 +237,10 @@ func TestPressedFieldLightsThePointer(t *testing.T) {
 // TestPressGrowthCarriesTheText checks that a pressed field grows its text with
 // it.
 func TestPressGrowthCarriesTheText(t *testing.T) {
-	value := "hello world"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			input.New(c, &value, input.Name("Email"))
+	value := ui.NewSignal("hello world")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			input.New(value, input.Name("Email"))
 		})
 	}, 420, 120)
 	tt.SetScale(1)
@@ -258,7 +260,7 @@ func TestPressGrowthCarriesTheText(t *testing.T) {
 		return x1 - x0 + 1
 	}
 	w0 := glyphs(b)
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	info, _ = tt.AccessByRole(ui.RoleTextField, "Email")
 	if w1 := glyphs(info.Bounds); w1 <= w0+1 {
@@ -277,11 +279,11 @@ func TestFaces(t *testing.T) {
 		{"lens", []input.Option{input.Lens(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := ""
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
+			v := ui.NewSignal("")
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 					opts := append([]input.Option{input.Name("Email"), input.Placeholder("you@example.com")}, tc.opts...)
-					input.New(c, &v, opts...)
+					input.New(v, opts...)
 				})
 			}, 320, 100)
 			tt.Advance(200 * time.Millisecond)
@@ -292,8 +294,8 @@ func TestFaces(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Type("hi")
-			if v != "hi" {
-				t.Errorf("%s field holds %q; want hi", tc.name, v)
+			if v.Peek() != "hi" {
+				t.Errorf("%s field holds %q; want hi", tc.name, v.Peek())
 			}
 		})
 	}
@@ -302,12 +304,12 @@ func TestFaces(t *testing.T) {
 // TestAdornmentsAndCallbacks checks Sizes, Clearable, PasswordToggle, OnChange
 // and OnSubmit on input.
 func TestAdornmentsAndCallbacks(t *testing.T) {
-	val := "secret"
+	val := ui.NewSignal("secret")
 	var lastChange, lastSubmit string
 	icon := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>`))
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
-			input.New(c, &val,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(8)).Children(func() {
+			input.New(val,
 				input.LG,
 				input.Name("Secret"),
 				input.Leading(icon),
@@ -329,8 +331,8 @@ func TestAdornmentsAndCallbacks(t *testing.T) {
 	if err := tt.Click("Clear"); err != nil {
 		t.Fatalf("clear button missing: %v", err)
 	}
-	if val != "" {
-		t.Errorf("value after Clear is %q; want empty", val)
+	if val.Peek() != "" {
+		t.Errorf("value after Clear is %q; want empty", val.Peek())
 	}
 	if lastChange != "" {
 		t.Errorf("OnChange reported %q; want empty", lastChange)
@@ -349,13 +351,13 @@ func TestAdornmentsAndCallbacks(t *testing.T) {
 }
 
 func TestPill(t *testing.T) {
-	val := "hello"
+	val := ui.NewSignal("hello")
 	for _, pill := range []bool{true, false} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-				input.New(c, &val, input.Name("Plain"), input.Pill(pill), input.LG)
-				input.New(c, &val, input.Name("Search"), input.Pill(pill), input.Clearable(true), input.Liquid(true))
-				input.New(c, &val, input.Name("Lens"), input.Pill(pill), input.Lens(true))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12), sty.Gap(8)).Children(func() {
+				input.New(val, input.Name("Plain"), input.Pill(pill), input.LG)
+				input.New(val, input.Name("Search"), input.Pill(pill), input.Clearable(true), input.Liquid(true))
+				input.New(val, input.Name("Lens"), input.Pill(pill), input.Lens(true))
 			})
 		}, 320, 180)
 		tt.Advance(150 * time.Millisecond)

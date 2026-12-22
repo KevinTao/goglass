@@ -1,8 +1,8 @@
 // Package textarea draws Solid Glass's multiline text field — a pane of clear
 // glass for multi-line editing, notes and prompts — for mygo's native UI.
 //
-//	notes := ""
-//	textarea.New(c, &notes, textarea.Placeholder("Write a note…"), textarea.Rows(4))
+//	notes := ui.NewSignal("")
+//	textarea.New(notes, textarea.Placeholder("Write a note…"), textarea.Rows(4))
 //
 // Behaviour — caret, selection, wrapping, scrolling, undo, IME and clipboard —
 // comes from ui.TextAreaBase.
@@ -14,12 +14,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -32,8 +34,8 @@ type optionFunc func(*config)
 func (f optionFunc) apply(c *config) { f(c) }
 
 // Placeholder is shown while the textarea is empty.
-func Placeholder(text string) Option {
-	return optionFunc(func(c *config) { c.placeholder = text })
+func Placeholder[V ui.StringValue](text V) Option {
+	return optionFunc(func(c *config) { c.placeholder = values.String(text) })
 }
 
 // Name is what screen readers call the textarea.
@@ -67,8 +69,8 @@ func ReadOnly(readOnly bool) Option {
 }
 
 // Invalid draws the textarea in the theme's destructive color with a quiet ring.
-func Invalid(invalid bool) Option {
-	return optionFunc(func(c *config) { c.invalid = invalid })
+func Invalid[V ui.BoolValue](invalid V) Option {
+	return optionFunc(func(c *config) { c.invalid = values.Bool(invalid); c.dynamicInvalid = values.Dynamic(invalid) })
 }
 
 // OnChange runs fn with the updated value whenever the user edits the text.
@@ -125,14 +127,16 @@ const (
 )
 
 type config struct {
-	placeholder                 string
-	name                        string
-	rows                        int
-	maxLength                   int
-	disabled, readOnly, invalid bool
-	skin                        skin
-	liquidWith                  ui.Material
-	onChange                    func(string)
+	placeholder        func() string
+	name               string
+	rows               int
+	maxLength          int
+	disabled, readOnly bool
+	invalid            func() bool
+	dynamicInvalid     bool
+	skin               skin
+	liquidWith         ui.Material
+	onChange           func(string)
 }
 
 // TextArea is a built multiline text field.
@@ -140,9 +144,6 @@ type TextArea struct {
 	ui.Element
 	field ui.Element
 }
-
-// Changed reports whether the text changed in this frame.
-func (ta TextArea) Changed() bool { return ta.field.Changed() }
 
 // Focused reports whether the textarea has keyboard focus.
 func (ta TextArea) Focused() bool { return ta.field.Focused() }
@@ -154,88 +155,97 @@ const (
 	padY       = 8
 	ringW      = 3
 	opacity    = 0.5
-	transition = 150 * time.Millisecond
 )
 
-// New builds a glass multiline textarea editing *value.
-func New(c *ui.Context, value *string, opts ...Option) TextArea {
-	cfg := config{rows: 4}
+// New builds a glass multiline textarea editing value.
+func New(value *ui.Signal[string], opts ...Option) TextArea {
+	c := ui.Current()
+
+	cfg := config{invalid: values.Bool(false), placeholder: values.String(""), rows: 4}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
 		}
 	}
-	if value != nil && cfg.maxLength > 0 {
-		if utf8.RuneCountInString(*value) > cfg.maxLength {
-			runes := []rune(*value)
-			*value = string(runes[:cfg.maxLength])
+	if value == nil {
+		value = ui.NewSignal("")
+	}
+	// The component counts runes (the editor's MaxLength counts UTF-16 units).
+	trim := func(s string) {
+		if cfg.maxLength > 0 && utf8.RuneCountInString(s) > cfg.maxLength {
+			value.Set(string([]rune(s)[:cfg.maxLength]))
 		}
 	}
-
-	t := theme.Resolve(c)
-	radius := t.ControlRadius
+	if cfg.maxLength > 0 {
+		ui.Watch(value.Get, func(s, prev string) { trim(s) })
+	}
+	readTheme := theme.Track(c)
 	height := float32(cfg.rows)*lineHeight + 2*padY
-	hasCounter := cfg.maxLength > 0
-
-	var el, field ui.Element
-	if !hasCounter {
-		el = ui.TextAreaBase(c, value)
-		field = el
-		if !el.Valid() {
-			return TextArea{Element: el, field: field}
-		}
-		field.Height(height).Radius(radius).Padding(padY, padX)
-		styleArea(field, t, cfg)
+	el := ui.Column().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).FocusRing(false).DimDisabled(false)
+	if cfg.maxLength > 0 {
+		el.Style(sty.Height(height+20), sty.Padding(padY, padX, 6, padX), sty.Gap(4))
 	} else {
-		el = ui.Column(c).Height(height + 20).Radius(radius).Padding(padY, padX, 6, padX).Gap(4).
-			FocusRing(false).DimDisabled(false)
-		if !el.Valid() {
-			return TextArea{Element: el}
-		}
-		el.Children(func() {
-			field = ui.TextAreaBase(c, value)
-			if field.Valid() {
-				field.Grow(1).FillWidth().Background(ui.Transparent).Border(0, ui.Transparent).Padding(0)
-				styleArea(field, t, cfg)
-			}
-			count := 0
-			if value != nil {
-				count = utf8.RuneCountInString(*value)
-			}
-			counterColor := t.MutedText
-			if count >= cfg.maxLength {
-				counterColor = t.Destructive
-			}
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d / %d", count, cfg.maxLength)).
-					FontSize(11).TextColor(counterColor).SingleLine()
+		el.Style(sty.Height(height), sty.Padding(padY, padX))
+	}
+	var field ui.Element
+	el.Children(func() {
+		ed := ui.TextAreaBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.readOnly)
+		field = ed.Element.Style(sty.Grow(1), sty.Width(sty.Fill), sty.FontSize(fontSize), sty.Dynamic(func() sty.Attr {
+			t := readTheme()
+			return sty.Of(sty.TextColor(t.Foreground), sty.PlaceholderColor(t.MutedText), sty.CaretColor(t.Foreground))
+		}))
+		if cfg.maxLength > 0 {
+			ed.OnChange(func() { trim(value.Peek()) })
+			count := func() int { return utf8.RuneCountInString(value.Get()) }
+			ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.End)).Children(func() {
+				ui.Text(func() string { return fmt.Sprintf("%d / %d", count(), cfg.maxLength) }).Style(sty.FontSize(11), sty.TextColor(func() sty.Color {
+					t := readTheme()
+					if count() >= cfg.maxLength {
+						return t.Destructive
+					}
+					return t.MutedText
+				}), sty.SingleLine(true))
 			})
-		})
+		}
+	})
+
+	field.FocusRing(false).DimDisabled(false).Disabled(cfg.disabled).Invalid(cfg.invalid)
+	if cfg.name != "" {
+		field.Label(cfg.name)
+	}
+	field.OnChange(func() {
+		el.SetChanged()
+		if cfg.onChange != nil {
+			cfg.onChange(value.Peek())
+		}
+	})
+	border := ui.AnimateColorTo(func() sty.Color {
+		t := readTheme()
+		switch {
+		case cfg.invalid():
+			return t.Destructive
+		case !cfg.disabled && field.Focused():
+			return t.FocusLine
+		case cfg.skin != skinSolid:
+			return sty.Transparent
+		default:
+			return t.FieldEdge
+		}
+	}, motion.Color)
+	if cfg.disabled {
+		el.Style(sty.Opacity(opacity))
+	}
+	glowAt := glow.Track(field)
+	ui.Effect(func() { readTheme(); border.Get(); el.Repaint() })
+	drawGlow := func(p *ui.Painter, t theme.Theme, r, inner ui.Rect) {
+		gs, gx, gy := glowAt()
+		if gs > 0.004 && !cfg.disabled {
+			f, b := field.LayoutBounds(), el.LayoutBounds()
+			glow.Draw(p, inner, max(t.ControlRadius-t.Hairline, 0), r.X+gx+f.X-b.X, r.Y+gy+f.Y-b.Y, gs, t.Dark)
+		}
 	}
 
-	focused := field.Valid() && field.Focused() && !cfg.disabled
-	border := t.FieldEdge
-	switch {
-	case cfg.invalid:
-		border = t.Destructive
-	case focused:
-		border = t.FocusLine
-	case cfg.skin != skinSolid:
-		border = ui.Transparent
-	}
-	border = el.AnimateColor("gg:ta-border", border, motion.Color)
-	on := el.AnimateTo("gg:ta-on", boolFloat(!cfg.disabled), motion.Color)
-	if on < 1 {
-		el.Opacity(opacity + (1-opacity)*on)
-	}
-
-	pressSrc := el
-	if hasCounter && field.Valid() {
-		pressSrc = field
-	}
-	button, held := pressSrc.PressedButton()
-	gs, gx, gy := glow.Apply(el, held && button == 0 && !cfg.disabled)
-	inside := func(r ui.Rect) ui.Rect {
+	inside := func(t theme.Theme, r ui.Rect) ui.Rect {
 		return ui.Rect{X: r.X + t.Hairline, Y: r.Y + t.Hairline,
 			W: max(r.W-2*t.Hairline, 0), H: max(r.H-2*t.Hairline, 0)}
 	}
@@ -254,78 +264,62 @@ func New(c *ui.Context, value *string, opts ...Option) TextArea {
 		default:
 			mat = glass.Glass{}
 		}
-		el.Material(mat).Border(t.Hairline, border)
-		if gs > 0.004 {
-			el.Draw(func(p *ui.Painter, r ui.Rect) {
-				glow.Draw(p, inside(r), max(radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
-			})
-		}
-	} else {
-		if t.ControlBlur > 0 {
-			el.Material(glass.Blur{Radius: t.ControlBlur})
-		}
-		el.Border(t.Hairline, ui.Transparent)
-		fill := t.Field
-		if cfg.disabled {
-			fill = t.Input.Alpha(opacity)
-		}
-		if t.ControlBlur <= 0 {
-			fill = face.FlatFill(c, fill)
-		}
+		el.Material(mat).Style(sty.Dynamic(func() sty.Attr { return sty.BorderWidth(readTheme().Hairline) }), sty.BorderColor(border.Get))
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Draw(p, r, radius, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
-			if gs > 0.004 {
-				glow.Draw(p, inside(r), max(radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			t := ui.Untrack(readTheme)
+			drawGlow(p, t, r, inside(t, r))
+		})
+	} else {
+		ui.Effect(func() {
+			t := readTheme()
+			if t.ControlBlur > 0 {
+				el.Material(glass.Blur{Radius: t.ControlBlur})
+			} else {
+				el.Material(nil)
 			}
 		})
-	}
-
-	invalidRing := el.AnimateTo("gg:ta-invalid", boolFloat(cfg.invalid),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-	if invalidRing > 0.01 {
-		color := theme.Solid(t.Destructive, 20).Alpha(invalidRing)
-		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			d := float32(ringW)
-			p.Stroke(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, radius+d, d)
+		el.Style(sty.Dynamic(func() sty.Attr {
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			color := t.Field
+			if cfg.disabled {
+				color = t.Input.Alpha(opacity)
+			}
+			if t.ControlBlur <= 0 && p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				color = color.Over(bg)
+			}
+			face.Draw(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+			drawGlow(p, t, r, inside(t, r))
 		})
 	}
+	invalid := func() float32 {
+		if cfg.invalid() {
+			return 1
+		}
+		return 0
+	}
+	if cfg.dynamicInvalid {
+		invalid = ui.AnimateTo(invalid, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}).Get
+		ui.Effect(func() { invalid(); el.Repaint() })
+	}
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		alpha := invalid()
+		if alpha <= .01 {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		color := theme.Solid(t.Destructive, 20).Alpha(alpha)
+		d := float32(ringW)
+		p.Border(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, d, t.ControlRadius+d)
+	})
 
 	if !cfg.disabled {
-		follow.Apply(c, el, pressSrc, follow.Options{Max: 1.0, Deform: 0.025})
+		follow.Apply(c, el, field, follow.Options{Max: 1.0, Deform: 0.025})
 	}
 
-	ta := TextArea{Element: el, field: field}
-	if ta.Changed() && cfg.onChange != nil && value != nil {
-		cfg.onChange(*value)
-	}
-	return ta
-}
-
-func styleArea(field ui.Element, t theme.Theme, cfg config) {
-	field.TextColor(t.Foreground).
-		Placeholder(cfg.placeholder).
-		PlaceholderColor(t.MutedText).
-		CaretColor(t.Foreground).
-		FontSize(fontSize).
-		FocusRing(false).
-		DimDisabled(false)
-	if cfg.name != "" {
-		field.Label(cfg.name)
-	}
-	if cfg.readOnly {
-		field.ReadOnly(true)
-	}
-	if cfg.invalid {
-		field.Invalid(true)
-	}
-	if cfg.disabled {
-		field.Disabled(true)
-	}
-}
-
-func boolFloat(b bool) float32 {
-	if b {
-		return 1
-	}
-	return 0
+	return TextArea{Element: el, field: field}
 }

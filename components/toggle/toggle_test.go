@@ -5,24 +5,25 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/theme"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestClickAndOnChange(t *testing.T) {
-	on := false
+	on := ui.NewSignal(false)
 	changes := 0
 	last := false
 	reported := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			sw := toggle.New(c, &on, toggle.Label("Wi-Fi"), toggle.OnChange(func(v bool) {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			sw := toggle.New(on, toggle.Label("Wi-Fi"), toggle.OnChange(func(v bool) {
 				changes++
 				last = v
 			}))
-			reported = reported || sw.Changed()
+			sw.OnChange(func() { reported = true })
 		})
 	}, 200, 100)
 
@@ -38,8 +39,8 @@ func TestClickAndOnChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(200 * time.Millisecond)
-	if !on || !last || changes != 1 || !reported {
-		t.Errorf("after click: on=%v last=%v changes=%d reported=%v; want true, true, 1, true", on, last, changes, reported)
+	if !on.Peek() || !last || changes != 1 || !reported {
+		t.Errorf("after click: on=%v last=%v changes=%d reported=%v; want true, true, 1, true", on.Peek(), last, changes, reported)
 	}
 	info, _ = tt.AccessByRole(ui.RoleSwitch, "Wi-Fi")
 	if !info.Checked {
@@ -48,10 +49,10 @@ func TestClickAndOnChange(t *testing.T) {
 }
 
 func TestKeyboardToggle(t *testing.T) {
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			toggle.New(c, &on, toggle.Label("Bluetooth"))
+	on := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			toggle.New(on, toggle.Label("Bluetooth"))
 		})
 	}, 200, 100)
 
@@ -60,20 +61,20 @@ func TestKeyboardToggle(t *testing.T) {
 		t.Fatal("switch did not take keyboard focus")
 	}
 	tt.Key(0, ui.KeySpace)
-	if !on {
+	if !on.Peek() {
 		t.Error("Space did not toggle switch on")
 	}
 	tt.Key(0, ui.KeySpace)
-	if on {
+	if on.Peek() {
 		t.Error("second Space did not toggle switch off")
 	}
 }
 
 func TestDragToggle(t *testing.T) {
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			toggle.New(c, &on, toggle.Label("Airplane"))
+	on := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			toggle.New(on, toggle.Label("Airplane"))
 		})
 	}, 200, 100)
 	info, ok := tt.AccessByRole(ui.RoleSwitch, "Airplane")
@@ -82,41 +83,41 @@ func TestDragToggle(t *testing.T) {
 	}
 	r := info.Bounds
 	y := r.Y + r.H/2
-	tt.Press(r.X+8, y)
+	tt.Press(ui.Point{X: r.X + 8, Y: y}, 0)
 	tt.Advance(40 * time.Millisecond)
-	tt.Move(r.X+r.W-6, y)
+	tt.MoveTo(ui.Point{X: r.X + r.W - 6, Y: y})
 	tt.Advance(60 * time.Millisecond)
-	tt.Release(r.X+r.W-6, y)
+	tt.Release(ui.Point{X: r.X + r.W - 6, Y: y})
 	tt.Advance(300 * time.Millisecond)
-	if !on {
+	if !on.Peek() {
 		t.Error("dragging knob to right end did not turn switch on")
 	}
 }
 
 func TestDisabled(t *testing.T) {
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			toggle.New(c, &on, toggle.Label("Locked"), toggle.Disabled(true))
+	on := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			toggle.New(on, toggle.Label("Locked"), toggle.Disabled(true))
 		})
 	}, 200, 100)
 	info, ok := tt.AccessByRole(ui.RoleSwitch, "Locked")
 	if !ok || !info.Disabled {
 		t.Fatalf("expected disabled switch, got %+v, found=%v", info, ok)
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	if on {
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
+	if on.Peek() {
 		t.Error("disabled switch should not toggle on click")
 	}
 }
 
 func TestSizes(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Gap(8)).Children(func() {
 			for i, size := range toggle.Sizes {
-				v := true
+				v := ui.NewSignal(true)
 				name := []string{"SM", "MD", "LG"}[i]
-				toggle.New(c, &v, size, toggle.Label(name))
+				toggle.New(v, size, toggle.Label(name))
 			}
 		})
 	}, 200, 160)
@@ -151,11 +152,11 @@ func TestFaces(t *testing.T) {
 		})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			on := true
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
+			on := ui.NewSignal(true)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 					opts := append([]toggle.Option{toggle.Label(tc.name)}, tc.opts...)
-					toggle.New(c, &on, opts...)
+					toggle.New(on, opts...)
 				})
 			}, 200, 100)
 			tt.Advance(200 * time.Millisecond)
@@ -167,14 +168,14 @@ func TestFaces(t *testing.T) {
 }
 
 func TestProgrammaticUpdateDoesNotFireOnChange(t *testing.T) {
-	on := false
+	on := ui.NewSignal(false)
 	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			toggle.New(c, &on, toggle.Label("Sync"), toggle.OnChange(func(bool) { changes++ }))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			toggle.New(on, toggle.Label("Sync"), toggle.OnChange(func(bool) { changes++ }))
 		})
 	}, 200, 100)
-	on = true
+	on.Set(true)
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	if changes != 0 {

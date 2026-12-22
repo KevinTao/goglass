@@ -10,12 +10,13 @@ import (
 )
 
 func TestDatePickerDisablesAndClearsUnmountedCalendar(t *testing.T) {
-	value := time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC)
-	shown, disabled := true, false
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		if shown {
-			datepicker.New(c, &value, datepicker.Name("Report date"), datepicker.Disabled(disabled))
-		}
+	value := ui.NewSignal(time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC))
+	shown := ui.NewSignal(true)
+	disabled := ui.NewSignal(false)
+	tt := ui.NewTesterWith(func() {
+		ui.Show(shown, func() {
+			ui.DynamicOn(disabled.Get, func(v bool) { datepicker.New(value, datepicker.Name("Report date"), datepicker.Disabled(v)) })
+		})
 	}, 410, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetLocale("en-US")
 	open := func() {
@@ -24,22 +25,22 @@ func TestDatePickerDisablesAndClearsUnmountedCalendar(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !tt.HasText("February 2024") {
-			t.Fatal("calendar did not open")
+			t.Fatalf("calendar did not open %v", tt.Texts())
 		}
 	}
 	open()
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, "Report date")
 	if !ok || !trigger.Disabled || tt.HasText("February 2024") {
 		t.Fatal("disabling the trigger should dismiss its calendar")
 	}
-	disabled = false
+	disabled.Set(false)
 	tt.Frame()
 	open()
-	shown = false
+	shown.Set(false)
 	tt.Frame()
-	shown = true
+	shown.Set(true)
 	tt.Frame()
 	if tt.HasText("February 2024") {
 		t.Fatal("remount restored a transient calendar")

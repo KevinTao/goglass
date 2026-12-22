@@ -1,6 +1,6 @@
 // Package datepicker builds a compact control for choosing a single calendar day.
 //
-//	datepicker.New(c, &day, datepicker.Name("Start date"),
+//	datepicker.New(day, datepicker.Name("Start date"),
 //		datepicker.Location(location), datepicker.Min(first), datepicker.Max(last))
 package datepicker
 
@@ -18,11 +18,7 @@ import (
 // DatePicker is the trigger of a single-day calendar.
 type DatePicker struct {
 	ui.Element
-	changed bool
 }
-
-// Changed reports whether the calendar committed a different day this frame.
-func (p DatePicker) Changed() bool { return p.changed }
 
 // Option configures a date picker.
 type Option interface{ apply(*config) }
@@ -86,15 +82,12 @@ func skin(trigger button.Option, panel popover.Option) Option {
 	return optionFunc(func(cfg *config) { cfg.button, cfg.popover = trigger, panel })
 }
 
-type pickerState struct {
-	open   bool
-	cursor time.Time
-}
-
 // New builds a date picker bound to day. Browsing stays in the calendar.
 // Confirming a different date writes it back in the configured location.
 // An empty date remains empty until a selection is confirmed.
-func New(c *ui.Context, day *time.Time, opts ...Option) DatePicker {
+func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
+	c := ui.Current()
+
 	cfg := config{name: "Date"}
 	for _, opt := range opts {
 		if opt != nil {
@@ -104,7 +97,7 @@ func New(c *ui.Context, day *time.Time, opts ...Option) DatePicker {
 
 	var selected time.Time
 	if day != nil {
-		selected = *day
+		selected = day.Peek()
 	}
 	location := cfg.location
 	if location == nil {
@@ -116,61 +109,42 @@ func New(c *ui.Context, day *time.Time, opts ...Option) DatePicker {
 	selected = civilDay(selected, location)
 	limits := bounds{min: civilDay(cfg.min, location), max: civilDay(cfg.max, location)}
 	disabled := cfg.disabled || day == nil || (!limits.min.IsZero() && !limits.max.IsZero() && limits.max.Before(limits.min))
-	label := "Choose date"
-	if !selected.IsZero() {
-		label = formatDate(c, selected, "yMMMd")
+	label := func() string {
+		if day == nil || day.Get().IsZero() {
+			return "Choose date"
+		}
+		return formatDate(c, civilDay(day.Get(), location), "yMMMd")
 	}
-
-	trigger := button.New(c, label, button.Outline, button.SM, cfg.button, button.Name(cfg.name), button.Disabled(disabled)).Element
+	trigger := button.New(label, button.Outline, button.SM, cfg.button, button.Name(cfg.name), button.Disabled(disabled)).Element
 	trigger.Role(ui.RolePopUpButton).HasPopup(ui.PopupGrid).Value(label)
 	picker := DatePicker{Element: trigger}
-	st := ui.Local(trigger, "gg:datepicker", func() pickerState { return pickerState{} })
-	if st == nil {
-		return picker
-	}
 	if disabled {
-		st.open = false
-	}
-	if trigger.Clicked() {
-		st.open = !st.open
-		if st.open {
-			st.cursor = selected
-			if st.cursor.IsZero() {
-				st.cursor = civilDay(c.Now(), location)
-			}
-		}
-	}
-	trigger.Expanded(st.open)
-	if !st.open {
 		return picker
 	}
-
-	st.cursor = limits.clamp(st.cursor)
+	open := ui.NewSignal(false)
+	trigger.OnClick(func() { open.Update(func(v bool) bool { return !v }) })
 	width := float32(280)
-	if w, _ := c.Size(); w > 0 {
+	if w := c.Size().Get().Width; w > 0 {
 		width = min(width, max(w-16, 0))
 	}
-	popover.New(c, trigger, &st.open, func() {
-		buildCalendar(c, st, selected, limits, location, func(next time.Time) {
+	popover.New(trigger, open, func() {
+		selected := civilDay(day.Peek(), location)
+		buildCalendar(c, selected, limits, location, func(next time.Time) {
 			value, ok := localDay(next, location)
-			if !st.open || !ok || !limits.contains(next) {
+			if !open.Peek() || !ok || !limits.contains(next) {
 				return
 			}
-			st.open = false
-			trigger.Expanded(false).Focus()
-			if next.Equal(selected) {
+			open.Set(false)
+			if next.Equal(civilDay(day.Peek(), location)) {
 				return
 			}
-			*day = value
-			picker.changed = true
+			day.Set(value)
 			trigger.SetChanged()
 			if cfg.onChange != nil {
 				cfg.onChange(value)
 			}
 		})
-	}, cfg.popover, popover.Width(width), popover.Padding(10), popover.OnDismiss(func() {
-		trigger.Expanded(false).Focus()
-	}))
+	}, cfg.popover, popover.Width(width), popover.Padding(10), popover.OnDismiss(func() { trigger.Focus() }))
 	return picker
 }
 
