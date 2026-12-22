@@ -4,24 +4,25 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/timebar"
 )
 
 func TestLabelOnTop(t *testing.T) {
-	day := day2026(6, 15)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(pageColor()).Children(func() {
-			timebar.New(c, &day, rng2026(), timebar.Left, timebar.Label("Timeline"))
-			ui.Box(c).Grow(1).FillHeight().Background(ui.Oklch(0.55, 0.16, 25))
+	day := ui.NewSignal(day2026(6, 15))
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(pageColor())).Children(func() {
+			timebar.New(day, rng2026(), timebar.Left, timebar.Label("Timeline"))
+			ui.Box().Style(sty.Grow(1), sty.Height(sty.Fill), sty.Background(sty.Oklch(0.55, 0.16, 25)))
 		})
 	}, 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
 	at := bar.Y + tickAt(bar, true, 365, 165)
-	tt.Move(bar.X+bar.W/2, at)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: at})
 	tt.Advance(300 * time.Millisecond)
 	img := tt.Image()
 	// The label sits to the page's side of a left rail, over the pane.

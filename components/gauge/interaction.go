@@ -4,17 +4,13 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/theme"
 )
-
-type pointerState struct {
-	fraction float32
-	active   bool
-}
 
 type dialFeedback struct {
 	fraction float32
@@ -24,34 +20,39 @@ type dialFeedback struct {
 
 var dialFollow = ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut}
 
-func trackDialPointer(el ui.Element, st *pointerState, fraction float32, active, held, animate bool) dialFeedback {
-	visible, pressed := motion.Bool(active), motion.Bool(active && held)
-	if !animate || st == nil {
-		if st != nil {
-			st.active = false
-		}
-		return dialFeedback{fraction: fraction, visible: visible, pressed: pressed}
-	}
+type pointerFeedback struct {
+	fraction, visible, press *ui.Animated
+	active                   bool
+}
 
+func newFeedback() *pointerFeedback {
+	return &pointerFeedback{fraction: ui.NewAnimated(0, dialFollow), visible: ui.NewAnimated(0, motion.Color), press: ui.NewAnimated(0, motion.Press)}
+}
+
+func (s *pointerFeedback) aim(f float32, active, held, animate bool) {
 	if active {
-		// Land where the pointer enters. A jump across the wrap point of a
-		// full dial must not send the highlight the long way around.
-		if !st.active || math.Abs(float64(fraction-st.fraction)) > 0.5 {
-			el.Jump("gg:gauge-pointer-position", fraction)
+		if !animate || !s.active || math.Abs(float64(f-s.fraction.Target())) > 0.5 {
+			s.fraction.Jump(f)
+		} else {
+			s.fraction.Set(f)
 		}
-		st.fraction = fraction
 	}
-	st.active = active
-	return dialFeedback{
-		fraction: el.AnimateTo("gg:gauge-pointer-position", st.fraction, dialFollow),
-		visible:  el.AnimateTo("gg:gauge-pointer-opacity", visible, motion.Color),
-		pressed:  el.AnimateTo("gg:gauge-pointer-press", pressed, motion.Press),
+	s.active = active
+	if animate {
+		s.visible.Set(motion.Bool(active))
+		s.press.Set(motion.Bool(active && held))
+	} else {
+		s.visible.Jump(motion.Bool(active))
+		s.press.Jump(motion.Bool(active && held))
 	}
+}
+func (s *pointerFeedback) sample() dialFeedback {
+	return dialFeedback{fraction: s.fraction.Peek(), visible: s.visible.Peek(), pressed: s.press.Peek()}
 }
 
 // drawDialPointer lights a small curved patch of the scale. The draw follows
 // the pointer without making an atlas mask each time its angle changes.
-func drawDialPointer(p *ui.Painter, t theme.Theme, cx, cy, radius, width, start, sweep float32, tint ui.Color, feedback dialFeedback) {
+func drawDialPointer(p *ui.Painter, t theme.Theme, cx, cy, radius, width, start, sweep float32, tint sty.Color, feedback dialFeedback) {
 	if feedback.visible <= 0.001 || radius <= 0 || width <= 0 || sweep <= 0 {
 		return
 	}

@@ -3,20 +3,24 @@
 // slider that blooms into a clear magnifying lens while pressed — for mygo's
 // native UI.
 //
-//	pagination.New(c, &app.page, 12,
+//	pagination.New(app.page, 12,
 //		pagination.OnChange(func(p int) { ... }),
 //	)
 package pagination
 
 import (
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -132,11 +136,7 @@ func Pill(pill bool) Option {
 // Pagination is a built pagination element.
 type Pagination struct {
 	ui.Element
-	changed bool
 }
-
-// Changed reports whether the page changed in this frame.
-func (p Pagination) Changed() bool { return p.changed }
 
 var (
 	prevIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`))
@@ -149,12 +149,14 @@ const (
 )
 
 type sliderState struct {
-	ready   bool
-	started bool
-	x, y    float32
-	w, h    float32
-	rects   []ui.Rect
-	pages   []int
+	motion   *lifted.Pane
+	feedback *lifted.Feedback
+	ready    bool
+	started  bool
+	x, y     float32
+	w, h     float32
+	rects    []ui.Rect
+	pages    []int
 
 	press    int // index into page buttons currently pressed, -1 for none
 	dragging bool
@@ -174,8 +176,9 @@ type sliderState struct {
 	glowX, glowY float32
 }
 
-// New builds a glass pagination bar bound to 1-based *page in 1..totalPages.
-func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
+// New builds a glass pagination bar bound to 1-based page in 1..totalPages.
+func New(page *ui.Signal[int], totalPages int, opts ...Option) Pagination {
+	c := ui.Current()
 	cfg := config{size: MD, siblings: 1, pill: true}
 	for _, o := range opts {
 		if o != nil {
@@ -189,166 +192,130 @@ func New(c *ui.Context, page *int, totalPages int, opts ...Option) Pagination {
 		cfg.siblings = 0
 	}
 
-	cur := 1
-	if page != nil {
-		cur = clampPage(*page, totalPages)
-		*page = cur
+	if page == nil {
+		page = ui.NewSignal(1)
 	}
-
-	t := theme.Resolve(c)
+	ui.Watch(page.Get, func(n, _ int) {
+		if v := clampPage(n, totalPages); v != n {
+			page.Set(v)
+		}
+	})
+	readTheme := theme.Track(c)
 	btnH, btnW, fontSize, iconSize, pad := sizeMetrics(cfg.size)
-	itemRadius := btnH / 2
-	radius := (btnH + 2*pad) / 2
-	if !cfg.pill {
-		itemRadius = t.ControlRadius * 0.75
-		radius = itemRadius + pad
+	itemRadiusFor := func(t theme.Theme) float32 {
+		if cfg.pill {
+			return btnH / 2
+		}
+		return t.ControlRadius * 0.75
+	}
+	barRadiusFor := func(t theme.Theme) float32 {
+		if cfg.pill {
+			return (btnH + 2*pad) / 2
+		}
+		return itemRadiusFor(t) + pad
 	}
 
 	// No Clip() on the bar so the pressed/dragged glass slider can bloom and
 	// overflow past the bar's edges cleanly.
-	el := ui.Row(c).Padding(pad).Gap(3).AlignItems(ui.Center).
-		Radius(radius).Role(ui.RoleNavigation).Label("Pagination").
-		TextColor(t.Foreground)
+	el := ui.Row().Style(sty.Padding(pad), sty.Gap(3), sty.Align(sty.Center), sty.Radius(func() float32 { return barRadiusFor(readTheme()) })).Role(ui.RoleNavigation).Label("Pagination").Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !el.Valid() {
 		return Pagination{Element: el}
 	}
 
-	s := ui.Local(el, "gg:pg-state", func() sliderState { return sliderState{press: -1, scale: 1} })
-
+	s := &sliderState{motion: lifted.NewPane(), feedback: lifted.NewFeedback(), press: -1, scale: 1}
+	el.Style(sty.Scale(s.feedback.Lift.Get))
 	barMat, restPaneMat := materials(cfg)
 	if barMat != nil {
 		el.Material(barMat)
 	} else {
-		face.ApplyPane(c, el, t.ControlBlur, t.Control)
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
 	}
 
-	changed := false
+	if cfg.onChange != nil {
+		el.OnChange(func() { cfg.onChange(page.Peek()) })
+	}
 	setPage := func(next int) {
-		if page == nil {
-			return
-		}
 		next = clampPage(next, totalPages)
-		if next != cur {
-			*page = next
-			cur = next
-			changed = true
+		if page.Peek() != next {
+			page.Set(next)
+			el.SetChanged()
 		}
 	}
-
-	items := pageItems(cur, totalPages, cfg.siblings)
-	var pageElems []ui.Element
-	var pageNums []int
-	activeIdx := 0
-
+	items := ui.NewMemoFunc(func() []int { return pageItems(page.Get(), totalPages, cfg.siblings) }, slices.Equal[[]int])
+	button := func() ui.Element {
+		return ui.ButtonBase().Style(sty.Height(btnH), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false)
+	}
+	background := func(btn ui.Element, hidden func() bool) *ui.Signal[bool] {
+		hover := ui.NewSignal(false)
+		btn.OnHover(hover.Set)
+		mix := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !hidden()) }, motion.Color)
+		btn.Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(mix.Get()) }))
+		return hover
+	}
+	arrow := func(label string, icon *ui.SVG, delta int, disabled func() bool) {
+		btn := button().Style(sty.Width(btnW)).Label(label).Disabled(disabled)
+		background(btn, disabled)
+		scale := motion.PressScale(btn, .9)
+		btn.Style(sty.Scale(scale.Get), sty.TextColor(func() sty.Color {
+			t := readTheme()
+			if disabled() {
+				return t.MutedText.Alpha(.45)
+			}
+			return t.Foreground
+		}))
+		btn.Children(func() { ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize)) })
+		btn.OnClick(func() { setPage(page.Peek() + delta) })
+	}
 	el.Children(func() {
-		// Previous button
-		prevDisabled := cur <= 1
-		prev := ui.ButtonBase(c).Size(btnW, btnH).Radius(itemRadius).
-			AlignItems(ui.Center).Justify(ui.Center).
-			FocusRing(false).Label("Previous page")
-		prevHov := prev.AnimateTo("gg:pg-prev-hov", motion.Bool(!prevDisabled && prev.Hovered()), motion.Color)
-		prevSc := motion.PressScale(prev, "gg:pg-prev-press", !prevDisabled && prev.Pressed(), 0.90)
-		if prevDisabled {
-			prev.Disabled(true).TextColor(t.MutedText.Alpha(0.45))
-		} else {
-			prev.Cursor(ui.CursorPointer).TextColor(t.Foreground)
-			if prevHov > 0.01 {
-				prev.Background(t.Hover.Alpha(prevHov))
-			}
-			if prevSc != 1 {
-				prev.Scale(prevSc, prevSc)
-			}
-		}
-		prev.Children(func() {
-			ui.Icon(c, prevIcon).Size(iconSize, iconSize)
-		})
-		if !prevDisabled && prev.Clicked() {
-			setPage(cur - 1)
-		}
-
-		// Page numbers and ellipses
-		for _, pNum := range items {
-			if pNum < 0 {
-				ui.Row(c).Size(btnW*0.8, btnH).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, "…").FontSize(fontSize).TextColor(t.MutedText)
-				})
-				continue
-			}
-			if pNum == cur {
-				activeIdx = len(pageElems)
-			}
-			label := strconv.Itoa(pNum)
-			btn := ui.ButtonBase(c).MinWidth(btnW).Height(btnH).Padding(0, 6).Radius(itemRadius).
-				AlignItems(ui.Center).Justify(ui.Center).
-				FocusRing(false).Cursor(ui.CursorPointer).Label("Page " + label)
-
-			active := pNum == cur
-			hovMix := btn.AnimateTo("gg:pg-hov", motion.Bool(!active && btn.Hovered() && (s == nil || !s.dragging)), motion.Color)
-			if hovMix > 0.01 {
-				btn.Background(t.Hover.Alpha(hovMix))
-			}
-			txtTarget := theme.Solid(t.Foreground, 65)
-			if active || btn.Hovered() {
-				txtTarget = t.Foreground
-			}
-			btn.TextColor(btn.AnimateColor("gg:pg-txt", txtTarget, motion.Color))
-			btn.Children(func() {
-				fw := 500
-				if active {
-					fw = 600
+		arrow("Previous page", prevIcon, -1, func() bool { return page.Get() <= 1 })
+		ui.Dynamic(func() {
+			s.motion.Held = -1
+			s.press = -1
+			s.dragging = false
+			var pageElems []ui.Element
+			var pageNums []int
+			for _, pNum := range items.Get() {
+				if pNum < 0 {
+					ui.Row().Style(sty.Width(btnW*.8), sty.Height(btnH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() { ui.Text("…").Style(sty.FontSize(fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText })) })
+					continue
 				}
-				ui.Text(c, label).FontSize(fontSize).FontWeight(fw).SingleLine()
-			})
-			if btn.Clicked() && (s == nil || !s.dragging) {
-				setPage(pNum)
+				label := strconv.Itoa(pNum)
+				active := func() bool { return page.Get() == pNum }
+				btn := button().Style(sty.MinWidth(btnW), sty.Padding(0, 6)).Label("Page " + label).AccessSelected(active)
+				hover := background(btn, active)
+				color := ui.AnimateColorTo(func() sty.Color {
+					t := readTheme()
+					if active() || hover.Get() {
+						return t.Foreground
+					}
+					return theme.Solid(t.Foreground, 65)
+				}, motion.Color)
+				btn.Style(sty.TextColor(color.Get))
+				btn.Children(func() {
+					ui.Text(label).Style(sty.FontSize(fontSize), sty.FontWeight(func() sty.Weight {
+						if active() {
+							return 600
+						}
+						return 500
+					}), sty.SingleLine(true))
+				})
+				btn.OnClick(func() {
+					if !s.dragging {
+						setPage(pNum)
+					}
+				})
+				pageElems = append(pageElems, btn)
+				pageNums = append(pageNums, pNum)
 			}
-			pageElems = append(pageElems, btn)
-			pageNums = append(pageNums, pNum)
-		}
-
-		// Next button
-		nextDisabled := cur >= totalPages
-		next := ui.ButtonBase(c).Size(btnW, btnH).Radius(itemRadius).
-			AlignItems(ui.Center).Justify(ui.Center).
-			FocusRing(false).Label("Next page")
-		nextHov := next.AnimateTo("gg:pg-next-hov", motion.Bool(!nextDisabled && next.Hovered()), motion.Color)
-		nextSc := motion.PressScale(next, "gg:pg-next-press", !nextDisabled && next.Pressed(), 0.90)
-		if nextDisabled {
-			next.Disabled(true).TextColor(t.MutedText.Alpha(0.45))
-		} else {
-			next.Cursor(ui.CursorPointer).TextColor(t.Foreground)
-			if nextHov > 0.01 {
-				next.Background(t.Hover.Alpha(nextHov))
-			}
-			if nextSc != 1 {
-				next.Scale(nextSc, nextSc)
-			}
-		}
-		next.Children(func() {
-			ui.Icon(c, nextIcon).Size(iconSize, iconSize)
+			s.motion.Mount(el, pageElems, func() { page.Get() }, func(time.Time) bool {
+				updateSlider(c, el, s, pageElems, pageNums, slices.Index(pageNums, page.Peek()), setPage)
+				return s.feedback.Moving()
+			}, nil)
 		})
-		if !nextDisabled && next.Clicked() {
-			setPage(cur + 1)
-		}
+		arrow("Next page", nextIcon, 1, func() bool { return page.Get() >= totalPages })
 	})
-
-	// Update activeIdx in case a click changed cur during Children.
-	for i, pNum := range pageNums {
-		if pNum == cur {
-			activeIdx = i
-			break
-		}
-	}
-
-	if s != nil {
-		updateSlider(c, el, s, pageElems, pageNums, activeIdx, setPage)
-		drawSlider(el, t, cfg, radius, itemRadius, s, barMat == nil, restPaneMat)
-	}
-
-	if changed && cfg.onChange != nil {
-		cfg.onChange(cur)
-	}
-	return Pagination{Element: el, changed: changed}
+	drawSlider(el, readTheme, cfg, barRadiusFor, itemRadiusFor, s, barMat == nil, restPaneMat)
+	return Pagination{Element: el}
 }
 
 func updateSlider(
@@ -360,7 +327,10 @@ func updateSlider(
 	activeIdx int,
 	setPage func(int),
 ) {
-	rects := make([]ui.Rect, len(elems))
+	rects := s.rects
+	if len(rects) != len(elems) {
+		rects = make([]ui.Rect, len(elems))
+	}
 	ready := len(elems) > 0
 	for i := range elems {
 		r, ok := localBounds(elems[i], bar)
@@ -373,18 +343,12 @@ func updateSlider(
 	if ready {
 		s.rects = rects
 		s.pages = pages
-
-		pressed := -1
-		for i := range elems {
-			if button, held := elems[i].PressedButton(); held && button == 0 {
-				pressed = i
-			}
-		}
+		pressed := s.motion.Held
 
 		if s.press < 0 {
 			if pressed >= 0 {
 				s.press = pressed
-				px, _, _ := elems[pressed].PointerPosition()
+				px := s.motion.Point.X
 				s.startX = rects[pressed].X + px
 				s.pointerX = s.startX
 				s.grab = 0
@@ -397,10 +361,10 @@ func updateSlider(
 				}
 				s.dragging = false
 			}
-		} else if s.press >= len(elems) || elems[s.press].PressCanceled() {
+		} else if s.press >= len(elems) || s.motion.Canceled {
 			s.press = -1
 			s.dragging = false
-		} else if _, held := elems[s.press].PressedButton(); !held {
+		} else if s.motion.Held < 0 {
 			if s.dragging {
 				if idx, ok := nearestRect(rects, s.pointerX-s.grab); ok && idx < len(pages) {
 					setPage(pages[idx])
@@ -410,7 +374,7 @@ func updateSlider(
 			s.press = -1
 			s.dragging = false
 		} else {
-			px, _, _ := elems[s.press].PointerPosition()
+			px := s.motion.Point.X
 			s.pointerX = rects[s.press].X + px
 			if !s.dragging && abs32(s.pointerX-s.startX) > 3 {
 				s.dragging = true
@@ -424,8 +388,8 @@ func updateSlider(
 		}
 		if s.press >= 0 && !s.dragging {
 			if !s.started {
-				s.x = bar.Jump("gg:pg-x", rects[idx].X)
-				s.w = bar.Jump("gg:pg-w", rects[idx].W)
+				s.motion.Jump(rects[idx])
+				s.x, s.y, s.w, s.h = s.motion.Bounds()
 			}
 			idx = s.press
 		}
@@ -455,48 +419,42 @@ func updateSlider(
 			spring = s.slide
 		}
 
-		s.x = bar.AnimateTo("gg:pg-x", target.X, spring)
-		s.y = bar.AnimateTo("gg:pg-y", target.Y, spring)
-		s.w = bar.AnimateTo("gg:pg-w", target.W, spring)
-		s.h = bar.AnimateTo("gg:pg-h", target.H, spring)
+		if !s.started {
+			s.motion.Jump(target)
+		} else {
+			s.motion.Move(target, spring)
+		}
+		s.x, s.y, s.w, s.h = s.motion.Bounds()
 		s.started = true
 		s.ready = true
 
-		vel := bar.Velocity("gg:pg-x") + bar.Velocity("gg:pg-w")/2
+		vel := s.motion.X.Velocity() + s.motion.W.Velocity()/2
 		s.stretch, s.lead = motion.VelocityDeform(vel, motion.PaginationDeform)
 	}
 
-	if c.Preferences().ReduceMotion {
-		s.bloom = motion.Bool(s.press >= 0 || s.dragging)
-		if s.scale != 1 {
-			s.scale = 1
-			bar.Scale(1, 1)
-		}
-	} else {
-		active := s.press >= 0 || s.dragging
-		s.bloom = motion.PressBloom(bar, "gg:pg-bloom", active)
-		s.scale = motion.BarScale(bar, "gg:pg-scale", active, pressScale)
-		if s.scale != 1 {
-			bar.Scale(s.scale, s.scale)
-		}
-	}
-
-	s.glow, s.glowX, s.glowY = glow.Apply(bar, s.press >= 0)
+	active := s.press >= 0 || s.dragging
+	s.feedback.Update(s.motion, bar, elems, active && !c.Preferences().ReduceMotion, active, pressScale)
+	s.bloom, s.scale = s.feedback.Bloom.Peek(), s.feedback.Lift.Peek()
+	s.glow, s.glowX, s.glowY = s.feedback.Glow.Peek(), s.feedback.X, s.feedback.Y
 }
 
 func drawSlider(
 	bar ui.Element,
-	t theme.Theme,
+	readTheme func() theme.Theme,
 	cfg config,
-	barRadius, pillRadius float32,
+	barRadiusFor, pillRadiusFor func(theme.Theme) float32,
 	s *sliderState,
 	drawSolidBar bool,
 	restPaneMat ui.Material,
 ) {
+	ui.Effect(func() { readTheme(); bar.Repaint() })
 	// Pass 1 (under page numbers): bar border/rim + at-rest glass slider + pointer glow.
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		barRadius := barRadiusFor(t)
+		pillRadius := pillRadiusFor(t)
 		if drawSolidBar {
-			face.Draw(p, r, barRadius, t.Hairline, ui.Color{}, t.Border, []face.Line{
+			face.Draw(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
 			}, 1)
 		}
@@ -530,10 +488,10 @@ func drawSlider(
 							p.FillGradient(box, ui.LinearGradient{
 								Angle: 180,
 								Stops: []ui.GradientStop{
-									{Color: ui.RGB(255, 255, 255).Alpha(topSheen * b), At: 0},
-									{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * b), At: 0.36},
-									{Color: ui.Transparent, At: 0.62},
-									{Color: ui.RGB(255, 255, 255).Alpha(botBounce * b), At: 1},
+									{Color: sty.RGB(255, 255, 255).Alpha(topSheen * b), At: 0},
+									{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * b), At: 0.36},
+									{Color: sty.Transparent, At: 0.62},
+									{Color: sty.RGB(255, 255, 255).Alpha(botBounce * b), At: 1},
 								},
 							}, 0)
 						})
@@ -546,7 +504,7 @@ func drawSlider(
 
 			lean := clamp32(-s.lead*1.4, -16, 16)
 			if lean != 0 {
-				p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paintRest)
+				p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paintRest)
 			} else {
 				paintRest()
 			}
@@ -564,6 +522,8 @@ func drawSlider(
 		if cfg.skin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
 			return
 		}
+		t := ui.Untrack(readTheme)
+		pillRadius := pillRadiusFor(t)
 		box := sliderBox(r, s)
 		rad := sliderRadius(box, s, pillRadius, cfg.pill)
 		radii := corner.Uniform(rad)
@@ -591,16 +551,16 @@ func drawSlider(
 			}
 			// Crisp specular edge rim so the magnified transparent lens reads clearly
 			// even over uniform backdrops.
-			rim := ui.RGB(255, 255, 255).Alpha(0.55 * b)
+			rim := sty.RGB(255, 255, 255).Alpha(0.55 * b)
 			if t.Dark {
-				rim = ui.RGB(255, 255, 255).Alpha(0.38 * b)
+				rim = sty.RGB(255, 255, 255).Alpha(0.38 * b)
 			}
-			p.Stroke(box, rim, rad, max(t.Hairline, 1))
+			p.Border(box, rim, max(t.Hairline, 1), rad)
 		}
 
 		lean := clamp32(-s.lead*1.5, -18, 18)
 		if lean != 0 {
-			p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paintLens)
+			p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paintLens)
 		} else {
 			paintLens()
 		}
@@ -695,10 +655,10 @@ func materials(cfg config) (bar, restPane ui.Material) {
 		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
 		return liquid.Material{
-				Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
-			}, liquid.Material{
-				Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
-			}
+			Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
+		}, liquid.Material{
+			Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
+		}
 	case skinCustom:
 		return cfg.face, glass.Glass{Style: glass.Regular}
 	}

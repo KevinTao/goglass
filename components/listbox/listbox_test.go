@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/badge"
@@ -28,19 +29,17 @@ func sampleItems() []Item {
 
 func TestListboxRenderAndSelect(t *testing.T) {
 	items := sampleItems()
-	sel := 0
+	sel := ui.NewSignal(0)
 	var gotSelect int = -1
 	var changedCount int
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		lb := New(c, &sel, items,
+	tt := ui.NewTester(func() {
+		lb := New(sel, items,
 			Name("Proxy nodes"),
 			Columns(3),
 			OnSelect(func(i int) { gotSelect = i }),
 		)
-		if lb.Changed() {
-			changedCount++
-		}
+		lb.OnChange(func() { changedCount++ })
 	}, 720, 260)
 
 	if tt.Image() == nil {
@@ -52,10 +51,10 @@ func TestListboxRenderAndSelect(t *testing.T) {
 		}
 	}
 
-	if _, ok := tt.AccessByRole(ui.RoleListBox, "Proxy nodes"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleList, "Proxy nodes"); !ok {
 		t.Fatal("missing RoleListBox container")
 	}
-	if opt, ok := tt.AccessByRole(ui.RoleOption, "Singapore 03 TR"); !ok || !opt.Selected || !opt.Selectable || opt.Description != "366 ms" {
+	if opt, ok := tt.AccessByRole(ui.RoleListItem, "Singapore 03 TR"); !ok || !opt.Selected || !opt.Selectable || opt.Description != "366 ms" {
 		t.Fatalf("expected Singapore 03 TR selected with description 366 ms, got ok=%v opt=%+v", ok, opt)
 	}
 
@@ -63,20 +62,20 @@ func TestListboxRenderAndSelect(t *testing.T) {
 	if err := tt.Click("Hong Kong 13"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != 2 || gotSelect != 2 || changedCount != 1 {
-		t.Fatalf("expected sel=2 gotSelect=2 changedCount=1, got sel=%d gotSelect=%d changedCount=%d", sel, gotSelect, changedCount)
+	if sel.Peek() != 2 || gotSelect != 2 || changedCount != 1 {
+		t.Fatalf("expected sel=2 gotSelect=2 changedCount=1, got sel=%d gotSelect=%d changedCount=%d", sel.Peek(), gotSelect, changedCount)
 	}
-	if opt, ok := tt.AccessByRole(ui.RoleOption, "Hong Kong 13"); !ok || !opt.Selected {
+	if opt, ok := tt.AccessByRole(ui.RoleListItem, "Hong Kong 13"); !ok || !opt.Selected {
 		t.Fatalf("expected Hong Kong 13 selected after click")
 	}
 
 	// Clicking a disabled option must not change selection.
-	if opt, ok := tt.AccessByRole(ui.RoleOption, "Japan 03"); !ok || !opt.Disabled {
+	if opt, ok := tt.AccessByRole(ui.RoleListItem, "Japan 03"); !ok || !opt.Disabled {
 		t.Fatalf("expected Japan 03 disabled in accessibility tree")
 	}
 	_ = tt.Click("Japan 03")
-	if sel != 2 {
-		t.Fatalf("clicking disabled item changed sel to %d", sel)
+	if sel.Peek() != 2 {
+		t.Fatalf("clicking disabled item changed sel to %d", sel.Peek())
 	}
 }
 
@@ -98,14 +97,14 @@ func TestListboxSkinsThemesAndSizes(t *testing.T) {
 			for _, sz := range Sizes {
 				name := fmt.Sprintf("dark=%v/%s/%s", dark, sk.name, sz.String())
 				t.Run(name, func(t *testing.T) {
-					sel := 1
+					sel := ui.NewSignal(1)
 					th := theme.Light().UI()
 					if dark {
 						th = theme.Dark().UI()
 					}
-					tt := ui.NewTester(func(c *ui.Context) {
-						ui.Themed(c, th).Fill().Padding(16).Children(func() {
-							New(c, &sel, items, sz, sk.opt, Pill(sz == SM), Tint(ui.RGB(80, 160, 255)))
+					tt := ui.NewTester(func() {
+						ui.Themed(th).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+							New(sel, items, sz, sk.opt, Pill(sz == SM), Tint(sty.RGB(80, 160, 255)))
 						})
 					}, 680, 240)
 					if tt.Image() == nil {
@@ -122,12 +121,13 @@ func TestListboxSkinsThemesAndSizes(t *testing.T) {
 
 func TestListboxFilterAndEmpty(t *testing.T) {
 	items := sampleItems()
-	sel := 0
-	query := "hong kong"
+	sel := ui.NewSignal(0)
+	query := ui.NewSignal("hong kong")
+	var lb Listbox
 	var selectedIdx int = -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, &sel, items,
+	tt := ui.NewTester(func() {
+		lb = New(sel, items,
 			Filter(query),
 			EmptyText("No matching nodes"),
 			OnSelect(func(i int) { selectedIdx = i }),
@@ -145,12 +145,12 @@ func TestListboxFilterAndEmpty(t *testing.T) {
 	if err := tt.Click("Hong Kong 06"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != 3 || selectedIdx != 3 {
-		t.Fatalf("expected original index 3, got sel=%d cb=%d", sel, selectedIdx)
+	if sel.Peek() != 3 || selectedIdx != 3 {
+		t.Fatalf("expected original index 3, got sel=%d cb=%d", sel.Peek(), selectedIdx)
 	}
 
 	// Filter to zero results shows EmptyText.
-	query = "antarctica"
+	query.Set("antarctica")
 	tt.Frame()
 	if !tt.HasText("No matching nodes") {
 		t.Fatal("expected EmptyText when filter matches nothing")
@@ -158,7 +158,8 @@ func TestListboxFilterAndEmpty(t *testing.T) {
 
 	// Empty slice also renders safely.
 	items = nil
-	query = ""
+	lb.SetItems(items)
+	query.Set("")
 	tt.Frame()
 	if !tt.HasText("No matching nodes") {
 		t.Fatal("expected EmptyText when items is nil")
@@ -174,17 +175,17 @@ func TestListboxAutoColumnsAndVirtualScroll(t *testing.T) {
 			Meta:  fmt.Sprintf("%d ms", 20+i),
 		}
 	}
-	sel := 0
-	var scroll ui.ScrollState
+	sel := ui.NewSignal(0)
+	scroll := ui.NewScrollState()
 	var st *listboxState
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		lb := New(c, &sel, items,
+	tt := ui.NewTester(func() {
+		lb := New(sel, items,
 			MinColumnWidth(180),
 			MaxHeight(180),
-			Scroll(&scroll),
+			Scroll(scroll),
 		)
-		st = ui.Local(lb.Element, "gg:listbox-state", func() listboxState { return listboxState{} })
+		st = lb.state
 	}, 640, 260)
 
 	tt.Frame()
@@ -200,7 +201,7 @@ func TestListboxAutoColumnsAndVirtualScroll(t *testing.T) {
 	}
 
 	// Scroll down to bottom and verify last item becomes visible.
-	scroll.Y = 5000
+	scroll.ScrollTo(0, 5000)
 	tt.Frame()
 	if !tt.HasText("Node 119") {
 		t.Fatal("expected Node 119 visible after scrolling to bottom")
@@ -209,10 +210,10 @@ func TestListboxAutoColumnsAndVirtualScroll(t *testing.T) {
 
 func TestListboxKeyboardNavigation(t *testing.T) {
 	items := sampleItems()
-	sel := 0
+	sel := ui.NewSignal(0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, &sel, items, Columns(3), Animated(false))
+	tt := ui.NewTester(func() {
+		New(sel, items, Columns(3), Animated(false))
 	}, 720, 260)
 
 	if err := tt.Click("Singapore 03 TR"); err != nil {
@@ -220,33 +221,33 @@ func TestListboxKeyboardNavigation(t *testing.T) {
 	}
 	// Focus is on index 0; Right moves to index 1.
 	tt.Key(0, ui.KeyRight)
-	if sel != 1 {
-		t.Fatalf("expected KeyRight to select 1, got %d", sel)
+	if sel.Peek() != 1 {
+		t.Fatalf("expected KeyRight to select 1, got %d", sel.Peek())
 	}
 	// Down from index 0 moves by +3 to index 3.
 	tt.Key(0, ui.KeyDown)
-	if sel != 3 {
-		t.Fatalf("expected KeyDown to select 3, got %d", sel)
+	if sel.Peek() != 3 {
+		t.Fatalf("expected KeyDown to select 3, got %d", sel.Peek())
 	}
 }
 
 func TestListboxMotionAndPreferences(t *testing.T) {
 	items := sampleItems()
-	sel := 0
+	sel := ui.NewSignal(0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, &sel, items, Columns(3))
+	tt := ui.NewTester(func() {
+		New(sel, items, Columns(3))
 	}, 720, 240)
 
-	opt, ok := tt.AccessByRole(ui.RoleOption, "Singapore 01")
+	opt, ok := tt.AccessByRole(ui.RoleListItem, "Singapore 01")
 	if !ok {
 		t.Fatal("missing Singapore 01")
 	}
 	cx := opt.Bounds.X + opt.Bounds.W/2
 	cy := opt.Bounds.Y + opt.Bounds.H/2
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Advance(60 * time.Millisecond)
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Advance(40 * time.Millisecond)
 	if tt.Image() == nil {
 		t.Fatal("expected image mid-press")
@@ -263,8 +264,8 @@ func TestListboxMotionAndPreferences(t *testing.T) {
 func TestListboxNilSelectedFiresCallback(t *testing.T) {
 	items := sampleItems()
 	got := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, nil, items, Columns(3), OnSelect(func(i int) { got = i }))
+	tt := ui.NewTester(func() {
+		New(nil, items, Columns(3), OnSelect(func(i int) { got = i }))
 	}, 720, 240)
 	if err := tt.Click("Hong Kong 06"); err != nil {
 		t.Fatal(err)
@@ -275,53 +276,49 @@ func TestListboxNilSelectedFiresCallback(t *testing.T) {
 }
 
 func TestListboxCustomSlotsAndChildButton(t *testing.T) {
-	sel := 0
+	sel := ui.NewSignal(0)
 	pinged := 0
 	var renderSelected []bool
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		renderSelected = renderSelected[:0]
 		items := []Item{
 			{
 				ID:    "node-a",
 				Label: "Singapore 03",
 				Meta:  "366 ms",
-				Leading: func(c *ui.Context) {
-					badge.New(c, "SG", badge.SM, badge.Secondary)
+				Leading: func() {
+					badge.New("SG", badge.SM, badge.Secondary)
 				},
-				Trailing: func(c *ui.Context) {
-					if button.New(c, "Ping A", button.Ghost, button.XS).Clicked() {
-						pinged++
-					}
+				Trailing: func() {
+					button.New("Ping A", button.Ghost, button.XS).OnClick(func() { pinged++ })
 				},
 			},
 			{
 				ID:    "node-b",
 				Label: "Tokyo 01",
 				Meta:  "120 ms",
-				Trailing: func(c *ui.Context) {
-					if button.New(c, "Ping B", button.Ghost, button.XS).Clicked() {
-						pinged++
-					}
+				Trailing: func() {
+					button.New("Ping B", button.Ghost, button.XS).OnClick(func() { pinged++ })
 				},
 			},
 			{
 				ID:    "node-c",
 				Label: "Custom Node",
-				Render: func(c *ui.Context, selected bool) {
+				Render: func(selected bool) {
 					renderSelected = append(renderSelected, selected)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Text(c, "Custom Title").FontSize(13).SingleLine()
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0)).Children(func() {
+						ui.Text("Custom Title").Style(sty.FontSize(13), sty.SingleLine(true))
 						if selected {
-							ui.Text(c, "Active").FontSize(11).SingleLine()
+							ui.Text("Active").Style(sty.FontSize(11), sty.SingleLine(true))
 						} else {
-							ui.Text(c, "Idle").FontSize(11).SingleLine()
+							ui.Text("Idle").Style(sty.FontSize(11), sty.SingleLine(true))
 						}
 					})
 				},
 			},
 		}
-		New(c, &sel, items, Columns(1), RowHeight(48))
+		New(sel, items, Columns(1), RowHeight(48))
 	}, 420, 260)
 
 	if !tt.HasText("SG") || !tt.HasText("Ping B") || !tt.HasText("Custom Title") || !tt.HasText("Idle") {
@@ -336,16 +333,16 @@ func TestListboxCustomSlotsAndChildButton(t *testing.T) {
 	if pinged != 1 {
 		t.Fatalf("expected child button click count 1, got %d", pinged)
 	}
-	if sel != 0 {
-		t.Fatalf("clicking child button should not select row 1, got sel=%d", sel)
+	if sel.Peek() != 0 {
+		t.Fatalf("clicking child button should not select row 1, got sel=%d", sel.Peek())
 	}
 
 	// Clicking the custom Render item selects it and updates its selected flag.
 	if err := tt.Click("Custom Node"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != 2 {
-		t.Fatalf("expected sel=2 after clicking Custom Node, got %d", sel)
+	if sel.Peek() != 2 {
+		t.Fatalf("expected sel=2 after clicking Custom Node, got %d", sel.Peek())
 	}
 	if !tt.HasText("Active") {
 		t.Fatal("expected Render callback to receive selected=true")
@@ -353,8 +350,8 @@ func TestListboxCustomSlotsAndChildButton(t *testing.T) {
 }
 
 func TestListboxStickySectionHeaders(t *testing.T) {
-	sel := 0
-	var sc ui.ScrollState
+	sel := ui.NewSignal(0)
+	sc := ui.NewScrollState()
 	items := []Item{
 		{ID: "a1", Section: "Section A", Label: "Alpha 1"},
 		{ID: "a2", Section: "Section A", Label: "Alpha 2"},
@@ -366,12 +363,12 @@ func TestListboxStickySectionHeaders(t *testing.T) {
 		{ID: "b4", Section: "Section B", Label: "Beta 4"},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, &sel, items,
+	tt := ui.NewTester(func() {
+		New(sel, items,
 			Columns(2),
 			RowHeight(100),
 			MaxHeight(220),
-			Scroll(&sc),
+			Scroll(sc),
 			Highlight(false),
 			StickyHeaders(true),
 		)
@@ -384,7 +381,7 @@ func TestListboxStickySectionHeaders(t *testing.T) {
 	topY := hdrA.Bounds.Y
 
 	// Scroll halfway through Section A: Section A heading must remain pinned at topY.
-	sc.Y = 70
+	sc.ScrollTo(0, 70)
 	tt.Frame()
 	hdrA, ok = tt.AccessByRole(ui.RoleHeading, "Section A")
 	if !ok {
@@ -395,7 +392,7 @@ func TestListboxStickySectionHeaders(t *testing.T) {
 	}
 
 	// Scroll well into Section B: Section B heading must now be pinned at topY.
-	sc.Y = 290
+	sc.ScrollTo(0, 290)
 	tt.Frame()
 	hdrB, ok := tt.AccessByRole(ui.RoleHeading, "Section B")
 	if !ok {
@@ -408,8 +405,8 @@ func TestListboxStickySectionHeaders(t *testing.T) {
 	if err := tt.Click("Beta 2"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != 5 {
-		t.Fatalf("expected sel=5 after clicking Beta 2, got %d", sel)
+	if sel.Peek() != 5 {
+		t.Fatalf("expected sel=5 after clicking Beta 2, got %d", sel.Peek())
 	}
 }
 
@@ -426,8 +423,8 @@ func TestOverscanForRow(t *testing.T) {
 }
 
 func TestListboxSectionHeaderOffset(t *testing.T) {
-	sel := 0
-	var sc ui.ScrollState
+	sel := ui.NewSignal(0)
+	sc := ui.NewScrollState()
 	const offset float32 = 12
 	items := []Item{
 		{ID: "a1", Section: "Section A", Label: "Alpha 1"},
@@ -438,13 +435,13 @@ func TestListboxSectionHeaderOffset(t *testing.T) {
 		{ID: "b2", Section: "Section B", Label: "Beta 2"},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		New(c, &sel, items,
+	tt := ui.NewTester(func() {
+		New(sel, items,
 			Frameless(true),
 			Columns(2),
 			RowHeight(100),
 			MaxHeight(220),
-			Scroll(&sc),
+			Scroll(sc),
 			Highlight(false),
 			StickyHeaders(true),
 			SectionHeaderOffset(offset),
@@ -461,7 +458,7 @@ func TestListboxSectionHeaderOffset(t *testing.T) {
 
 	// Scroll down 50 DIP: Section A heading stays pinned at y=offset while
 	// Alpha 1 scrolls past the floating header above y=offset.
-	sc.Y = 50
+	sc.ScrollTo(0, 50)
 	tt.Frame()
 	hdrA, ok = tt.AccessByRole(ui.RoleHeading, "Section A")
 	if !ok {
@@ -470,7 +467,7 @@ func TestListboxSectionHeaderOffset(t *testing.T) {
 	if hdrA.Bounds.Y < offset-1 || hdrA.Bounds.Y > offset+1 {
 		t.Fatalf("expected Section A heading pinned at y=%.1f, got %.1f", offset, hdrA.Bounds.Y)
 	}
-	alpha1, ok := tt.AccessByRole(ui.RoleOption, "Alpha 1")
+	alpha1, ok := tt.AccessByRole(ui.RoleListItem, "Alpha 1")
 	if !ok {
 		t.Fatal("Alpha 1 missing while partially scrolled past top margin")
 	}

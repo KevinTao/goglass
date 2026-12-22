@@ -5,21 +5,22 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 // bar is a view with one tab bar of three tabs, for the tests to reach.
-func bar(selected *int, opts ...tabs.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			tabs.New(c, selected, []tabs.Item{
+func bar(selected *ui.Signal[int], opts ...tabs.Option) func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			tabs.New(selected, []tabs.Item{
 				{Label: "Overview"},
 				{Label: "Analytics"},
 				{Label: "Reports"},
@@ -29,13 +30,13 @@ func bar(selected *int, opts ...tabs.Option) func(*ui.Context) {
 }
 
 func TestClickChoosesATab(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	if err := tt.Click("Analytics"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 1 {
-		t.Errorf("clicking Analytics chose tab %d", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("clicking Analytics chose tab %d", selected.Peek())
 	}
 	if a, ok := tt.AccessByRole(ui.RoleTab, "Analytics"); !ok || !a.Selected {
 		t.Errorf("Analytics reads as %+v, found %v; want it selected", a, ok)
@@ -46,18 +47,18 @@ func TestClickChoosesATab(t *testing.T) {
 }
 
 func TestChangedAndOnChange(t *testing.T) {
-	selected, changes, last, reported := 0, 0, -1, false
-	view := func(c *ui.Context) {
-		t := tabs.New(c, &selected, []tabs.Item{{Label: "One"}, {Label: "Two"}},
+	selected, changes, last, reported := ui.NewSignal(0), 0, -1, false
+	view := func() {
+		t := tabs.New(selected, []tabs.Item{{Label: "One"}, {Label: "Two"}},
 			tabs.OnChange(func(i int) { changes++; last = i }))
-		reported = reported || t.Changed()
+		t.OnChange(func() { reported = true })
 	}
 	tt := ui.NewTester(view, 320, 100)
 	if err := tt.Click("Two"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 1 {
-		t.Fatalf("selected = %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Fatalf("selected = %d; want 1", selected.Peek())
 	}
 	if changes != 1 || last != 1 {
 		t.Errorf("OnChange ran %d times, last %d; want once with 1", changes, last)
@@ -68,35 +69,35 @@ func TestChangedAndOnChange(t *testing.T) {
 }
 
 func TestKeyboard(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.Key(0, ui.KeyTab)
-	if selected != 0 {
-		t.Fatalf("Tab alone chose %d", selected)
+	if selected.Peek() != 0 {
+		t.Fatalf("Tab alone chose %d", selected.Peek())
 	}
 	tt.Key(0, ui.KeyRight)
-	if selected != 1 {
-		t.Errorf("Right chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("Right chose %d; want 1", selected.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if selected != 2 {
-		t.Errorf("End chose %d; want 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("End chose %d; want 2", selected.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
-	if selected != 0 {
-		t.Errorf("Home chose %d; want 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("Home chose %d; want 0", selected.Peek())
 	}
 	tt.Key(0, ui.KeyLeft)
-	if selected != 2 {
-		t.Errorf("Left from the first chose %d; want the last, 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("Left from the first chose %d; want the last, 2", selected.Peek())
 	}
 }
 
 func TestDisabledTab(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			tabs.New(c, &selected, []tabs.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			tabs.New(selected, []tabs.Item{
 				{Label: "Overview"},
 				{Label: "Settings", Disabled: true},
 			})
@@ -107,14 +108,14 @@ func TestDisabledTab(t *testing.T) {
 		t.Errorf("the disabled tab reads as %+v, found %v", a, ok)
 	}
 	tt.Click("Settings")
-	if selected != 0 {
-		t.Errorf("a disabled tab was chosen: %d", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a disabled tab was chosen: %d", selected.Peek())
 	}
 	// And the keys step past it, round to the first.
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
-	if selected != 0 {
-		t.Errorf("Right chose the disabled tab: %d", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("Right chose the disabled tab: %d", selected.Peek())
 	}
 }
 
@@ -123,10 +124,10 @@ func TestSizes(t *testing.T) {
 		size tabs.Size
 		want float32
 	}{{tabs.SM, 28}, {tabs.MD, 32}, {tabs.LG, 36}} {
-		selected := 0
-		view := func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() {
-				tabs.New(c, &selected, tabs.Labels("One", "Two"), tc.size, tabs.Name(tc.size.String()))
+		selected := ui.NewSignal(0)
+		view := func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+				tabs.New(selected, tabs.Labels("One", "Two"), tc.size, tabs.Name(tc.size.String()))
 			})
 		}
 		tt := ui.NewTester(view, 320, 100)
@@ -144,10 +145,10 @@ func TestSizes(t *testing.T) {
 }
 
 func TestIconTab(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			tabs.New(c, &selected, []tabs.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			tabs.New(selected, []tabs.Item{
 				{Label: "Overview", Leading: ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/></svg>`))},
 				{Name: "Settings", Leading: ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg>`))},
 			})
@@ -166,8 +167,8 @@ func TestIconTab(t *testing.T) {
 }
 
 func TestAccessibleTabList(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	a, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
 	if !ok {
 		t.Fatal("no tab list named Sections")
@@ -186,8 +187,8 @@ func TestAccessibleTabList(t *testing.T) {
 // the muted fill over the page, the chosen tab's pane clear glass over that,
 // and the pane moves to the tab clicked.
 func TestPane(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(600 * time.Millisecond)
 
@@ -237,8 +238,8 @@ func TestPane(t *testing.T) {
 }
 
 func TestExternalChoiceMovesThePane(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(600 * time.Millisecond)
 	third, ok := tt.AccessByRole(ui.RoleTab, "Reports")
@@ -246,7 +247,7 @@ func TestExternalChoiceMovesThePane(t *testing.T) {
 		t.Fatal("no Reports tab")
 	}
 	first, _ := tt.AccessByRole(ui.RoleTab, "Overview")
-	selected = 2
+	selected.Set(2)
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
 	img := tt.Image()
@@ -263,8 +264,8 @@ func TestExternalChoiceMovesThePane(t *testing.T) {
 }
 
 func TestStartsAtTheChosenTab(t *testing.T) {
-	selected := 2
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(2)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(100 * time.Millisecond)
 	third, ok := tt.AccessByRole(ui.RoleTab, "Reports")
@@ -283,8 +284,8 @@ func TestStartsAtTheChosenTab(t *testing.T) {
 }
 
 func TestReducedMotion(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(100 * time.Millisecond)
@@ -354,10 +355,10 @@ func TestStackedTab(t *testing.T) {
 		{"stacked", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			selected := 0
-			view := func(c *ui.Context) {
-				ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-					tabs.New(c, &selected, []tabs.Item{
+			selected := ui.NewSignal(0)
+			view := func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+					tabs.New(selected, []tabs.Item{
 						{Label: "Overview", Leading: tabIcon},
 						{Label: "Analytics", Leading: tabIcon},
 						{Name: "Settings", Leading: tabIcon},
@@ -403,8 +404,8 @@ func TestStackedTab(t *testing.T) {
 			if err := tt.Click("Analytics"); err != nil {
 				t.Fatal(err)
 			}
-			if selected != 1 {
-				t.Errorf("clicking Analytics chose %d; want 1", selected)
+			if selected.Peek() != 1 {
+				t.Errorf("clicking Analytics chose %d; want 1", selected.Peek())
 			}
 		})
 	}
@@ -417,10 +418,10 @@ func TestStackedSizes(t *testing.T) {
 		size       tabs.Size
 		bar, tabHt float32
 	}{{tabs.SM, 40, 34}, {tabs.MD, 46, 40}, {tabs.LG, 52, 46}} {
-		selected := 0
-		view := func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() {
-				tabs.New(c, &selected, []tabs.Item{
+		selected := ui.NewSignal(0)
+		view := func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+				tabs.New(selected, []tabs.Item{
 					{Label: "One", Leading: tabIcon},
 					{Label: "Two", Leading: tabIcon},
 				}, tc.size, tabs.Stacked(true), tabs.Name(tc.size.String()))
@@ -453,8 +454,8 @@ func TestLiquidAndLensDraw(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dark := range []bool{false, true} {
-				selected := 0
-				tt := ui.NewTester(bar(&selected, tc.opts...), 420, 100)
+				selected := ui.NewSignal(0)
+				tt := ui.NewTester(bar(selected, tc.opts...), 420, 100)
 				tt.SetScale(1)
 				tt.SetDark(dark)
 				tt.Advance(300 * time.Millisecond)
@@ -467,8 +468,8 @@ func TestLiquidAndLensDraw(t *testing.T) {
 				if err := tt.Click("Analytics"); err != nil {
 					t.Fatalf("dark=%v: %v", dark, err)
 				}
-				if selected != 1 {
-					t.Errorf("dark=%v: clicking chose %d", dark, selected)
+				if selected.Peek() != 1 {
+					t.Errorf("dark=%v: clicking chose %d", dark, selected.Peek())
 				}
 			}
 		})
@@ -487,8 +488,8 @@ func TestFocusMark(t *testing.T) {
 		{"tray", []tabs.Option{tabs.Solid(true)}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			selected := 0
-			tt := ui.NewTester(bar(&selected, tc.opts...), 420, 100)
+			selected := ui.NewSignal(0)
+			tt := ui.NewTester(bar(selected, tc.opts...), 420, 100)
 			tt.SetScale(1)
 			tt.Advance(200 * time.Millisecond)
 			a, ok := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -519,10 +520,10 @@ func TestFocusMark(t *testing.T) {
 
 // A page of one colour makes the liquid face's optics plain to read.
 func TestLensBarReadsAsGlass(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			tabs.New(c, &selected, tabs.Labels("One", "Two"),
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			tabs.New(selected, tabs.Labels("One", "Two"),
 				tabs.LiquidWith(func(th theme.Theme) (ui.Material, ui.Material) {
 					return liquidBar(), liquidPane()
 				}))
@@ -561,8 +562,8 @@ func TestDragChoosesTheNearestTab(t *testing.T) {
 		{"Overview", "Reports", 2},
 	} {
 		t.Run(tc.start+" to "+tc.end, func(t *testing.T) {
-			selected := 0
-			tt := ui.NewTester(bar(&selected), 420, 100)
+			selected := ui.NewSignal(0)
+			tt := ui.NewTester(bar(selected), 420, 100)
 			from, ok := tt.AccessByRole(ui.RoleTab, tc.start)
 			if !ok {
 				t.Fatalf("no %s tab", tc.start)
@@ -573,16 +574,16 @@ func TestDragChoosesTheNearestTab(t *testing.T) {
 			}
 			x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
 			x1 := to.Bounds.X + to.Bounds.W/2
-			tt.Press(x0, y0)
+			tt.Press(ui.Point{X: x0, Y: y0}, 0)
 			tt.Frame()
 			for i := 1; i <= 8; i++ {
-				tt.Move(x0+(x1-x0)*float32(i)/8, y0)
+				tt.MoveTo(ui.Point{X: x0 + (x1-x0)*float32(i)/8, Y: y0})
 				tt.Advance(16 * time.Millisecond)
 			}
-			tt.Release(x1, y0)
+			tt.Release(ui.Point{X: x1, Y: y0})
 			tt.Frame()
-			if selected != tc.choose {
-				t.Errorf("dragging the pane to %s chose %d; want %d", tc.end, selected, tc.choose)
+			if selected.Peek() != tc.choose {
+				t.Errorf("dragging the pane to %s chose %d; want %d", tc.end, selected.Peek(), tc.choose)
 			}
 			if a, ok := tt.AccessByRole(ui.RoleTab, tc.end); !ok || !a.Focused {
 				t.Errorf("the focus did not follow the drag to %s: %+v, found %v", tc.end, a, ok)
@@ -594,10 +595,10 @@ func TestDragChoosesTheNearestTab(t *testing.T) {
 // TestDragSkipsDisabledTabs checks that a pane dragged over a disabled tab
 // settles on the enabled one it came from.
 func TestDragSkipsDisabledTabs(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			tabs.New(c, &selected, []tabs.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			tabs.New(selected, []tabs.Item{
 				{Label: "Overview"},
 				{Label: "Settings", Disabled: true},
 			})
@@ -614,24 +615,24 @@ func TestDragSkipsDisabledTabs(t *testing.T) {
 	}
 	x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
 	x1 := to.Bounds.X + to.Bounds.W/2
-	tt.Press(x0, y0)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	tt.Frame()
 	for i := 1; i <= 5; i++ {
-		tt.Move(x0+(x1-x0)*float32(i)/5, y0)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*float32(i)/5, Y: y0})
 		tt.Frame()
 	}
-	tt.Release(x1, y0)
+	tt.Release(ui.Point{X: x1, Y: y0})
 	tt.Frame()
-	if selected != 0 {
-		t.Errorf("a drag over the disabled tab chose %d; want the tab it came from, 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a drag over the disabled tab chose %d; want the tab it came from, 0", selected.Peek())
 	}
 }
 
 // TestPaneStretchesWhileDragging checks that the pane visibly stretches on its
 // way, rather than only sliding: its flat run grows past the tab's width.
 func TestPaneStretchesWhileDragging(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	list, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -654,9 +655,9 @@ func TestPaneStretchesWhileDragging(t *testing.T) {
 		}
 		return best
 	}
-	tt.Press(from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.Press(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2}, 0)
 	tt.Frame()
-	tt.Move(to.Bounds.X+to.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: to.Bounds.X + to.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2})
 	stretched := 0
 	for range 8 {
 		tt.Advance(16 * time.Millisecond)
@@ -677,8 +678,8 @@ func abs8(a, b uint8) uint8 {
 // TestBarGrowsUnderPress checks that the whole bar grows under a press, and
 // settles back without overshooting: no bounce.
 func TestBarGrowsUnderPress(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	rest, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -691,7 +692,7 @@ func TestBarGrowsUnderPress(t *testing.T) {
 	}
 	x, y := tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2
 	restR := tt.Image().RGBAAt(int(rest.Bounds.X+rest.Bounds.W/2), int(rest.Bounds.Y+2)).R
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(120 * time.Millisecond)
 	pressed, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
 	if pressed.Bounds.W <= rest.Bounds.W {
@@ -710,7 +711,7 @@ func TestBarGrowsUnderPress(t *testing.T) {
 	if limit := rest.Bounds.W*1.05 + 0.5; grown > limit {
 		t.Errorf("the bar grew to %v; want at most %v, its press growth with no bounce", grown, limit)
 	}
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	settled, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
 	if math.Abs(float64(settled.Bounds.W-rest.Bounds.W)) > 0.5 {
@@ -721,8 +722,8 @@ func TestBarGrowsUnderPress(t *testing.T) {
 // TestClickGrowsTheBar checks that a quick click still grows the bar, and that
 // it settles without a bounce.
 func TestClickGrowsTheBar(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	rest, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -751,8 +752,8 @@ func TestClickGrowsTheBar(t *testing.T) {
 // TestPressGrowthCarriesTheLabels checks that the bar's press grows its labels
 // with it.
 func TestPressGrowthCarriesTheLabels(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	tab, _ := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -770,7 +771,7 @@ func TestPressGrowthCarriesTheLabels(t *testing.T) {
 		return x1 - x0 + 1, y1 - y0 + 1
 	}
 	w0, h0 := glyphs(tab.Bounds)
-	tt.Press(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Press(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	tab, _ = tt.AccessByRole(ui.RoleTab, "Overview")
 	w1, h1 := glyphs(tab.Bounds)
@@ -785,11 +786,11 @@ func TestPressGrowthCarriesTheLabels(t *testing.T) {
 // TestShrinkingItemsDuringPressDoesNotPanic checks that removing tabs while a
 // tab is held does not panic on a stale pressed index.
 func TestShrinkingItemsDuringPressDoesNotPanic(t *testing.T) {
-	selected := 0
-	items := tabs.Labels("Overview", "Analytics", "Reports")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			tabs.New(c, &selected, items)
+	selected := ui.NewSignal(0)
+	items := ui.NewSignalFunc(tabs.Labels("Overview", "Analytics", "Reports"), func(a, b []tabs.Item) bool { return false })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			ui.Dynamic(func() { tabs.New(selected, items.Get()) })
 		})
 	}, 420, 100)
 	tt.Advance(200 * time.Millisecond)
@@ -797,23 +798,26 @@ func TestShrinkingItemsDuringPressDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatal("no Reports tab")
 	}
-	tt.Press(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2)
+	tt.Press(ui.Point{X: last.Bounds.X + last.Bounds.W/2, Y: last.Bounds.Y + last.Bounds.H/2}, 0)
 	tt.Advance(30 * time.Millisecond)
-	items = tabs.Labels("Overview")
+	items.Set(tabs.Labels("Overview"))
 	tt.Advance(50 * time.Millisecond)
-	tt.Release(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2)
+	if tt.HasText("Reports") {
+		t.Fatal("removed tab is still present")
+	}
+	tt.Release(ui.Point{X: last.Bounds.X + last.Bounds.W/2, Y: last.Bounds.Y + last.Bounds.H/2})
 	tt.Advance(100 * time.Millisecond)
 }
 
 // TestBadgeAndEqual checks tab badges and Equal width distribution.
 func TestBadgeAndEqual(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			tabs.New(c, &selected, []tabs.Item{
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			tabs.New(selected, []tabs.Item{
 				{Label: "Inbox", Badge: "3"},
 				{Label: "Sent"},
-			}, tabs.Equal(true)).Width(300)
+			}, tabs.Equal(true)).Style(sty.Width(300))
 		})
 	}, 360, 100)
 	tt.Advance(200 * time.Millisecond)
@@ -829,11 +833,11 @@ func TestBadgeAndEqual(t *testing.T) {
 
 func TestPill(t *testing.T) {
 	for _, pill := range []bool{true, false} {
-		selected := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
-				tabs.New(c, &selected, tabs.Labels("Overview", "Reports"), tabs.Solid(true), tabs.Pill(pill))
-				tabs.New(c, &selected, tabs.Labels("Overview", "Reports"), tabs.Lens(true), tabs.Pill(pill))
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(8)).Children(func() {
+				tabs.New(selected, tabs.Labels("Overview", "Reports"), tabs.Solid(true), tabs.Pill(pill))
+				tabs.New(selected, tabs.Labels("Overview", "Reports"), tabs.Lens(true), tabs.Pill(pill))
 			})
 		}, 340, 140)
 		tt.Advance(200 * time.Millisecond)

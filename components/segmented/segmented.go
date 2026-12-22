@@ -2,10 +2,13 @@
 // capsule that switches between 2–4 mutually exclusive modes or states — for mygo's
 // native UI.
 //
-// Unlike tabs, a segmented control is strictly controlled by value and designed for
+// Unlike tabs, a segmented control is controlled by the application and designed for
 // asynchronous or fallible state transitions:
 //
-//	segmented.New(c, currentIdx, []segmented.Item{
+//	currentIdx := ui.NewSignal(0)
+//	pendingIdx := ui.NewSignal(-1)
+//	rejectSeq := ui.NewSignal(0)
+//	segmented.New(currentIdx, []segmented.Item{
 //		{Label: "关闭"},
 //		{Label: "系统代理", Tint: green},
 //		{Label: "TUN", Tint: purple},
@@ -41,6 +44,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -93,8 +97,8 @@ type Item struct {
 	// Badge is an optional short status or count pill shown beside the label.
 	Badge string
 	// Tint is an optional semantic color for this segment's active glass capsule
-	// and luminous edge. A zero value (or ui.Transparent) uses neutral glass.
-	Tint ui.Color
+	// and luminous edge. A zero value (or sty.Transparent) uses neutral glass.
+	Tint sty.Color
 	// Disabled leaves the segment out of pointer and keyboard interaction at
 	// half opacity.
 	Disabled bool
@@ -153,7 +157,7 @@ func Lens(lens bool) Option {
 
 // Face builds the two materials a glass segmented control is drawn with: the
 // bar's and the sliding capsule's, given the current animated segment tint.
-type Face func(t theme.Theme, tint ui.Color) (bar, pane ui.Material)
+type Face func(t theme.Theme, tint sty.Color) (bar, pane ui.Material)
 
 // LiquidWith draws the bar and its capsule with caller-provided materials.
 func LiquidWith(face Face) Option {
@@ -173,19 +177,29 @@ func Disabled(disabled bool) Option {
 	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
 }
 
+type indexValue interface{ int | *ui.Signal[int] }
+
+func readIndex[V indexValue](v V) func() int {
+	if sig, ok := any(v).(*ui.Signal[int]); ok {
+		return sig.Get
+	}
+	n := any(v).(int)
+	return func() int { return n }
+}
+
 // Pending marks an asynchronous switch in flight toward index. Pass -1 (the
 // default) when idle. While Pending >= 0, the capsule glides to the target
 // segment as a preview with a soft breathing glow and miniature spinner, and
 // springs back to selected if Pending returns to -1 without selected changing.
-func Pending(index int) Option {
-	return optionFunc(func(cfg *config) { cfg.pending = index })
+func Pending[V indexValue](index V) Option {
+	return optionFunc(func(cfg *config) { cfg.pending = readIndex(index) })
 }
 
 // Rejected triggers a brief horizontal shake (~220ms) and destructive red rim
 // flash whenever seq changes to a new positive value (for example, incrementing
 // a counter when an asynchronous switch fails). Pass 0 while idle.
-func Rejected(seq int) Option {
-	return optionFunc(func(cfg *config) { cfg.rejected = seq })
+func Rejected[V indexValue](seq V) Option {
+	return optionFunc(func(cfg *config) { cfg.rejected = readIndex(seq) })
 }
 
 // Name sets the accessible name of the radio group ("Options" by default).
@@ -221,8 +235,8 @@ type config struct {
 	disabled bool
 	pill     bool
 	pillSet  bool
-	pending  int
-	rejected int
+	pending  func() int
+	rejected func() int
 	onSelect func(int)
 }
 
@@ -246,17 +260,28 @@ func Pill(pill bool) Option {
 // Segmented is a built segmented control. It embeds ui.Element so layout and
 // styling methods apply directly.
 type Segmented struct {
+	pane *state
 	ui.Element
 	cfg      config
-	selected int
-	pending  int
+	selected *ui.Signal[int]
+	pending  func() int
 }
 
 // Selected returns the controlled selected index passed to New.
-func (s Segmented) Selected() int { return s.selected }
+func (s Segmented) Selected() int {
+	if s.selected == nil {
+		return -1
+	}
+	return s.selected.Get()
+}
 
 // Pending returns the pending index passed to New (-1 when idle).
-func (s Segmented) Pending() int { return s.pending }
+func (s Segmented) Pending() int {
+	if s.pending == nil {
+		return -1
+	}
+	return s.pending()
+}
 
 type metrics struct {
 	bar, tab, pad, radius, tabRadius, padX, gap, font, icon float32
@@ -289,99 +314,108 @@ const (
 )
 
 // New builds a controlled segmented control from items, where selected is the
-// committed active index passed by value. Use c.Key(id) before construction
-// when the control needs a stable identity across frames.
-func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
-	cfg := config{size: MD, name: "Options", pending: -1}
+// signal holding the committed active index.
+func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
+	c := ui.Current()
+	cfg := config{size: MD, name: "Options", pending: func() int { return -1 }, rejected: func() int { return 0 }}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
 		}
 	}
-	pending := cfg.pending
-	if pending < 0 || pending >= len(items) {
-		pending = -1
+	pending := func() int {
+		i := cfg.pending()
+		if i >= 0 && i < len(items) {
+			return i
+		}
+		return -1
 	}
+	if selected == nil {
+		selected = ui.NewSignal(-1)
+	}
+	readTheme := theme.Track(c)
+	m := metricsFor(cfg.size, ui.Untrack(readTheme), cfg.isCapsule())
 
-	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t, cfg.isCapsule())
-
-	list := ui.Row(c).
-		Shrink(0).
-		Height(m.bar).
-		Padding(m.pad).
-		Radius(m.radius).
-		AlignItems(ui.Center).
+	list := ui.Row().Style(sty.Shrink(0), sty.Height(m.bar), sty.Padding(m.pad), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).radius }), sty.Align(sty.Center)).
 		FocusGroup(ui.Horizontal).
-		FocusRing(false).
-		TransformOrigin(0.5, 0.5).
-		Clip()
+		FocusRing(false).Style(sty.Origin(0.5, 0.5), sty.Overflow(sty.Clip))
 	if !list.Valid() {
 		return Segmented{Element: list, cfg: cfg, selected: selected, pending: pending}
 	}
 	list.Role(ui.RoleRadioGroup).Label(cfg.name)
 
-	s := ui.Local(list, "gg:seg", func() state {
-		return state{press: -1, scale: 1, focusIdx: -1}
-	})
-	if s == nil {
-		return Segmented{Element: list, cfg: cfg, selected: selected, pending: pending}
-	}
-
+	s := &state{motion: lifted.NewPane(), press: -1, scale: 1, focusIdx: -1}
 	// Determine the visual target segment for semantic tint animation.
-	visualIdx := selected
-	if pending >= 0 {
-		visualIdx = pending
+	tint := ui.AnimateColorTo(func() sty.Color {
+		idx := selected.Get()
+		if i := pending(); i >= 0 {
+			idx = i
+		}
+		if idx >= 0 && idx < len(items) {
+			return items[idx].Tint
+		}
+		return sty.Color{}
+	}, ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+	s.tint = tint.Peek()
+	bar, pane := materials(ui.Untrack(readTheme), cfg, s.tint)
+	if cfg.skin == skinCustom {
+		bar = liquid.PreserveInteraction(bar, nil)
 	}
-	var targetTint ui.Color
-	if visualIdx >= 0 && visualIdx < len(items) && items[visualIdx].Tint.A > 0 {
-		targetTint = items[visualIdx].Tint
-	}
-	tintAnim := ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	s.tint = list.AnimateColor("gg:seg-tint", targetTint, tintAnim)
-
-	bar, pane := materials(t, cfg, s.tint)
 	if bar != nil {
 		list.Material(bar)
-	} else {
-		list.Background(t.Muted).
-			InsetShadow(0, 1, 2, 0, t.WellShade).
-			InsetShadow(0, -t.Hairline, 0, 0, t.WellRim)
 	}
+	hasBar := ui.NewSignal(bar != nil)
+	if cfg.skin == skinSolid || cfg.skin == skinCustom {
+		list.Style(sty.Dynamic(func() sty.Attr {
+			if hasBar.Get() {
+				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+			}
+			t := readTheme()
+			return sty.Of(
+				sty.Background(t.Muted),
+				sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
+			)
+		}))
+	}
+	ui.Watch(readTheme, func(t, _ theme.Theme) {
+		b, p := materials(t, cfg, tint.Peek())
+		pane = p
+		if cfg.skin == skinCustom {
+			b = liquid.PreserveInteraction(b, bar)
+			bar = b
+			list.Material(b)
+			hasBar.Set(b != nil)
+		}
+		list.Repaint()
+	})
 
-	if cap(s.disabled) < len(items) {
-		s.disabled = make([]bool, len(items))
-	}
-	s.disabled = s.disabled[:len(items)]
+	s.disabled = make([]bool, len(items))
 	for i, item := range items {
 		s.disabled[i] = cfg.disabled || item.Disabled
 	}
 
-	// Detect rejected trigger (one-shot on seq change to a positive value).
-	now := c.Now()
-	if cfg.rejected > 0 && cfg.rejected != s.lastReject {
-		s.rejectAt = now
-		s.rejectActive = true
+	choose := func(chosen int) {
+		if chosen < 0 || chosen >= len(items) || s.disabled[chosen] {
+			return
+		}
+		if preview := pending(); preview == chosen || (preview < 0 && chosen == selected.Peek()) {
+			return
+		}
+		list.SetChanged()
+		if cfg.onSelect != nil {
+			cfg.onSelect(chosen)
+		}
 	}
-	s.lastReject = cfg.rejected
-
 	elems := make([]ui.Element, 0, len(items))
-	clickedIdx := -1
+
 	list.Children(func() {
 		for i, item := range items {
 			disabled := s.disabled[i]
-			seg := ui.ButtonBase(c).
-				Height(m.tab).
-				Padding(0, m.padX).
-				Radius(m.tabRadius).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Gap(m.gap).
-				FocusRing(false).
-				Cursor(ui.CursorPointer)
-			seg.Role(ui.RoleRadio).Checked(i == selected)
+			seg := ui.ButtonBase().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
+				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
+			seg.Role(ui.RoleRadio).Checked(func() bool { return i == selected.Get() })
 			if cfg.equal {
-				seg.Grow(1)
+				seg.Style(sty.Grow(1))
 			}
 			if disabled {
 				seg.Disabled(true)
@@ -393,29 +427,28 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 				seg.Label(item.Name)
 			}
 
-			isPending := i == pending
+			isPending := func() bool { return i == pending() }
 			seg.Busy(isPending)
 			seg.Children(func() {
-				if isPending {
+				ui.Show(isPending, func() {
 					spinSize := max(m.icon-1, 11)
-					motion.BusyIndicator(c).Size(spinSize, spinSize).AccessHidden(true)
-				} else if item.Leading != nil {
-					ui.Icon(c, item.Leading).Size(m.icon, m.icon)
-				}
+					motion.BusyIndicator(c).Style(sty.Width(spinSize), sty.Height(spinSize)).AccessHidden(true)
+				}, func() {
+					if item.Leading != nil {
+						ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+					}
+				})
 				if item.Label != "" {
-					ui.Text(c, item.Label).FontSize(m.font).FontWeight(500).SingleLine()
+					ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 				}
 				if item.Badge != "" {
-					ui.Box(c).Padding(1, 5).Radius(999).Background(t.Secondary).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, item.Badge).FontSize(max(m.font-3, 10)).FontWeight(600).SingleLine()
+					ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Text(item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 					})
 				}
 			})
 
-			if seg.Clicked() && !disabled {
-				clickedIdx = i
-			}
+			seg.OnClick(func() { choose(i) })
 			elems = append(elems, seg)
 		}
 	})
@@ -423,44 +456,133 @@ func New(c *ui.Context, selected int, items []Item, opts ...Option) Segmented {
 	// Text color follows active selection, pending preview, and hover.
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true}
 	for i, seg := range elems {
-		color := theme.Solid(t.Foreground, 60)
-		if i == selected || i == pending || (seg.Hovered() && !s.disabled[i]) {
-			color = t.Foreground
+		hover := ui.NewSignal(false)
+		seg.OnHover(hover.Set)
+		color := ui.AnimateColorTo(func() sty.Color {
+			t := readTheme()
+			if selected.Get() == i || i == pending() || hover.Get() && !s.disabled[i] {
+				return t.Foreground
+			}
+			return theme.Solid(t.Foreground, 60)
+		}, a)
+		seg.Style(sty.TextColor(color.Get))
+	}
+	b := &Segmented{Element: list, cfg: cfg, selected: selected, pane: s, pending: pending}
+
+	feedback := lifted.NewFeedback()
+	shake := ui.NewSignal(float32(0))
+	list.Style(sty.X(shake))
+	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if s.rejectFlash > 0.004 {
+			t := ui.Untrack(readTheme)
+			mt := metricsFor(cfg.size, t, cfg.isCapsule())
+			p.Border(r, t.Destructive.Alpha(0.85*s.rejectFlash), 1.5, mt.radius)
 		}
-		seg.TextColor(seg.AnimateColor("gg:text", color, a))
+	})
+	list.Style(sty.Scale(feedback.Lift.Get))
+	active := func(p *ui.Painter) bool {
+		return !p.Preferences().ReduceTransparency && b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
 	}
+	list.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		mt := metricsFor(cfg.size, t, cfg.isCapsule())
+		b.draw(p, r, t, mt, s, pane, active(p), pending() >= 0)
+	})
+	s.motion.Mount(list, elems, func() { selected.Get(); pending(); cfg.rejected(); tint.Get() }, func(now time.Time) bool {
+		rects := s.rects
+		if len(rects) != len(elems) {
+			rects = make([]ui.Rect, len(elems))
+		}
+		ready := len(elems) > 0
+		for i, el := range elems {
+			r, ok := localBounds(el, list)
+			ready = ready && ok
+			rects[i] = r
+		}
+		if ready {
+			s.rects = rects
+			s.ready = true
+			if i, ok := b.track(c, s, elems, rects, now); ok {
+				choose(i)
+			}
+			if s.tint != tint.Peek() {
+				s.tint = tint.Peek()
+				b, p := materials(ui.Untrack(readTheme), cfg, s.tint)
+				pane = p
+				if cfg.skin == skinCustom {
+					b = liquid.PreserveInteraction(b, bar)
+					bar = b
+					hasBar.Set(bar != nil)
+					list.Material(bar)
+				}
+			}
+			seq := cfg.rejected()
+			if seq != s.lastReject && seq > 0 {
+				s.rejectAt = now
+				s.rejectActive = true
+			}
+			s.lastReject = seq
+			shift := float32(0)
+			reduceMotion := c.Preferences().ReduceMotion
+			// Horizontal shake + destructive red edge flash on rejection.
+			s.rejectFlash = 0
+			if s.rejectActive {
+				elapsed := now.Sub(s.rejectAt)
+				if elapsed < 0 {
+					elapsed = 0
+				}
+				if elapsed < rejectFlashDuration {
+					if !reduceMotion && elapsed < rejectShakeDuration {
+						u := float64(elapsed) / float64(rejectShakeDuration)
+						shakeX := float32(math.Sin(u*2.5*2*math.Pi) * (1 - u) * rejectShakeAmp)
+						shift = shakeX
+					}
+					// Quick ramp up over 40ms, then smooth ease-out decay.
+					if elapsed < 40*time.Millisecond {
+						s.rejectFlash = float32(elapsed) / float32(40*time.Millisecond)
+					} else {
+						rem := float32(rejectFlashDuration-elapsed) / float32(rejectFlashDuration-40*time.Millisecond)
+						s.rejectFlash = rem * rem
+					}
 
-	b := &Segmented{Element: list, cfg: cfg, selected: selected, pending: pending}
-	dragChosen, dragFired := b.paint(c, t, m, s, elems, pane, now)
+				} else {
+					s.rejectActive = false
+				}
+			}
 
-	// Emit OnSelect without mutating selected.
-	chosen := -1
-	if dragFired {
-		chosen = dragChosen
-	} else if clickedIdx >= 0 {
-		chosen = clickedIdx
-	}
-	if chosen >= 0 && chosen < len(items) && !s.disabled[chosen] {
-		// Suppress redundant clicks on the already-active item when idle, or on
-		// the currently pending target.
-		redundant := (pending < 0 && chosen == selected) || (pending >= 0 && chosen == pending)
-		if !redundant {
-			list.SetChanged()
-			if cfg.onSelect != nil {
-				cfg.onSelect(chosen)
+			shake.Set(shift)
+		}
+		lift := (s.press >= 0 || s.dragging || now.Before(s.pressUntil)) && !c.Preferences().ReduceMotion
+		bloom := s.press >= 0 && !now.Before(s.bloomAt) && !c.Preferences().ReduceMotion
+		feedback.Update(s.motion, list, elems, lift, bloom, pressScale)
+		s.scale = feedback.Lift.Peek()
+		s.bloom = feedback.Bloom.Peek()
+		s.glow, s.glowX, s.glowY = feedback.Glow.Peek(), feedback.X, feedback.Y
+		s.focusIdx = -1
+		for i, el := range elems {
+			if el.FocusVisible() {
+				s.focusIdx = i
 			}
 		}
-	}
-
+		s.motion.Focus.Animate(boolFloat(s.focusIdx >= 0), ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
+		s.focus = s.motion.Focus.Peek()
+		return feedback.Moving() || s.press >= 0 || now.Before(s.pressUntil) || s.rejectActive
+	}, func(p *ui.Painter) {
+		if active(p) {
+			t := ui.Untrack(readTheme)
+			mt := metricsFor(cfg.size, t, cfg.isCapsule())
+			b.paintLiftedLens(p, list, t, mt, s, pane)
+		}
+	})
 	return *b
 }
 
-func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+func (b *Segmented) paintLiftedLens(p *ui.Painter, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
 	lb := list.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return false
 	}
-	lifted.PaintOverlay(c, lifted.OverlaySpec{
+	lifted.Paint(p, lifted.OverlaySpec{
 		Resolve: func() (lifted.Geometry, bool) {
 			lb := list.LayoutBounds()
 			if lb.W <= 0 || lb.H <= 0 {
@@ -483,9 +605,9 @@ func (b *Segmented) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Them
 	return true
 }
 
-func paneGlassTint(t theme.Theme, tint ui.Color) ui.Color {
+func paneGlassTint(t theme.Theme, tint sty.Color) sty.Color {
 	if tint.A == 0 {
-		return ui.Transparent
+		return sty.Transparent
 	}
 	a := float32(0.24)
 	if t.Dark {
@@ -494,7 +616,7 @@ func paneGlassTint(t theme.Theme, tint ui.Color) ui.Color {
 	return tint.Alpha(a * float32(tint.A) / 255)
 }
 
-func materials(t theme.Theme, cfg config, tint ui.Color) (ui.Material, ui.Material) {
+func materials(t theme.Theme, cfg config, tint sty.Color) (ui.Material, ui.Material) {
 	gt := paneGlassTint(t, tint)
 	switch cfg.skin {
 	case skinFrost:
@@ -516,9 +638,10 @@ func materials(t theme.Theme, cfg config, tint ui.Color) (ui.Material, ui.Materi
 }
 
 type state struct {
-	builtOnce bool
-	ready     bool
-	started   bool
+	motion *lifted.Pane
+
+	ready    bool
+	started  bool
 	x, y     float32
 	w, h     float32
 	rects    []ui.Rect
@@ -545,7 +668,7 @@ type state struct {
 	bloomAt      time.Time
 	glow         float32
 	glowX, glowY float32
-	tint         ui.Color
+	tint         sty.Color
 
 	pressUntil  time.Time
 	lastTarget  int
@@ -557,119 +680,18 @@ type state struct {
 	rejectFlash  float32
 }
 
-func (b *Segmented) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []ui.Element, pane ui.Material, now time.Time) (dragChosen int, dragFired bool) {
-	list := b.Element
-
-	rects := make([]ui.Rect, len(elems))
-	ready := s.builtOnce && len(elems) > 0
-	if !s.builtOnce {
-		s.builtOnce = true
-		c.AnimationFrame()
-	}
-	if ready {
-		for i := range elems {
-			r, ok := localBounds(elems[i], list)
-			if !ok {
-				ready = false
-			}
-			rects[i] = r
-		}
-	}
-
-	if ready {
-		s.rects = rects
-		dragChosen, dragFired = b.track(c, s, elems, rects, now)
-		s.ready = true
-	}
-
-	reduceMotion := c.Preferences().ReduceMotion
-	if reduceMotion {
-		if s.scale != 1 {
-			s.scale = 1
-			list.Scale(1, 1)
-		}
-		s.bloom = 0
-	} else {
-		s.scale = motion.BarScale(list, "gg:seg-scale", s.press >= 0 || s.dragging || now.Before(s.pressUntil), pressScale)
-		list.Scale(s.scale, s.scale)
-
-		s.bloom = motion.PressBloom(list, "gg:seg-bloom", s.press >= 0 && !now.Before(s.bloomAt))
-	}
-
-	// Horizontal shake + destructive red edge flash on rejection.
-	s.rejectFlash = 0
-	if s.rejectActive {
-		elapsed := now.Sub(s.rejectAt)
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		if elapsed < rejectFlashDuration {
-			if !reduceMotion && elapsed < rejectShakeDuration {
-				u := float64(elapsed) / float64(rejectShakeDuration)
-				shakeX := float32(math.Sin(u*2.5*2*math.Pi) * (1 - u) * rejectShakeAmp)
-				list.Translate(shakeX, 0)
-			}
-			// Quick ramp up over 40ms, then smooth ease-out decay.
-			if elapsed < 40*time.Millisecond {
-				s.rejectFlash = float32(elapsed) / float32(40*time.Millisecond)
-			} else {
-				rem := float32(rejectFlashDuration-elapsed) / float32(rejectFlashDuration-40*time.Millisecond)
-				s.rejectFlash = rem * rem
-			}
-			c.After(16 * time.Millisecond)
-		} else {
-			s.rejectActive = false
-		}
-	}
-
-	s.glow, s.glowX, s.glowY = glow.Apply(list, s.press >= 0)
-
-	s.focusIdx = -1
-	for i := range elems {
-		if elems[i].FocusVisible() {
-			s.focusIdx = i
-		}
-	}
-	s.focus = list.AnimateTo("gg:focus", boolFloat(s.focusIdx >= 0),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-
-	pendingActive := b.pending >= 0
-	// An opaque lens must stay in the draw pass beneath the labels.
-	reduceTransparency := c.Preferences().ReduceTransparency
-	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
-		s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 &&
-		b.paintLiftedLens(c, list, t, m, s, pane)
-	list.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane, lifted, pendingActive)
-	})
-	if s.rejectFlash > 0.004 {
-		flash := s.rejectFlash
-		list.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Stroke(r, t.Destructive.Alpha(0.85*flash), m.radius, 1.5)
-		})
-	}
-	return dragChosen, dragFired
-}
-
 func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) (dragChosen int, dragFired bool) {
 	dragChosen = -1
 	pulse := func() {
 		if until := now.Add(motion.PressHold); s.pressUntil.Before(until) {
 			s.pressUntil = until
-			c.After(motion.PressHold)
 		}
 	}
+	pressed := s.motion.Held
 
-	pressed := -1
-	for i := range elems {
-		if button, held := elems[i].PressedButton(); held && button == 0 {
-			pressed = i
-		}
-	}
-
-	activeIdx := b.selected
-	if b.pending >= 0 {
-		activeIdx = b.pending
+	activeIdx := b.selected.Get()
+	if b.pending() >= 0 {
+		activeIdx = b.pending()
 	}
 
 	if s.press < 0 {
@@ -677,7 +699,7 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 			s.press = pressed
 			pulse()
 			s.bloomAt = now.Add(motion.BloomDelay)
-			px, _, _ := elems[pressed].PointerPosition()
+			px := s.motion.Point.X
 			s.startX = rects[pressed].X + px
 			s.pointerX = s.startX
 			s.grab = 0
@@ -693,10 +715,10 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 	} else if s.press >= len(elems) {
 		s.press = -1
 		s.dragging = false
-	} else if elems[s.press].PressCanceled() {
+	} else if s.motion.Canceled {
 		s.press = -1
 		s.dragging = false
-	} else if _, held := elems[s.press].PressedButton(); !held {
+	} else if s.motion.Held < 0 {
 		if s.dragging {
 			if i, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
 				dragChosen = i
@@ -707,7 +729,7 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 		s.press = -1
 		s.dragging = false
 	} else {
-		px, _, _ := elems[s.press].PointerPosition()
+		px := s.motion.Point.X
 		s.pointerX = rects[s.press].X + px
 		if !s.dragging && abs(s.pointerX-s.startX) > 4 {
 			s.dragging = true
@@ -721,20 +743,16 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 	}
 	if s.press >= 0 && !s.dragging {
 		if !s.started {
-			s.x = b.Element.Jump("gg:seg-x", rects[i].X)
-			s.y = b.Element.Jump("gg:seg-y", rects[i].Y)
-			s.w = b.Element.Jump("gg:seg-w", rects[i].W)
-			s.h = b.Element.Jump("gg:seg-h", rects[i].H)
+			s.motion.Jump(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.Bounds()
 			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
 	if !s.started {
-		s.x = b.Element.Jump("gg:seg-x", target.X)
-		s.y = b.Element.Jump("gg:seg-y", target.Y)
-		s.w = b.Element.Jump("gg:seg-w", target.W)
-		s.h = b.Element.Jump("gg:seg-h", target.H)
+		s.motion.Jump(target)
+		s.x, s.y, s.w, s.h = s.motion.Bounds()
 		s.stretch, s.lead = 0, 0
 		s.started = true
 		if !s.targetKnown {
@@ -764,13 +782,11 @@ func (b *Segmented) track(c *ui.Context, s *state, elems []ui.Element, rects []u
 		spring = s.slide
 	}
 
-	s.x = b.Element.AnimateTo("gg:seg-x", target.X, spring)
-	s.y = b.Element.AnimateTo("gg:seg-y", target.Y, spring)
-	s.w = b.Element.AnimateTo("gg:seg-w", target.W, spring)
-	s.h = b.Element.AnimateTo("gg:seg-h", target.H, spring)
+	s.motion.Move(target, spring)
+	s.x, s.y, s.w, s.h = s.motion.Bounds()
 
 	s.started = true
-	velocity := b.Element.Velocity("gg:seg-x") + b.Element.Velocity("gg:seg-w")/2
+	velocity := s.motion.X.Velocity() + s.motion.W.Velocity()/2
 	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
 	if !s.targetKnown {
 		s.lastTarget, s.targetKnown = activeIdx, true
@@ -833,7 +849,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 		} else {
 			phase := float64(p.Now().UnixNano()%int64(breathPeriod)) / float64(breathPeriod)
 			breath = 0.25 + 0.75*float32(0.5+0.5*math.Sin(phase*2*math.Pi))
-			p.AnimationFrame()
+			p.RepaintNext()
 		}
 	}
 
@@ -875,10 +891,10 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 						p.FillGradient(box, ui.LinearGradient{
 							Angle: 180,
 							Stops: []ui.GradientStop{
-								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
-								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
-								{Color: ui.Transparent, At: 0.62},
-								{Color: ui.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
+								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
+								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
+								{Color: sty.Transparent, At: 0.62},
+								{Color: sty.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
 							},
 						}, 0)
 					})
@@ -903,7 +919,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 						rimAlpha = 0.52
 					}
 					p.FillRadii(box, radii, s.tint.Alpha(washAlpha*ta))
-					p.Stroke(box, s.tint.Alpha(rimAlpha*ta), shadowRadius, 1)
+					p.Border(box, s.tint.Alpha(rimAlpha*ta), 1, shadowRadius)
 				}
 			}
 
@@ -913,15 +929,15 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 				if ta > 0.004 {
 					glowColor = s.tint
 				} else if t.Dark {
-					glowColor = ui.RGB(255, 255, 255)
+					glowColor = sty.RGB(255, 255, 255)
 				}
 				p.FillRadii(box, radii, glowColor.Alpha(0.08*breath))
-				p.Stroke(box, glowColor.Alpha(0.32*breath), shadowRadius, 1)
+				p.Border(box, glowColor.Alpha(0.32*breath), 1, shadowRadius)
 			}
 		}
 		lean := clamp(-s.lead*1.5, -18, 18)
 		if lean != 0 {
-			p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paint)
+			p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paint)
 		} else {
 			paint()
 		}
@@ -929,7 +945,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 
 	if lit := (s.scale - 1) / (pressScale - 1); lit > 0.01 {
 		lit = min(lit, 1)
-		p.Fill(r, ui.RGB(255, 255, 255).Alpha(0.03*lit), m.radius)
+		p.Fill(r, sty.RGB(255, 255, 255).Alpha(0.03*lit), m.radius)
 		a := float32(0.07)
 		if t.Dark {
 			a = 0.06
@@ -937,9 +953,9 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 		p.FillGradient(r, ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{
-				{Color: ui.RGB(255, 255, 255).Alpha(a * lit), At: 0},
-				{Color: ui.RGB(255, 255, 255).Alpha(a * 0.35 * lit), At: 0.45},
-				{Color: ui.Transparent, At: 0.75},
+				{Color: sty.RGB(255, 255, 255).Alpha(a * lit), At: 0},
+				{Color: sty.RGB(255, 255, 255).Alpha(a * 0.35 * lit), At: 0.45},
+				{Color: sty.Transparent, At: 0.75},
 			},
 		}, m.radius)
 	}
@@ -959,11 +975,9 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	fbox := ui.Rect{X: r.X + fr.X, Y: r.Y + fr.Y, W: fr.W, H: fr.H}
 	if b.cfg.skin == skinSolid {
 		off, width := float32(1), float32(2)
-		p.Stroke(ui.Rect{X: fbox.X - off - width, Y: fbox.Y - off - width,
-			W: fbox.W + 2*(off+width), H: fbox.H + 2*(off+width)},
-			t.FocusLine.Alpha(s.focus), m.tabRadius+off+width, width)
-		p.Stroke(ui.Rect{X: fbox.X - off, Y: fbox.Y - off, W: fbox.W + 2*off, H: fbox.H + 2*off},
-			t.Background.Alpha(s.focus), m.tabRadius+off, off)
+		p.Border(ui.Rect{X: fbox.X - off - width, Y: fbox.Y - off - width,
+			W: fbox.W + 2*(off+width), H: fbox.H + 2*(off+width)}, t.FocusLine.Alpha(s.focus), width, m.tabRadius+off+width)
+		p.Border(ui.Rect{X: fbox.X - off, Y: fbox.Y - off, W: fbox.W + 2*off, H: fbox.H + 2*off}, t.Background.Alpha(s.focus), off, m.tabRadius+off)
 		return
 	}
 	p.Fill(fbox, t.Foreground.Alpha(0.08*s.focus), m.tabRadius)

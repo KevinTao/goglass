@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/photocard"
@@ -26,21 +27,22 @@ func TestLifecycleDynamicGridAndReorder(t *testing.T) {
 		{id: "p3", title: "IMG_0003.DNG", bmp: sampleBitmap(60, 120, 90)},
 	}
 
-	view := func(c *ui.Context) {
-		ui.Themed(c, theme.Dark().UI()).Fill().Padding(16).Children(func() {
-			ui.Row(c).Gap(12).Children(func() {
-				for i := range items {
-					it := &items[i]
-					c.Key(it.id)
-					photocard.New(c, it.bmp,
+	rows := ui.NewSignalFunc(items, nil)
+	view := func() {
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			ui.Row().Style(sty.Gap(12)).Children(func() {
+				ui.For(rows, func(it photoItem) string { return it.id }, func(it photoItem) {
+					selected, favorite := ui.NewSignal(it.selected), ui.NewSignal(it.favorite)
+
+					photocard.New(it.bmp,
 						photocard.Title(it.title),
 						photocard.Badge("RAW"),
-						photocard.Selected(it.selected),
-						photocard.Favorite(it.favorite),
-						photocard.OnSelect(func(v bool) { it.selected = v }),
-						photocard.OnFavorite(func(v bool) { it.favorite = v }),
-					).Width(160)
-				}
+						photocard.Selected(selected),
+						photocard.Favorite(favorite),
+						photocard.OnSelect(func(v bool) { selected.Set(v) }),
+						photocard.OnFavorite(func(v bool) { favorite.Set(v) }),
+					).Style(sty.Width(160))
+				})
 			})
 		})
 	}
@@ -52,6 +54,7 @@ func TestLifecycleDynamicGridAndReorder(t *testing.T) {
 
 	// Reorder items in place.
 	items[0], items[2] = items[2], items[0]
+	rows.Set(items)
 	tt.Advance(100 * time.Millisecond)
 	if !tt.HasText("IMG_0001.DNG") || !tt.HasText("IMG_0003.DNG") {
 		t.Fatalf("reordered grid missing items: %v", tt.Texts())
@@ -59,8 +62,9 @@ func TestLifecycleDynamicGridAndReorder(t *testing.T) {
 
 	// Empty the slice completely (0 items).
 	items = nil
+	rows.Set(items)
 	tt.Frame()
-	if tt.Image() == nil {
+	if tt.HasText("IMG_0001.DNG") || tt.Image() == nil {
 		t.Fatal("empty grid rendered nil image")
 	}
 
@@ -72,6 +76,7 @@ func TestLifecycleDynamicGridAndReorder(t *testing.T) {
 			bmp:   sampleBitmap(uint8(40+i*30), 90, 130),
 		})
 	}
+	rows.Set(items)
 	tt.Frame()
 	if !tt.HasText("NEW_00.JPG") || !tt.HasText("NEW_03.JPG") {
 		t.Fatalf("repopulated grid missing items: %v", tt.Texts())

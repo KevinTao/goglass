@@ -2,10 +2,10 @@
 // side, each the spine of a module while another is open, and the one open
 // showing its content — for mygo's native UI.
 //
-//	navigator.New(c, &app.module, []navigator.Item{
-//		{Label: "Overview", Icon: grid, Body: func() { app.overview(c) }},
-//		{Label: "Reports", Icon: chart, Body: func() { app.reports(c) }},
-//		{Label: "Settings", Icon: gear, Body: func() { app.settings(c) }},
+//	navigator.New(app.module, []navigator.Item{
+//		{Label: "Overview", Icon: grid, Body: func() { app.overview() }},
+//		{Label: "Reports", Icon: chart, Body: func() { app.reports() }},
+//		{Label: "Settings", Icon: gear, Body: func() { app.settings() }},
 //	})
 //
 // A module's spine carries its icon and its name set vertically, one glyph to a
@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
@@ -126,7 +127,7 @@ func Stack(stack bool) Option {
 }
 
 // Lazy defers building closed modules' Body until a module is open (or
-// animating closed), reducing per-frame build cost for heavy module views.
+// animating closed), reducing the cost of mounting heavy module views.
 func Lazy(lazy bool) Option {
 	return optionFunc(func(cfg *config) { cfg.lazy = lazy })
 }
@@ -173,7 +174,7 @@ type config struct {
 // one it measures itself against.
 type Navigator struct {
 	ui.Element
-	selected *int
+	selected *ui.Signal[int]
 }
 
 // Selected returns the index of the module open.
@@ -181,7 +182,7 @@ func (n Navigator) Selected() int {
 	if n.selected == nil {
 		return 0
 	}
-	return *n.selected
+	return n.selected.Get()
 }
 
 // The widths the layout changes at: below the first the spines keep their icons
@@ -214,14 +215,6 @@ var (
 	focusFade = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 )
 
-// measure is what a navigator remembers of the window it was last built in,
-// to notice a resize a frame before its layout arrives, and which panes were
-// still visibly open for Lazy mode.
-type measure struct {
-	window   float32
-	openFrac []float32
-}
-
 // metrics are the distances a navigator is laid out by.
 type metrics struct {
 	height                 float32
@@ -231,9 +224,9 @@ type metrics struct {
 	minBody                float32
 }
 
-func metricsFor(cfg config, t theme.Theme) metrics {
+func metricsFor(cfg config) metrics {
 	m := metrics{
-		height: 420, gap: 10, rail: 64, radius: t.Radius, pad: 20,
+		height: 420, gap: 10, rail: 64, pad: 20,
 		icon: 20, iconGap: 10, font: 13.5, title: 16, minBody: 120,
 	}
 	if cfg.small {
@@ -246,14 +239,15 @@ func metricsFor(cfg config, t theme.Theme) metrics {
 	return m
 }
 
-// New builds a navigator of items, of which *selected is the index of the one
+// New builds a navigator of items, where selected holds the index of the one
 // open:
 //
-//	navigator.New(c, &app.module, items, navigator.Lens(true))
+//	navigator.New(app.module, items, navigator.Lens(true))
 //
 // The index is clamped to the items, and moved to the first module that can be
 // opened when it names one that cannot.
-func New(c *ui.Context, selected *int, items []Item, opts ...Option) Navigator {
+func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
+	c := ui.Current()
 	cfg := config{name: "Modules"}
 	for _, o := range opts {
 		if o != nil {
@@ -264,246 +258,196 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Navigator {
 		return Navigator{}
 	}
 
-	t := theme.Resolve(c)
-	m := metricsFor(cfg, t)
+	readTheme := theme.Track(c)
+	m := metricsFor(cfg)
 	n := len(items)
 
-	root := ui.Row(c).WidthPercent(100).AlignItems(ui.Stretch).Height(m.height)
+	root := ui.Row().Style(sty.Width(sty.Percent(100)), sty.Align(sty.Stretch), sty.Height(m.height))
 	if !root.Valid() {
 		return Navigator{selected: selected}
 	}
 
-	// The room the navigator has is the previous frame's, as a view builds
-	// before its layout runs; the frame asked for below brings the new size in
-	// before anyone sees it.
-	w := root.Bounds().W
-	stacked := w > 0 && w < stackedWidth
-	narrow := !stacked && w > 0 && w < narrowWidth
-	if narrow {
-		m.rail = 56
-	}
-
-	// A view builds before its layout runs, so the width it reads is the
-	// frame before's: at the first build of a window and after a resize, ask
-	// for the frame that lays the new size out, so that the layout a
-	// threshold asks for follows the window.
-	st := ui.Local(root, "gg:nav:measure", func() measure { return measure{} })
-	if st != nil {
-		if winW, _ := c.Size(); winW != st.window {
-			st.window = winW
-			c.AnimationFrame()
-		}
-		if len(st.openFrac) != n {
-			st.openFrac = make([]float32, n)
-		}
-	}
-
-	if *selected < 0 {
-		*selected = 0
-	}
-	if *selected >= n {
-		*selected = n - 1
-	}
-	if items[*selected].Body == nil {
-		for i := range items {
-			if items[i].Body != nil {
-				*selected = i
-				break
+	ui.Watch(selected.Get, func(index, _ int) {
+		i := max(0, min(n-1, index))
+		if items[i].Body == nil {
+			for j := range items {
+				if items[j].Body != nil {
+					i = j
+					break
+				}
 			}
 		}
+		if i != index {
+			selected.Set(i)
+		}
+	})
+	if cfg.onChange != nil {
+		root.OnChange(func() { cfg.onChange(selected.Peek()) })
 	}
-
-	// How far apart closed panes stand, and so how much of each the next one
-	// covers. With the room to spare the panes keep their spines and their
-	// gaps; without it, they slide under one another until the open pane has
-	// room for its content again. The deck is laid out so that the panes fill
-	// the row exactly, the open one included, whatever its place in it.
-	step := m.rail + m.gap
-	deck := false
-	if w > 0 && !stacked && n > 1 {
-		target := clamp(targetShare*w, targetMin, targetMax)
-		if cfg.stack || w-float32(n-1)*step < m.rail+target {
-			deck = true
-			step = (w - m.rail - m.gap - target) / float32(n-1)
-			if cfg.stack {
-				step = min(step, forcedStep)
+	// Only layout mode changes remount the spines. Continuous resizing adjusts
+	// margins and the panel width without disturbing focus or body state.
+	type mode struct{ stacked, narrow, deck bool }
+	type geometry struct {
+		mode
+		bodyW, overlap float32
+	}
+	size := root.Size()
+	dimensions := ui.NewMemo(func() geometry {
+		w := size.Get().Width
+		stacked := w > 0 && w < stackedWidth
+		narrow := !stacked && w > 0 && w < narrowWidth
+		m := m
+		if narrow {
+			m.rail = 56
+		}
+		// How far apart closed panes stand, and so how much of each the next one
+		// covers. With the room to spare the panes keep their spines and their
+		// gaps; without it, they slide under one another until the open pane has
+		// room for its content again. The deck is laid out so that the panes fill
+		// the row exactly, the open one included, whatever its place in it.
+		step := m.rail + m.gap
+		deck := false
+		if w > 0 && !stacked && n > 1 {
+			target := clamp(targetShare*w, targetMin, targetMax)
+			if cfg.stack || w-float32(n-1)*step < m.rail+target {
+				deck = true
+				step = (w - m.rail - m.gap - target) / float32(n-1)
+				if cfg.stack {
+					step = min(step, forcedStep)
+				}
+				step = clamp(step, stackStep, m.rail+m.gap)
 			}
-			step = clamp(step, stackStep, m.rail+m.gap)
 		}
-	}
-	overlap := m.rail + m.gap - step
+		overlap := m.rail + m.gap - step
 
-	// A pane's content is laid out at the width it has when open, however
-	// narrow it is on the way: a fixed width keeps its text from wrapping
-	// again frame by frame, and the pane clips what is not shown yet.
-	bodyW := float32(520) // a guess for the frame before the window measures
-	if w > 0 {
-		switch {
-		case stacked:
-			bodyW = w
-		case deck:
-			bodyW = w - float32(n-1)*step - m.rail
-		default:
-			bodyW = w - float32(n-1)*m.gap - float32(n)*m.rail
+		// A pane's content is laid out at the width it has when open, however
+		// narrow it is on the way: a fixed width keeps its text from wrapping
+		// again frame by frame, and the pane clips what is not shown yet.
+		bodyW := float32(520) // a guess for the frame before the window measures
+		if w > 0 {
+			switch {
+			case stacked:
+				bodyW = w
+			case deck:
+				bodyW = w - float32(n-1)*step - m.rail
+			default:
+				bodyW = w - float32(n-1)*m.gap - float32(n)*m.rail
+			}
 		}
-	}
-	bodyW = max(bodyW, m.minBody)
+		bodyW = max(bodyW, m.minBody)
 
-	tabs := make([]ui.Element, 0, n)
-	panes := make([]ui.Element, 0, n)
-	panels := make([]ui.Element, 0, n)
-
-	var list ui.Element
+		return geometry{mode{stacked, narrow, deck}, bodyW, overlap}
+	})
 	root.Children(func() {
-		if stacked {
-			list = ui.Column(c)
-			list.FocusGroup(ui.Vertical).Orientation(ui.Vertical)
-		} else {
-			list = ui.Row(c)
-			list.FocusGroup(ui.Horizontal)
-		}
-		// The list is not clipped: a pane's shadow gathers under it and outside
-		// its box, and the panes clip what they show themselves. Its grown
-		// share starts from nothing rather than from the width of the panes'
-		// content, which a panel keeps at the width it has when open: from
-		// that content the row would widen by a panel's worth on every choice.
-		list.Width(0).Grow(1).Gap(m.gap).AlignItems(ui.Stretch).
-			Role(ui.RoleTabList).Label(cfg.name)
-		list.Children(func() {
-			for i, item := range items {
-				compact := deck && i != *selected
-				mountBody := !cfg.lazy || i == *selected || (st != nil && st.openFrac[i] > 0.01)
-				pane, tab, panel := stripElement(c, t, m, cfg, item, stacked, narrow, compact, mountBody, bodyW)
-				panes = append(panes, pane)
-				tabs = append(tabs, tab)
-				panels = append(panels, panel)
+		ui.DynamicOn(func() mode { return dimensions.Get().mode }, func(layout mode) {
+			m := m
+			if layout.narrow {
+				m.rail = 56
 			}
+			var list ui.Element
+			if layout.stacked {
+				list = ui.Column().FocusGroup(ui.Vertical).Orientation(ui.Vertical)
+			} else {
+				list = ui.Row().FocusGroup(ui.Horizontal)
+			}
+			list.Style(sty.Width(0), sty.Grow(1), sty.Gap(m.gap), sty.Align(sty.Stretch)).Role(ui.RoleTabList).Label(cfg.name)
+			list.Children(func() {
+				for i, item := range items {
+					open := func() bool { return i == selected.Get() }
+					closed := func() bool { return !open() }
+					compact := func() bool { return layout.deck && closed() }
+					frac := ui.AnimateTo(func() float32 { return boolFloat(open()) }, openSpring)
+					mount := func() bool { return !cfg.lazy || open() || frac.Get() > .01 }
+					pane, tab, panel := stripElement(readTheme, m, cfg, item, layout.stacked, layout.narrow, compact, mount, func() float32 { return dimensions.Get().bodyW })
+					if item.Body != nil {
+						choose := func() {
+							if selected.Peek() != i {
+								selected.Set(i)
+								list.SetChanged()
+								root.SetChanged()
+							}
+						}
+						tab.OnClick(func() { choose(); tab.Focus() }).OnFocus(func(focused bool) {
+							if focused {
+								choose()
+							}
+						})
+						follow.Apply(c, pane, tab, follow.Options{NoGrow: true})
+					}
+					pane.Style(sty.Grow(frac.Get))
+					if layout.deck {
+						pane.Style(sty.MarginRight(func() float32 {
+							if closed() && i < n-1 {
+								return -dimensions.Get().overlap
+							}
+							return 0
+						}), sty.ZIndex(func() int {
+							if open() {
+								return 1
+							}
+							return 0
+						}))
+					}
+					pane.Style(sty.Dynamic(func() sty.Attr {
+						t := readTheme()
+						if open() {
+							return sty.Shadow(sty.BoxShadow{Y: 1, Blur: 2, Color: t.Contact}, sty.BoxShadow{Y: 14, Blur: 34, Spread: -16, Color: t.Shade})
+						}
+						return sty.Shadow(sty.BoxShadow{Y: 1, Blur: 2, Color: t.Contact}, sty.BoxShadow{Y: 8, Blur: 24, Spread: -12, Color: t.Shade})
+					}))
+					tab.AccessSelected(open)
+					content := ui.AnimateTo(func() float32 { return boolFloat(open()) }, contentFade)
+					panel.Style(sty.Opacity(content.Get)).IgnoreInput(closed).AccessHidden(closed)
+					track := glow.Track(pane)
+					over := ui.NewSignal(false)
+					tab.OnHover(over.Set)
+					hoverAnim := ui.AnimateTo(func() float32 { return boolFloat(over.Get() && closed() && item.Body != nil) }, hoverFade)
+					focusAnim := ui.AnimateTo(func() float32 { return boolFloat(tab.FocusVisible()) }, focusFade)
+					ui.Effect(func() { readTheme(); hoverAnim.Get(); focusAnim.Get(); pane.Repaint() })
+					solid := cfg.skin == skinSolid
+					pane.Draw(func(p *ui.Painter, r ui.Rect) {
+						t := ui.Untrack(readTheme)
+						radius := t.Radius
+						hover, focus := hoverAnim.Peek(), focusAnim.Peek()
+						gs, gx, gy := track()
+						if hover > 0.004 {
+							p.Fill(r, t.Hover.Alpha(0.6*hover), radius)
+						}
+						if solid {
+							card.Edge(t, radius)(p, r)
+						}
+						if focus > 0.004 {
+							const inset, width = 3, 2
+							p.Border(ui.Rect{
+								X: r.X + inset, Y: r.Y + inset,
+								W: r.W - 2*inset, H: r.H - 2*inset,
+							}, t.FocusLine.Alpha(focus), width, radius-inset)
+						}
+						if gs > 0.004 {
+							glow.Draw(p, r, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+						}
+					})
+
+				}
+			})
 		})
 	})
-	if !list.Valid() || len(tabs) != n {
-		return Navigator{Element: root, selected: selected}
-	}
-
-	// A click opens a module; the arrows, Home and End move the focus among
-	// the spines, and the choice follows it, so that the module under the
-	// focus is the one open, as a tab list behaves.
-	changed := false
-	for i := range items {
-		if items[i].Body == nil {
-			continue
-		}
-		if tabs[i].Clicked() {
-			if *selected != i {
-				*selected = i
-				changed = true
-			}
-			tabs[i].Focus()
-		}
-		if tabs[i].Focused() && *selected != i {
-			*selected = i
-			changed = true
-		}
-	}
-
-	// Each pane grows by its share of the free room, its share being how far
-	// it is open: the panes' widths trade on one spring, the one arriving and
-	// the one leaving moving together, and the room never overflowing on the
-	// way.
-	open := *selected
-	for i := range items {
-		pane, tab := panes[i], tabs[i]
-		frac := pane.AnimateTo("gg:nav:open", boolFloat(i == open), openSpring)
-		if st != nil {
-			st.openFrac[i] = frac
-		}
-		pane.Grow(frac)
-		if deck {
-			// Every pane but the last slides its next one over its right edge;
-			// the open one stands above the deck, so that what it shows is never
-			// covered by the pane beside it.
-			if i < n-1 && i != open {
-				pane.Margin(0, -overlap, 0, 0)
-			}
-			if i == open {
-				pane.ZIndex(1)
-			}
-		}
-		if i == open {
-			pane.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 14, 34, -16, t.Shade)
-		} else {
-			pane.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 8, 24, -12, t.Shade)
-		}
-		tab.AccessSelected(i == open)
-		// A closed pane is out of the way: it takes neither the pointer nor
-		// the focus, and screen readers read the tab's own name only, as a
-		// tab panel that is not shown.
-		closed := i != open
-		panel := panels[i]
-		panel.Opacity(tab.AnimateTo("gg:nav:content", boolFloat(i == open), contentFade)).
-			IgnoreInput(closed).AccessHidden(closed)
-
-		button, held := tab.PressedButton()
-		gs, gx, gy := glow.Apply(pane, held && button == 0)
-		// Hover feedback highlights closed spines across every skin without
-		// washing over the already-open module's content pane.
-		hover := pane.AnimateTo("gg:nav:hover", boolFloat(tab.Hovered() && closed && items[i].Body != nil), hoverFade)
-		// The keyboard's mark is a line inside the pane, clear of its finish:
-		// the spine is what takes the focus, but a ring round the spine would
-		// run down the open card as a pair of vertical lines.
-		focus := pane.AnimateTo("gg:nav:focus", boolFloat(tab.FocusVisible()), focusFade)
-		radius := m.radius
-		solid := cfg.skin == skinSolid
-		pane.Draw(func(p *ui.Painter, r ui.Rect) {
-			if hover > 0.004 {
-				p.Fill(r, t.Hover.Alpha(0.6*hover), radius)
-			}
-			if solid {
-				card.Edge(t, radius)(p, r)
-			}
-			if focus > 0.004 {
-				const inset, width = 3, 2
-				p.Stroke(ui.Rect{
-					X: r.X + inset, Y: r.Y + inset,
-					W: r.W - 2*inset, H: r.H - 2*inset,
-				}, t.FocusLine.Alpha(focus), radius-inset, width)
-			}
-			if gs > 0.004 {
-				glow.Draw(p, r, radius, r.X+gx, r.Y+gy, gs, t.Dark)
-			}
-		})
-		if items[i].Body != nil {
-			follow.Apply(c, pane, tab, follow.Options{NoGrow: true})
-		}
-	}
-
-	if changed {
-		list.SetChanged()
-		root.SetChanged()
-	}
-	if root.Changed() && cfg.onChange != nil {
-		cfg.onChange(*selected)
-	}
 	return Navigator{Element: root, selected: selected}
 }
 
 // stripElement builds one module: its pane of glass, the spine that is its tab,
 // and what it shows beside the spine while it is open. The pane's width comes
 // later, from how far it is open; the spine keeps its own.
-func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item, stacked, narrow, compact, mountBody bool, bodyW float32) (ui.Element, ui.Element, ui.Element) {
+func stripElement(readTheme func() theme.Theme, m metrics, cfg config, item Item, stacked, narrow bool, compact, mountBody func() bool, bodyW func() float32) (ui.Element, ui.Element, ui.Element) {
 	name := item.Label
 	if name == "" {
 		name = item.Name
 	}
 
-	pane := ui.Row(c).
-		Basis(m.rail).
-		Shrink(0).
-		Radius(m.radius).
-		Clip().
-		AlignItems(ui.Stretch)
+	pane := ui.Row().Style(sty.Basis(m.rail), sty.Shrink(0), sty.Radius(func() float32 { return readTheme().Radius }), sty.Overflow(sty.Clip), sty.Align(sty.Stretch))
 	switch cfg.skin {
 	case skinSolid:
-		face.ApplyPane(c, pane, t.Blur, t.Card)
+		face.ApplyThemedPaneFrom(pane, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
 	default:
 		pane.Material(materialFor(cfg))
 	}
@@ -515,17 +459,11 @@ func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item
 	var tab, panel ui.Element
 	if stacked {
 		pane.Children(func() {
-			col := ui.Column(c).Grow(1).AlignItems(ui.Stretch)
+			col := ui.Column().Style(sty.Grow(1), sty.Align(sty.Stretch))
 			col.Children(func() {
-				tab = ui.ButtonBase(c).
-					Height(m.rail).
-					Padding(0, m.pad).
-					Gap(m.iconGap).
-					AlignItems(ui.Center).
-					Justify(ui.Start).
+				tab = ui.ButtonBase().Style(sty.Height(m.rail), sty.Padding(0, m.pad), sty.Gap(m.iconGap), sty.Align(sty.Center), sty.Justify(sty.Start)).
 					Role(ui.RoleTab).
-					FocusRing(false).
-					Cursor(ui.CursorPointer)
+					FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 				if name != "" {
 					tab.Label(name)
 				}
@@ -534,23 +472,20 @@ func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item
 				}
 				tab.Children(func() {
 					if item.Icon != nil {
-						ui.Icon(c, item.Icon).Size(m.icon, m.icon).TextColor(t.Foreground)
+						ui.Icon(item.Icon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 					}
 					if !narrow && name != "" {
-						ui.Text(c, name).FontSize(m.font + 1).FontWeight(500).
-							TextColor(t.Foreground).SingleLine()
+						ui.Text(name).Style(sty.FontSize(m.font+1), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 					}
 				})
 
-				panel = ui.Column(c).Grow(1).Clip().Padding(m.pad).Gap(m.gap).
+				panel = ui.Column().Style(sty.Grow(1), sty.Overflow(sty.Clip), sty.Padding(m.pad), sty.Gap(m.gap)).
 					Role(ui.RoleTabPanel)
 				if name != "" {
 					panel.Label(name)
 				}
 				panel.Children(func() {
-					if mountBody {
-						moduleBody(c, t, m, item)
-					}
+					ui.Show(mountBody, func() { moduleBody(readTheme, m, item) })
 				})
 			})
 		})
@@ -560,21 +495,21 @@ func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item
 			// icon at the left edge, and the first glyph of its name, so that a
 			// module can still be told from its neighbours. The open spine has
 			// room for all of it.
-			align, left := ui.Center, float32(0)
-			if compact {
-				align, left = ui.Start, 12
+			align := func() sty.Alignment {
+				if compact() {
+					return sty.Start
+				}
+				return sty.Center
 			}
-			tab = ui.ButtonBase(c).
-				Column().
-				Width(m.rail).
-				Shrink(0).
-				Padding(m.pad, 0, m.pad, left).
-				Gap(m.iconGap).
-				AlignItems(align).
-				Justify(ui.Start).
+			left := func() float32 {
+				if compact() {
+					return 12
+				}
+				return 0
+			}
+			tab = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Width(m.rail), sty.Shrink(0), sty.Padding(m.pad, 0), sty.PaddingLeft(left), sty.Gap(m.iconGap), sty.Align(align), sty.Justify(sty.Start)).
 				Role(ui.RoleTab).
-				FocusRing(false).
-				Cursor(ui.CursorPointer)
+				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			if name != "" {
 				tab.Label(name)
 			}
@@ -583,28 +518,26 @@ func stripElement(c *ui.Context, t theme.Theme, m metrics, cfg config, item Item
 			}
 			tab.Children(func() {
 				if item.Icon != nil {
-					ui.Icon(c, item.Icon).Size(m.icon, m.icon).TextColor(t.Foreground)
+					ui.Icon(item.Icon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 				}
-				switch {
-				case compact:
-					if r := firstGlyph(name); r != 0 {
-						ui.Text(c, string(r)).FontSize(m.font).FontWeight(500).
-							TextColor(t.Foreground.Alpha(0.7)).SingleLine()
+				ui.Dynamic(func() {
+					switch {
+					case compact():
+						if r := firstGlyph(name); r != 0 {
+							ui.Text(string(r)).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground.Alpha(0.7) }), sty.SingleLine(true))
+						}
+					case !narrow && name != "":
+						spine(readTheme, m, name)
 					}
-				case !narrow && name != "":
-					spine(c, t, m, name)
-				}
+				})
 			})
 
-			panel = ui.Column(c).Width(bodyW).Shrink(0).Clip().
-				Padding(m.pad).Gap(m.gap).Role(ui.RoleTabPanel)
+			panel = ui.Column().Style(sty.Width(bodyW), sty.Shrink(0), sty.Overflow(sty.Clip), sty.Padding(m.pad), sty.Gap(m.gap)).Role(ui.RoleTabPanel)
 			if name != "" {
 				panel.Label(name)
 			}
 			panel.Children(func() {
-				if mountBody {
-					moduleBody(c, t, m, item)
-				}
+				ui.Show(mountBody, func() { moduleBody(readTheme, m, item) })
 			})
 		})
 	}
@@ -625,32 +558,30 @@ func firstGlyph(name string) rune {
 
 // moduleBody builds what an open module shows: its name as the heading, and
 // what its Body builds below, scrolling when it is long.
-func moduleBody(c *ui.Context, t theme.Theme, m metrics, item Item) {
+func moduleBody(readTheme func() theme.Theme, m metrics, item Item) {
 	if item.Label != "" {
-		ui.Text(c, item.Label).FontSize(m.title).FontWeight(500).
-			TextColor(t.Foreground).SingleLine()
+		ui.Text(item.Label).Style(sty.FontSize(m.title), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 	}
 	if item.Body != nil {
-		ui.Scroll(c).Grow(1).Children(item.Body)
+		ui.ScrollView().Style(sty.Grow(1)).Children(item.Body)
 	}
 }
 
 // spine sets a module's name down its spine, one glyph to a line, as a Chinese
 // vertical label runs; a long name keeps four glyphs and an ellipsis.
-func spine(c *ui.Context, t theme.Theme, m metrics, name string) {
+func spine(readTheme func() theme.Theme, m metrics, name string) {
 	runes := []rune(name)
 	if len(runes) > 5 {
 		runes = append(runes[:4], '…')
 	}
-	col := ui.Column(c).AlignItems(ui.Center)
+	col := ui.Column().Style(sty.Align(sty.Center))
 	col.Children(func() {
 		for _, r := range runes {
 			if r == ' ' {
-				ui.Spacer(c).Height(6)
+				ui.Spacer().Style(sty.Height(6))
 				continue
 			}
-			ui.Text(c, string(r)).FontSize(m.font).FontWeight(500).
-				LineHeight(1.1).TextColor(t.Foreground).SingleLine()
+			ui.Text(string(r)).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.LineHeight(1.1), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
 		}
 	})
 }

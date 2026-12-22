@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/gauge"
@@ -16,38 +17,39 @@ import (
 func TestGaugeSkinsAndReadouts(t *testing.T) {
 	speed, revs, fuel, load := 128.0, 4.6, 72.0, 64.0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			gauge.New(c, &speed, 0, 240,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(12)).Children(func() {
+			gauge.New(ui.NewSignal(speed), 0, 240,
 				gauge.Title("Solid Speed"),
 				gauge.Description("Kilometres per hour"),
 				gauge.Caption("SPEED"),
 				gauge.Unit("km/h"),
 				gauge.Zones(
-					gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.62, 0.15, 160)},
-					gauge.Zone{From: 160, To: 200, Color: ui.Oklch(0.72, 0.15, 70)},
-					gauge.Zone{From: 200, To: 240, Color: ui.Oklch(0.60, 0.20, 25)},
+					gauge.Zone{From: 0, To: 160, Color: sty.Oklch(0.62, 0.15, 160)},
+					gauge.Zone{From: 160, To: 200, Color: sty.Oklch(0.72, 0.15, 70)},
+					gauge.Zone{From: 200, To: 240, Color: sty.Oklch(0.60, 0.20, 25)},
 				),
 				gauge.Solid(true),
 			)
-			gauge.New(c, &revs, 0, 8,
+			gauge.New(ui.NewSignal(revs), 0, 8,
 				gauge.Title("Liquid Revs"),
 				gauge.Caption("RPM"),
 				gauge.Unit("×1000"),
 				gauge.Redline(6.5),
 				gauge.Liquid(true),
 			)
-			gauge.New(c, &fuel, 0, 100,
+			gauge.New(ui.NewSignal(fuel), 0, 100,
 				gauge.Title("Lens Fuel"),
 				gauge.Unit("%"),
 				gauge.Ticks(5),
 				gauge.MinorTicks(3),
 				gauge.Lens(true),
 			)
-			gauge.New(c, &load, 0, 100,
+			gauge.New(ui.NewSignal(load), 0, 100,
 				gauge.Title("Custom Load"),
 				gauge.Progress(true),
-				gauge.Tint(ui.Oklch(0.63, 0.19, 255)),
+				gauge.Tint(sty.Oklch(0.63, 0.19, 255)),
 				gauge.LiquidWith(liquid.Material{Style: liquid.Regular, SoftwareLens: true}),
 			)
 		})
@@ -65,20 +67,21 @@ func TestGaugeSkinsAndReadouts(t *testing.T) {
 
 func TestGaugeEmptyAndBounds(t *testing.T) {
 	var held gauge.Gauge
-	tt := ui.NewTester(func(c *ui.Context) {
-		held = gauge.New(c, nil, 0, 100)
+	tt := ui.NewTester(func() {
+
+		held = gauge.New(nil, 0, 100)
 		v := 250.0
-		gauge.New(c, &v, 0, 100,
+		gauge.New(ui.NewSignal(v), 0, 100,
 			gauge.Title("Clamped"),
 			gauge.Unit("%"),
 			gauge.Animated(false),
 		)
 		same := 5.0
-		gauge.New(c, &same, 5, 5, gauge.Title("One Value"), gauge.Animated(false))
+		gauge.New(ui.NewSignal(same), 5, 5, gauge.Title("One Value"), gauge.Animated(false))
 		nan := math.NaN()
-		gauge.New(c, &nan, 0, 1, gauge.Title("Not a Number"), gauge.Animated(false))
+		gauge.New(ui.NewSignal(nan), 0, 1, gauge.Title("Not a Number"), gauge.Animated(false))
 		half := 21.5
-		gauge.New(c, &half, -10, 40,
+		gauge.New(ui.NewSignal(half), -10, 40,
 			gauge.Title("Half Dial"),
 			gauge.Angles(180, 180),
 			gauge.Ticks(6),
@@ -115,11 +118,12 @@ func TestGaugeEmptyAndBounds(t *testing.T) {
 }
 
 func TestGaugeKeyboard(t *testing.T) {
-	value := 40.0
+	value := ui.NewSignal(float64(40.0))
 	changes := []float64{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			gauge.New(c, &value, 0, 100,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			gauge.New(value, 0, 100,
 				gauge.Title("Speed"),
 				gauge.Interactive(true),
 				gauge.Step(2),
@@ -140,10 +144,10 @@ func TestGaugeKeyboard(t *testing.T) {
 
 	// A click on the hub gives the gauge the focus and no value.
 	r := info.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
-	if value != 40 {
-		t.Fatalf("a click on the hub set %v; want 40", value)
+	if value.Get() != 40 {
+		t.Fatalf("a click on the hub set %v; want 40", value.Get())
 	}
 	if !tt.Focused("Speed") {
 		t.Fatal("the gauge did not take the focus")
@@ -151,33 +155,33 @@ func TestGaugeKeyboard(t *testing.T) {
 
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	if value != 100 {
-		t.Errorf("End left %v; want 100", value)
+	if value.Get() != 100 {
+		t.Errorf("End left %v; want 100", value.Get())
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Frame()
-	if value != 0 {
-		t.Errorf("Home left %v; want 0", value)
+	if value.Get() != 0 {
+		t.Errorf("Home left %v; want 0", value.Get())
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if value != 2 {
-		t.Errorf("Right left %v; want 2", value)
+	if value.Get() != 2 {
+		t.Errorf("Right left %v; want 2", value.Get())
 	}
 	tt.Key(ui.Shift, ui.KeyRight)
 	tt.Frame()
-	if value != 22 {
-		t.Errorf("Shift+Right left %v; want 22", value)
+	if value.Get() != 22 {
+		t.Errorf("Shift+Right left %v; want 22", value.Get())
 	}
 	tt.Key(0, ui.KeyPageUp)
 	tt.Frame()
-	if value != 42 {
-		t.Errorf("PageUp left %v; want 42", value)
+	if value.Get() != 42 {
+		t.Errorf("PageUp left %v; want 42", value.Get())
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if value != 40 {
-		t.Errorf("Left left %v; want 40", value)
+	if value.Get() != 40 {
+		t.Errorf("Left left %v; want 40", value.Get())
 	}
 	if len(changes) == 0 || changes[len(changes)-1] != 40 {
 		t.Errorf("OnChange reported %v; want the last value 40", changes)
@@ -185,10 +189,11 @@ func TestGaugeKeyboard(t *testing.T) {
 }
 
 func TestGaugePointer(t *testing.T) {
-	value := 50.0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			gauge.New(c, &value, 0, 100,
+	value := ui.NewSignal(float64(50.0))
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			gauge.New(value, 0, 100,
 				gauge.Name("Dial"),
 				gauge.Frameless(true),
 				gauge.Interactive(true),
@@ -206,42 +211,43 @@ func TestGaugePointer(t *testing.T) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
 	// Three o'clock is 5/6 of a 270-degree sweep from 135 degrees.
-	tt.ClickAt(cx+r.W*0.36, cy)
+	tt.ClickAt(ui.Point{X: cx + r.W*0.36, Y: cy})
 	tt.Frame()
-	if math.Abs(value-83.33) > 2 {
-		t.Errorf("a click at three o'clock set %v; want about 83.3", value)
+	if math.Abs(value.Get()-83.33) > 2 {
+		t.Errorf("a click at three o'clock set %v; want about 83.3", value.Get())
 	}
 
 	// Twelve o'clock is the middle of the sweep.
-	tt.ClickAt(cx, cy-r.H*0.36)
+	tt.ClickAt(ui.Point{X: cx, Y: cy - r.H*0.36})
 	tt.Frame()
-	if math.Abs(value-50) > 2 {
-		t.Errorf("a click at twelve o'clock set %v; want about 50", value)
+	if math.Abs(value.Get()-50) > 2 {
+		t.Errorf("a click at twelve o'clock set %v; want about 50", value.Get())
 	}
 
 	// The opening below the scale takes no value.
-	before := value
-	tt.ClickAt(cx, cy+r.H*0.30)
+	before := value.Get()
+	tt.ClickAt(ui.Point{X: cx, Y: cy + r.H*0.30})
 	tt.Frame()
-	if value != before {
-		t.Errorf("a click in the opening set %v; want %v", value, before)
+	if value.Get() != before {
+		t.Errorf("a click in the opening set %v; want %v", value.Get(), before)
 	}
 
 	// A drag round the dial sets the value as it goes.
-	tt.Press(cx, cy-r.H*0.30)
+	tt.Press(ui.Point{X: cx, Y: cy - r.H*0.30}, 0)
 	tt.Frame()
-	tt.Move(cx+r.W*0.30, cy)
+	tt.MoveTo(ui.Point{X: cx + r.W*0.30, Y: cy})
 	tt.Frame()
-	tt.Release(cx+r.W*0.30, cy)
+	tt.Release(ui.Point{X: cx + r.W*0.30, Y: cy})
 	tt.Frame()
-	if math.Abs(value-83.33) > 3 {
-		t.Errorf("a drag from twelve to three o'clock set %v; want about 83.3", value)
+	if math.Abs(value.Get()-83.33) > 3 {
+		t.Errorf("a drag from twelve to three o'clock set %v; want about 83.3", value.Get())
 	}
 
 	// A disabled gauge takes neither the pointer nor the keys.
-	locked := 40.0
-	tt3 := ui.NewTester(func(c *ui.Context) {
-		gauge.New(c, &locked, 0, 100,
+	locked := ui.NewSignal(float64(40.0))
+	tt3 := ui.NewTester(func() {
+
+		gauge.New(locked, 0, 100,
 			gauge.Name("Locked"),
 			gauge.Frameless(true),
 			gauge.Interactive(true),
@@ -255,36 +261,38 @@ func TestGaugePointer(t *testing.T) {
 		t.Fatalf("the disabled gauge reads %+v", info3)
 	}
 	r3 := info3.Bounds
-	tt3.ClickAt(r3.X+r3.W/2+r3.W*0.36, r3.Y+r3.H/2)
+	tt3.ClickAt(ui.Point{X: r3.X + r3.W/2 + r3.W*0.36, Y: r3.Y + r3.H/2})
 	tt3.Frame()
-	if locked != 40 {
-		t.Errorf("a disabled gauge set %v; want 40", locked)
+	if locked.Get() != 40 {
+		t.Errorf("a disabled gauge set %v; want 40", locked.Get())
 	}
 
 	// A gauge that only reads takes no pointer.
-	readonly := 20.0
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		gauge.New(c, &readonly, 0, 100, gauge.Name("Read Only"), gauge.Frameless(true), gauge.Height(360))
+	readonly := ui.NewSignal(float64(20.0))
+	tt2 := ui.NewTester(func() {
+
+		gauge.New(readonly, 0, 100, gauge.Name("Read Only"), gauge.Frameless(true), gauge.Height(360))
 	}, 380, 380)
 	info2, ok := tt2.AccessByRole(ui.RoleProgress, "Read Only")
 	if !ok {
 		t.Fatal("no reading gauge named Read Only")
 	}
 	r2 := info2.Bounds
-	tt2.ClickAt(r2.X+r2.W/2+r2.W*0.36, r2.Y+r2.H/2)
+	tt2.ClickAt(ui.Point{X: r2.X + r2.W/2 + r2.W*0.36, Y: r2.Y + r2.H/2})
 	tt2.Frame()
-	if readonly != 20 {
-		t.Errorf("a gauge that only reads set %v; want 20", readonly)
+	if readonly.Get() != 20 {
+		t.Errorf("a gauge that only reads set %v; want 20", readonly.Get())
 	}
 }
 
 func TestGaugePointerFeedbackFollowsTrack(t *testing.T) {
 	for _, style := range []gauge.Style{gauge.Classic, gauge.Arc} {
 		t.Run(style.String(), func(t *testing.T) {
-			value := 50.0
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(ui.RGB(18, 22, 34)).Children(func() {
-					gauge.New(c, &value, 0, 100, style, gauge.Frameless(true), gauge.Interactive(true),
+			value := ui.NewSignal(float64(50.0))
+			tt := ui.NewTester(func() {
+
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 22, 34))).Children(func() {
+					gauge.New(value, 0, 100, style, gauge.Frameless(true), gauge.Interactive(true),
 						gauge.Name("Dial"), gauge.Step(5), gauge.Height(240))
 				})
 			}, 240, 240)
@@ -313,42 +321,42 @@ func TestGaugePointerFeedbackFollowsTrack(t *testing.T) {
 
 			idle := tt.Image()
 			topY := cy - r.H*0.35
-			tt.Move(cx, topY)
+			tt.MoveTo(ui.Point{X: cx, Y: topY})
 			tt.Advance(200 * time.Millisecond)
 			hover := tt.Image()
-			if difference(idle, hover, top) < 250 || value != 50 {
-				t.Fatalf("hover should highlight the track without committing a value, got value %v", value)
+			if difference(idle, hover, top) < 250 || value.Get() != 50 {
+				t.Fatalf("hover should highlight the track without committing a value, got value %v", value.Get())
 			}
-			tt.Press(cx, topY)
+			tt.Press(ui.Point{X: cx, Y: topY}, 0)
 			tt.Advance(220 * time.Millisecond)
-			if difference(hover, tt.Image(), top) < 150 || value != 50 {
-				t.Errorf("pressing the current value should change the highlight, got value %v", value)
+			if difference(hover, tt.Image(), top) < 150 || value.Get() != 50 {
+				t.Errorf("pressing the current value should change the highlight, got value %v", value.Get())
 			}
-			tt.Release(cx, topY)
+			tt.Release(ui.Point{X: cx, Y: topY})
 			tt.Advance(250 * time.Millisecond)
 			if diff := difference(hover, tt.Image(), top); diff > 160 {
 				t.Errorf("release should restore hover feedback, got pixel difference %d", diff)
 			}
 
-			tt.Move(cx+r.W*0.35, cy)
+			tt.MoveTo(ui.Point{X: cx + r.W*0.35, Y: cy})
 			tt.Advance(200 * time.Millisecond)
 			moved := tt.Image()
-			if difference(idle, moved, right) < 250 || difference(idle, moved, top) > 50 || value != 50 {
-				t.Errorf("highlight should follow the pointer along the track, got value %v", value)
+			if difference(idle, moved, right) < 250 || difference(idle, moved, top) > 50 || value.Get() != 50 {
+				t.Errorf("highlight should follow the pointer along the track, got value %v", value.Get())
 			}
-			tt.Move(cx, cy+r.H*0.35)
+			tt.MoveTo(ui.Point{X: cx, Y: cy + r.H*0.35})
 			tt.Advance(200 * time.Millisecond)
-			if difference(idle, tt.Image(), right) > 50 || value != 50 {
-				t.Errorf("the gap in the scale should let the highlight fade, got value %v", value)
+			if difference(idle, tt.Image(), right) > 50 || value.Get() != 50 {
+				t.Errorf("the gap in the scale should let the highlight fade, got value %v", value.Get())
 			}
 
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
 			tt.Frame()
 			idle = tt.Image()
-			tt.Move(cx+r.W*0.35, cy)
+			tt.MoveTo(ui.Point{X: cx + r.W*0.35, Y: cy})
 			tt.Frame()
-			if difference(idle, tt.Image(), right) < 80 || value != 50 {
-				t.Errorf("the compact cue should appear immediately with reduced motion and transparency, got value %v", value)
+			if difference(idle, tt.Image(), right) < 80 || value.Get() != 50 {
+				t.Errorf("the compact cue should appear immediately with reduced motion and transparency, got value %v", value.Get())
 			}
 		})
 	}
@@ -359,19 +367,18 @@ func absInt(n int) int {
 }
 
 func TestGaugeChanged(t *testing.T) {
-	value := 50.0
+	value := ui.NewSignal(float64(50.0))
 	changed := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		g := gauge.New(c, &value, 0, 100,
+	tt := ui.NewTester(func() {
+
+		g := gauge.New(value, 0, 100,
 			gauge.Name("Changed Dial"),
 			gauge.Frameless(true),
 			gauge.Interactive(true),
 			gauge.Animated(false),
 			gauge.Height(360),
 		)
-		if g.Changed() {
-			changed = true
-		}
+		g.OnChange(func() { changed = true })
 	}, 380, 380)
 
 	info, ok := tt.AccessByRole(ui.RoleSlider, "Changed Dial")
@@ -380,13 +387,13 @@ func TestGaugeChanged(t *testing.T) {
 	}
 	changed = false
 	r := info.Bounds
-	tt.ClickAt(r.X+r.W/2+r.W*0.36, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2 + r.W*0.36, Y: r.Y + r.H/2})
 	tt.Frame()
 	if !changed {
 		t.Error("Changed did not report the value the pointer chose")
 	}
-	if math.Abs(value-83.33) > 2 {
-		t.Errorf("a click at three o'clock set %v; want about 83.3", value)
+	if math.Abs(value.Get()-83.33) > 2 {
+		t.Errorf("a click at three o'clock set %v; want about 83.3", value.Get())
 	}
 
 	changed = false
@@ -395,8 +402,8 @@ func TestGaugeChanged(t *testing.T) {
 	if !changed {
 		t.Error("Changed did not report the value a key chose")
 	}
-	if value != 100 {
-		t.Errorf("End left %v; want 100", value)
+	if value.Get() != 100 {
+		t.Errorf("End left %v; want 100", value.Get())
 	}
 }
 
@@ -408,16 +415,17 @@ func TestGaugeReduceTransparency(t *testing.T) {
 		{"liquid", gauge.Liquid(true)},
 		{"lens", gauge.Lens(true)},
 	} {
-		value := 128.0
-		tt := ui.NewTester(func(c *ui.Context) {
-			gauge.New(c, &value, 0, 240,
+		value := ui.NewSignal(float64(128.0))
+		tt := ui.NewTester(func() {
+
+			gauge.New(value, 0, 240,
 				gauge.Name("Opaque Dial"),
 				gauge.Frameless(true),
 				gauge.Animated(false),
 				gauge.Height(400),
 				gauge.Zones(
-					gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.56, 0.16, 158)},
-					gauge.Zone{From: 160, To: 240, Color: ui.Oklch(0.54, 0.22, 25)},
+					gauge.Zone{From: 0, To: 160, Color: sty.Oklch(0.56, 0.16, 158)},
+					gauge.Zone{From: 160, To: 240, Color: sty.Oklch(0.54, 0.22, 25)},
 				),
 				skin.opt,
 			)
@@ -452,13 +460,16 @@ func TestGaugeReduceTransparency(t *testing.T) {
 }
 
 func TestGaugeProgressCanBeHidden(t *testing.T) {
-	value, show := 80.0, true
-	tt := ui.NewTester(func(c *ui.Context) {
-		gauge.New(c, &value, 0, 100,
-			gauge.Frameless(true), gauge.Height(300), gauge.Animated(false),
-			gauge.Readout(false), gauge.Ticks(0), gauge.Tint(ui.RGB(32, 100, 240)),
-			gauge.Progress(show),
-		)
+	value, show := 80.0, ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+
+		ui.Dynamic(func() {
+			gauge.New(ui.NewSignal(value), 0, 100,
+				gauge.Frameless(true), gauge.Height(300), gauge.Animated(false),
+				gauge.Readout(false), gauge.Ticks(0), gauge.Tint(sty.RGB(32, 100, 240)),
+				gauge.Progress(show.Get()),
+			)
+		})
 	}, 300, 300)
 
 	blueContrast := func() int {
@@ -468,7 +479,7 @@ func TestGaugeProgressCanBeHidden(t *testing.T) {
 		return int(blue) - int(red)
 	}
 	active := blueContrast()
-	show = false
+	show.Set(false)
 	tt.Frame()
 	if hidden := blueContrast(); active-hidden < 0x4000 {
 		t.Errorf("Progress(false) should remove the blue fill, got contrast %d with it on and %d with it off", active, hidden)
@@ -477,17 +488,20 @@ func TestGaugeProgressCanBeHidden(t *testing.T) {
 
 func TestGaugeTicksFollowTheDialRadius(t *testing.T) {
 	const size = 400
-	value, ticks := 50.0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		gauge.New(c, &value, 0, 100,
-			gauge.Frameless(true), gauge.Height(size), gauge.Animated(false),
-			gauge.Angles(210, 120), gauge.Ticks(ticks), gauge.MinorTicks(1),
-			gauge.TickLabels(false), gauge.Progress(false),
-		)
+	value, ticks := 50.0, ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+
+		ui.Dynamic(func() {
+			gauge.New(ui.NewSignal(value), 0, 100,
+				gauge.Frameless(true), gauge.Height(size), gauge.Animated(false),
+				gauge.Angles(210, 120), gauge.Ticks(ticks.Get()), gauge.MinorTicks(1),
+				gauge.TickLabels(false), gauge.Progress(false),
+			)
+		})
 	}, size, size)
 	tt.SetScale(2)
 	withoutTicks := tt.Image()
-	ticks = 3
+	ticks.Set(3)
 	tt.Frame()
 	withTicks := tt.Image()
 
@@ -511,9 +525,10 @@ func TestGaugeTicksFollowTheDialRadius(t *testing.T) {
 }
 
 func TestGaugeReduceMotion(t *testing.T) {
-	value := 66.0
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		gauge.New(c, &value, 0, 100,
+	value := ui.NewSignal(float64(66.0))
+	tt := ui.NewTesterWith(func() {
+
+		gauge.New(value, 0, 100,
 			gauge.Title("Still"),
 			gauge.Interactive(true),
 			gauge.Animated(true),
@@ -526,15 +541,15 @@ func TestGaugeReduceMotion(t *testing.T) {
 	}
 	if info, ok := tt.AccessByRole(ui.RoleSlider, "Still"); ok {
 		r := info.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 	} else {
 		t.Fatal("no interactive gauge named Still")
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	if value != 100 {
-		t.Errorf("End with Reduce Motion left %v; want 100", value)
+	if value.Get() != 100 {
+		t.Errorf("End with Reduce Motion left %v; want 100", value.Get())
 	}
 }
 
@@ -554,41 +569,42 @@ func TestGaugeArcSkinsAndOptions(t *testing.T) {
 		{"light", theme.Light()},
 		{"dark", theme.Dark()},
 	} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Themed(c, tc.th.UI()).Fill().Children(func() {
-				ui.Row(c).Fill().Padding(16).Gap(16).Children(func() {
-					ui.Column(c).Width(180).Children(func() {
-						gauge.New(c, &low, 0, 100,
+		tt := ui.NewTester(func() {
+
+			ui.Themed(tc.th.UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(16)).Children(func() {
+					ui.Column().Style(sty.Width(180)).Children(func() {
+						gauge.New(ui.NewSignal(low), 0, 100,
 							gauge.Arc,
 							gauge.Label("Low"),
-							gauge.Tint(ui.Oklch(0.75, 0.15, 220)),
+							gauge.Tint(sty.Oklch(0.75, 0.15, 220)),
 							gauge.Solid(true),
 							gauge.Height(180),
 							gauge.Animated(false),
 						)
 					})
-					ui.Column(c).Width(180).Children(func() {
-						gauge.New(c, &mid, 0, 100,
+					ui.Column().Style(sty.Width(180)).Children(func() {
+						gauge.New(ui.NewSignal(mid), 0, 100,
 							gauge.Arc,
 							gauge.Label("Mid"),
-							gauge.Tint(ui.Oklch(0.76, 0.16, 75)),
+							gauge.Tint(sty.Oklch(0.76, 0.16, 75)),
 							gauge.Liquid(true),
 							gauge.Height(180),
 							gauge.Animated(false),
 						)
 					})
-					ui.Column(c).Width(180).Children(func() {
-						gauge.New(c, &critical, 0, 100,
+					ui.Column().Style(sty.Width(180)).Children(func() {
+						gauge.New(ui.NewSignal(critical), 0, 100,
 							gauge.Arc,
 							gauge.Label("Critical"),
-							gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+							gauge.Tint(sty.Oklch(0.64, 0.23, 25)),
 							gauge.Lens(true),
 							gauge.Height(180),
 							gauge.Animated(false),
 						)
 					})
-					ui.Column(c).Width(180).Children(func() {
-						gauge.New(c, &custom, 0, 100,
+					ui.Column().Style(sty.Width(180)).Children(func() {
+						gauge.New(ui.NewSignal(custom), 0, 100,
 							gauge.Arc,
 							gauge.Caption("RISK"),
 							gauge.Label("Peak"),
@@ -616,15 +632,16 @@ func TestGaugeArcSkinsAndOptions(t *testing.T) {
 }
 
 func TestGaugeArcInteractiveAndReducePreferences(t *testing.T) {
-	value := 30.0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			gauge.New(c, &value, 0, 100,
+	value := ui.NewSignal(float64(30.0))
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			gauge.New(value, 0, 100,
 				gauge.Arc,
 				gauge.Label("Risk"),
 				gauge.Interactive(true),
 				gauge.Step(5),
-				gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+				gauge.Tint(sty.Oklch(0.64, 0.23, 25)),
 				gauge.Lens(true),
 				gauge.Height(260),
 				gauge.Animated(true),
@@ -644,30 +661,31 @@ func TestGaugeArcInteractiveAndReducePreferences(t *testing.T) {
 	}
 	r := info.Bounds
 	// Click center to focus without changing value, then use keyboard.
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if value != 35 {
-		t.Errorf("Right on Arc gauge left %v; want 35", value)
+	if value.Get() != 35 {
+		t.Errorf("Right on Arc gauge left %v; want 35", value.Get())
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	if value != 100 {
-		t.Errorf("End on Arc gauge left %v; want 100", value)
+	if value.Get() != 100 {
+		t.Errorf("End on Arc gauge left %v; want 100", value.Get())
 	}
 }
 
 func TestGaugeArcReduceTransparencyOpaqueDisc(t *testing.T) {
-	measure := func(bg ui.Color) (uint8, uint8, uint8) {
+	measure := func(bg sty.Color) (uint8, uint8, uint8) {
 		v := 70.0
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(bg).Children(func() {
-				gauge.New(c, &v, 0, 100,
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg)).Children(func() {
+				gauge.New(ui.NewSignal(v), 0, 100,
 					gauge.Arc,
 					gauge.Label("Critical"),
 					gauge.Readout(false),
-					gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+					gauge.Tint(sty.Oklch(0.64, 0.23, 25)),
 					gauge.Lens(true),
 					gauge.Height(220),
 					gauge.Animated(false),
@@ -679,8 +697,8 @@ func TestGaugeArcReduceTransparencyOpaqueDisc(t *testing.T) {
 		c := tt.Image().RGBAAt(120, 120)
 		return c.R, c.G, c.B
 	}
-	r1, g1, b1 := measure(ui.RGB(255, 0, 0))
-	r2, g2, b2 := measure(ui.RGB(0, 0, 255))
+	r1, g1, b1 := measure(sty.RGB(255, 0, 0))
+	r2, g2, b2 := measure(sty.RGB(0, 0, 255))
 	if r1 != r2 || g1 != g2 || b1 != b2 {
 		t.Errorf("ReduceTransparency Arc disc leaked background: red-bg=(%d,%d,%d) blue-bg=(%d,%d,%d)",
 			r1, g1, b1, r2, g2, b2)
@@ -699,27 +717,28 @@ func TestGaugeLightEffects(t *testing.T) {
 	for _, eff := range effects {
 		t.Run(eff.String(), func(t *testing.T) {
 			v := 68.0
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Fill().Padding(16).Gap(12).Children(func() {
-					gauge.New(c, &v, 0, 100,
+			tt := ui.NewTester(func() {
+
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(12)).Children(func() {
+					gauge.New(ui.NewSignal(v), 0, 100,
 						gauge.Arc,
 						gauge.Label(eff.String()),
 						gauge.Light(eff),
 						gauge.LightIntensity(1.1),
 						gauge.Height(160),
 						gauge.Animated(true),
-					).Width(170)
-					gauge.New(c, &v, 0, 100,
+					).Style(sty.Width(170))
+					gauge.New(ui.NewSignal(v), 0, 100,
 						gauge.Title("Classic"),
 						gauge.Progress(true),
 						eff,
 						gauge.Height(160),
 						gauge.Animated(true),
-					).Width(200)
+					).Style(sty.Width(200))
 				})
 			}, 420, 240)
 			if eff == gauge.LightPointer {
-				tt.Move(95, 80)
+				tt.MoveTo(ui.Point{X: 95, Y: 80})
 			}
 			tt.Frame()
 			if !tt.HasText(eff.String()) || tt.Image() == nil {

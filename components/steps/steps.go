@@ -3,7 +3,7 @@
 // attached frosted-glass callout card whose pointer glides smoothly to the
 // active step — for mygo's native UI.
 //
-//	steps.New(c, &app.step, []steps.Item{
+//	steps.New(app.step, []steps.Item{
 //		{Title: "Profile Info"},
 //		{Title: "Experience"},
 //		{Title: "Preferences", Content: func() { ... }},
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
@@ -131,7 +132,7 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Tint sets the accent color for completed steps, the active glass ring and
 // completed connectors. A Transparent tint keeps theme.Progress.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -166,7 +167,7 @@ func ErrorIcon(icon *ui.SVG) Option {
 
 // PopupOpen binds external open/close state for CardPopup mode. When omitted,
 // Steps manages the popup open state internally.
-func PopupOpen(open *bool) Option {
+func PopupOpen(open *ui.Signal[bool]) Option {
 	return optionFunc(func(cfg *config) { cfg.popupOpen = open })
 }
 
@@ -262,14 +263,14 @@ const (
 
 type config struct {
 	size               Size
-	tint               ui.Color
+	tint               sty.Color
 	clickable          bool
 	clickableCompleted bool
 	showNumbers        bool
 	completedIcon      *ui.SVG
 	errorIcon          *ui.SVG
 	cardMode           CardMode
-	popupOpen          *bool
+	popupOpen          *ui.Signal[bool]
 	content            func(int)
 	cardWidth          float32
 	cardPadding        float32
@@ -283,11 +284,7 @@ type config struct {
 // Steps is a built multi-step indicator element.
 type Steps struct {
 	ui.Element
-	changed bool
 }
-
-// Changed reports whether the active step changed in this frame.
-func (s Steps) Changed() bool { return s.changed }
 
 var (
 	errorIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
@@ -331,7 +328,7 @@ func sizeMetrics(s Size) metrics {
 
 type blurPane struct {
 	blur glass.Blur
-	fill ui.Color
+	fill sty.Color
 }
 
 func (m blurPane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
@@ -349,18 +346,6 @@ func (s stepSurface) PaintMaterial(p *ui.Painter, box ui.Rect, _ [4]float32) {
 	s(p, box)
 }
 
-type popupState struct {
-	openIdx int
-	opens   []bool
-}
-
-type popupAnchorInfo struct {
-	el    ui.Element
-	tint  ui.Color
-	body  func()
-	index int
-}
-
 func stepBody(items []Item, idx int, fallback func(int)) func() {
 	if idx < 0 || idx >= len(items) {
 		return nil
@@ -375,8 +360,9 @@ func stepBody(items []Item, idx int, fallback func(int)) func() {
 	return nil
 }
 
-// New builds a glass multi-step indicator bound to *active.
-func New(c *ui.Context, active *int, items []Item, opts ...Option) Steps {
+// New builds a glass multi-step indicator bound to active.
+func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
+	c := ui.Current()
 	cfg := config{
 		size:        MD,
 		showNumbers: true,
@@ -388,107 +374,53 @@ func New(c *ui.Context, active *int, items []Item, opts ...Option) Steps {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := sizeMetrics(cfg.size)
-	accent := cfg.tint
-	if accent.A == 0 {
-		accent = t.Progress
+	accentFor := func(t theme.Theme) sty.Color {
+		if cfg.tint.A != 0 {
+			return cfg.tint
+		}
+		return t.Progress
 	}
 
 	n := len(items)
-	cur := 0
-	if active != nil {
-		cur = *active
+	if active == nil {
+		active = ui.NewSignal(0)
 	}
-	if n > 0 {
-		if cur < 0 {
-			cur = 0
-		}
-		if cur > n {
-			cur = n
-		}
-	} else {
-		cur = 0
-	}
-
-	root := ui.Column(c).FillWidth().AlignItems(ui.Center).
-		Role(ui.RoleNavigation).TextColor(t.Foreground)
+	current := ui.NewMemo(func() int { return max(0, min(n, active.Get())) })
+	root := ui.Column().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).
+		Role(ui.RoleNavigation).Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if cfg.label != "" {
 		root.Label(cfg.label)
 	} else {
 		root.Label("Steps")
 	}
 
-	en := root.AnimateTo("gg:steps-en", motion.Bool(!cfg.disabled), motion.Color)
-	if en < 1 {
-		root.Opacity(0.5 + 0.5*en)
+	if cfg.disabled {
+		root.Style(sty.Opacity(.5))
 	}
-
 	if n == 0 {
 		return Steps{Element: root}
 	}
-
-	// Animate connector progress across segments [0, n-1].
-	targetProg := float32(cur)
-	if targetProg > float32(n-1) {
-		targetProg = float32(n - 1)
+	position := func() float32 { return float32(min(current.Get(), n-1)) }
+	progress := ui.AnimateTo(position, motion.Toggle)
+	caret := ui.AnimateTo(func() float32 { return (position() + .5) / float32(n) }, motion.Pop)
+	if cfg.popupOpen == nil {
+		cfg.popupOpen = ui.NewSignal(false)
 	}
-	var animProg float32
-	if c.Preferences().ReduceMotion {
-		root.Jump("gg:steps-prog", targetProg)
-		animProg = targetProg
-	} else {
-		animProg = root.AnimateTo("gg:steps-prog", targetProg, motion.Toggle)
-	}
-
-	// Animate the callout caret fraction along the step track.
-	caretIdx := cur
-	if caretIdx >= n {
-		caretIdx = n - 1
-	}
-	targetFrac := (float32(caretIdx) + 0.5) / float32(n)
-	var animFrac float32
-	if c.Preferences().ReduceMotion {
-		root.Jump("gg:steps-caret", targetFrac)
-		animFrac = targetFrac
-	} else {
-		animFrac = root.AnimateTo("gg:steps-caret", targetFrac, motion.Pop)
-	}
-
-	changed := false
-	nextActive := cur
 	var headerRect ui.Rect
-
-	// Track per-step liquid popup state when CardPopup mode is active.
-	var popSt *popupState
-	var popAnchors []popupAnchorInfo
-	if cfg.cardMode == CardPopup {
-		popSt = ui.Local(root, "gg:steps-popup", func() popupState { return popupState{openIdx: -1} })
-		if len(popSt.opens) != n {
-			popSt.opens = make([]bool, n)
-		}
-		if cfg.popupOpen != nil {
-			if *cfg.popupOpen {
-				if popSt.openIdx != cur {
-					popSt.openIdx = cur
-				}
-			} else {
-				popSt.openIdx = -1
-			}
-		}
-		for i := range popSt.opens {
-			popSt.opens[i] = (i == popSt.openIdx)
-		}
-	}
-
 	root.Children(func() {
 		// Step header row: evenly spaced columns with connectors painted underneath.
-		header := ui.Row(c).FillWidth().AlignItems(ui.Start)
+		header := ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start))
 
 		// Paint horizontal connectors behind the step circles.
 		nodeBox := m.circle + 2*m.ringPad
 		circleCenterY := m.ringPad + m.circle/2
+		ui.Effect(func() { readTheme(); progress.Get(); current.Get(); header.Repaint() })
 		header.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			accent := accentFor(t)
+			cur, animProg := current.Peek(), progress.Peek()
 			headerRect = r
 			if n < 2 || r.W <= 0 {
 				return
@@ -518,9 +450,9 @@ func New(c *ui.Context, active *int, items []Item, opts ...Option) Steps {
 				// Base upcoming track (glass groove).
 				trackFill := t.Border
 				if t.Dark {
-					trackFill = ui.Oklch(1, 0, 0).Alpha(0.14)
+					trackFill = sty.Oklch(1, 0, 0).Alpha(0.14)
 				} else {
-					trackFill = ui.Oklch(0.35, 0.02, 265).Alpha(0.18)
+					trackFill = sty.Oklch(0.35, 0.02, 265).Alpha(0.18)
 				}
 				if reduceTrans {
 					trackFill = opaqueTrackColor(t)
@@ -565,14 +497,14 @@ func New(c *ui.Context, active *int, items []Item, opts ...Option) Steps {
 						p.FillGradient(glowRect, ui.LinearGradient{
 							Angle: 180,
 							Stops: []ui.GradientStop{
-								{Color: ui.Transparent, At: 0},
+								{Color: sty.Transparent, At: 0},
 								{Color: barColor.Alpha(glowAlpha), At: 0.5},
-								{Color: ui.Transparent, At: 1},
+								{Color: sty.Transparent, At: 1},
 							},
 						}, m.trackH*2)
 					}
 					// Crisp gradient connector fill.
-					lit := barColor.MixOklab(ui.RGB(255, 255, 255), 0.22)
+					lit := barColor.MixOklab(sty.RGB(255, 255, 255), 0.22)
 					p.FillGradient(fillRect, ui.LinearGradient{
 						Angle: 90,
 						Stops: []ui.GradientStop{
@@ -588,296 +520,245 @@ func New(c *ui.Context, active *int, items []Item, opts ...Option) Steps {
 						W: max(fillW-2, 0),
 						H: t.Hairline,
 					}
-					p.Fill(specRect, ui.RGB(255, 255, 255).Alpha(0.38), 0)
+					p.Fill(specRect, sty.RGB(255, 255, 255).Alpha(0.38), 0)
 				}
 			}
 		})
 
 		header.Children(func() {
 			for i, item := range items {
-				st := resolveStatus(item, i, cur)
+				status := ui.NewMemo(func() Status { return resolveStatus(item, i, current.Get()) })
 				itemBody := stepBody(items, i, cfg.content)
-				canClick := !cfg.disabled && !item.Disabled &&
-					(cfg.clickable ||
-						(cfg.clickableCompleted && st == StatusCompleted) ||
-						(cfg.cardMode == CardPopup && itemBody != nil))
-
-				col := ui.Column(c).Grow(1).AlignItems(ui.Center).Gap(6)
+				canActivate := func() bool {
+					return !cfg.disabled && !item.Disabled && (cfg.clickable || cfg.clickableCompleted && status.Get() == StatusCompleted || cfg.cardMode == CardPopup && itemBody != nil)
+				}
+				activeAmount := ui.AnimateTo(func() float32 { return motion.Bool(status.Get() == StatusActive) }, motion.Toggle)
+				completeAmount := ui.AnimateTo(func() float32 { return motion.Bool(status.Get() == StatusCompleted) }, motion.Toggle)
+				check := ui.NewAnimated(1, ui.Animation{Duration: 360 * time.Millisecond, Ease: ui.EaseOut})
+				ui.Watch(status.Get, func(st, prev Status) {
+					if st == StatusCompleted {
+						check.Jump(0)
+						check.Set(1)
+					}
+				})
+				col := ui.Column().Style(sty.Grow(1), sty.Align(sty.Center), sty.Gap(6))
 				col.Children(func() {
-					// Step circle container (button when clickable, box otherwise).
-					var node ui.Element
-					if canClick {
-						node = ui.ButtonBase(c).Size(nodeBox, nodeBox).
-							AlignItems(ui.Center).Justify(ui.Center).
-							FocusRing(false).Cursor(ui.CursorPointer).
-							Label(stepAccessLabel(i, item, st))
-					} else {
-						node = ui.Box(c).Size(nodeBox, nodeBox).
-							AlignItems(ui.Center).Justify(ui.Center).
-							Role(ui.RoleGroup).
-							Label(stepAccessLabel(i, item, st))
-					}
-
-					hov := node.AnimateTo("gg:step-hov", motion.Bool(canClick && node.Hovered()), motion.Color)
-					btn, held := node.PressedButton()
-					pressed := canClick && held && btn == 0
-					gs, gx, gy := glow.Apply(node, pressed)
-					activeAnim := node.AnimateTo("gg:step-act", motion.Bool(st == StatusActive), motion.Toggle)
-					compAnim := node.AnimateTo("gg:step-comp", motion.Bool(st == StatusCompleted), motion.Toggle)
-
-					// Detect transition to Completed to trigger stroke-drawn checkmark animation.
-					prevSt := ui.Local(node, "gg:step-prev-st", func() Status { return st })
-					if prevSt != nil && *prevSt != st {
-						if st == StatusCompleted {
-							node.Jump("gg:step-check", 0)
-						}
-						*prevSt = st
-					}
-
-					var checkDraw float32 = 1
-					if !c.Preferences().ReduceMotion && st == StatusCompleted {
-						checkDraw = node.AnimateTo("gg:step-check", 1, ui.Animation{
-							Duration: 360 * time.Millisecond,
-							Ease:     ui.EaseOut,
-						})
-					}
-
-					// Material for Liquid/Lens/Custom on the inner circle.
-					innerRadius := m.circle / 2
-					node.Draw(func(p *ui.Painter, r ui.Rect) {
-						reduceTrans := p.Preferences().ReduceTransparency
-						cx := r.X + r.W/2
-						cy := r.Y + r.H/2
-						circleRect := ui.Rect{
-							X: cx - m.circle/2,
-							Y: cy - m.circle/2,
-							W: m.circle,
-							H: m.circle,
-						}
-						paintStepNode(p, r, circleRect, innerRadius, t, m, cfg, st, accent, activeAnim, compAnim, hov, reduceTrans)
-						if gs > 0.004 {
-							glow.Draw(p, circleRect, innerRadius, r.X+gx, r.Y+gy, gs, t.Dark)
-						}
-					})
-
-					// Inner circle element for glass material (Liquid/Lens) and icon/number content.
-					var inner ui.Element
-					node.Children(func() {
-						inner = ui.Box(c).Size(m.circle, m.circle).Radius(innerRadius).
-							AlignItems(ui.Center).Justify(ui.Center)
-						if mat := nodeMaterial(cfg, t, st, accent); mat != nil {
-							inner.Material(mat)
+					ui.DynamicOn(canActivate, func(canClick bool) {
+						// Step circle container (button when clickable, box otherwise).
+						var node ui.Element
+						if canClick {
+							node = ui.ButtonBase().Style(sty.Width(nodeBox), sty.Height(nodeBox), sty.Align(sty.Center), sty.Justify(sty.Center)).
+								FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).
+								Label(func() string { return stepAccessLabel(i, item, status.Get()) })
+						} else {
+							node = ui.Box().Style(sty.Width(nodeBox), sty.Height(nodeBox), sty.Align(sty.Center), sty.Justify(sty.Center)).
+								Role(ui.RoleGroup).
+								Label(func() string { return stepAccessLabel(i, item, status.Get()) })
 						}
 
-						inner.Children(func() {
-							if item.Badge != nil {
-								item.Badge(st)
-								return
+						hover := ui.NewSignal(false)
+						node.OnHover(hover.Set)
+						hovAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && canClick) }, motion.Color)
+						var light func() (float32, float32, float32)
+						if canClick {
+							light = glow.Track(node)
+						}
+						ui.Effect(func() { readTheme(); status.Get(); activeAmount.Get(); completeAmount.Get(); hovAmt.Get(); node.Repaint() })
+						innerRadius := m.circle / 2
+						node.Draw(func(p *ui.Painter, r ui.Rect) {
+							t := ui.Untrack(readTheme)
+							accent := accentFor(t)
+							st := status.Peek()
+							activeAnim, compAnim, hov := activeAmount.Peek(), completeAmount.Peek(), hovAmt.Peek()
+							var gs, gx, gy float32
+							if light != nil {
+								gs, gx, gy = light()
 							}
-							switch st {
-							case StatusCompleted:
-								compIcon := item.CompletedIcon
-								if compIcon == nil {
-									compIcon = cfg.completedIcon
-								}
-								if compIcon != nil {
-									ui.Icon(c, compIcon).Size(m.checkSize+3, m.checkSize+3).
-										TextColor(ui.RGB(255, 255, 255))
-									return
-								}
-								// Iconic white translucent inner disc with stroke-animated tinted check.
-								discSize := m.circle * 0.52
-								disc := ui.Box(c).Size(discSize, discSize).Radius(discSize / 2).
-									AlignItems(ui.Center).Justify(ui.Center).
-									Background(ui.RGB(255, 255, 255).Alpha(0.95))
-								if compAnim < 0.999 && !c.Preferences().ReduceMotion {
-									s := 0.72 + 0.28*compAnim
-									disc.Scale(s, s)
-								}
-								drawFrac := checkDraw
-								disc.Draw(func(p *ui.Painter, r ui.Rect) {
-									if drawFrac > 0.01 {
-										pad := r.W * 0.16
-										markBox := ui.Rect{
-											X: r.X + pad,
-											Y: r.Y + pad,
-											W: r.W - 2*pad,
-											H: r.H - 2*pad,
+
+							reduceTrans := p.Preferences().ReduceTransparency
+							cx := r.X + r.W/2
+							cy := r.Y + r.H/2
+							circleRect := ui.Rect{
+								X: cx - m.circle/2,
+								Y: cy - m.circle/2,
+								W: m.circle,
+								H: m.circle,
+							}
+							paintStepNode(p, r, circleRect, innerRadius, t, m, cfg, st, accent, activeAnim, compAnim, hov, reduceTrans)
+							if gs > 0.004 {
+								glow.Draw(p, circleRect, innerRadius, r.X+gx, r.Y+gy, gs, t.Dark)
+							}
+						})
+
+						// Inner circle element for glass material (Liquid/Lens) and icon/number content.
+						var inner ui.Element
+						node.Children(func() {
+							inner = ui.Box().Style(sty.Width(m.circle), sty.Height(m.circle), sty.Radius(innerRadius), sty.Align(sty.Center), sty.Justify(sty.Center))
+							ui.Effect(func() {
+								t := readTheme()
+								inner.Material(nodeMaterial(cfg, t, status.Get(), accentFor(t)))
+							})
+							inner.Children(func() {
+								ui.DynamicOn(status.Get, func(st Status) {
+									if item.Badge != nil {
+										item.Badge(st)
+										return
+									}
+									switch st {
+									case StatusCompleted:
+										compIcon := item.CompletedIcon
+										if compIcon == nil {
+											compIcon = cfg.completedIcon
 										}
-										drawCheckmark(p, markBox, accent, max(1.8, r.W*0.12), drawFrac)
+										if compIcon != nil {
+											ui.Icon(compIcon).Style(sty.Width(m.checkSize+3), sty.Height(m.checkSize+3), sty.TextColor(sty.RGB(255, 255, 255)))
+											return
+										}
+										// Iconic white translucent inner disc with stroke-animated tinted check.
+										discSize := m.circle * 0.52
+										disc := ui.Box().Style(sty.Width(discSize), sty.Height(discSize), sty.Radius(discSize/2), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Background(sty.RGB(255, 255, 255).Alpha(0.95)))
+										disc.Style(sty.Scale(func() float32 { return .72 + .28*completeAmount.Get() }))
+										ui.Effect(func() { readTheme(); check.Get(); disc.Repaint() })
+										disc.Draw(func(p *ui.Painter, r ui.Rect) {
+											drawFrac := check.Peek()
+											if drawFrac > 0.01 {
+												pad := r.W * 0.16
+												markBox := ui.Rect{
+													X: r.X + pad,
+													Y: r.Y + pad,
+													W: r.W - 2*pad,
+													H: r.H - 2*pad,
+												}
+												drawCheckmark(p, markBox, accentFor(ui.Untrack(readTheme)), max(1.8, r.W*0.12), drawFrac)
+											}
+										})
+									case StatusError:
+										errIco := item.ErrorIcon
+										if errIco == nil {
+											errIco = cfg.errorIcon
+										}
+										if errIco == nil {
+											errIco = errorIcon
+										}
+										ui.Icon(errIco).Style(sty.Width(m.checkSize+2), sty.Height(m.checkSize+2), sty.TextColor(sty.RGB(255, 255, 255)))
+									default:
+										txtColor := func() sty.Color {
+											if st == StatusActive {
+												return sty.RGB(255, 255, 255)
+											}
+											return readTheme().MutedText
+										}
+										weight := 600
+										if st == StatusActive {
+											weight = 700
+										}
+										if item.Icon != nil {
+											ui.Icon(item.Icon).Style(sty.Width(m.checkSize+3), sty.Height(m.checkSize+3), sty.TextColor(txtColor))
+										} else if item.Label != "" {
+											ui.Text(item.Label).Style(sty.FontSize(m.numSize), sty.FontWeight(weight), sty.TextColor(txtColor))
+										} else if cfg.showNumbers {
+											ui.Text(strconv.Itoa(i+1)).Style(sty.FontSize(m.numSize), sty.FontWeight(weight), sty.TextColor(txtColor))
+										}
 									}
 								})
-							case StatusError:
-								errIco := item.ErrorIcon
-								if errIco == nil {
-									errIco = cfg.errorIcon
+							})
+
+							// Signature goglass press-grow & pointer-follow drag deformation.
+						})
+						if canClick {
+							follow.Apply(c, node, node, follow.Options{})
+							node.OnClick(func() {
+								changed := current.Peek() != i
+								if changed {
+									active.Set(i)
 								}
-								if errIco == nil {
-									errIco = errorIcon
+								if cfg.cardMode == CardPopup && itemBody != nil {
+									cfg.popupOpen.Set(changed || !cfg.popupOpen.Peek())
 								}
-								ui.Icon(c, errIco).Size(m.checkSize+2, m.checkSize+2).
-									TextColor(ui.RGB(255, 255, 255))
-							default:
-								txtColor := t.MutedText
-								weight := 600
-								if st == StatusActive {
-									txtColor = ui.RGB(255, 255, 255)
-									weight = 700
+								if changed {
+									root.SetChanged()
+									if cfg.onChange != nil {
+										cfg.onChange(i)
+									}
 								}
-								if item.Icon != nil {
-									ui.Icon(c, item.Icon).Size(m.checkSize+3, m.checkSize+3).TextColor(txtColor)
-								} else if item.Label != "" {
-									ui.Text(c, item.Label).
-										FontSize(m.numSize).FontWeight(weight).
-										TextColor(txtColor)
-								} else if cfg.showNumbers {
-									ui.Text(c, strconv.Itoa(i+1)).
-										FontSize(m.numSize).FontWeight(weight).
-										TextColor(txtColor)
+							})
+						}
+						if cfg.cardMode == CardPopup && itemBody != nil {
+							open := ui.NewSignal(false)
+							ui.Watch(func() bool { return cfg.popupOpen.Get() && current.Get() == i }, func(v, _ bool) { open.Set(v) })
+							cardW := cfg.cardWidth
+							if cardW <= 0 {
+								cardW = 320
+							}
+							popup.NewAnchor(popup.Anchor{
+								Element:      inner,
+								CornerRadius: m.circle / 2,
+								SurfaceTintFunc: func() sty.Color {
+									t := readTheme()
+									if item.Status == StatusError {
+										return t.Destructive
+									}
+									return accentFor(t)
+								},
+								ReplaceSurface: func(paint func(*ui.Painter, ui.Rect)) {
+									if !inner.Valid() {
+										return
+									}
+									if paint != nil {
+										inner.Material(stepSurface(paint))
+									} else {
+										t := ui.Untrack(readTheme)
+										inner.Material(nodeMaterial(cfg, t, status.Peek(), accentFor(t)))
+									}
+								},
+							}, open, itemBody, popup.BottomCenter, popup.Width(cardW), popup.Padding(cfg.cardPadding), popup.Gap(34), popupFaceOption(cfg), popup.OnDismiss(func() {
+								if current.Peek() == i {
+									cfg.popupOpen.Set(false)
 								}
+							}))
+						}
+						ui.DynamicOn(status.Get, func(st Status) {
+							if item.Title != "" || item.Description != "" {
+								labelCol := ui.Column().Style(sty.Align(sty.Center), sty.Gap(2), sty.Padding(0, 4))
+								labelCol.Children(func() {
+									if item.Title != "" {
+										titleColor := func() sty.Color {
+											t := readTheme()
+											switch st {
+											case StatusActive, StatusCompleted:
+												return t.Foreground
+											case StatusError:
+												return t.Destructive
+											default:
+												return t.MutedText
+											}
+										}
+										weight := 500
+										switch st {
+										case StatusActive, StatusError:
+											weight = 600
+										}
+										ui.Text(item.Title).Style(sty.FontSize(m.titleSize), sty.FontWeight(weight), sty.TextColor(titleColor), sty.TextAlign(sty.Center))
+									}
+									if item.Description != "" {
+										ui.Text(item.Description).Style(sty.FontSize(m.descSize), sty.FontWeight(400), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.TextAlign(sty.Center))
+									}
+								})
 							}
 						})
 					})
-
-					// Signature goglass press-grow & pointer-follow drag deformation.
-					if canClick {
-						follow.Apply(c, node, node, follow.Options{})
-					}
-
-					if canClick && node.Clicked() {
-						if cur != i {
-							nextActive = i
-							changed = true
-							if cfg.cardMode == CardPopup && popSt != nil && itemBody != nil {
-								popSt.openIdx = i
-								for k := range popSt.opens {
-									popSt.opens[k] = (k == i)
-								}
-								if cfg.popupOpen != nil {
-									*cfg.popupOpen = true
-								}
-							}
-						} else if cfg.cardMode == CardPopup && popSt != nil && itemBody != nil {
-							if popSt.openIdx == i {
-								popSt.openIdx = -1
-								popSt.opens[i] = false
-								if cfg.popupOpen != nil {
-									*cfg.popupOpen = false
-								}
-							} else {
-								popSt.openIdx = i
-								for k := range popSt.opens {
-									popSt.opens[k] = (k == i)
-								}
-								if cfg.popupOpen != nil {
-									*cfg.popupOpen = true
-								}
-							}
-						}
-					}
-
-					if cfg.cardMode == CardPopup && itemBody != nil {
-						surfTint := t.Card
-						if st == StatusActive || st == StatusCompleted {
-							surfTint = accent
-						} else if st == StatusError {
-							surfTint = t.Destructive
-						}
-						popAnchors = append(popAnchors, popupAnchorInfo{
-							el:    inner,
-							tint:  surfTint,
-							body:  itemBody,
-							index: i,
-						})
-					}
-
-					// Step label & optional description.
-					if item.Title != "" || item.Description != "" {
-						labelCol := ui.Column(c).AlignItems(ui.Center).Gap(2).Padding(0, 4)
-						labelCol.Children(func() {
-							if item.Title != "" {
-								titleColor := t.MutedText
-								weight := 500
-								switch st {
-								case StatusActive:
-									titleColor = t.Foreground
-									weight = 600
-								case StatusCompleted:
-									titleColor = t.Foreground
-									weight = 500
-								case StatusError:
-									titleColor = t.Destructive
-									weight = 600
-								}
-								ui.Text(c, item.Title).
-									FontSize(m.titleSize).FontWeight(weight).
-									TextColor(titleColor).TextAlign(ui.Center)
-							}
-							if item.Description != "" {
-								ui.Text(c, item.Description).
-									FontSize(m.descSize).FontWeight(400).
-									TextColor(t.MutedText).TextAlign(ui.Center)
-							}
-						})
-					}
 				})
 			}
 		})
-
-		// Attached glass content card: pinned callout OR liquid morphing popup.
-		switch cfg.cardMode {
-		case CardPopup:
-			if popSt != nil {
-				cardW := cfg.cardWidth
-				if cardW <= 0 {
-					cardW = 320
+		if cfg.cardMode != CardPopup {
+			ui.DynamicOn(current.Get, func(cur int) {
+				if bodyFn := stepBody(items, cur, cfg.content); bodyFn != nil {
+					buildCalloutCard(readTheme, m, cfg, &headerRect, caret, bodyFn)
 				}
-				for _, anc := range popAnchors {
-					idx := anc.index
-					el := anc.el
-					popOpts := []popup.Option{
-						popup.BottomCenter,
-						popup.Width(cardW),
-						popup.Padding(cfg.cardPadding),
-						popup.Gap(34),
-						popupFaceOption(cfg),
-					}
-					wasOpen := popSt.opens[idx]
-					popup.NewAnchor(c, popup.Anchor{
-						Element:      el,
-						CornerRadius: m.circle / 2,
-						SurfaceTint:  anc.tint,
-						ReplaceSurface: func(paint func(*ui.Painter, ui.Rect)) {
-							if paint != nil {
-								el.Material(stepSurface(paint))
-							}
-						},
-					}, &popSt.opens[idx], anc.body, popOpts...)
-					if wasOpen && !popSt.opens[idx] && popSt.openIdx == idx {
-						popSt.openIdx = -1
-						if cfg.popupOpen != nil {
-							*cfg.popupOpen = false
-						}
-					}
-				}
-			}
-		default: // CardPinned
-			if bodyFn := stepBody(items, cur, cfg.content); bodyFn != nil {
-				buildCalloutCard(c, t, m, cfg, &headerRect, animFrac, bodyFn)
-			}
+			})
 		}
 	})
-
-	if changed {
-		if active != nil {
-			*active = nextActive
-		}
-		if cfg.onChange != nil {
-			cfg.onChange(nextActive)
-		}
-	}
-
-	return Steps{Element: root, changed: changed}
+	return Steps{Element: root}
 }
 
 func resolveStatus(item Item, idx, active int) Status {
@@ -919,7 +800,7 @@ func paintStepNode(
 	m metrics,
 	cfg config,
 	st Status,
-	accent ui.Color,
+	accent sty.Color,
 	activeAnim, compAnim, hov float32,
 	reduceTrans bool,
 ) {
@@ -933,7 +814,7 @@ func paintStepNode(
 		if !reduceTrans && !p.Preferences().ReduceMotion {
 			const ripplePeriod = 2.4 // seconds per wave
 			nowSec := float64(p.Now().UnixNano()) / 1e9
-			p.AnimationFrame()
+			p.RepaintNext()
 			rStart := radius
 			rEnd := radius + 9.0
 			phase := float32(math.Mod(nowSec/ripplePeriod, 1.0))
@@ -952,16 +833,16 @@ func paintStepNode(
 					bloomA = 0.14 * alpha
 					edgeA = 0.42 * alpha
 				}
-				p.Stroke(rippleBox, accent.Alpha(bloomA), rr, 1.8-0.9*ease)
-				rippleColor := accent.MixOklab(ui.RGB(255, 255, 255), 0.48).Alpha(edgeA)
-				p.Stroke(rippleBox, rippleColor, rr, 1.1-0.55*ease)
+				p.Border(rippleBox, accent.Alpha(bloomA), 1.8-0.9*ease, rr)
+				rippleColor := accent.MixOklab(sty.RGB(255, 255, 255), 0.48).Alpha(edgeA)
+				p.Border(rippleBox, rippleColor, 1.1-0.55*ease, rr)
 			}
 		}
 
 		// 2. Clean tinted glass core circle (no static outer ring or halo).
 		if cfg.skin == skinSolid || reduceTrans {
-			fillTop := accent.MixOklab(ui.RGB(255, 255, 255), 0.14)
-			fillBot := accent.MixOklab(ui.RGB(0, 0, 0), 0.07)
+			fillTop := accent.MixOklab(sty.RGB(255, 255, 255), 0.14)
+			fillBot := accent.MixOklab(sty.RGB(0, 0, 0), 0.07)
 			if !reduceTrans {
 				fillTop = fillTop.Alpha(0.94)
 				fillBot = fillBot.Alpha(0.96)
@@ -982,18 +863,18 @@ func paintStepNode(
 			Angle:  320,
 			Oklab:  true,
 			Stops: []ui.GradientStop{
-				{Color: ui.RGB(255, 255, 255).Alpha(0.58), At: 0},
-				{Color: ui.RGB(255, 255, 255).Alpha(0.14), At: 0.35},
-				{Color: ui.RGB(255, 255, 255).Alpha(0.32), At: 0.60},
-				{Color: ui.RGB(255, 255, 255).Alpha(0.16), At: 0.80},
-				{Color: ui.RGB(255, 255, 255).Alpha(0.58), At: 1},
+				{Color: sty.RGB(255, 255, 255).Alpha(0.58), At: 0},
+				{Color: sty.RGB(255, 255, 255).Alpha(0.14), At: 0.35},
+				{Color: sty.RGB(255, 255, 255).Alpha(0.32), At: 0.60},
+				{Color: sty.RGB(255, 255, 255).Alpha(0.16), At: 0.80},
+				{Color: sty.RGB(255, 255, 255).Alpha(0.58), At: 1},
 			},
 		})
 
 	case StatusCompleted:
 		if cfg.skin == skinSolid || reduceTrans {
-			fillTop := accent.MixOklab(ui.RGB(255, 255, 255), 0.08)
-			fillBot := accent.MixOklab(ui.RGB(0, 0, 0), 0.06)
+			fillTop := accent.MixOklab(sty.RGB(255, 255, 255), 0.08)
+			fillBot := accent.MixOklab(sty.RGB(0, 0, 0), 0.06)
 			if !reduceTrans {
 				fillTop = fillTop.Alpha(0.90)
 				fillBot = fillBot.Alpha(0.94)
@@ -1005,14 +886,14 @@ func paintStepNode(
 					{Color: fillBot, At: 1},
 				},
 			}, radius)
-			face.Draw(p, circle, radius, hl, ui.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
-				{Y: hl, C: ui.RGB(255, 255, 255).Alpha(0.40)},
+			face.Draw(p, circle, radius, hl, sty.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
+				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.40)},
 			}, 1)
 		} else {
-			p.Stroke(circle, ui.RGB(255, 255, 255).Alpha(0.32), radius, hl)
+			p.Border(circle, sty.RGB(255, 255, 255).Alpha(0.32), hl, radius)
 		}
 		if hov > 0.01 {
-			p.Fill(circle, ui.RGB(255, 255, 255).Alpha(0.14*hov), radius)
+			p.Fill(circle, sty.RGB(255, 255, 255).Alpha(0.14*hov), radius)
 		}
 
 	case StatusError:
@@ -1023,12 +904,12 @@ func paintStepNode(
 				fill = errColor.Alpha(0.92)
 			}
 			p.Fill(circle, fill, radius)
-			face.Draw(p, circle, radius, hl, ui.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
-				{Y: hl, C: ui.RGB(255, 255, 255).Alpha(0.35)},
+			face.Draw(p, circle, radius, hl, sty.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
+				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.35)},
 			}, 1)
 		}
 		if hov > 0.01 {
-			p.Fill(circle, ui.RGB(255, 255, 255).Alpha(0.14*hov), radius)
+			p.Fill(circle, sty.RGB(255, 255, 255).Alpha(0.14*hov), radius)
 		}
 
 	default: // StatusPending
@@ -1044,7 +925,7 @@ func paintStepNode(
 				fill = fill.MixOklab(t.Foreground, 0.05*hov)
 			}
 			p.Fill(circle, fill, radius)
-			face.Draw(p, circle, radius, max(hl, 1), ui.Color{}, t.Edge, []face.Line{
+			face.Draw(p, circle, radius, max(hl, 1), sty.Color{}, t.Edge, []face.Line{
 				{Y: hl, C: t.Rim},
 				{Spread: hl, C: t.Inner},
 			}, 1)
@@ -1052,7 +933,7 @@ func paintStepNode(
 			if hov > 0.01 {
 				p.Fill(circle, t.Hover.Alpha(hov), radius)
 			}
-			p.Stroke(circle, t.Edge.Alpha(0.75), radius, max(hl, 1))
+			p.Border(circle, t.Edge.Alpha(0.75), max(hl, 1), radius)
 		}
 	}
 }
@@ -1073,7 +954,7 @@ func popupFaceOption(cfg config) popup.Option {
 	}
 }
 
-func nodeMaterial(cfg config, t theme.Theme, st Status, accent ui.Color) ui.Material {
+func nodeMaterial(cfg config, t theme.Theme, st Status, accent sty.Color) ui.Material {
 	switch cfg.skin {
 	case skinLiquid:
 		switch st {
@@ -1104,32 +985,31 @@ func nodeMaterial(cfg config, t theme.Theme, st Status, accent ui.Color) ui.Mate
 }
 
 func buildCalloutCard(
-	c *ui.Context,
-	t theme.Theme,
+	readTheme func() theme.Theme,
 	m metrics,
 	cfg config,
 	headerRect *ui.Rect,
-	animFrac float32,
+	caret *ui.Animated,
 	bodyFn func(),
 ) {
-	radius := t.Radius + 4 // Slightly softer 18 DIP card radius matching the reference.
-	if radius < 14 {
-		radius = 14
+	radiusFor := func(t theme.Theme) float32 {
+		// Slightly softer 18 DIP card radius matching the reference.
+		return max(t.Radius+4, 14)
 	}
 
 	// Outer wrapper gives room above the card for the pointer caret without clipping.
-	wrap := ui.Column(c).Margin(m.cardGap, 0, 0, 0).AlignItems(ui.Center)
+	wrap := ui.Column().Style(sty.Margin(m.cardGap, 0, 0, 0), sty.Align(sty.Center))
 	if cfg.cardWidth > 0 {
-		wrap.Width(cfg.cardWidth)
+		wrap.Style(sty.Width(cfg.cardWidth))
 	} else {
-		wrap.FillWidth()
+		wrap.Style(sty.Width(sty.Fill))
 	}
 
 	wrap.Children(func() {
-		cardEl := ui.Column(c).FillWidth().Radius(radius).
-			Padding(cfg.cardPadding, cfg.cardPadding, cfg.cardPadding, cfg.cardPadding).
-			Shadow(0, 2, 6, 0, t.Contact).
-			Shadow(0, 14, 34, -10, t.Shade)
+		cardEl := ui.Column().Style(sty.Width(sty.Fill), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Padding(cfg.cardPadding, cfg.cardPadding, cfg.cardPadding, cfg.cardPadding), sty.Dynamic(func() sty.Attr {
+			t := readTheme()
+			return sty.Shadow(sty.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -10, Color: t.Shade})
+		}))
 
 		// Apply glass backdrop material on the card body.
 		switch cfg.skin {
@@ -1142,13 +1022,22 @@ func buildCalloutCard(
 				cardEl.Material(cfg.face)
 			}
 		default:
-			if t.Blur > 0 {
-				cardEl.Material(blurPane{blur: glass.Blur{Radius: t.Blur}})
-			}
+			ui.Effect(func() {
+				t := readTheme()
+				if t.Blur > 0 {
+					cardEl.Material(blurPane{blur: glass.Blur{Radius: t.Blur}})
+				} else {
+					cardEl.Material(nil)
+				}
+			})
 		}
 
 		// Paint the unified glass bubble (card body + gliding top caret) seamlessly.
+		ui.Effect(func() { readTheme(); caret.Get(); cardEl.Repaint() })
 		cardEl.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			radius := radiusFor(t)
+			animFrac := caret.Peek()
 			if r.W <= 0 || r.H <= 0 {
 				return
 			}
@@ -1157,7 +1046,7 @@ func buildCalloutCard(
 			bubble := calloutPath(r, radius, tipX, m.caretW, m.caretH)
 
 			// Surface fill.
-			var fill ui.Color
+			var fill sty.Color
 			switch {
 			case reduceTrans:
 				fill = opaqueSurface(t)
@@ -1170,9 +1059,9 @@ func buildCalloutCard(
 				caret := caretOnlyPath(r, tipX, m.caretW, m.caretH)
 				beakFill := t.Card
 				if t.Dark {
-					beakFill = ui.Oklch(0.32, 0, 0).Alpha(0.55)
+					beakFill = sty.Oklch(0.32, 0, 0).Alpha(0.55)
 				} else {
-					beakFill = ui.Oklch(0.985, 0.003, 265).Alpha(0.72)
+					beakFill = sty.Oklch(0.985, 0.003, 265).Alpha(0.72)
 				}
 				p.FillPath(caret, beakFill)
 				p.StrokePath(bubble, t.Hairline, t.Edge.Alpha(0.85))
@@ -1293,21 +1182,21 @@ func caretOnlyPath(r ui.Rect, tipX, caretW, caretH float32) *ui.Path {
 	return &path
 }
 
-func opaqueSurface(t theme.Theme) ui.Color {
+func opaqueSurface(t theme.Theme) sty.Color {
 	if t.Dark {
-		return ui.Oklch(0.24, 0, 0)
+		return sty.Oklch(0.24, 0, 0)
 	}
-	return ui.Oklch(0.97, 0.004, 265)
+	return sty.Oklch(0.97, 0.004, 265)
 }
 
-func opaqueTrackColor(t theme.Theme) ui.Color {
+func opaqueTrackColor(t theme.Theme) sty.Color {
 	if t.Dark {
-		return ui.Oklch(0.34, 0, 0)
+		return sty.Oklch(0.34, 0, 0)
 	}
-	return ui.Oklch(0.82, 0.008, 265)
+	return sty.Oklch(0.82, 0.008, 265)
 }
 
-func drawCheckmark(p *ui.Painter, r ui.Rect, c ui.Color, strokeWidth, progress float32) {
+func drawCheckmark(p *ui.Painter, r ui.Rect, c sty.Color, strokeWidth, progress float32) {
 	if progress <= 0.005 || r.W <= 0 || r.H <= 0 || c.A == 0 {
 		return
 	}

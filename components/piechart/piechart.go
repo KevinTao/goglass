@@ -2,7 +2,7 @@
 // for mygo's native UI, supporting Solid, Liquid, and Lens skins with fluid
 // spring-driven interactive animations.
 //
-//	piechart.New(c, []piechart.Slice{
+//	piechart.New([]piechart.Slice{
 //		{Label: "Compute", Value: 44},
 //		{Label: "Storage", Value: 28},
 //		{Label: "Network", Value: 18},
@@ -18,11 +18,11 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
-	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/theme"
 )
@@ -39,9 +39,9 @@ const (
 // Slice defines one sector of a pie or donut chart.
 type Slice struct {
 	Label  string
-	Value  float64  // values <= 0 or NaN are ignored
-	Color  ui.Color // zero picks automatically from the palette
-	Hidden bool     // initial visibility (user can toggle via legend)
+	Value  float64   // values <= 0 or NaN are ignored
+	Color  sty.Color // zero picks automatically from the palette
+	Hidden bool      // initial visibility (user can toggle via legend)
 }
 
 // Option configures a pie chart before New builds it.
@@ -166,7 +166,7 @@ func LabelFormatter(fn func(s Slice, pct float64) string) Option {
 }
 
 // Palette overrides the default OKLCH slice color palette.
-func Palette(colors []ui.Color) Option {
+func Palette(colors []sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.palette = colors })
 }
 
@@ -206,9 +206,9 @@ func TooltipFormatter(fn func(index int, s Slice, pct float64) string) Option {
 	return optionFunc(func(cfg *config) { cfg.tooltipFmt = fn })
 }
 
-// Selected binds an external pointer to the selected slice index (-1 for none).
+// Selected binds a signal to the selected slice index (-1 for none).
 // Clicking a slice toggles or updates selection.
-func Selected(index *int) Option {
+func Selected(index *ui.Signal[int]) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
 
@@ -299,7 +299,7 @@ type config struct {
 	showPercent    bool
 	valFormatter   func(float64) string
 	labelFormatter func(Slice, float64) string
-	palette        []ui.Color
+	palette        []sty.Color
 	emptyText      string
 
 	hasShowLegend bool
@@ -309,7 +309,7 @@ type config struct {
 	interactive  bool
 	showTooltip  bool
 	tooltipFmt   func(int, Slice, float64) string
-	selected     *int
+	selected     *ui.Signal[int]
 	sliceIDs     []string
 	onSliceClick func(int, Slice)
 	onHover      func(int)
@@ -323,21 +323,18 @@ type config struct {
 // Chart is a built pie/donut chart element.
 type Chart struct {
 	ui.Element
-	hoveredIndex int
-	clicked      bool
+	data         *ui.Signal[*chart.Dataset[Slice]]
+	hoveredIndex *ui.Signal[int]
 }
 
-// HoveredIndex returns the currently hovered slice index, or -1 if none.
-func (ch Chart) HoveredIndex() int { return ch.hoveredIndex }
+// HoveredIndex returns the current index or -1 outside the plot.
+func (ch Chart) HoveredIndex() int { return ch.hoveredIndex.Get() }
 
-// Clicked reports whether a slice was clicked in this frame.
-func (ch Chart) Clicked() bool { return ch.clicked }
-
-type localState struct {
-	lastHover    int
-	displayHover any
-	hoverEntered bool
-	clickKey     any
+// SetSlices replaces the chart data. Supply stable IDs to keep legend
+// visibility across reorders. Omit IDs to track by position.
+func (ch Chart) SetSlices(items []Slice, ids ...string) {
+	ch.hoveredIndex.Set(-1)
+	ch.data.Set(chart.Data(items, ids, func(s Slice) bool { return s.Hidden }, ch.data.Peek()))
 }
 
 type sliceAnim struct {
@@ -351,7 +348,9 @@ type sliceAnim struct {
 }
 
 // New builds a glass pie/donut chart displaying slices with opts applied in order.
-func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
+func New(slices []Slice, opts ...Option) Chart {
+	c := ui.Current()
+
 	cfg := config{
 		startAngle:    -90,
 		padAngle:      1.5,
@@ -370,7 +369,7 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -383,428 +382,425 @@ func New(c *ui.Context, slices []Slice, opts ...Option) Chart {
 			plotH = 220
 		}
 	}
-	radius := cfg.radius
-	if radius <= 0 {
-		radius = t.Radius * 1.4
+	radius := func(t theme.Theme) float32 {
+		if cfg.radius > 0 {
+			return cfg.radius
+		}
+		return t.Radius * 1.4
 	}
 
-	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
+	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
-		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.customFace)
-		el.Padding(spacing).Gap(spacing * 0.85).Clip()
+		chart.ApplyFrame(el, readTheme, radius, cfg.skin, cfg.customFace)
+		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
 	} else {
-		el.Gap(spacing * 0.75)
+		el.Style(sty.Gap(spacing * 0.75))
 	}
 
-	st := ui.Local(el, "gg:piechart-state", func() localState {
-		return localState{lastHover: -1}
-	})
-	states := itemstate.Flags(c, el, slices, cfg.sliceIDs, func(slice Slice) bool { return slice.Hidden })
-	isHidden := func(i int) bool { return *states[i].Value }
-
-	colors := make([]ui.Color, len(slices))
-	for i, s := range slices {
-		colors[i] = chart.SeriesColor(s.Color, cfg.palette, i, t.Dark)
-	}
-
-	// Compute visible total and max value (for Rose scaling).
-	total := 0.0
-	maxVal := 0.0
-	anyPositive := false
-	for i, s := range slices {
-		if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) || s.Value <= 0 {
-			continue
-		}
-		anyPositive = true
-		if !isHidden(i) {
-			total += s.Value
-			if s.Value > maxVal {
-				maxVal = s.Value
-			}
-		}
-	}
-
-	showLegend := cfg.showLegend
-	if !cfg.hasShowLegend {
-		showLegend = len(slices) > 0
-	}
-
-	fmtVal := cfg.valFormatter
-	if fmtVal == nil {
-		fmtVal = chart.FormatNumber
-	}
-
-	hoveredIdx := -1
-	legendHover := -1
-	clicked := false
-	selectedIdx := -1
-	if cfg.selected != nil {
-		selectedIdx = *cfg.selected
-	}
-
-	toggleLegend := -1
-	renderLegend := func(vertical bool) {
-		if !showLegend || len(slices) == 0 {
-			return
-		}
-		var container ui.Element
-		if vertical {
-			container = ui.Column(c).Gap(6).Shrink(0).AlignItems(ui.Start).Justify(ui.Center)
-		} else {
-			container = ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center)
-		}
-		container.Children(func() {
-			for i, s := range slices {
-				label := s.Label
-				if label == "" {
-					label = fmt.Sprintf("Slice %d", i+1)
-				}
-				hidden := isHidden(i)
-				btn := ui.ButtonBase(c.Key(states[i].Key)).Row().Gap(7).AlignItems(ui.Center).
-					Padding(3, 7).Radius(7).FocusRing(false).
-					Cursor(ui.CursorPointer).Label("Toggle " + label).Checked(!hidden)
-				face.FocusInset(btn, t.FocusLine, 7)
-				hov := btn.AnimateTo("gg:pc-leg-hov", motion.Bool(btn.Hovered()), motion.Color)
-				if hov > 0.01 {
-					btn.Background(t.Hover.Alpha(hov))
-				}
-				if btn.Hovered() && !hidden {
-					legendHover = i
-				}
-				if hidden {
-					btn.Opacity(0.42)
-				}
-				pct := 0.0
-				if !hidden && total > 0 && s.Value > 0 && !math.IsNaN(s.Value) {
-					pct = (s.Value / total) * 100
-				}
-				btn.Children(func() {
-					ui.Box(c).Size(8.5, 8.5).Radius(4.25).Background(colors[i]).Shrink(0)
-					sz := float32(12)
-					if cfg.small {
-						sz = 11
-					}
-					ui.Text(c, label).FontSize(sz).FontWeight(500).TextColor(t.Foreground)
-					if cfg.showPercent && !hidden && total > 0 {
-						ui.Text(c, fmt.Sprintf("%.0f%%", pct)).FontSize(sz - 0.5).TextColor(t.MutedText)
-					}
-				})
-				if btn.Clicked() {
-					toggleLegend = i
-				}
-			}
-		})
-	}
-
-	// Precompute target angles for hit-testing and animation.
-	startRadBase := float32(float64(cfg.startAngle) * math.Pi / 180)
-	targetStarts := make([]float32, len(slices))
-	targetEnds := make([]float32, len(slices))
-	pcts := make([]float64, len(slices))
-	{
-		acc := startRadBase
-		for i, s := range slices {
-			targetStarts[i] = acc
-			if !isHidden(i) && total > 0 && s.Value > 0 && !math.IsNaN(s.Value) && !math.IsInf(s.Value, 0) {
-				share := s.Value / total
-				pcts[i] = share * 100
-				acc += float32(share * 2 * math.Pi)
-			}
-			targetEnds[i] = acc
-		}
-	}
-
+	ch := Chart{Element: el, data: ui.NewSignal(chart.Data(slices, cfg.sliceIDs, func(s Slice) bool { return s.Hidden }, nil)), hoveredIndex: ui.NewSignal(-1)}
+	animate := cfg.animated
+	// Only structural changes replace the chart content. Pointer motion and
+	// visibility changes update the retained plot in place.
 	el.Children(func() {
-		if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
-			titleSz := float32(15.5)
-			descSz := float32(12.5)
-			if cfg.small {
-				titleSz = 13.5
-				descSz = 11.5
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					if cfg.title != "" {
-						ui.Text(c, cfg.title).FontSize(titleSz).FontWeight(600).TextColor(t.Foreground)
-					}
-					if cfg.description != "" {
-						ui.Text(c, cfg.description).FontSize(descSz).TextColor(t.MutedText)
-					}
-				})
-				if cfg.headerAction != nil {
-					cfg.headerAction()
-				}
-			})
-		}
-
-		if len(slices) == 0 || !anyPositive {
-			ui.Row(c).FillWidth().Height(plotH).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, cfg.emptyText).FontSize(13).TextColor(t.MutedText)
-			})
-			return
-		}
-
-		if showLegend && cfg.legendPos == LegendTop {
-			renderLegend(false)
-		}
-
-		buildPlot := func() {
-			var plotEl ui.Element
-			if cfg.interactive {
-				plotEl = ui.ButtonBase(c).FillWidth().Height(plotH).FocusRing(false).Cursor(ui.CursorPointer)
-			} else {
-				plotEl = ui.Box(c).FillWidth().Height(plotH)
-			}
-			if cfg.name != "" {
-				plotEl.Label(cfg.name)
-			} else if cfg.title != "" {
-				plotEl.Label(cfg.title + " chart")
-			}
-
-			// Radial iris sweep entry animation [0, 1]
-			sweep := float32(1)
-			if cfg.animated && !c.Preferences().ReduceMotion {
-				sweep = motion.Enter(plotEl, "gg:pc-enter", ui.Animation{
-					Duration: 620 * time.Millisecond,
-					Ease:     ui.EaseOut,
-				})
-			}
-
-			// Pointer radial hit-testing
-			pointerHover := -1
-			if cfg.interactive {
-				bounds := plotEl.LayoutBounds()
-				if px, py, ok := plotEl.PointerPosition(); ok && bounds.W > 16 && bounds.H > 16 {
-					cx, cy := bounds.W/2, bounds.H/2
-					outerR := max(10, min(bounds.W, bounds.H)/2-cfg.explodeOffset-8)
-					innerR := outerR * cfg.innerRatio
-					dx, dy := px-cx, py-cy
-					dist := float32(math.Hypot(float64(dx), float64(dy)))
-					if dist >= innerR*0.92 && dist <= outerR+cfg.explodeOffset+4 {
-						ang := float32(math.Atan2(float64(dy), float64(dx)))
-						// Normalize ang into [startRadBase, startRadBase + 2*pi)
-						twoPi := float32(2 * math.Pi)
-						for ang < startRadBase {
-							ang += twoPi
-						}
-						for ang >= startRadBase+twoPi {
-							ang -= twoPi
-						}
-						for i := range slices {
-							if !isHidden(i) && targetEnds[i] > targetStarts[i] && ang >= targetStarts[i] && ang <= targetEnds[i] {
-								pointerHover = i
-								break
-							}
-						}
-					}
-				}
-			}
-
-			hoveredIdx = pointerHover
-			if hoveredIdx < 0 && legendHover >= 0 {
-				hoveredIdx = legendHover
-			}
-
-			if cfg.interactive {
-				if st != nil && st.lastHover != hoveredIdx {
-					st.lastHover = hoveredIdx
-					if cfg.onHover != nil {
-						cfg.onHover(hoveredIdx)
-					}
-				}
-
-				if plotEl.Clicked() {
-					clickIdx := hoveredIdx
-					if clickIdx < 0 {
-						// Keyboard activation falls back to first visible slice.
-						for i := range slices {
-							if !isHidden(i) && targetEnds[i] > targetStarts[i] {
-								clickIdx = i
-								break
-							}
-						}
-					}
-					if clickIdx >= 0 && clickIdx < len(slices) {
-						clicked = true
-						if cfg.selected != nil {
-							if *cfg.selected == clickIdx {
-								*cfg.selected = -1
-							} else {
-								*cfg.selected = clickIdx
-							}
-							selectedIdx = *cfg.selected
-						}
-						if st != nil {
-							st.clickKey = states[clickIdx].Key
-							if cfg.animated && !c.Preferences().ReduceMotion {
-								plotEl.Jump("gg:pc-pulse", 1)
-							}
-						}
-						if cfg.onSliceClick != nil {
-							cfg.onSliceClick(clickIdx, slices[clickIdx])
-						}
-					}
-				}
-			}
-
-			// Compute smooth spring animations per slice: angular morphing,
-			// radial explode on hover/select, focus fade, and click bounce.
-			reduceMotion := c.Preferences().ReduceMotion
-			morphAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.08}}
-			explodeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.16}}
-			clickPulse := float32(0)
-			if cfg.animated && !reduceMotion && st != nil && st.clickKey != nil {
-				clickPulse = plotEl.AnimateTo("gg:pc-pulse", 0, ui.Animation{
-					Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.24},
-				})
-			}
-
-			anims := make([]sliceAnim, len(slices))
-			plotEl.Children(func() {
+		ui.DynamicOn(ch.data.Get, func(data *chart.Dataset[Slice]) {
+			slices, states := data.Items, data.Flags
+			isHidden := func(i int) bool { return states[i].Value.Peek() }
+			colorsFor := func(t theme.Theme) []sty.Color {
+				out := make([]sty.Color, len(slices))
 				for i, s := range slices {
-					vis := !isHidden(i) && targetEnds[i] > targetStarts[i]
-					sRad, eRad := targetStarts[i], targetEnds[i]
-					visAlpha := motion.Bool(vis)
-
-					targetFocus := float32(0.5)
-					targetExplode := float32(0)
-					if hoveredIdx >= 0 {
-						if i == hoveredIdx {
-							targetFocus = 1.0
-							targetExplode = 1.0
-						} else {
-							targetFocus = 0.0
-						}
-					}
-					if i == selectedIdx {
-						targetExplode = max(targetExplode, 0.78)
-						if hoveredIdx < 0 {
-							targetFocus = 0.92
-						}
-					}
-
-					focus := targetFocus
-					explode := targetExplode
-					if cfg.animated {
-						sliceEl := states[i].Element
-						visAlpha = sliceEl.AnimateTo("gg:pc-va", visAlpha, motion.Color)
-						focus = sliceEl.AnimateTo("gg:pc-f", targetFocus, motion.Color)
-						if !reduceMotion {
-							sRad = sliceEl.AnimateTo("gg:pc-sa", targetStarts[i], morphAnim)
-							eRad = sliceEl.AnimateTo("gg:pc-ea", targetEnds[i], morphAnim)
-							explode = sliceEl.AnimateTo("gg:pc-ex", targetExplode, explodeAnim)
-						}
-					}
-					if st != nil && st.clickKey == states[i].Key && clickPulse > 0.01 {
-						explode += clickPulse * 0.45
-					}
-
-					// Apply radial iris sweep relative to startRadBase
-					sSwept := startRadBase + (sRad-startRadBase)*sweep
-					eSwept := startRadBase + (eRad-startRadBase)*sweep
-
-					roseScale := float32(1)
-					if cfg.rose && maxVal > 0 && s.Value > 0 {
-						roseScale = 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
-					}
-
-					anims[i] = sliceAnim{
-						startRad:  sSwept,
-						endRad:    eSwept,
-						explode:   explode,
-						focus:     focus,
-						visAlpha:  visAlpha,
-						roseScale: roseScale,
-						pct:       pcts[i],
-					}
+					out[i] = chart.SeriesColor(s.Color, cfg.palette, i, t.Dark)
 				}
-			})
-
-			// Gliding tooltip & donut center cross-fade state
-			displayHover := hoveredIdx
-			hoverAlpha := motion.Bool(hoveredIdx >= 0)
-			glideBisector := startRadBase
-			if st != nil {
-				if hoveredIdx >= 0 {
-					st.displayHover = states[hoveredIdx].Key
-				} else if st.displayHover != nil {
-					for i, state := range states {
-						if state.Key == st.displayHover {
-							displayHover = i
-							break
-						}
-					}
-				}
-				if cfg.interactive && cfg.animated {
-					hoverAlpha = plotEl.AnimateTo("gg:pc-hov-a", motion.Bool(hoveredIdx >= 0), motion.Color)
-					if displayHover >= 0 && displayHover < len(anims) {
-						mid := (anims[displayHover].startRad + anims[displayHover].endRad) / 2
-						if hoveredIdx >= 0 && !st.hoverEntered {
-							st.hoverEntered = true
-							plotEl.Jump("gg:pc-mid", mid)
-						}
-						if reduceMotion {
-							glideBisector = mid
-						} else {
-							glideBisector = plotEl.AnimateTo("gg:pc-mid", mid, ui.Animation{
-								Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.08},
-							})
-						}
-					}
-					if hoverAlpha <= 0.01 && hoveredIdx < 0 {
-						st.hoverEntered = false
-					}
-				} else if displayHover >= 0 && displayHover < len(anims) {
-					glideBisector = (anims[displayHover].startRad + anims[displayHover].endRad) / 2
-				}
+				return out
 			}
 
-			curDisplay := displayHover
-			curHoverAlpha := hoverAlpha
-			curMid := glideBisector
-			curSel := selectedIdx
-			curTotal := total
+			// Precompute target angles for hit-testing and animation.
+			startRadBase := float32(float64(cfg.startAngle) * math.Pi / 180)
+			targetStarts := make([]float32, len(slices))
+			targetEnds := make([]float32, len(slices))
+			pcts := make([]float64, len(slices))
+			var total, maxVal float64
+			var anyPositive bool
+			refresh := func() {
+				clear(pcts)
+				// Compute visible total and max value (for Rose scaling).
+				total = 0.0
+				maxVal = 0.0
+				anyPositive = false
+				for i, s := range slices {
+					if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) || s.Value <= 0 {
+						continue
+					}
+					anyPositive = true
+					if !isHidden(i) {
+						total += s.Value
+						if s.Value > maxVal {
+							maxVal = s.Value
+						}
+					}
+				}
+				{
+					acc := startRadBase
+					for i, s := range slices {
+						targetStarts[i] = acc
+						if !isHidden(i) && total > 0 && s.Value > 0 && !math.IsNaN(s.Value) && !math.IsInf(s.Value, 0) {
+							share := s.Value / total
+							pcts[i] = share * 100
+							acc += float32(share * 2 * math.Pi)
+						}
+						targetEnds[i] = acc
+					}
+				}
+			}
+			refresh()
+			legendHover := ui.NewSignal(-1)
+			showLegend := cfg.showLegend
+			if !cfg.hasShowLegend {
+				showLegend = len(slices) > 0
+			}
 
-			plotEl.Draw(func(p *ui.Painter, r ui.Rect) {
-				drawPie(p, r, t, cfg, slices, colors, anims, curTotal, fmtVal,
-					curDisplay, curHoverAlpha, curMid, curSel)
-			})
-		}
+			fmtVal := cfg.valFormatter
+			if fmtVal == nil {
+				fmtVal = chart.FormatNumber
+			}
 
-		if showLegend && cfg.legendPos == LegendRight {
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Children(buildPlot)
-				renderLegend(true)
-			})
-		} else {
-			buildPlot()
-			if showLegend && cfg.legendPos == LegendBottom {
+			revision := ui.NewSignal(0)
+			renderLegend := func(vertical bool) {
+				if !showLegend || len(slices) == 0 {
+					return
+				}
+				var container ui.Element
+				if vertical {
+					container = ui.Column().Style(sty.Gap(6), sty.Shrink(0), sty.Align(sty.Start), sty.Justify(sty.Center))
+				} else {
+					container = ui.Row().Style(sty.Wrap(true), sty.Gap(10), sty.Align(sty.Center))
+				}
+				container.Children(func() {
+					for i, s := range slices {
+						label := s.Label
+						if label == "" {
+							label = fmt.Sprintf("Slice %d", i+1)
+						}
+						btn := ui.ButtonBase().Style(sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Gap(7), sty.Align(sty.Center), sty.Padding(3, 7), sty.Radius(7)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).Label("Toggle " + label).Checked(func() bool { return !states[i].Value.Get() })
+						face.FocusInsetFrom(btn, readTheme, func(theme.Theme) float32 { return 7 })
+
+						hidden := states[i].Value
+						hover := ui.NewAnimated(0, motion.Color)
+						btn.OnHover(func(in bool) {
+							hover.Set(motion.Bool(in))
+							if in && !hidden.Peek() {
+								legendHover.Set(i)
+							} else if legendHover.Peek() == i {
+								legendHover.Set(-1)
+							}
+						}).Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hover.Get()) }), sty.When(hidden, sty.Opacity(0.42)))
+						btn.OnClick(func() {
+							hidden.Set(!hidden.Peek())
+							if hidden.Peek() && legendHover.Peek() == i {
+								legendHover.Set(-1)
+							}
+							refresh()
+							revision.Set(revision.Peek() + 1)
+						})
+						sliceColor := s.Color
+						btn.Children(func() {
+							ui.Box().Style(sty.Width(8.5), sty.Height(8.5), sty.Radius(4.25), sty.Background(func() sty.Color { return chart.SeriesColor(sliceColor, cfg.palette, i, readTheme().Dark) }), sty.Shrink(0))
+							sz := float32(12)
+							if cfg.small {
+								sz = 11
+							}
+							ui.Text(label).Style(sty.FontSize(sz), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							if cfg.showPercent {
+								ui.Dynamic(func() {
+									revision.Get()
+									if !hidden.Get() && total > 0 {
+										pct := pcts[i]
+										ui.Text(fmt.Sprintf("%.0f%%", pct)).Style(sty.FontSize(sz-0.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+									}
+								})
+							}
+						})
+					}
+				})
+			}
+			if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
+				titleSz := float32(15.5)
+				descSz := float32(12.5)
+				if cfg.small {
+					titleSz = 13.5
+					descSz = 11.5
+				}
+				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
+						if cfg.title != "" {
+							ui.Text(cfg.title).Style(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+						}
+						if cfg.description != "" {
+							ui.Text(cfg.description).Style(sty.FontSize(descSz), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+						}
+					})
+					if cfg.headerAction != nil {
+						cfg.headerAction()
+					}
+				})
+			}
+
+			if len(slices) == 0 || !anyPositive {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(plotH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+					ui.Text(cfg.emptyText).Style(sty.FontSize(13), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				})
+				return
+			}
+
+			if showLegend && cfg.legendPos == LegendTop {
 				renderLegend(false)
 			}
-		}
+
+			buildPlot := func() {
+				var plotEl ui.Element
+				if cfg.interactive {
+					plotEl = ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(plotH)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
+				} else {
+					plotEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH))
+				}
+				if cfg.name != "" {
+					plotEl.Label(cfg.name)
+				} else if cfg.title != "" {
+					plotEl.Label(cfg.title + " chart")
+				}
+
+				entry := ui.NewAnimated(1, ui.Smooth)
+				if animate {
+					entry = motion.Enter(plotEl, ui.Animation{
+						Duration: 620 * time.Millisecond,
+						Ease:     ui.EaseOut,
+					})
+				}
+				alpha := ui.NewAnimated(0, motion.Color)
+				display := -1
+				pointer := ui.NewSignal(-1)
+				clicked := -1
+				clickPulse := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.24}})
+				mid := ui.NewAnimated(startRadBase, ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.08}})
+				if cfg.interactive {
+					chart.Interact(plotEl, func(px, py float32, ok bool) {
+						pointerHover := -1
+						bounds := plotEl.LayoutBounds()
+						if ok && bounds.W > 16 && bounds.H > 16 {
+							cx, cy := bounds.W/2, bounds.H/2
+							outerR := max(10, min(bounds.W, bounds.H)/2-cfg.explodeOffset-8)
+							innerR := outerR * cfg.innerRatio
+							dx, dy := px-cx, py-cy
+							dist := float32(math.Hypot(float64(dx), float64(dy)))
+							if dist >= innerR*0.92 && dist <= outerR+cfg.explodeOffset+4 {
+								ang := float32(math.Atan2(float64(dy), float64(dx)))
+								// Normalize ang into [startRadBase, startRadBase + 2*pi)
+								twoPi := float32(2 * math.Pi)
+								for ang < startRadBase {
+									ang += twoPi
+								}
+								for ang >= startRadBase+twoPi {
+									ang -= twoPi
+								}
+								for i := range slices {
+									if !isHidden(i) && targetEnds[i] > targetStarts[i] && ang >= targetStarts[i] && ang <= targetEnds[i] {
+										pointerHover = i
+										break
+									}
+								}
+							}
+						}
+
+						pointer.Set(pointerHover)
+					}, func() {
+						hoveredIdx := pointer.Peek()
+						clickIdx := hoveredIdx
+						if clickIdx < 0 {
+							// Keyboard activation falls back to first visible slice.
+							for i := range slices {
+								if !isHidden(i) && targetEnds[i] > targetStarts[i] {
+									clickIdx = i
+									break
+								}
+							}
+						}
+						if clickIdx >= 0 && clickIdx < len(slices) {
+
+							if cfg.selected != nil {
+								if cfg.selected.Peek() == clickIdx {
+									cfg.selected.Set(-1)
+								} else {
+									cfg.selected.Set(clickIdx)
+								}
+							}
+							clicked = clickIdx
+							if animate {
+								clickPulse.Jump(1)
+								clickPulse.Set(0)
+							}
+							if cfg.onSliceClick != nil {
+								cfg.onSliceClick(clickIdx, slices[clickIdx])
+							}
+						}
+
+					})
+				}
+				morphAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.08}}
+				explodeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.16}}
+
+				type sliceMotion struct{ start, end, visibility, focus, explode *ui.Animated }
+				motions := make([]sliceMotion, len(slices))
+				for i := range slices {
+					motions[i] = sliceMotion{ui.NewAnimated(targetStarts[i], morphAnim), ui.NewAnimated(targetEnds[i], morphAnim), ui.NewAnimated(motion.Bool(!isHidden(i)), motion.Color), ui.NewAnimated(0.5, motion.Color), ui.NewAnimated(0, explodeAnim)}
+				}
+				type state struct{ revision, hover, selected int }
+				ui.Watch(func() state {
+					h := pointer.Get()
+					if h < 0 {
+						h = legendHover.Get()
+					}
+					sel := -1
+					if cfg.selected != nil {
+						sel = cfg.selected.Get()
+					}
+					return state{revision.Get(), h, sel}
+				}, func(v, _ state) {
+					hoveredIdx, selectedIdx := v.hover, v.selected
+					if hoveredIdx >= 0 && isHidden(hoveredIdx) {
+						hoveredIdx = -1
+					}
+					if hoveredIdx != ch.hoveredIndex.Peek() {
+						ch.hoveredIndex.Set(hoveredIdx)
+						if cfg.interactive && cfg.onHover != nil {
+							cfg.onHover(hoveredIdx)
+						}
+					}
+					if hoveredIdx >= 0 {
+						display = hoveredIdx
+						target := (targetStarts[display] + targetEnds[display]) / 2
+						if !animate || alpha.Peek() <= 0.01 {
+							mid.Jump(target)
+						} else {
+							mid.Set(target)
+						}
+					}
+					if animate {
+						alpha.Set(motion.Bool(hoveredIdx >= 0))
+					} else {
+						alpha.Jump(motion.Bool(hoveredIdx >= 0))
+					}
+					for i, m := range motions {
+						vis := !isHidden(i) && targetEnds[i] > targetStarts[i]
+						sRad, eRad := targetStarts[i], targetEnds[i]
+						visAlpha := motion.Bool(vis)
+
+						targetFocus := float32(0.5)
+						targetExplode := float32(0)
+						if hoveredIdx >= 0 {
+							if i == hoveredIdx {
+								targetFocus = 1.0
+								targetExplode = 1.0
+							} else {
+								targetFocus = 0.0
+							}
+						}
+						if i == selectedIdx {
+							targetExplode = max(targetExplode, 0.78)
+							if hoveredIdx < 0 {
+								targetFocus = 0.92
+							}
+						}
+
+						if animate {
+							m.start.Set(sRad)
+							m.end.Set(eRad)
+							m.visibility.Set(visAlpha)
+							m.focus.Set(targetFocus)
+							m.explode.Set(targetExplode)
+						} else {
+							m.start.Jump(sRad)
+							m.end.Jump(eRad)
+							m.visibility.Jump(visAlpha)
+							m.focus.Jump(targetFocus)
+							m.explode.Jump(targetExplode)
+						}
+					}
+					plotEl.Repaint()
+				})
+				ui.Effect(func() {
+					readTheme()
+					alpha.Get()
+					mid.Get()
+					clickPulse.Get()
+					for _, m := range motions {
+						m.start.Get()
+						m.end.Get()
+						m.visibility.Get()
+						m.focus.Get()
+						m.explode.Get()
+					}
+					plotEl.Repaint()
+				})
+				anims := make([]sliceAnim, len(slices))
+				plotEl.Draw(func(p *ui.Painter, r ui.Rect) {
+					t := ui.Untrack(readTheme)
+					colors := colorsFor(t)
+					sweep := entry.Peek()
+					for i, s := range slices {
+						m := motions[i]
+						sRad, eRad, focus, explode, visAlpha := m.start.Peek(), m.end.Peek(), m.focus.Peek(), m.explode.Peek(), m.visibility.Peek()
+						if clicked == i {
+							explode += clickPulse.Peek() * 0.45
+						}
+						// Apply radial iris sweep relative to startRadBase
+						sSwept := startRadBase + (sRad-startRadBase)*sweep
+						eSwept := startRadBase + (eRad-startRadBase)*sweep
+
+						roseScale := float32(1)
+						if cfg.rose && maxVal > 0 && s.Value > 0 {
+							roseScale = 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
+						}
+
+						anims[i] = sliceAnim{
+							startRad:  sSwept,
+							endRad:    eSwept,
+							explode:   explode,
+							focus:     focus,
+							visAlpha:  visAlpha,
+							roseScale: roseScale,
+							pct:       pcts[i],
+						}
+					}
+
+					selected := -1
+					if cfg.selected != nil {
+						selected = cfg.selected.Peek()
+					}
+					drawPie(p, r, t, cfg, slices, colors, anims, total, fmtVal, display, alpha.Peek(), mid.Peek(), selected)
+				})
+			}
+			if showLegend && cfg.legendPos == LegendRight {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Gap(16), sty.Align(sty.Center)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1)).Children(buildPlot)
+					renderLegend(true)
+				})
+			} else {
+				buildPlot()
+				if showLegend && cfg.legendPos == LegendBottom {
+					renderLegend(false)
+				}
+			}
+
+		})
 	})
-
-	if toggleLegend >= 0 {
-		// Geometry and legend share the visibility state from this build.
-		flag := states[toggleLegend].Value
-		*flag = !*flag
-		c.AnimationFrame()
-	}
-
-	return Chart{
-		Element:      el,
-		hoveredIndex: hoveredIdx,
-		clicked:      clicked,
-	}
+	return ch
 }
-
 func drawPie(
 	p *ui.Painter,
 	r ui.Rect,
 	t theme.Theme,
 	cfg config,
 	slices []Slice,
-	colors []ui.Color,
+	colors []sty.Color,
 	anims []sliceAnim,
 	total float64,
 	fmtVal func(float64) string,
@@ -944,10 +940,8 @@ func drawPie(
 			if cfg.small {
 				sz = 10
 			}
-			tw, th := p.MeasureText(0, ui.Span{Text: txt, Size: sz, Weight: 600, Color: ui.RGB(255, 255, 255)})
-			p.RichText(lx-tw/2, ly-th/2, 0, ui.Span{
-				Text: txt, Size: sz, Weight: 600, Color: ui.RGB(255, 255, 255).Alpha(0.95 * a.visAlpha),
-			})
+			tw, th := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255)))})
+			p.RichText(lx-tw/2, ly-th/2, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(sz), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255).Alpha(0.95*a.visAlpha)))})
 		}
 	}
 
@@ -963,19 +957,19 @@ func drawPie(
 				valSz = 13.5
 				capSz = 9.5
 			}
-			vw, vh := p.MeasureText(0, ui.Span{Text: value, Size: valSz, Weight: 700, Color: t.Foreground})
-			tw, th := p.MeasureText(0, ui.Span{Text: title, Size: capSz, Weight: 500, Color: t.MutedText})
+			vw, vh := chart.Measure(p, 0, ui.Span{Text: value, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(700), sty.TextColor(t.Foreground))})
+			tw, th := chart.Measure(p, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(capSz), sty.FontWeight(500), sty.TextColor(t.MutedText))})
 			totalH := vh
 			if title != "" {
 				totalH += th + 2
 			}
 			y0 := cy - totalH/2
 			if value != "" {
-				p.RichText(cx-vw/2, y0, 0, ui.Span{Text: value, Size: valSz, Weight: 700, Color: t.Foreground.Alpha(alpha)})
+				p.RichText(cx-vw/2, y0, 0, ui.Span{Text: value, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(700), sty.TextColor(t.Foreground.Alpha(alpha)))})
 				y0 += vh + 2
 			}
 			if title != "" {
-				p.RichText(cx-tw/2, y0, 0, ui.Span{Text: title, Size: capSz, Weight: 500, Color: t.MutedText.Alpha(alpha)})
+				p.RichText(cx-tw/2, y0, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(capSz), sty.FontWeight(500), sty.TextColor(t.MutedText.Alpha(alpha)))})
 			}
 		}
 

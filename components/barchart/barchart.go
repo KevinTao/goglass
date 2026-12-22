@@ -2,7 +2,7 @@
 // component for mygo's native UI, supporting Grouped, Stacked, and
 // StackedPercent modes across Solid, Liquid, and Lens skins.
 //
-//	barchart.New(c, []barchart.Series{
+//	barchart.New([]barchart.Series{
 //		{Name: "Q1", Values: []float64{42, 68, 54, 82}},
 //		{Name: "Q2", Values: []float64{56, 74, 62, 95}},
 //	},
@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
-	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -68,7 +68,7 @@ const (
 type ReferenceLine struct {
 	Value  float64
 	Label  string
-	Color  ui.Color
+	Color  sty.Color
 	Dashed bool
 }
 
@@ -78,16 +78,16 @@ type TooltipItem struct {
 	Name        string
 	Value       float64
 	Formatted   string
-	Color       ui.Color
+	Color       sty.Color
 }
 
 // Series defines one data series in a bar chart.
 type Series struct {
 	Name      string
-	Values    []float64  // math.NaN() is skipped
-	Color     ui.Color   // zero picks automatically from the palette
-	BarColors []ui.Color // optional per-category colors (e.g. for single-series charts)
-	Hidden    bool       // initial visibility (user can toggle via legend)
+	Values    []float64   // math.NaN() is skipped
+	Color     sty.Color   // zero picks automatically from the palette
+	BarColors []sty.Color // optional per-category colors (e.g. for single-series charts)
+	Hidden    bool        // initial visibility (user can toggle via legend)
 }
 
 // Option configures a bar chart before New builds it.
@@ -234,7 +234,7 @@ func GlassBars(glassBars bool) Option {
 }
 
 // Palette overrides the default OKLCH series color palette.
-func Palette(colors []ui.Color) Option {
+func Palette(colors []sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.palette = colors })
 }
 
@@ -326,9 +326,9 @@ func TooltipFormatter(fn func(index int, category string, items []TooltipItem) s
 	return optionFunc(func(cfg *config) { cfg.tooltipFmt = fn })
 }
 
-// Selected binds an external pointer to the selected category index (-1 for
+// Selected binds a signal to the selected category index (-1 for
 // none). Clicking a category updates it.
-func Selected(index *int) Option {
+func Selected(index *ui.Signal[int]) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
 
@@ -421,7 +421,7 @@ type config struct {
 	categoryGap float32
 	barGradient bool
 	glassBars   bool
-	palette     []ui.Color
+	palette     []sty.Color
 
 	showGrid     bool
 	gridDashed   bool
@@ -442,7 +442,7 @@ type config struct {
 	highlightCat bool
 	showTooltip  bool
 	tooltipFmt   func(int, string, []TooltipItem) string
-	selected     *int
+	selected     *ui.Signal[int]
 	onBarClick   func(int, int, float64)
 	onHover      func(int, int)
 
@@ -455,27 +455,19 @@ type config struct {
 // Chart is a built bar chart element.
 type Chart struct {
 	ui.Element
-	hoveredCategory int
-	hoveredSeries   int
-	clicked         bool
+	data                           *ui.Signal[*chart.Dataset[Series]]
+	hoveredCategory, hoveredSeries *ui.Signal[int]
 }
 
-// HoveredCategory returns the hovered category index, or -1 if none.
-func (ch Chart) HoveredCategory() int { return ch.hoveredCategory }
+func (ch Chart) HoveredCategory() int { return ch.hoveredCategory.Get() }
+func (ch Chart) HoveredSeries() int   { return ch.hoveredSeries.Get() }
 
-// HoveredSeries returns the hovered series index, or -1 if none.
-func (ch Chart) HoveredSeries() int { return ch.hoveredSeries }
-
-// Clicked reports whether a bar was clicked in this frame.
-func (ch Chart) Clicked() bool { return ch.clicked }
-
-type localState struct {
-	lastHoverCat   int
-	lastHoverSerie int
-	displayCat     int
-	hoverEntered   bool
-	clickCat       int
-	clickSeries    any
+// SetSeries replaces the chart data. Supply stable IDs to keep legend
+// visibility across reorders. Omit IDs to track by position.
+func (ch Chart) SetSeries(items []Series, ids ...string) {
+	ch.hoveredCategory.Set(-1)
+	ch.hoveredSeries.Set(-1)
+	ch.data.Set(chart.Data(items, ids, func(s Series) bool { return s.Hidden }, ch.data.Peek()))
 }
 
 type barAnim struct {
@@ -492,12 +484,14 @@ type barGeom struct {
 	dispVal   float64
 	rect      ui.Rect
 	radii     [4]float32
-	color     ui.Color
+	color     sty.Color
 	positive  bool
 }
 
 // New builds a glass bar chart displaying series with opts applied in order.
-func New(c *ui.Context, series []Series, opts ...Option) Chart {
+func New(series []Series, opts ...Option) Chart {
+	c := ui.Current()
+
 	cfg := config{
 		includeZero:  true,
 		emptyText:    "No data",
@@ -524,7 +518,7 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 	}
 	cfg.categoryGap = max(0.05, min(0.8, cfg.categoryGap))
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -537,420 +531,436 @@ func New(c *ui.Context, series []Series, opts ...Option) Chart {
 			plotH = 220
 		}
 	}
-	radius := cfg.radius
-	if radius <= 0 {
-		radius = t.Radius * 1.4
+	radius := func(t theme.Theme) float32 {
+		if cfg.radius > 0 {
+			return cfg.radius
+		}
+		return t.Radius * 1.4
 	}
 
-	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
+	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
-		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.customFace)
-		el.Padding(spacing).Gap(spacing * 0.85).Clip()
+		chart.ApplyFrame(el, readTheme, radius, cfg.skin, cfg.customFace)
+		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
 	} else {
-		el.Gap(spacing * 0.75)
+		el.Style(sty.Gap(spacing * 0.75))
 	}
 
-	st := ui.Local(el, "gg:barchart-state", func() localState {
-		return localState{
-			lastHoverCat:   -1,
-			lastHoverSerie: -1,
-			displayCat:     -1,
-			clickCat:       -1,
-		}
-	})
-	seriesStates := itemstate.Flags(c, el, series, cfg.seriesIDs, func(s Series) bool { return s.Hidden })
-	isHidden := func(i int) bool { return *seriesStates[i].Value }
-
-	colors := make([]ui.Color, len(series))
-	for i, s := range series {
-		colors[i] = chart.SeriesColor(s.Color, cfg.palette, i, t.Dark)
-	}
-
-	showLegend := cfg.showLegend
-	if !cfg.hasShowLegend {
-		named := 0
-		for _, s := range series {
-			if s.Name != "" {
-				named++
-			}
-		}
-		showLegend = named > 1
-	}
-
-	// Determine category count and visible series list.
-	catCount := len(cfg.categories)
-	var visibleSeries []int
-	for i, s := range series {
-		if len(s.Values) > catCount {
-			catCount = len(s.Values)
-		}
-		if !isHidden(i) {
-			visibleSeries = append(visibleSeries, i)
-		}
-	}
-
-	// Compute value domain across grouped/stacked/stackedPercent modes.
-	dataMin, dataMax, hasValid := computeDomain(series, visibleSeries, catCount, cfg)
-	var valScale chart.Scale
-	if cfg.mode == StackedPercent && !cfg.hasValMin && !cfg.hasValMax {
-		valScale = chart.ComputeScale(0, 100, cfg.ticks, true, true, true, 0, 100)
-	} else {
-		if hasValid {
-			for _, rl := range cfg.refLines {
-				if !math.IsNaN(rl.Value) && !math.IsInf(rl.Value, 0) {
-					if rl.Value < dataMin {
-						dataMin = rl.Value
-					}
-					if rl.Value > dataMax {
-						dataMax = rl.Value
-					}
-				}
-			}
-		}
-		valScale = chart.ComputeScale(dataMin, dataMax, cfg.ticks, cfg.includeZero, cfg.hasValMin, cfg.hasValMax, cfg.valMin, cfg.valMax)
-	}
-
-	fmtVal := cfg.valFormatter
-	if fmtVal == nil {
-		if cfg.mode == StackedPercent {
-			fmtVal = func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
-		} else {
-			fmtVal = chart.FormatNumber
-		}
-	}
-	fmtCat := cfg.catFormatter
-	if fmtCat == nil {
-		fmtCat = func(idx int, cat string) string {
-			if cat != "" {
-				return cat
-			}
-			return fmt.Sprintf("#%d", idx+1)
-		}
-	}
-
-	// Plot insets tailored for Vertical vs Horizontal orientation.
-	var padTop, padRight, padBottom, padLeft float32
-	if cfg.orientation == Horizontal {
-		padTop, padRight, padBottom, padLeft = 10, 22, 26, 72
-		if cfg.small {
-			padTop, padRight, padBottom, padLeft = 8, 18, 22, 58
-		}
-		if cfg.showValues && cfg.valuePos == ValueOutside {
-			padRight = max(padRight, 42)
-		}
-		if !cfg.showXAxis {
-			padBottom = 10
-		}
-		if !cfg.showYAxis {
-			padLeft = 12
-		}
-	} else {
-		padTop, padRight, padBottom, padLeft = 14, 14, 26, 44
-		if cfg.small {
-			padTop, padRight, padBottom, padLeft = 10, 10, 22, 38
-		}
-		if cfg.showValues && cfg.valuePos == ValueOutside {
-			padTop = max(padTop, 22)
-		}
-		if !cfg.showXAxis {
-			padBottom = 10
-		}
-		if !cfg.showYAxis {
-			padLeft = 12
-		}
-	}
-	if cfg.hasPadding {
-		padTop, padRight, padBottom, padLeft = cfg.padTop, cfg.padRight, cfg.padBottom, cfg.padLeft
-	}
-
-	toggleLegend := -1
-	renderLegend := func(vertical bool) {
-		if !showLegend || len(series) == 0 {
-			return
-		}
-		var container ui.Element
-		if vertical {
-			container = ui.Column(c).Gap(6).Shrink(0).AlignItems(ui.Start)
-		} else {
-			container = ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center)
-		}
-		container.Children(func() {
-			for i, s := range series {
-				label := s.Name
-				if label == "" {
-					label = fmt.Sprintf("Series %d", i+1)
-				}
-				hidden := isHidden(i)
-				btn := ui.ButtonBase(c.Key(seriesStates[i].Key)).Row().Gap(6).AlignItems(ui.Center).
-					Padding(2, 6).Radius(6).FocusRing(false).
-					Cursor(ui.CursorPointer).Label("Toggle " + label).Checked(!hidden)
-				face.FocusInset(btn, t.FocusLine, 6)
-				hov := btn.AnimateTo("gg:bc-leg-hov", motion.Bool(btn.Hovered()), motion.Color)
-				if hov > 0.01 {
-					btn.Background(t.Hover.Alpha(hov))
-				}
-				if hidden {
-					btn.Opacity(0.45)
-				}
-				btn.Children(func() {
-					ui.Box(c).Size(8, 8).Radius(2.5).Background(colors[i]).Shrink(0)
-					sz := float32(12)
-					if cfg.small {
-						sz = 11
-					}
-					ui.Text(c, label).FontSize(sz).FontWeight(500).TextColor(t.Foreground)
-				})
-				if btn.Clicked() {
-					toggleLegend = i
-				}
-			}
-		})
-	}
-
-	hoveredCat := -1
-	hoveredSeries := -1
-	clicked := false
-	selectedCat := -1
-	if cfg.selected != nil {
-		selectedCat = *cfg.selected
-	}
-
+	ch := Chart{Element: el, data: ui.NewSignal(chart.Data(series, cfg.seriesIDs, func(s Series) bool { return s.Hidden }, nil)), hoveredCategory: ui.NewSignal(-1), hoveredSeries: ui.NewSignal(-1)}
+	animate := cfg.animated
+	// Only structural changes replace the chart content. Pointer motion and
+	// visibility changes update the retained plot in place.
 	el.Children(func() {
-		if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
-			titleSz := float32(15.5)
-			descSz := float32(12.5)
-			if cfg.small {
-				titleSz = 13.5
-				descSz = 11.5
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					if cfg.title != "" {
-						ui.Text(c, cfg.title).FontSize(titleSz).FontWeight(600).TextColor(t.Foreground)
-					}
-					if cfg.description != "" {
-						ui.Text(c, cfg.description).FontSize(descSz).TextColor(t.MutedText)
-					}
-				})
-				if cfg.headerAction != nil {
-					cfg.headerAction()
+		ui.DynamicOn(ch.data.Get, func(data *chart.Dataset[Series]) {
+			series, seriesStates := data.Items, data.Flags
+			isHidden := func(i int) bool { return seriesStates[i].Value.Peek() }
+			colorsFor := func(t theme.Theme) []sty.Color {
+				out := make([]sty.Color, len(series))
+				for i, s := range series {
+					out[i] = chart.SeriesColor(s.Color, cfg.palette, i, t.Dark)
 				}
-			})
-		}
+				return out
+			}
 
-		if len(series) == 0 || catCount == 0 {
-			ui.Row(c).FillWidth().Height(plotH).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, cfg.emptyText).FontSize(13).TextColor(t.MutedText)
-			})
-			return
-		}
+			showLegend := cfg.showLegend
+			if !cfg.hasShowLegend {
+				named := 0
+				for _, s := range series {
+					if s.Name != "" {
+						named++
+					}
+				}
+				showLegend = named > 1
+			}
 
-		if showLegend && cfg.legendPos == LegendTop {
-			renderLegend(false)
-		}
+			var catCount int
+			var visibleSeries []int
+			var valScale chart.Scale
+			refresh := func() {
+				// Determine category count and visible series list.
+				catCount = len(cfg.categories)
+				visibleSeries = visibleSeries[:0]
+				for i, s := range series {
+					if len(s.Values) > catCount {
+						catCount = len(s.Values)
+					}
+					if !isHidden(i) {
+						visibleSeries = append(visibleSeries, i)
+					}
+				}
 
-		buildPlot := func() {
-			var plotEl ui.Element
-			if cfg.interactive {
-				plotEl = ui.ButtonBase(c).FillWidth().Height(plotH).FocusRing(false).Cursor(ui.CursorPointer)
+				// Compute value domain across grouped/stacked/stackedPercent modes.
+				dataMin, dataMax, hasValid := computeDomain(series, visibleSeries, catCount, cfg)
+
+				if cfg.mode == StackedPercent && !cfg.hasValMin && !cfg.hasValMax {
+					valScale = chart.ComputeScale(0, 100, cfg.ticks, true, true, true, 0, 100)
+				} else {
+					if hasValid {
+						for _, rl := range cfg.refLines {
+							if !math.IsNaN(rl.Value) && !math.IsInf(rl.Value, 0) {
+								if rl.Value < dataMin {
+									dataMin = rl.Value
+								}
+								if rl.Value > dataMax {
+									dataMax = rl.Value
+								}
+							}
+						}
+					}
+					valScale = chart.ComputeScale(dataMin, dataMax, cfg.ticks, cfg.includeZero, cfg.hasValMin, cfg.hasValMax, cfg.valMin, cfg.valMax)
+				}
+			}
+			refresh()
+			fmtVal := cfg.valFormatter
+			if fmtVal == nil {
+				if cfg.mode == StackedPercent {
+					fmtVal = func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
+				} else {
+					fmtVal = chart.FormatNumber
+				}
+			}
+			fmtCat := cfg.catFormatter
+			if fmtCat == nil {
+				fmtCat = func(idx int, cat string) string {
+					if cat != "" {
+						return cat
+					}
+					return fmt.Sprintf("#%d", idx+1)
+				}
+			}
+
+			// Plot insets tailored for Vertical vs Horizontal orientation.
+			var padTop, padRight, padBottom, padLeft float32
+			if cfg.orientation == Horizontal {
+				padTop, padRight, padBottom, padLeft = 10, 22, 26, 72
+				if cfg.small {
+					padTop, padRight, padBottom, padLeft = 8, 18, 22, 58
+				}
+				if cfg.showValues && cfg.valuePos == ValueOutside {
+					padRight = max(padRight, 42)
+				}
+				if !cfg.showXAxis {
+					padBottom = 10
+				}
+				if !cfg.showYAxis {
+					padLeft = 12
+				}
 			} else {
-				plotEl = ui.Box(c).FillWidth().Height(plotH)
+				padTop, padRight, padBottom, padLeft = 14, 14, 26, 44
+				if cfg.small {
+					padTop, padRight, padBottom, padLeft = 10, 10, 22, 38
+				}
+				if cfg.showValues && cfg.valuePos == ValueOutside {
+					padTop = max(padTop, 22)
+				}
+				if !cfg.showXAxis {
+					padBottom = 10
+				}
+				if !cfg.showYAxis {
+					padLeft = 12
+				}
 			}
-			if cfg.name != "" {
-				plotEl.Label(cfg.name)
-			} else if cfg.title != "" {
-				plotEl.Label(cfg.title + " chart")
+			if cfg.hasPadding {
+				padTop, padRight, padBottom, padLeft = cfg.padTop, cfg.padRight, cfg.padBottom, cfg.padLeft
 			}
 
-			grow := float32(1)
-			if cfg.animated && !c.Preferences().ReduceMotion {
-				grow = motion.Enter(plotEl, "gg:bc-enter", ui.Animation{
-					Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.08},
+			revision := ui.NewSignal(0)
+			renderLegend := func(vertical bool) {
+				if !showLegend || len(series) == 0 {
+					return
+				}
+				var container ui.Element
+				if vertical {
+					container = ui.Column().Style(sty.Gap(6), sty.Shrink(0), sty.Align(sty.Start))
+				} else {
+					container = ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center))
+				}
+				container.Children(func() {
+					for i, s := range series {
+						label := s.Name
+						if label == "" {
+							label = fmt.Sprintf("Series %d", i+1)
+						}
+						btn := ui.ButtonBase().Style(sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Gap(6), sty.Align(sty.Center), sty.Padding(2, 6), sty.Radius(6)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).Label("Toggle " + label).Checked(func() bool { return !seriesStates[i].Value.Get() })
+						face.FocusInsetFrom(btn, readTheme, func(theme.Theme) float32 { return 6 })
+
+						hidden := seriesStates[i].Value
+						hover := ui.NewAnimated(0, motion.Color)
+						btn.OnHover(func(in bool) {
+							hover.Set(motion.Bool(in))
+
+						}).Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hover.Get()) }), sty.When(hidden, sty.Opacity(0.45)))
+						btn.OnClick(func() {
+							hidden.Set(!hidden.Peek())
+
+							refresh()
+							revision.Set(revision.Peek() + 1)
+						})
+						seriesColor := s.Color
+						btn.Children(func() {
+							ui.Box().Style(sty.Width(8), sty.Height(8), sty.Radius(2.5), sty.Background(func() sty.Color { return chart.SeriesColor(seriesColor, cfg.palette, i, readTheme().Dark) }), sty.Shrink(0))
+							sz := float32(12)
+							if cfg.small {
+								sz = 11
+							}
+							ui.Text(label).Style(sty.FontSize(sz), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+						})
+					}
+				})
+			}
+			if cfg.title != "" || cfg.description != "" || cfg.headerAction != nil {
+				titleSz := float32(15.5)
+				descSz := float32(12.5)
+				if cfg.small {
+					titleSz = 13.5
+					descSz = 11.5
+				}
+				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
+						if cfg.title != "" {
+							ui.Text(cfg.title).Style(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+						}
+						if cfg.description != "" {
+							ui.Text(cfg.description).Style(sty.FontSize(descSz), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+						}
+					})
+					if cfg.headerAction != nil {
+						cfg.headerAction()
+					}
 				})
 			}
 
-			var hoverPX, hoverPY float32
-			if cfg.interactive {
-				bounds := plotEl.LayoutBounds()
-				plotRect := ui.Rect{
-					X: padLeft,
-					Y: padTop,
-					W: bounds.W - padLeft - padRight,
-					H: bounds.H - padTop - padBottom,
-				}
-				if px, py, ok := plotEl.PointerPosition(); ok && plotRect.W > 4 && plotRect.H > 4 {
-					if px >= plotRect.X && px <= plotRect.X+plotRect.W && py >= plotRect.Y && py <= plotRect.Y+plotRect.H {
-						hoverPX, hoverPY = px, py
-						if cfg.orientation == Horizontal {
-							slot := plotRect.H / float32(catCount)
-							hoveredCat = max(0, min(catCount-1, int((py-plotRect.Y)/slot)))
-						} else {
-							slot := plotRect.W / float32(catCount)
-							hoveredCat = max(0, min(catCount-1, int((px-plotRect.X)/slot)))
-						}
-						// Match specific bar under pointer when possible.
-						bars := computeBars(plotRect, series, visibleSeries, colors, catCount, valScale, cfg, 1, nil)
-						for _, b := range bars {
-							if px >= b.rect.X && px <= b.rect.X+b.rect.W && py >= b.rect.Y && py <= b.rect.Y+b.rect.H {
-								hoveredSeries = b.seriesIdx
-								hoveredCat = b.catIdx
-								break
-							}
-						}
-						if hoveredSeries < 0 && len(visibleSeries) > 0 {
-							hoveredSeries = visibleSeries[0]
-						}
-					}
-				}
-
-				if st != nil && (st.lastHoverCat != hoveredCat || st.lastHoverSerie != hoveredSeries) {
-					st.lastHoverCat = hoveredCat
-					st.lastHoverSerie = hoveredSeries
-					if cfg.onHover != nil {
-						cfg.onHover(hoveredSeries, hoveredCat)
-					}
-				}
-
-				if plotEl.Clicked() {
-					clickCat := hoveredCat
-					if clickCat < 0 && catCount > 0 {
-						clickCat = 0
-					}
-					clickSeries := hoveredSeries
-					if clickSeries < 0 && len(visibleSeries) > 0 {
-						clickSeries = visibleSeries[0]
-					}
-					if clickCat >= 0 && clickSeries >= 0 {
-						clicked = true
-						if cfg.selected != nil {
-							*cfg.selected = clickCat
-							selectedCat = clickCat
-						}
-						if st != nil {
-							st.clickCat = clickCat
-							st.clickSeries = seriesStates[clickSeries].Key
-							if cfg.animated && !c.Preferences().ReduceMotion {
-								plotEl.Jump("gg:bc-pulse", 1)
-							}
-						}
-						var val float64
-						if clickSeries < len(series) && clickCat < len(series[clickSeries].Values) {
-							val = series[clickSeries].Values[clickCat]
-						}
-						if cfg.onBarClick != nil {
-							cfg.onBarClick(clickSeries, clickCat, val)
-						}
-					}
-				}
+			if len(series) == 0 || catCount == 0 {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Height(plotH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+					ui.Text(cfg.emptyText).Style(sty.FontSize(13), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				})
+				return
 			}
 
-			// Compute animated per-bar value norms (smooth mode/legend transitions)
-			// and per-bar hover focus & lift.
-			var barAnims map[int64]barAnim
-			plotEl.Children(func() {
-				// Preserve the animation state of bars hidden through the legend.
-				if cfg.animated {
-					for si, s := range series {
-						if isHidden(si) {
-							for block := range (len(s.Values) + barsPerAnimationBlock - 1) / barsPerAnimationBlock {
-								ui.Box(c.Key(barBlockKey{seriesStates[si].Key, block})).Hidden(true)
-							}
-						}
-					}
-				}
-				barAnims = computeBarAnims(c, plotEl, series, seriesStates, visibleSeries, catCount, valScale, cfg,
-					grow, hoveredCat, hoveredSeries, st, c.Preferences().ReduceMotion)
-			})
-
-			// Smoothly gliding hover highlight band & floating tooltip.
-			displayCat := hoveredCat
-			hoverAlpha := motion.Bool(hoveredCat >= 0)
-			bandPos := float32(max(0, hoveredCat))
-			glideTipX, glideTipY := hoverPX, hoverPY
-
-			if st != nil {
-				if hoveredCat >= 0 {
-					st.displayCat = hoveredCat
-				}
-				displayCat = st.displayCat
-				if cfg.interactive && cfg.animated {
-					hoverAlpha = plotEl.AnimateTo("gg:bc-hov-a", motion.Bool(hoveredCat >= 0), motion.Color)
-					if displayCat >= 0 {
-						targetBand := float32(displayCat)
-						targetTX, targetTY := hoverPX, hoverPY
-						if hoveredCat >= 0 && !st.hoverEntered {
-							st.hoverEntered = true
-							plotEl.Jump("gg:bc-band-p", targetBand)
-							plotEl.Jump("gg:bc-tx", targetTX)
-							plotEl.Jump("gg:bc-ty", targetTY)
-						}
-						glideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.08}}
-						if c.Preferences().ReduceMotion {
-							bandPos = targetBand
-							glideTipX, glideTipY = targetTX, targetTY
-						} else {
-							bandPos = plotEl.AnimateTo("gg:bc-band-p", targetBand, glideAnim)
-							if hoveredCat >= 0 {
-								glideTipX = plotEl.AnimateTo("gg:bc-tx", targetTX, glideAnim)
-								glideTipY = plotEl.AnimateTo("gg:bc-ty", targetTY, glideAnim)
-							} else {
-								glideTipX = plotEl.AnimateTo("gg:bc-tx", glideTipX, glideAnim)
-								glideTipY = plotEl.AnimateTo("gg:bc-ty", glideTipY, glideAnim)
-							}
-						}
-					}
-					if hoverAlpha <= 0.01 && hoveredCat < 0 {
-						st.hoverEntered = false
-					}
-				} else if displayCat >= 0 {
-					bandPos = float32(displayCat)
-				}
-			}
-
-			visSnap := make([]int, len(visibleSeries))
-			copy(visSnap, visibleSeries)
-			curDisplayCat := displayCat
-			curHoverAlpha := hoverAlpha
-			curBandPos := bandPos
-			curSelected := selectedCat
-			curTX, curTY := glideTipX, glideTipY
-
-			plotEl.Draw(func(p *ui.Painter, r ui.Rect) {
-				drawPlot(p, r, t, cfg, series, visSnap, colors, catCount, valScale,
-					padTop, padRight, padBottom, padLeft, fmtCat, fmtVal,
-					grow, barAnims, curDisplayCat, curHoverAlpha, curBandPos,
-					curSelected, curTX, curTY)
-			})
-		}
-
-		if showLegend && cfg.legendPos == LegendRight {
-			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Children(buildPlot)
-				renderLegend(true)
-			})
-		} else {
-			buildPlot()
-			if showLegend && cfg.legendPos == LegendBottom {
+			if showLegend && cfg.legendPos == LegendTop {
 				renderLegend(false)
 			}
-		}
+
+			buildPlot := func() {
+				var plotEl ui.Element
+				if cfg.interactive {
+					plotEl = ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(plotH)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
+				} else {
+					plotEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH))
+				}
+				if cfg.name != "" {
+					plotEl.Label(cfg.name)
+				} else if cfg.title != "" {
+					plotEl.Label(cfg.title + " chart")
+				}
+
+				entry := ui.NewAnimated(1, ui.Smooth)
+				if animate {
+					entry = motion.Enter(plotEl, ui.Animation{
+						Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.08},
+					})
+				}
+				alpha := ui.NewAnimated(0, motion.Color)
+				display := -1
+				glide := ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.08}}
+				tipX, tipY := ui.NewAnimated(0, glide), ui.NewAnimated(0, glide)
+				band := ui.NewAnimated(0, glide)
+				clickPulse := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.22}})
+				clicked := int64(-1)
+				if cfg.interactive {
+					chart.Interact(plotEl, func(px, py float32, ok bool) {
+						hoveredCat, hoveredSeries := -1, -1
+						bounds := plotEl.LayoutBounds()
+						plotRect := ui.Rect{
+							X: padLeft,
+							Y: padTop,
+							W: bounds.W - padLeft - padRight,
+							H: bounds.H - padTop - padBottom,
+						}
+						if ok && plotRect.W > 4 && plotRect.H > 4 {
+							if px >= plotRect.X && px <= plotRect.X+plotRect.W && py >= plotRect.Y && py <= plotRect.Y+plotRect.H {
+
+								if cfg.orientation == Horizontal {
+									slot := plotRect.H / float32(catCount)
+									hoveredCat = max(0, min(catCount-1, int((py-plotRect.Y)/slot)))
+								} else {
+									slot := plotRect.W / float32(catCount)
+									hoveredCat = max(0, min(catCount-1, int((px-plotRect.X)/slot)))
+								}
+								// Match specific bar under pointer when possible.
+								bars := computeBars(plotRect, series, visibleSeries, colorsFor(ui.Untrack(readTheme)), catCount, valScale, cfg, 1, nil)
+								for _, b := range bars {
+									if px >= b.rect.X && px <= b.rect.X+b.rect.W && py >= b.rect.Y && py <= b.rect.Y+b.rect.H {
+										hoveredSeries = b.seriesIdx
+										hoveredCat = b.catIdx
+										break
+									}
+								}
+								if hoveredSeries < 0 && len(visibleSeries) > 0 {
+									hoveredSeries = visibleSeries[0]
+								}
+							}
+						}
+
+						if hoveredCat >= 0 {
+							display = hoveredCat
+							if !animate || alpha.Peek() <= 0.01 {
+								band.Jump(float32(display))
+								tipX.Jump(px)
+								tipY.Jump(py)
+							} else {
+								band.Set(float32(display))
+								tipX.Set(px)
+								tipY.Set(py)
+							}
+						}
+						if animate {
+							alpha.Set(motion.Bool(hoveredCat >= 0))
+						} else {
+							alpha.Jump(motion.Bool(hoveredCat >= 0))
+						}
+						if ch.hoveredCategory.Peek() != hoveredCat || ch.hoveredSeries.Peek() != hoveredSeries {
+							ch.hoveredCategory.Set(hoveredCat)
+							ch.hoveredSeries.Set(hoveredSeries)
+							if cfg.onHover != nil {
+								cfg.onHover(hoveredSeries, hoveredCat)
+							}
+						}
+					}, func() {
+						hoveredCat, hoveredSeries := ch.hoveredCategory.Peek(), ch.hoveredSeries.Peek()
+						clickCat := hoveredCat
+						if clickCat < 0 && catCount > 0 {
+							clickCat = 0
+						}
+						clickSeries := hoveredSeries
+						if clickSeries < 0 && len(visibleSeries) > 0 {
+							clickSeries = visibleSeries[0]
+						}
+						if clickCat >= 0 && clickSeries >= 0 {
+
+							if cfg.selected != nil {
+								cfg.selected.Set(clickCat)
+							}
+							clicked = barKey(clickSeries, clickCat)
+							if animate {
+								clickPulse.Jump(1)
+								clickPulse.Set(0)
+							}
+							var val float64
+							if clickSeries < len(series) && clickCat < len(series[clickSeries].Values) {
+								val = series[clickSeries].Values[clickCat]
+							}
+							if cfg.onBarClick != nil {
+								cfg.onBarClick(clickSeries, clickCat, val)
+							}
+						}
+
+					})
+				}
+				// Keep the springs in the plot's scope. A watch owns and disposes
+				// any resources it creates when its inputs change.
+				type barMotion struct{ from, to, focus, lift *ui.Animated }
+				motions := make(map[int64]barMotion)
+				bars := computeBarAnims(series, visibleSeries, catCount, valScale, cfg, -1, -1)
+				growth := entry
+				if animate {
+					morph := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.08}}
+					lift := ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
+					// All bars follow the same entry spring, then morph independently.
+					growth = ui.AnimateTo(entry.Get, morph)
+					for si, values := range series {
+						for ci, value := range values.Values {
+							if math.IsNaN(value) || math.IsInf(value, 0) {
+								continue
+							}
+							k := barKey(si, ci)
+							b, ok := bars[k]
+							if !ok {
+								b.focus = .5
+							}
+							motions[k] = barMotion{
+								from:  ui.NewAnimated(b.fromNorm, morph),
+								to:    ui.NewAnimated(b.toNorm, morph),
+								focus: ui.NewAnimated(b.focus, motion.Color),
+								lift:  ui.NewAnimated(b.lift, lift),
+							}
+						}
+					}
+				}
+				type state struct{ revision, category, series int }
+				ui.Watch(func() state { return state{revision.Get(), ch.hoveredCategory.Get(), ch.hoveredSeries.Get()} }, func(s, _ state) {
+					bars = computeBarAnims(series, visibleSeries, catCount, valScale, cfg, s.category, s.series)
+					for k, b := range bars {
+						if v, ok := motions[k]; ok {
+							v.from.Set(b.fromNorm)
+							v.to.Set(b.toNorm)
+							v.focus.Set(b.focus)
+							v.lift.Set(b.lift)
+						}
+					}
+					plotEl.Repaint()
+				})
+				ui.Effect(func() {
+					readTheme()
+					revision.Get()
+					growth.Get()
+					alpha.Get()
+					band.Get()
+					tipX.Get()
+					tipY.Get()
+					clickPulse.Get()
+					if cfg.selected != nil {
+						cfg.selected.Get()
+					}
+					for _, v := range motions {
+						v.from.Get()
+						v.to.Get()
+						v.focus.Get()
+						v.lift.Get()
+					}
+					plotEl.Repaint()
+				})
+				frame := make(map[int64]barAnim)
+				plotEl.Draw(func(p *ui.Painter, r ui.Rect) {
+					t := ui.Untrack(readTheme)
+					colors := colorsFor(t)
+					grow := growth.Peek()
+					clear(frame)
+					base := valScale.Norm(math.Max(valScale.Min, math.Min(valScale.Max, 0)))
+					for k, b := range bars {
+						if v, ok := motions[k]; ok {
+							b = barAnim{v.from.Peek(), v.to.Peek(), v.focus.Peek(), v.lift.Peek()}
+						}
+						b.fromNorm = base + (b.fromNorm-base)*grow
+						b.toNorm = base + (b.toNorm-base)*grow
+						if k == clicked {
+							b.lift += clickPulse.Peek() * 1.4
+						}
+						frame[k] = b
+					}
+					selected := -1
+					if cfg.selected != nil {
+						selected = cfg.selected.Peek()
+					}
+					drawPlot(p, r, t, cfg, series, visibleSeries, colors, catCount, valScale, padTop, padRight, padBottom, padLeft, fmtCat, fmtVal, grow, frame, display, alpha.Peek(), band.Peek(), selected, tipX.Peek(), tipY.Peek())
+				})
+			}
+			if showLegend && cfg.legendPos == LegendRight {
+				ui.Row().Style(sty.Width(sty.Fill), sty.Gap(14), sty.Align(sty.Start)).Children(func() {
+					ui.Column().Style(sty.Grow(1), sty.Shrink(1)).Children(buildPlot)
+					renderLegend(true)
+				})
+			} else {
+				buildPlot()
+				if showLegend && cfg.legendPos == LegendBottom {
+					renderLegend(false)
+				}
+			}
+
+		})
 	})
-
-	if toggleLegend >= 0 {
-		// Geometry and legend share the visibility state from this build.
-		flag := seriesStates[toggleLegend].Value
-		*flag = !*flag
-		c.AnimationFrame()
-	}
-
-	return Chart{
-		Element:         el,
-		hoveredCategory: hoveredCat,
-		hoveredSeries:   hoveredSeries,
-		clicked:         clicked,
-	}
+	return ch
 }
-
 func computeDomain(series []Series, visible []int, catCount int, cfg config) (minV, maxV float64, ok bool) {
 	minV = math.Inf(1)
 	maxV = math.Inf(-1)
@@ -1007,36 +1017,13 @@ func barKey(si, ci int) int64 {
 	return int64(si)<<32 | int64(uint32(ci))
 }
 
-// Scope motion channels to small blocks of bars. A block's state is pruned
-// when it leaves the plot, without creating a UI element for every bar.
-const barsPerAnimationBlock = 32
-
-type barBlockKey struct {
-	series any
-	block  int
-}
-
-const (
-	barFocusChannel = iota
-	barFromChannel
-	barToChannel
-	barLiftChannel
-	barChannels
-)
-
 func computeBarAnims(
-	c *ui.Context,
-	plotEl ui.Element,
 	series []Series,
-	seriesStates []itemstate.Flag,
 	visible []int,
 	catCount int,
 	valScale chart.Scale,
 	cfg config,
-	grow float32,
 	hoverCat, hoverSeries int,
-	st *localState,
-	reduceMotion bool,
 ) map[int64]barAnim {
 	out := make(map[int64]barAnim, len(visible)*catCount)
 	if catCount <= 0 || len(visible) == 0 {
@@ -1051,19 +1038,6 @@ func computeBarAnims(
 	}
 	zeroNorm := valScale.Norm(zeroVal)
 
-	morphAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.08}}
-	liftAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14}}
-	clickPulse := float32(0)
-	if cfg.animated && !reduceMotion && st != nil && st.clickCat >= 0 {
-		clickPulse = plotEl.AnimateTo("gg:bc-pulse", 0, ui.Animation{
-			Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.22},
-		})
-	}
-
-	var blocks map[int64]ui.Element
-	if cfg.animated {
-		blocks = make(map[int64]ui.Element)
-	}
 	animateBar := func(si, ci int, targetFrom, targetTo float32) {
 		k := barKey(si, ci)
 		targetFocus := float32(0.5)
@@ -1081,28 +1055,7 @@ func computeBarAnims(
 			}
 		}
 
-		fromN, toN := targetFrom, targetTo
-		focus, lift := targetFocus, targetLift
-		if cfg.animated {
-			blockIndex := ci / barsPerAnimationBlock
-			blockKey := barKey(si, blockIndex)
-			block := blocks[blockKey]
-			if !block.Valid() {
-				block = ui.Box(c.Key(barBlockKey{seriesStates[si].Key, blockIndex})).Hidden(true)
-				blocks[blockKey] = block
-			}
-			channel := (ci % barsPerAnimationBlock) * barChannels
-			focus = block.AnimateTo(channel+barFocusChannel, targetFocus, motion.Color)
-			if !reduceMotion {
-				fromN = block.AnimateTo(channel+barFromChannel, targetFrom, morphAnim)
-				toN = block.AnimateTo(channel+barToChannel, targetTo, morphAnim)
-				lift = block.AnimateTo(channel+barLiftChannel, targetLift, liftAnim)
-			}
-		}
-		if st != nil && st.clickCat == ci && st.clickSeries == seriesStates[si].Key && clickPulse > 0.01 {
-			lift += clickPulse * 1.4
-		}
-		out[k] = barAnim{fromNorm: fromN, toNorm: toN, focus: focus, lift: lift}
+		out[k] = barAnim{targetFrom, targetTo, targetFocus, targetLift}
 	}
 
 	if cfg.mode == Grouped {
@@ -1115,7 +1068,7 @@ func computeBarAnims(
 				if math.IsNaN(v) || math.IsInf(v, 0) {
 					continue
 				}
-				toN := zeroNorm + (valScale.Norm(v)-zeroNorm)*grow
+				toN := valScale.Norm(v)
 				animateBar(si, ci, zeroNorm, toN)
 			}
 		}
@@ -1154,13 +1107,13 @@ func computeBarAnims(
 			}
 			var fromV, toV float64
 			if v >= 0 {
-				fromV = posAcc * float64(grow)
+				fromV = posAcc
 				posAcc += v
-				toV = posAcc * float64(grow)
+				toV = posAcc
 			} else {
-				fromV = negAcc * float64(grow)
+				fromV = negAcc
 				negAcc += v
-				toV = negAcc * float64(grow)
+				toV = negAcc
 			}
 			animateBar(si, ci, valScale.Norm(fromV), valScale.Norm(toV))
 		}
@@ -1172,7 +1125,7 @@ func computeBars(
 	plot ui.Rect,
 	series []Series,
 	visible []int,
-	colors []ui.Color,
+	colors []sty.Color,
 	catCount int,
 	valScale chart.Scale,
 	cfg config,
@@ -1198,7 +1151,7 @@ func computeBars(
 	}
 	groupLen := slotLen * (1 - cfg.categoryGap)
 
-	colorOf := func(si, ci int) ui.Color {
+	colorOf := func(si, ci int) sty.Color {
 		if ci < len(series[si].BarColors) && series[si].BarColors[ci].A > 0 {
 			return series[si].BarColors[ci]
 		}
@@ -1424,7 +1377,7 @@ func drawPlot(
 	cfg config,
 	series []Series,
 	visible []int,
-	colors []ui.Color,
+	colors []sty.Color,
 	catCount int,
 	valScale chart.Scale,
 	padTop, padRight, padBottom, padLeft float32,
@@ -1473,9 +1426,9 @@ func drawPlot(
 			}
 			if cfg.showXAxis {
 				txt := fmtVal(tv)
-				tw, _ := p.MeasureText(0, ui.Span{Text: txt, Size: axisFontSz, Color: labelColor})
+				tw, _ := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelColor))})
 				lx := max(plot.X, min(plot.X+plot.W-tw, x-tw/2))
-				p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: txt, Size: axisFontSz, Color: labelColor})
+				p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelColor))})
 			}
 		} else {
 			y := plot.Y + plot.H*(1-valScale.Norm(tv))
@@ -1491,8 +1444,8 @@ func drawPlot(
 			}
 			if cfg.showYAxis {
 				txt := fmtVal(tv)
-				tw, th := p.MeasureText(0, ui.Span{Text: txt, Size: axisFontSz, Color: labelColor})
-				p.RichText(plot.X-8-tw, y-th/2, 0, ui.Span{Text: txt, Size: axisFontSz, Color: labelColor})
+				tw, th := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelColor))})
+				p.RichText(plot.X-8-tw, y-th/2, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.TextColor(labelColor))})
 			}
 		}
 	}
@@ -1513,7 +1466,7 @@ func drawPlot(
 	if isHoriz {
 		slotLen = plot.H / float32(catCount)
 	}
-	drawCatBandPos := func(pos float32, col ui.Color) {
+	drawCatBandPos := func(pos float32, col sty.Color) {
 		if pos < -0.5 || pos > float32(catCount)-0.5 {
 			return
 		}
@@ -1550,15 +1503,15 @@ func drawPlot(
 		if isHoriz {
 			if cfg.showYAxis {
 				cy := plot.Y + (float32(ci)+0.5)*slotLen
-				tw, th := p.MeasureText(0, ui.Span{Text: txt, Size: axisFontSz, Weight: fw, Color: tc})
-				p.RichText(plot.X-8-tw, cy-th/2, 0, ui.Span{Text: txt, Size: axisFontSz, Weight: fw, Color: tc})
+				tw, th := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(fw), sty.TextColor(tc))})
+				p.RichText(plot.X-8-tw, cy-th/2, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(fw), sty.TextColor(tc))})
 			}
 		} else {
 			if cfg.showXAxis {
 				cx := plot.X + (float32(ci)+0.5)*slotLen
-				tw, _ := p.MeasureText(0, ui.Span{Text: txt, Size: axisFontSz, Weight: fw, Color: tc})
+				tw, _ := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(fw), sty.TextColor(tc))})
 				lx := max(plot.X, min(plot.X+plot.W-tw, cx-tw/2))
-				p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: txt, Size: axisFontSz, Weight: fw, Color: tc})
+				p.RichText(lx, plot.Y+plot.H+7, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(fw), sty.TextColor(tc))})
 			}
 		}
 	}
@@ -1579,30 +1532,24 @@ func drawPlot(
 			txt := fmtVal(b.dispVal)
 			valSz := axisFontSz
 			if cfg.valuePos == ValueInside {
-				tw, th := p.MeasureText(0, ui.Span{Text: txt, Size: valSz, Weight: 600, Color: t.PrimaryText})
+				tw, th := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(600), sty.TextColor(t.PrimaryText))})
 				if b.rect.W >= tw+6 && b.rect.H >= th+4 {
-					p.RichText(b.rect.X+(b.rect.W-tw)/2, b.rect.Y+(b.rect.H-th)/2, 0, ui.Span{
-						Text: txt, Size: valSz, Weight: 600, Color: ui.RGB(255, 255, 255).Alpha(0.95),
-					})
+					p.RichText(b.rect.X+(b.rect.W-tw)/2, b.rect.Y+(b.rect.H-th)/2, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255).Alpha(0.95)))})
 				}
 			} else {
-				tw, th := p.MeasureText(0, ui.Span{Text: txt, Size: valSz, Weight: 500, Color: t.Foreground})
+				tw, th := chart.Measure(p, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(500), sty.TextColor(t.Foreground))})
 				if isHoriz {
 					vx := b.rect.X + b.rect.W + 5
 					if !b.positive {
 						vx = b.rect.X - tw - 5
 					}
-					p.RichText(vx, b.rect.Y+(b.rect.H-th)/2, 0, ui.Span{
-						Text: txt, Size: valSz, Weight: 500, Color: t.Foreground.Alpha(0.85),
-					})
+					p.RichText(vx, b.rect.Y+(b.rect.H-th)/2, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(500), sty.TextColor(t.Foreground.Alpha(0.85)))})
 				} else {
 					vy := b.rect.Y - th - 4
 					if !b.positive {
 						vy = b.rect.Y + b.rect.H + 3
 					}
-					p.RichText(b.rect.X+(b.rect.W-tw)/2, vy, 0, ui.Span{
-						Text: txt, Size: valSz, Weight: 500, Color: t.Foreground.Alpha(0.85),
-					})
+					p.RichText(b.rect.X+(b.rect.W-tw)/2, vy, 0, ui.Span{Text: txt, Style: sty.Of(sty.FontSize(valSz), sty.FontWeight(500), sty.TextColor(t.Foreground.Alpha(0.85)))})
 				}
 			}
 		}
@@ -1628,7 +1575,7 @@ func drawPlot(
 				p.Line(x, plot.Y, x, plot.Y+plot.H, 1.2, rc)
 			}
 			if rl.Label != "" {
-				p.RichText(x+4, plot.Y+2, 0, ui.Span{Text: rl.Label, Size: axisFontSz, Weight: 600, Color: rc})
+				p.RichText(x+4, plot.Y+2, 0, ui.Span{Text: rl.Label, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(600), sty.TextColor(rc))})
 			}
 		} else {
 			y := plot.Y + plot.H*(1-valScale.Norm(rl.Value))
@@ -1641,12 +1588,12 @@ func drawPlot(
 				p.Line(plot.X, y, plot.X+plot.W, y, 1.2, rc)
 			}
 			if rl.Label != "" {
-				tw, th := p.MeasureText(0, ui.Span{Text: rl.Label, Size: axisFontSz, Weight: 600, Color: rc})
+				tw, th := chart.Measure(p, 0, ui.Span{Text: rl.Label, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(600), sty.TextColor(rc))})
 				ly := y - th - 3
 				if ly < plot.Y {
 					ly = y + 3
 				}
-				p.RichText(plot.X+plot.W-tw-4, ly, 0, ui.Span{Text: rl.Label, Size: axisFontSz, Weight: 600, Color: rc})
+				p.RichText(plot.X+plot.W-tw-4, ly, 0, ui.Span{Text: rl.Label, Style: sty.Of(sty.FontSize(axisFontSz), sty.FontWeight(600), sty.TextColor(rc))})
 			}
 		}
 	}
@@ -1737,7 +1684,7 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 		switch cfg.skin {
 		case chart.SkinLiquid:
 			glass.Glass{Tint: col.Alpha(alpha * 0.85)}.PaintMaterial(p, b.rect, b.radii)
-			face.DrawRadii(p, b.rect, b.radii, t.Hairline, ui.Color{}, col.Alpha(0.45), []face.Line{
+			face.DrawRadii(p, b.rect, b.radii, t.Hairline, sty.Color{}, col.Alpha(0.45), []face.Line{
 				{Y: t.Hairline, C: t.PrimaryRim.Alpha(0.65)},
 			}, 1)
 			return
@@ -1778,7 +1725,7 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 				To:    botCol,
 			}, 0)
 		})
-		face.DrawRadii(p, b.rect, b.radii, border, ui.Color{}, hairline, []face.Line{
+		face.DrawRadii(p, b.rect, b.radii, border, sty.Color{}, hairline, []face.Line{
 			{Y: t.Hairline, C: t.PrimaryRim},
 			{Y: -t.Hairline, C: t.PrimaryUnder},
 		}, 1)

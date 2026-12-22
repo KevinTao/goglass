@@ -1,8 +1,10 @@
 package table_test
 
 import (
+	"slices"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/table"
@@ -14,18 +16,25 @@ func TestTableLifecycleShrinkReorderAndPreferences(t *testing.T) {
 		{Title: "Region"},
 	}
 	rows := []table.Row{
-		{ID: "a", Cells: []string{"Alpha", "us-west"}, Expand: func(c *ui.Context) { ui.Text(c, "Detail A") }},
-		{ID: "b", Cells: []string{"Beta", "eu-west"}, Expand: func(c *ui.Context) { ui.Text(c, "Detail B") }},
-		{ID: "c", Cells: []string{"Gamma", "ap-east"}, Expand: func(c *ui.Context) { ui.Text(c, "Detail C") }},
+		{ID: "a", Cells: []string{"Alpha", "us-west"}, Expand: func() {
+			ui.Text("Detail A")
+		}},
+		{ID: "b", Cells: []string{"Beta", "eu-west"}, Expand: func() {
+			ui.Text("Detail B")
+		}},
+		{ID: "c", Cells: []string{"Gamma", "ap-east"}, Expand: func() {
+			ui.Text("Detail C")
+		}},
 	}
-	checked := []bool{false, false, false}
-	sel := 0
+	checked := ui.NewSignalFunc([]bool{false, false, false}, slices.Equal[[]bool])
+	sel := ui.NewSignal(0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			table.New(c, cols, rows,
-				table.Selected(&sel),
-				table.Checked(&checked),
+	var grid table.Table
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12)).Children(func() {
+			grid = table.New(cols, rows,
+				table.Selected(sel),
+				table.Checked(checked),
 				table.Reorderable(true),
 				table.Resizable(true),
 			)
@@ -40,6 +49,7 @@ func TestTableLifecycleShrinkReorderAndPreferences(t *testing.T) {
 		t.Fatal("expected Detail B expanded")
 	}
 	table.Reorder(rows, 1, 0)
+	grid.SetRows(rows)
 	tt.Frame()
 	if !tt.HasText("Detail B") {
 		t.Fatal("expanded state should follow Row.ID after reorder")
@@ -47,6 +57,7 @@ func TestTableLifecycleShrinkReorderAndPreferences(t *testing.T) {
 
 	// Empty rows & columns should not panic and should clear transient state.
 	rows = nil
+	grid.SetRows(rows)
 	tt.Frame()
 	if !tt.HasText("No data") {
 		t.Fatalf("expected empty fallback, got %v", tt.Texts())
@@ -54,8 +65,9 @@ func TestTableLifecycleShrinkReorderAndPreferences(t *testing.T) {
 
 	// Re-adding rows and toggling ReduceMotion / ReduceTransparency renders cleanly.
 	rows = []table.Row{{ID: "x", Cells: []string{"Delta", "us-east"}}}
-	checked = nil
+	checked.Set(nil)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	grid.SetRows(rows)
 	tt.Frame()
 	if tt.Image() == nil || !tt.HasText("Delta") {
 		t.Fatal("expected table rendered cleanly under reduced motion & transparency")

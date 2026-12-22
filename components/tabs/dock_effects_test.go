@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/tabs"
@@ -13,15 +14,15 @@ import (
 // dockedBar is a page with one docked bar, its docked edge on the window's own
 // edge and its sides inset, so that the wings it spreads along the border have
 // room to show.
-func dockedBar(side tabs.Side, selected *int, opts ...tabs.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(0, 24).Children(func() {
+func dockedBar(side tabs.Side, selected *ui.Signal[int], opts ...tabs.Option) func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(0, 24)).Children(func() {
 			if side == tabs.Bottom {
 				// A filler pushes the bar onto the window's bottom edge.
-				ui.Box(c).Grow(1)
+				ui.Box().Style(sty.Grow(1))
 			}
 			all := append([]tabs.Option{side, tabs.Name("Docked")}, opts...)
-			tabs.New(c, selected, tabs.Labels("Overview", "Analytics", "Reports"), all...)
+			tabs.New(selected, tabs.Labels("Overview", "Analytics", "Reports"), all...)
 		})
 	}
 }
@@ -64,8 +65,8 @@ func dockSamples(tt *ui.Tester, side tabs.Side, b ui.Rect) (tray, corner, wing, 
 // is not docked: its corners are rounded, so the page shows through them, and
 // nothing spreads beside it.
 func TestFloatingBarKeepsItsRoundedCorners(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(dockedBar(tabs.Floating, &selected, tabs.Solid(true)), 420, 120)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(dockedBar(tabs.Floating, selected, tabs.Solid(true)), 420, 120)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	list, ok := tt.AccessByRole(ui.RoleTabList, "Docked")
@@ -87,10 +88,10 @@ func TestFloatingBarKeepsItsRoundedCorners(t *testing.T) {
 // runs out at the border instead of blooming past it: the page above the bar
 // stays the page, while the pane reaches the bar's own edge.
 func TestDockedPaneBloomStopsAtTheBorder(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(30).Children(func() {
-			tabs.New(c, &selected, tabs.Labels("Overview", "Analytics", "Reports"),
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(30)).Children(func() {
+			tabs.New(selected, tabs.Labels("Overview", "Analytics", "Reports"),
 				tabs.Top, tabs.Solid(true), tabs.Name("Docked"))
 		})
 	}
@@ -110,7 +111,7 @@ func TestDockedPaneBloomStopsAtTheBorder(t *testing.T) {
 	if c := rgb(tt, cx, above); shade(c, pagePixel) > 6 {
 		t.Errorf("above the bar at rest the pane reads %v; want the page %v", c, page)
 	}
-	tt.Press(cx, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Press(ui.Point{X: cx, Y: tab.Bounds.Y + tab.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	if c := rgb(tt, cx, above); shade(c, pagePixel) > 6 {
 		t.Errorf("pressed, the pane blooms above the border too: %v, off the page %v", c, page)
@@ -123,7 +124,7 @@ func TestDockedPaneBloomStopsAtTheBorder(t *testing.T) {
 	if r := rgb(tt, cx, list.Bounds.Y+1).R; r < 215 {
 		t.Errorf("pressed, the pane reads %d at the border; want it to reach the bar's edge", r)
 	}
-	tt.Release(cx, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Release(ui.Point{X: cx, Y: tab.Bounds.Y + tab.Bounds.H/2})
 }
 
 // TestDockedBarEndsAtAVerticalEdge checks the shape a docked bar wears: the
@@ -138,8 +139,8 @@ func TestDockedBarEndsAtAVerticalEdge(t *testing.T) {
 		for _, side := range []tabs.Side{tabs.Top, tabs.Bottom} {
 			t.Run(design.name+"/"+side.String(), func(t *testing.T) {
 				// The middle tab is chosen, so the pane stays off the corners.
-				selected := 1
-				tt := ui.NewTester(dockedBar(side, &selected, design.opts...), 420, 120)
+				selected := ui.NewSignal(1)
+				tt := ui.NewTester(dockedBar(side, selected, design.opts...), 420, 120)
 				tt.SetScale(1)
 				tt.Advance(400 * time.Millisecond)
 				list, ok := tt.AccessByRole(ui.RoleTabList, "Docked")

@@ -3,19 +3,21 @@ package table_test
 import (
 	"bytes"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/table"
 )
 
 func TestTableKeyboardAndAccessibility(t *testing.T) {
-	selected, sorted, ascending := -1, -1, true
-	tt := ui.NewTester(func(c *ui.Context) {
-		table.New(c, []table.Column{{Title: "Name", Sortable: true}}, []table.Row{{Cells: []string{"Alice"}}},
-			table.Selected(&selected), table.SortBy(&sorted, &ascending))
+	selected, sorted, ascending := ui.NewSignal(-1), ui.NewSignal(-1), ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		table.New([]table.Column{{Title: "Name", Sortable: true}}, []table.Row{{Cells: []string{"Alice"}}},
+			table.Selected(selected), table.SortBy(sorted, ascending))
 	}, 320, 220)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if _, ok := tt.AccessByRole(ui.RoleTable, ""); !ok {
@@ -44,7 +46,7 @@ func TestTableKeyboardAndAccessibility(t *testing.T) {
 	}
 	tt.Key(0, ui.KeySpace)
 	for _, item := range tt.AccessAll() {
-		if selected == 0 && item.Role == ui.RoleRow && item.Selected && item.Focused {
+		if selected.Peek() == 0 && item.Role == ui.RoleRow && item.Selected && item.Focused {
 			return
 		}
 	}
@@ -55,24 +57,24 @@ func TestTableSelectAndSort(t *testing.T) {
 	cols := []table.Column{
 		{Title: "Name", Sortable: true},
 		{Title: "Status", Width: 110},
-		{Title: "Latency", Width: 90, Align: ui.End, Sortable: true},
+		{Title: "Latency", Width: 90, Align: sty.End, Sortable: true},
 	}
 	rows := []table.Row{
 		{Cells: []string{"api-gateway", "Healthy", "12 ms"}},
 		{Cells: []string{"worker-01", "Idle", "4 ms"}},
 	}
 
-	sel := -1
-	sortCol := -1
-	sortAsc := true
+	sel := ui.NewSignal(-1)
+	sortCol := ui.NewSignal(-1)
+	sortAsc := ui.NewSignal(true)
 	sortCalls := 0
 	selectCalls := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
-				table.Selected(&sel),
-				table.SortBy(&sortCol, &sortAsc),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
+				table.Selected(sel),
+				table.SortBy(sortCol, sortAsc),
 				table.Striped(true),
 				table.OnSelect(func(r int) { selectCalls++ }),
 				table.OnSort(func(col int, asc bool) { sortCalls++ }),
@@ -83,24 +85,24 @@ func TestTableSelectAndSort(t *testing.T) {
 	if err := tt.Click("Sort by Name"); err != nil {
 		t.Fatal(err)
 	}
-	if sortCol != 0 || !sortAsc || sortCalls != 1 {
-		t.Fatalf("expected sortCol=0 asc=true calls=1, got %d %v %d", sortCol, sortAsc, sortCalls)
+	if sortCol.Peek() != 0 || !sortAsc.Peek() || sortCalls != 1 {
+		t.Fatalf("expected sortCol=0 asc=true calls=1, got %d %v %d", sortCol.Peek(), sortAsc.Peek(), sortCalls)
 	}
 
 	// Clicking again toggles to descending.
 	if err := tt.Click("Sort by Name"); err != nil {
 		t.Fatal(err)
 	}
-	if sortCol != 0 || sortAsc || sortCalls != 2 {
-		t.Fatalf("expected sortCol=0 asc=false calls=2, got %d %v %d", sortCol, sortAsc, sortCalls)
+	if sortCol.Peek() != 0 || sortAsc.Peek() || sortCalls != 2 {
+		t.Fatalf("expected sortCol=0 asc=false calls=2, got %d %v %d", sortCol.Peek(), sortAsc.Peek(), sortCalls)
 	}
 
 	// Click second row
 	if err := tt.Click("worker-01"); err != nil {
 		t.Fatal(err)
 	}
-	if sel != 1 || selectCalls != 1 {
-		t.Fatalf("expected sel=1 selectCalls=1, got %d %d", sel, selectCalls)
+	if sel.Peek() != 1 || selectCalls != 1 {
+		t.Fatalf("expected sel=1 selectCalls=1, got %d %d", sel.Peek(), selectCalls)
 	}
 }
 
@@ -110,10 +112,10 @@ func TestTableSelectedRowVisibility(t *testing.T) {
 		{Cells: []string{"api-gateway", "Healthy"}},
 		{Cells: []string{"worker-01", "Idle"}},
 	}
-	sel := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows, table.Selected(&sel))
+	sel := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows, table.Selected(sel))
 		})
 	}, 420, 200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -146,10 +148,10 @@ func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
 		{Cells: []string{"row-1", "OK"}},
 		{Cells: []string{"row-2", "OK"}},
 	}
-	sel := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows, table.Selected(&sel))
+	sel := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows, table.Selected(sel))
 		})
 	}, 420, 260)
 	// Settle initial highlight on row 0.
@@ -192,13 +194,13 @@ func TestTableRowTint(t *testing.T) {
 	cols := []table.Column{{Title: "Name"}, {Title: "Status", Width: 100}}
 	rows := []table.Row{
 		{Cells: []string{"plain-row", "OK"}},
-		{Cells: []string{"warn-row", "Degraded"}, Tint: ui.RGB(245, 158, 11)},
-		{Cells: []string{"err-row", "Down"}, Tint: ui.RGB(239, 68, 68)},
+		{Cells: []string{"warn-row", "Degraded"}, Tint: sty.RGB(245, 158, 11)},
+		{Cells: []string{"err-row", "Down"}, Tint: sty.RGB(239, 68, 68)},
 	}
-	sel := 2
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows, table.Selected(&sel))
+	sel := ui.NewSignal(2)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows, table.Selected(sel))
 		})
 	}, 420, 260)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -232,11 +234,11 @@ func absInt(v int) int {
 
 func TestTableEmptyAndSkins(t *testing.T) {
 	cols := []table.Column{{Title: "Item"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
-			table.New(c, cols, nil, table.EmptyText("Nothing here"), table.Small(true), table.Solid(true))
-			table.New(c, cols, []table.Row{{Cells: []string{"Alpha"}}}, table.Liquid(true))
-			table.New(c, cols, []table.Row{{Cells: []string{"Beta"}}}, table.Lens(true))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(10)).Children(func() {
+			table.New(cols, nil, table.EmptyText("Nothing here"), table.Small(true), table.Solid(true))
+			table.New(cols, []table.Row{{Cells: []string{"Alpha"}}}, table.Liquid(true))
+			table.New(cols, []table.Row{{Cells: []string{"Beta"}}}, table.Lens(true))
 		})
 	}, 500, 360)
 
@@ -257,9 +259,9 @@ func TestTableDragReorder(t *testing.T) {
 	reorderedCalls := 0
 	lastFrom, lastTo := -1, -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
 				table.Reorderable(true),
 				table.OnReorder(func(from, to int) {
 					reorderedCalls++
@@ -285,9 +287,9 @@ func TestTableDragReorder(t *testing.T) {
 
 	sx, sy := handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
 	tx, ty := target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2
-	tt.Press(sx, sy)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
 	tt.Frame()
-	tt.Move(tx, (sy+ty)/2)
+	tt.MoveTo(ui.Point{X: tx, Y: (sy + ty) / 2})
 	tt.Frame()
 
 	// While holding the pointer still mid-drag, the dragged row must stay steady
@@ -302,7 +304,7 @@ func TestTableDragReorder(t *testing.T) {
 		}
 	}
 
-	tt.Move(tx, ty)
+	tt.MoveTo(ui.Point{X: tx, Y: ty})
 	tt.Advance(250 * time.Millisecond)
 	// Sibling row Beta should have smoothly shifted upward to open the landing gap.
 	betaShifted, _ := tt.AccessByRole(ui.RoleButton, "Reorder Beta")
@@ -312,7 +314,7 @@ func TestTableDragReorder(t *testing.T) {
 	if tt.Image() == nil {
 		t.Fatal("nil image during drag")
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 
 	if reorderedCalls != 1 || lastFrom != 0 || lastTo != 2 {
@@ -330,13 +332,13 @@ func TestTableMultiSelect(t *testing.T) {
 		{ID: "2", Cells: []string{"Beta"}},
 		{ID: "3", Cells: []string{"Locked"}, Disabled: true},
 	}
-	checked := []bool{false, false, false}
+	checked := ui.NewSignalFunc([]bool{false, false, false}, slices.Equal[[]bool])
 	checkCalls, checkAllCalls := 0, 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
-				table.Checked(&checked),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
+				table.Checked(checked),
 				table.OnCheck(func(row int, v bool) { checkCalls++ }),
 				table.OnCheckAll(func(v bool) { checkAllCalls++ }),
 			)
@@ -346,49 +348,49 @@ func TestTableMultiSelect(t *testing.T) {
 	if err := tt.Click("Select Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if !checked[0] || checked[1] || checkCalls != 1 {
-		t.Fatalf("after single check: checked=%v calls=%d", checked, checkCalls)
+	if !checked.Peek()[0] || checked.Peek()[1] || checkCalls != 1 {
+		t.Fatalf("after single check: checked=%v calls=%d", checked.Peek(), checkCalls)
 	}
 
 	// Select all checks all enabled rows and skips disabled row.
 	if err := tt.Click("Select all rows"); err != nil {
 		t.Fatal(err)
 	}
-	if !checked[0] || !checked[1] || checked[2] || checkAllCalls != 1 {
-		t.Fatalf("after select all: checked=%v calls=%d", checked, checkAllCalls)
+	if !checked.Peek()[0] || !checked.Peek()[1] || checked.Peek()[2] || checkAllCalls != 1 {
+		t.Fatalf("after select all: checked=%v calls=%d", checked.Peek(), checkAllCalls)
 	}
 
 	// Clicking select all again clears all enabled rows.
 	if err := tt.Click("Select all rows"); err != nil {
 		t.Fatal(err)
 	}
-	if checked[0] || checked[1] || checked[2] || checkAllCalls != 2 {
-		t.Fatalf("after unselect all: checked=%v calls=%d", checked, checkAllCalls)
+	if checked.Peek()[0] || checked.Peek()[1] || checked.Peek()[2] || checkAllCalls != 2 {
+		t.Fatalf("after unselect all: checked=%v calls=%d", checked.Peek(), checkAllCalls)
 	}
 }
 
 func TestTableCustomRenderAndExpand(t *testing.T) {
 	cols := []table.Column{
 		{Title: "Service"},
-		{Title: "Badge", Width: 120, Render: func(c *ui.Context, row int) {
-			ui.Text(c, "CUSTOM-CELL")
+		{Title: "Badge", Width: 120, Render: func(row int) {
+			ui.Text("CUSTOM-CELL")
 		}},
 	}
 	rows := []table.Row{
 		{
 			ID:    "svc-1",
 			Cells: []string{"api-gateway", "OK"},
-			Expand: func(c *ui.Context) {
-				ui.Text(c, "Expanded cluster details")
+			Expand: func() {
+				ui.Text("Expanded cluster details")
 			},
 		},
 	}
 	expandCalls := 0
 	lastOpen := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows, table.OnExpand(func(row int, open bool) {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows, table.OnExpand(func(row int, open bool) {
 				expandCalls++
 				lastOpen = open
 			}))
@@ -433,9 +435,9 @@ func TestTableColumnResize(t *testing.T) {
 	resizedCol := -1
 	resizedW := float32(0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
 				table.Resizable(true),
 				table.OnResize(func(col int, w float32) {
 					resizedCol, resizedW = col, w
@@ -449,11 +451,11 @@ func TestTableColumnResize(t *testing.T) {
 		t.Fatal("missing resize handle")
 	}
 	x, y := handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x+40, y)
+	tt.MoveTo(ui.Point{X: x + 40, Y: y})
 	tt.Frame()
-	tt.Release(x+40, y)
+	tt.Release(ui.Point{X: x + 40, Y: y})
 	tt.Frame()
 
 	if resizedCol != 0 || resizedW < 170 {
@@ -465,17 +467,17 @@ func TestTableColumnResizeKeepsBodyAligned(t *testing.T) {
 	cols := []table.Column{
 		{Title: "Service", Width: 140, MinWidth: 80},
 		{Title: "Region", Width: 110, MinWidth: 70},
-		{Title: "Latency", Width: 90, MinWidth: 60, Align: ui.End},
+		{Title: "Latency", Width: 90, MinWidth: 60, Align: sty.End},
 	}
 	rows := []table.Row{
 		{Cells: []string{"api-gateway", "us-west-2", "12 ms"}},
 	}
-	sel := -1
+	sel := ui.NewSignal(-1)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
-				table.Selected(&sel),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
+				table.Selected(sel),
 				table.Resizable(true),
 			)
 		})
@@ -515,11 +517,11 @@ func TestTableColumnResizeKeepsBodyAligned(t *testing.T) {
 		t.Fatal("missing resize handle for Service")
 	}
 	x, y := handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x+50, y)
+	tt.MoveTo(ui.Point{X: x + 50, Y: y})
 	tt.Frame()
-	tt.Release(x+50, y)
+	tt.Release(ui.Point{X: x + 50, Y: y})
 	tt.Frame()
 
 	svc1, reg1, lat1 := assertAligned("after widen")
@@ -539,11 +541,11 @@ func TestTableColumnResizeKeepsBodyAligned(t *testing.T) {
 		t.Fatal("missing resize handle for Service after widen")
 	}
 	x, y = handle.Bounds.X+handle.Bounds.W/2, handle.Bounds.Y+handle.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x-30, y)
+	tt.MoveTo(ui.Point{X: x - 30, Y: y})
 	tt.Frame()
-	tt.Release(x-30, y)
+	tt.Release(ui.Point{X: x - 30, Y: y})
 	tt.Frame()
 
 	svc2, reg2, lat2 := assertAligned("after narrow")
@@ -565,13 +567,13 @@ func TestTableFilterAndScroll(t *testing.T) {
 		{ID: "2", Cells: []string{"auth-service", "eu-central-1"}},
 		{ID: "3", Cells: []string{"billing", "us-east-1"}},
 	}
-	sel := -1
+	sel := ui.NewSignal(-1)
 	query := "eu"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			table.New(c, cols, rows,
-				table.Selected(&sel),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			table.New(cols, rows,
+				table.Selected(sel),
 				table.Filter(query),
 				table.MaxHeight(100),
 			)
@@ -585,7 +587,7 @@ func TestTableFilterAndScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Original index of auth-service is 1 even though it is the first visible row.
-	if sel != 1 {
-		t.Fatalf("selected original index = %d; want 1", sel)
+	if sel.Peek() != 1 {
+		t.Fatalf("selected original index = %d; want 1", sel.Peek())
 	}
 }

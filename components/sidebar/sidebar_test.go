@@ -6,41 +6,42 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/sidebar"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 // rail is a view with one sidebar of three items, for the tests to reach.
-func rail(selected *int, opts ...sidebar.Option) func(*ui.Context) {
+func rail(selected *ui.Signal[int], opts ...sidebar.Option) func() {
 	return railOn(page, selected, opts...)
 }
 
 // railOn is rail on a page of the given color, for the pixel tests that need
 // the pane to stand out from the tray.
-func railOn(bg ui.Color, selected *int, opts ...sidebar.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(bg).Padding(20).Children(func() {
-			sidebar.New(c, selected, []sidebar.Item{
+func railOn(bg sty.Color, selected *ui.Signal[int], opts ...sidebar.Option) func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "Overview"},
 				{Label: "Buttons"},
 				{Label: "Cards"},
-			}, opts...).Width(200)
+			}, opts...).Style(sty.Width(200))
 		})
 	}
 }
 
 // treeView is a rail of two sections, the second holding a submenu, for the
 // tests of groups and children.
-func treeView(selected *int) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.NewSections(c, selected, []sidebar.Section{
+func treeView(selected *ui.Signal[int]) func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.NewSections(selected, []sidebar.Section{
 				{Title: "Start", Items: []sidebar.Item{
 					{Label: "Overview"},
 				}},
@@ -52,14 +53,14 @@ func treeView(selected *int) func(*ui.Context) {
 					}, DefaultOpen: true},
 					{Label: "Trash", Disabled: true},
 				}},
-			}, sidebar.Name("Nav")).Width(200)
+			}, sidebar.Name("Nav")).Style(sty.Width(200))
 		})
 	}
 }
 
 func TestSectionsAndSubmenus(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(treeView(&selected), 300, 320)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(treeView(selected), 300, 320)
 	if !tt.HasText("Start") || !tt.HasText("Components") {
 		t.Fatal("the section titles do not show")
 	}
@@ -97,16 +98,16 @@ func TestSectionsAndSubmenus(t *testing.T) {
 	if err := tt.Click("Cards"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 3 {
-		t.Errorf("clicking Cards chose item %d; want 3", selected)
+	if selected.Peek() != 3 {
+		t.Errorf("clicking Cards chose item %d; want 3", selected.Peek())
 	}
 	// Closing the submenu around the choice takes the choice to Surfaces and
 	// hides the children.
 	if err := tt.Click("Surfaces"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 2 {
-		t.Errorf("closing the submenu around Cards chose %d; want its parent, 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("closing the submenu around Cards chose %d; want its parent, 2", selected.Peek())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards"); ok {
 		t.Error("Cards is still built after its submenu closed")
@@ -114,22 +115,22 @@ func TestSectionsAndSubmenus(t *testing.T) {
 }
 
 func TestSubmenuKeyboard(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(treeView(&selected), 300, 320)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(treeView(selected), 300, 320)
 	tt.Key(0, ui.KeyTab)
 	// Overview, Buttons, Surfaces, then Cards within the open submenu.
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
-	if selected != 2 {
-		t.Fatalf("Down twice chose %d; want Surfaces at 2", selected)
+	if selected.Peek() != 2 {
+		t.Fatalf("Down twice chose %d; want Surfaces at 2", selected.Peek())
 	}
 	tt.Key(0, ui.KeyDown)
-	if selected != 3 {
-		t.Errorf("Down into the submenu chose %d; want Cards at 3", selected)
+	if selected.Peek() != 3 {
+		t.Errorf("Down into the submenu chose %d; want Cards at 3", selected.Peek())
 	}
 	tt.Key(0, ui.KeyLeft)
-	if selected != 2 {
-		t.Errorf("Left from Cards chose %d; want its parent at 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("Left from Cards chose %d; want its parent at 2", selected.Peek())
 	}
 	// Left on the open parent closes it; Right opens it again.
 	tt.Key(0, ui.KeyLeft)
@@ -147,18 +148,18 @@ func TestSubmenuKeyboard(t *testing.T) {
 }
 
 func TestSubmenuOnToggle(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	var events []string
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.NewSections(c, &selected, []sidebar.Section{
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.NewSections(selected, []sidebar.Section{
 				{Title: "Start", Items: []sidebar.Item{
 					{Label: "Overview"},
 					{Label: "Surfaces", Children: []sidebar.Item{{Label: "Cards"}}},
 				}},
 			}, sidebar.Name("Nav"), sidebar.OnToggle(func(i int, open bool) {
 				events = append(events, fmt.Sprintf("%d:%v", i, open))
-			})).Width(200)
+			})).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 300, 220)
@@ -177,13 +178,13 @@ func TestSubmenuOnToggle(t *testing.T) {
 }
 
 func TestClickChoosesAnItem(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	if err := tt.Click("Buttons"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 1 {
-		t.Errorf("clicking Buttons chose item %d", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("clicking Buttons chose item %d", selected.Peek())
 	}
 	if a, ok := tt.AccessByRole(ui.RoleTreeItem, "Buttons"); !ok || !a.Selected {
 		t.Errorf("Buttons reads as %+v, found %v; want it selected", a, ok)
@@ -194,18 +195,18 @@ func TestClickChoosesAnItem(t *testing.T) {
 }
 
 func TestChangedAndOnChange(t *testing.T) {
-	selected, changes, last, reported := 0, 0, -1, false
-	view := func(c *ui.Context) {
-		s := sidebar.New(c, &selected, []sidebar.Item{{Label: "One"}, {Label: "Two"}},
+	selected, changes, last, reported := ui.NewSignal(0), 0, -1, false
+	view := func() {
+		s := sidebar.New(selected, []sidebar.Item{{Label: "One"}, {Label: "Two"}},
 			sidebar.OnChange(func(i int) { changes++; last = i }))
-		reported = reported || s.Changed()
+		s.OnChange(func() { reported = true })
 	}
 	tt := ui.NewTester(view, 300, 140)
 	if err := tt.Click("Two"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 1 {
-		t.Fatalf("selected = %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Fatalf("selected = %d; want 1", selected.Peek())
 	}
 	if changes != 1 || last != 1 {
 		t.Errorf("OnChange ran %d times, last %d; want once with 1", changes, last)
@@ -216,38 +217,38 @@ func TestChangedAndOnChange(t *testing.T) {
 }
 
 func TestKeyboard(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.Key(0, ui.KeyTab)
-	if selected != 0 {
-		t.Fatalf("Tab alone chose %d", selected)
+	if selected.Peek() != 0 {
+		t.Fatalf("Tab alone chose %d", selected.Peek())
 	}
 	tt.Key(0, ui.KeyDown)
-	if selected != 1 {
-		t.Errorf("Down chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("Down chose %d; want 1", selected.Peek())
 	}
 	if a, ok := tt.AccessByRole(ui.RoleTreeItem, "Buttons"); !ok || !a.Focused {
 		t.Errorf("the focus did not follow Down: %+v, found %v", a, ok)
 	}
 	tt.Key(0, ui.KeyEnd)
-	if selected != 2 {
-		t.Errorf("End chose %d; want 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("End chose %d; want 2", selected.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
-	if selected != 0 {
-		t.Errorf("Home chose %d; want 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("Home chose %d; want 0", selected.Peek())
 	}
 	tt.Key(0, ui.KeyUp)
-	if selected != 2 {
-		t.Errorf("Up from the first chose %d; want the last, 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("Up from the first chose %d; want the last, 2", selected.Peek())
 	}
 }
 
 func TestDisabledItem(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "Overview"},
 				{Label: "Settings", Disabled: true},
 				{Label: "Cards"},
@@ -259,14 +260,14 @@ func TestDisabledItem(t *testing.T) {
 		t.Errorf("the disabled item reads as %+v, found %v", a, ok)
 	}
 	tt.Click("Settings")
-	if selected != 0 {
-		t.Errorf("a disabled item was chosen: %d", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a disabled item was chosen: %d", selected.Peek())
 	}
 	// And the keys step past it.
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
-	if selected != 2 {
-		t.Errorf("Down chose %d; want the item past the disabled one, 2", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("Down chose %d; want the item past the disabled one, 2", selected.Peek())
 	}
 }
 
@@ -275,10 +276,10 @@ func TestSizes(t *testing.T) {
 		size sidebar.Size
 		want float32
 	}{{sidebar.SM, 28}, {sidebar.MD, 32}, {sidebar.LG, 36}} {
-		selected := 0
-		view := func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() {
-				sidebar.New(c, &selected, sidebar.Labels("One", "Two"), tc.size, sidebar.Name(tc.size.String())).Width(180)
+		selected := ui.NewSignal(0)
+		view := func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+				sidebar.New(selected, sidebar.Labels("One", "Two"), tc.size, sidebar.Name(tc.size.String())).Style(sty.Width(180))
 			})
 		}
 		tt := ui.NewTester(view, 220, 220)
@@ -297,14 +298,14 @@ func TestSizes(t *testing.T) {
 
 // iconView is a rail of two icon items, for the tests of the icon and label
 // animations.
-func iconView(selected *int) func(*ui.Context) {
+func iconView(selected *ui.Signal[int]) func() {
 	icon := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/></svg>`))
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.New(c, selected, []sidebar.Item{
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "One", Leading: icon},
 				{Label: "Two", Leading: icon},
-			}).Width(200)
+			}).Style(sty.Width(200))
 		})
 	}
 }
@@ -312,8 +313,8 @@ func iconView(selected *int) func(*ui.Context) {
 // TestIconPopsWhenChosen checks that the chosen item's icon grows past the
 // others'.
 func TestIconPopsWhenChosen(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(iconView(&selected), 300, 160)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(iconView(selected), 300, 160)
 	tt.SetScale(1)
 	tt.Advance(500 * time.Millisecond)
 	one, _ := tt.AccessByRole(ui.RoleTreeItem, "One")
@@ -342,12 +343,12 @@ func TestIconPopsWhenChosen(t *testing.T) {
 // TestLabelSlidesWhenChosen checks that the chosen item's label slides a little
 // toward the right, while the others stay on the shared edge.
 func TestLabelSlidesWhenChosen(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "One"}, {Label: "Two"},
-			}).Width(200)
+			}).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 300, 140)
@@ -385,15 +386,15 @@ func TestLabelSlidesWhenChosen(t *testing.T) {
 // none of them is centered in its item.
 func TestLabelsAlignInAColumn(t *testing.T) {
 	icon := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg>`))
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "Inbox", Leading: icon},
 				{Label: "Archive of everything", Leading: icon},
 				{Label: "Go", Leading: icon},
 				{Label: "No icon"},
-			}, sidebar.Name("Aligned")).Width(200)
+			}, sidebar.Name("Aligned")).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 260, 260)
@@ -423,8 +424,8 @@ func TestLabelsAlignInAColumn(t *testing.T) {
 }
 
 func TestAccessibleTree(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	a, ok := tt.AccessByRole(ui.RoleTree, "Navigation")
 	if !ok {
 		t.Fatal("no tree named Navigation")
@@ -443,8 +444,8 @@ func TestAccessibleTree(t *testing.T) {
 // the muted fill over the page, the chosen item's pane clear glass over that,
 // and the pane moves to the item clicked.
 func TestPane(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(600 * time.Millisecond)
 
@@ -492,8 +493,8 @@ func TestPane(t *testing.T) {
 }
 
 func TestExternalChoiceMovesThePane(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(600 * time.Millisecond)
 	third, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards")
@@ -501,7 +502,7 @@ func TestExternalChoiceMovesThePane(t *testing.T) {
 		t.Fatal("no Cards item")
 	}
 	first, _ := tt.AccessByRole(ui.RoleTreeItem, "Overview")
-	selected = 2
+	selected.Set(2)
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
 	img := tt.Image()
@@ -518,8 +519,8 @@ func TestExternalChoiceMovesThePane(t *testing.T) {
 }
 
 func TestStartsAtTheChosenItem(t *testing.T) {
-	selected := 2
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(2)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(100 * time.Millisecond)
 	third, ok := tt.AccessByRole(ui.RoleTreeItem, "Cards")
@@ -538,8 +539,8 @@ func TestStartsAtTheChosenItem(t *testing.T) {
 }
 
 func TestReducedMotion(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(100 * time.Millisecond)
@@ -579,8 +580,8 @@ func TestLiquidAndLensDraw(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dark := range []bool{false, true} {
-				selected := 0
-				tt := ui.NewTester(rail(&selected, tc.opts...), 300, 220)
+				selected := ui.NewSignal(0)
+				tt := ui.NewTester(rail(selected, tc.opts...), 300, 220)
 				tt.SetScale(1)
 				tt.SetDark(dark)
 				tt.Advance(300 * time.Millisecond)
@@ -593,8 +594,8 @@ func TestLiquidAndLensDraw(t *testing.T) {
 				if err := tt.Click("Buttons"); err != nil {
 					t.Fatalf("dark=%v: %v", dark, err)
 				}
-				if selected != 1 {
-					t.Errorf("dark=%v: clicking chose %d", dark, selected)
+				if selected.Peek() != 1 {
+					t.Errorf("dark=%v: clicking chose %d", dark, selected.Peek())
 				}
 			}
 		})
@@ -612,8 +613,8 @@ func liquidPane() ui.Material {
 }
 
 func TestFocusMark(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	a, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	if !ok {
@@ -645,8 +646,8 @@ func TestDragChoosesTheNearestItem(t *testing.T) {
 		{"Overview", "Cards", 2},
 	} {
 		t.Run(tc.start+" to "+tc.end, func(t *testing.T) {
-			selected := 0
-			tt := ui.NewTester(rail(&selected), 300, 220)
+			selected := ui.NewSignal(0)
+			tt := ui.NewTester(rail(selected), 300, 220)
 			from, ok := tt.AccessByRole(ui.RoleTreeItem, tc.start)
 			if !ok {
 				t.Fatalf("no %s item", tc.start)
@@ -657,16 +658,16 @@ func TestDragChoosesTheNearestItem(t *testing.T) {
 			}
 			x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
 			y1 := to.Bounds.Y + to.Bounds.H/2
-			tt.Press(x0, y0)
+			tt.Press(ui.Point{X: x0, Y: y0}, 0)
 			tt.Frame()
 			for i := 1; i <= 8; i++ {
-				tt.Move(x0, y0+(y1-y0)*float32(i)/8)
+				tt.MoveTo(ui.Point{X: x0, Y: y0 + (y1-y0)*float32(i)/8})
 				tt.Advance(16 * time.Millisecond)
 			}
-			tt.Release(x0, y1)
+			tt.Release(ui.Point{X: x0, Y: y1})
 			tt.Frame()
-			if selected != tc.choose {
-				t.Errorf("dragging the pane to %s chose %d; want %d", tc.end, selected, tc.choose)
+			if selected.Peek() != tc.choose {
+				t.Errorf("dragging the pane to %s chose %d; want %d", tc.end, selected.Peek(), tc.choose)
 			}
 			if a, ok := tt.AccessByRole(ui.RoleTreeItem, tc.end); !ok || !a.Focused {
 				t.Errorf("the focus did not follow the drag to %s: %+v, found %v", tc.end, a, ok)
@@ -678,10 +679,10 @@ func TestDragChoosesTheNearestItem(t *testing.T) {
 // TestDragSkipsDisabledItems checks that a pane dragged over a disabled item
 // settles on the enabled one it came from.
 func TestDragSkipsDisabledItems(t *testing.T) {
-	selected := 0
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "Overview"},
 				{Label: "Settings", Disabled: true},
 			})
@@ -698,16 +699,16 @@ func TestDragSkipsDisabledItems(t *testing.T) {
 	}
 	x0, y0 := from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2
 	y1 := to.Bounds.Y + to.Bounds.H/2
-	tt.Press(x0, y0)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	tt.Frame()
 	for i := 1; i <= 5; i++ {
-		tt.Move(x0, y0+(y1-y0)*float32(i)/5)
+		tt.MoveTo(ui.Point{X: x0, Y: y0 + (y1-y0)*float32(i)/5})
 		tt.Frame()
 	}
-	tt.Release(x0, y1)
+	tt.Release(ui.Point{X: x0, Y: y1})
 	tt.Frame()
-	if selected != 0 {
-		t.Errorf("a drag over the disabled item chose %d; want the item it came from, 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a drag over the disabled item chose %d; want the item it came from, 0", selected.Peek())
 	}
 }
 
@@ -715,8 +716,8 @@ func TestDragSkipsDisabledItems(t *testing.T) {
 // item without growing, squashing or flashing on its way: its size stays the
 // item's, and only its place changes.
 func TestPaneOnlyMovesWhenSelectionChanges(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	tree, _ := tt.AccessByRole(ui.RoleTree, "Navigation")
@@ -745,7 +746,7 @@ func TestPaneOnlyMovesWhenSelectionChanges(t *testing.T) {
 	}
 	rest := run()
 	// Programmatic selection change moves the pane without pointer-click bloom.
-	selected = 1
+	selected.Set(1)
 	tt.Frame()
 	tallest, shortest := rest, rest
 	for range 30 {
@@ -776,8 +777,8 @@ func abs8(a, b uint8) uint8 {
 // a press are the two styles the other way around: the glass face lies there
 // at rest, and the stylesheet's pane takes over while it is held.
 func TestPaneStylesSwapUnderPress(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
@@ -797,13 +798,13 @@ func TestPaneStylesSwapUnderPress(t *testing.T) {
 		return float32(sum) / 25
 	}
 	rest := mean()
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	pressed := mean()
 	if math.Abs(float64(pressed-rest)) < 2 {
 		t.Errorf("the pane reads %.1f pressed and %.1f at rest; want its face to change with the press", pressed, rest)
 	}
-	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Release(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	tt.Advance(700 * time.Millisecond)
 	if settled := mean(); math.Abs(float64(settled-rest)) > 2 {
 		t.Errorf("the pane settled at %.1f; want its rest face, %.1f", settled, rest)
@@ -813,8 +814,8 @@ func TestPaneStylesSwapUnderPress(t *testing.T) {
 // TestPaneGrowsUnderPress checks that pressing the pane grows it. The page is
 // dark so that the pane stands out from the rail on either face.
 func TestPaneGrowsUnderPress(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(railOn(ui.RGB(20, 22, 26), &selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(railOn(sty.RGB(20, 22, 26), selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
@@ -828,7 +829,7 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	}
 	rest := runAt()
 	restMid := tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	if pressed := runAt(); pressed <= rest+1 {
 		t.Errorf("the pane is %d pixels tall pressed; want more than %d, its size at rest", pressed, rest+1)
@@ -838,7 +839,7 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 	if pressedMid := tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R; pressedMid >= restMid {
 		t.Errorf("pressed pane interior (%d) should be more transparent than frosted resting pane (%d)", pressedMid, restMid)
 	}
-	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Release(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	tt.Advance(700 * time.Millisecond)
 	if settled := runAt(); math.Abs(float64(settled-rest)) > 1 {
 		t.Errorf("the pane settled %d pixels tall; want %d", settled, rest)
@@ -848,8 +849,8 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 // TestPaneShrinksOnRelease checks that pressing any item grows the pane while
 // held and releasing immediately begins shrinking it back to rest, matching tabs.
 func TestPaneShrinksOnRelease(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(railOn(ui.RGB(20, 22, 26), &selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(railOn(sty.RGB(20, 22, 26), selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
@@ -869,7 +870,7 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 
 	// Holding down on another target item grows the pane while sliding to it.
 	tx, ty := target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2
-	tt.Press(tx, ty)
+	tt.Press(ui.Point{X: tx, Y: ty}, 0)
 	tt.Advance(120 * time.Millisecond)
 	held := run()
 	if held <= rest+1 {
@@ -877,7 +878,7 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 	}
 
 	// Releasing immediately starts shrinking back to rest.
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Advance(60 * time.Millisecond)
 	shrinking := run()
 	if shrinking >= held {
@@ -892,20 +893,19 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 // TestPaneJelliesWhileDragged checks that a drag stretches the pane like jelly
 // along the way, beyond what its press growth alone gives.
 func TestPaneJelliesWhileDragged(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	from, _ := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	to, _ := tt.AccessByRole(ui.RoleTreeItem, "Cards")
 	x := int(from.Bounds.X + from.Bounds.W - 40)
 	rest, _ := brightRun(tt, x, 0, 220, 205)
-	tt.Press(from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.Press(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2}, 0)
 	tt.Frame()
 	most := 0
 	for i := 1; i <= 12; i++ {
-		tt.Move(from.Bounds.X+from.Bounds.W/2,
-			to.Bounds.Y+to.Bounds.H/2+float32(i)*8)
+		tt.MoveTo(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: to.Bounds.Y + to.Bounds.H/2 + float32(i)*8})
 		tt.Advance(16 * time.Millisecond)
 		if run, _ := brightRun(tt, x, 0, 220, 205); run > most {
 			most = run
@@ -914,15 +914,15 @@ func TestPaneJelliesWhileDragged(t *testing.T) {
 	if float64(most) <= float64(rest)*1.20 {
 		t.Errorf("the pane is %d pixels tall at its most stretched; want more than %v, 20%% past its %d at rest", most, float64(rest)*1.20, rest)
 	}
-	tt.Release(from.Bounds.X+from.Bounds.W/2, to.Bounds.Y+to.Bounds.H/2+96)
+	tt.Release(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: to.Bounds.Y + to.Bounds.H/2 + 96})
 	tt.Advance(700 * time.Millisecond)
 }
 
 // TestPaneFollowsThePointerOutOfItsItem checks that, held, the pane follows the
 // pointer past its item's edge with a soft offset, and comes back when let go.
 func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
@@ -938,13 +938,13 @@ func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
 	if rest < 0 {
 		t.Fatal("no pane at rest")
 	}
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
-	tt.Move(item.Bounds.X+item.Bounds.W/2, 0)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
+	tt.MoveTo(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: 0})
 	tt.Advance(300 * time.Millisecond)
 	if up := top(); up >= rest-4 {
 		t.Errorf("the pane's top is %d with the pointer out above; want it more than 4 DIPs above its rest top, %d", up, rest)
 	}
-	tt.Release(item.Bounds.X+item.Bounds.W/2, 0)
+	tt.Release(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: 0})
 	tt.Advance(700 * time.Millisecond)
 	if back := top(); math.Abs(float64(back-rest)) > 2 {
 		t.Errorf("the pane's top settled at %d; want its rest top, %d", back, rest)
@@ -978,8 +978,8 @@ func brightRun(tt *ui.Tester, x, y0, y1 int, min uint8) (run, top int) {
 // TestReducedMotionKeepsThePaneStill checks that with Reduce Motion on, a press
 // does not grow, glass or stretch the pane.
 func TestReducedMotionKeepsThePaneStill(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(300 * time.Millisecond)
@@ -993,7 +993,7 @@ func TestReducedMotionKeepsThePaneStill(t *testing.T) {
 		return r, tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R
 	}
 	rest, restColor := run()
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	pressed, pressedColor := run()
 	if pressed != rest || pressedColor != restColor {
@@ -1005,8 +1005,8 @@ func TestReducedMotionKeepsThePaneStill(t *testing.T) {
 // rail keeps its box, so that the navigation never grows or shifts under the
 // pointer.
 func TestRailStaysStillUnderPress(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(rail(&selected), 300, 220)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(rail(selected), 300, 220)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	rest, ok := tt.AccessByRole(ui.RoleTree, "Navigation")
@@ -1030,18 +1030,18 @@ func TestRailStaysStillUnderPress(t *testing.T) {
 		}
 	}
 	x, y := item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for range 20 {
 		tt.Advance(10 * time.Millisecond)
 		same("pressed")
 	}
 	// A drag deforms the pane, not the rail around it.
-	tt.Move(x, y+30)
+	tt.MoveTo(ui.Point{X: x, Y: y + 30})
 	for range 10 {
 		tt.Advance(10 * time.Millisecond)
 		same("dragged")
 	}
-	tt.Release(x, y+30)
+	tt.Release(ui.Point{X: x, Y: y + 30})
 	tt.Advance(700 * time.Millisecond)
 	same("released")
 }
@@ -1049,11 +1049,13 @@ func TestRailStaysStillUnderPress(t *testing.T) {
 // TestShrinkingItemsDuringPressDoesNotPanic checks that removing rows while an
 // item is held does not panic on a stale pressed index.
 func TestShrinkingItemsDuringPressDoesNotPanic(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
+	var rail sidebar.Sidebar
 	items := sidebar.Labels("Overview", "Buttons", "Cards")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			sidebar.New(c, &selected, items).Width(200)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			rail = sidebar.New(selected, items)
+			rail.Style(sty.Width(200))
 		})
 	}, 300, 220)
 	tt.Advance(200 * time.Millisecond)
@@ -1061,21 +1063,24 @@ func TestShrinkingItemsDuringPressDoesNotPanic(t *testing.T) {
 	if !ok {
 		t.Fatal("no Cards item")
 	}
-	tt.Press(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2)
+	tt.Press(ui.Point{X: last.Bounds.X + last.Bounds.W/2, Y: last.Bounds.Y + last.Bounds.H/2}, 0)
 	tt.Advance(30 * time.Millisecond)
-	items = sidebar.Labels("Overview")
+	rail.SetSections([]sidebar.Section{{Items: sidebar.Labels("Overview")}}, nil)
 	tt.Advance(50 * time.Millisecond)
-	tt.Release(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2)
+	if tt.HasText("Cards") {
+		t.Fatal("removed row is still present")
+	}
+	tt.Release(ui.Point{X: last.Bounds.X + last.Bounds.W/2, Y: last.Bounds.Y + last.Bounds.H/2})
 	tt.Advance(100 * time.Millisecond)
 }
 
 // TestKeyRightSkipsDisabledChild checks that pressing Right on an open submenu
 // skips a disabled first child and selects the first enabled child.
 func TestKeyRightSkipsDisabledChild(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{
 					Label:       "Surfaces",
 					DefaultOpen: true,
@@ -1084,34 +1089,36 @@ func TestKeyRightSkipsDisabledChild(t *testing.T) {
 						{Label: "EnabledChild"},
 					},
 				},
-			}).Width(200)
+			}).Style(sty.Width(200))
 		})
 	}, 300, 220)
 	tt.Advance(200 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Advance(100 * time.Millisecond)
-	if selected != 2 {
-		t.Errorf("KeyRight chose %d; want 2 (EnabledChild)", selected)
+	if selected.Peek() != 2 {
+		t.Errorf("KeyRight chose %d; want 2 (EnabledChild)", selected.Peek())
 	}
 }
 
 // TestBadgeCollapsedAndControlledOpen checks Badge, Collapsed mode, and
 // externally controlled Item.Open.
 func TestBadgeCollapsedAndControlledOpen(t *testing.T) {
-	selected := 0
-	open := false
-	collapsed := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			sidebar.NewSections(c, &selected, []sidebar.Section{
-				{Title: "Main", Items: []sidebar.Item{
-					{Label: "Inbox", Badge: "9"},
-					{Label: "Docs", Open: &open, Children: []sidebar.Item{
-						{Label: "Guide"},
+	selected := ui.NewSignal(0)
+	open := ui.NewSignal(false)
+	collapsed := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			ui.Dynamic(func() {
+				sidebar.NewSections(selected, []sidebar.Section{
+					{Title: "Main", Items: []sidebar.Item{
+						{Label: "Inbox", Badge: "9"},
+						{Label: "Docs", Open: open, Children: []sidebar.Item{
+							{Label: "Guide"},
+						}},
 					}},
-				}},
-			}, sidebar.Collapsed(collapsed)).Width(200)
+				}, sidebar.Collapsed(collapsed.Get())).Style(sty.Width(200))
+			})
 		})
 	}, 300, 220)
 	tt.Advance(100 * time.Millisecond)
@@ -1121,13 +1128,13 @@ func TestBadgeCollapsedAndControlledOpen(t *testing.T) {
 	if tt.HasText("Guide") {
 		t.Error("Guide should be hidden while controlled open=false")
 	}
-	open = true
+	open.Set(true)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	if !tt.HasText("Guide") {
 		t.Error("Guide should be visible after controlled open=true")
 	}
-	collapsed = true
+	collapsed.Set(true)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	if tt.HasText("Main") || tt.HasText("9") {
@@ -1139,21 +1146,21 @@ func TestBadgeCollapsedAndControlledOpen(t *testing.T) {
 // lifts the glass pane into an overlay above the items so it refracts and
 // magnifies the item's label underneath it.
 func TestLiftedLensRefractsItemLabel(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	face := func(theme.Theme) (ui.Material, ui.Material) {
 		return liquid.Material{
-				Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, SoftwareLens: true,
-			}, liquid.Material{
-				Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, SoftwareLens: true,
-			}
+			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, SoftwareLens: true,
+		}, liquid.Material{
+			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, SoftwareLens: true,
+		}
 	}
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(ui.RGB(240, 240, 240)).Padding(20).Children(func() {
-			sidebar.New(c, &selected, []sidebar.Item{
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(240, 240, 240)), sty.Padding(20)).Children(func() {
+			sidebar.New(selected, []sidebar.Item{
 				{Label: "Overview"},
 				{Label: "Buttons"},
 				{Label: "Cards"},
-			}, sidebar.LiquidWith(face)).Width(200)
+			}, sidebar.LiquidWith(face)).Style(sty.Width(200))
 		})
 	}
 	tt := ui.NewTester(view, 280, 200)
@@ -1179,7 +1186,7 @@ func TestLiftedLensRefractsItemLabel(t *testing.T) {
 	}
 	before := snapshot()
 
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	after := snapshot()
 	changed := 0
@@ -1191,7 +1198,7 @@ func TestLiftedLensRefractsItemLabel(t *testing.T) {
 	if changed < 20 {
 		t.Errorf("only %d label pixels changed under lifted lens; want refraction/magnification over the label", changed)
 	}
-	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Release(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 }
 
 func TestPill(t *testing.T) {
@@ -1199,8 +1206,8 @@ func TestPill(t *testing.T) {
 	// and default rounded-rect: a capsule cap leaves the outer corner on the tray,
 	// whereas a rounded-rect highlight still covers (x+3, y+3).
 	cornerDiff := func(pill bool) (cornerR, centerR uint8) {
-		selected := 0
-		tt := ui.NewTester(rail(&selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(rail(selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
 		tt.SetScale(1)
 		tt.Advance(300 * time.Millisecond)
 		item, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
@@ -1225,8 +1232,8 @@ func TestPill(t *testing.T) {
 	// for LG), so a point at (rail.X+6, rail.Y+6) falls outside the pill rail's
 	// corner (page backdrop) while remaining inside the default rail (radius 14).
 	railCorner := func(pill bool) uint8 {
-		selected := 0
-		tt := ui.NewTester(rail(&selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(rail(selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
 		tt.SetScale(1)
 		tt.Advance(300 * time.Millisecond)
 		tree, ok := tt.AccessByRole(ui.RoleTree, "Navigation")
@@ -1249,8 +1256,8 @@ func TestPill(t *testing.T) {
 		{"lens", []sidebar.Option{sidebar.Lens(true), sidebar.Pill(true)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			selected := 0
-			tt := ui.NewTester(rail(&selected, tc.opts...), 300, 220)
+			selected := ui.NewSignal(0)
+			tt := ui.NewTester(rail(selected, tc.opts...), 300, 220)
 			tt.SetScale(1)
 			tt.Advance(300 * time.Millisecond)
 			if tt.Image() == nil {
@@ -1259,27 +1266,27 @@ func TestPill(t *testing.T) {
 			if err := tt.Click("Buttons"); err != nil {
 				t.Fatal(err)
 			}
-			if selected != 1 {
-				t.Errorf("clicked Buttons, selected = %d; want 1", selected)
+			if selected.Peek() != 1 {
+				t.Errorf("clicked Buttons, selected = %d; want 1", selected.Peek())
 			}
 		})
 	}
 }
 
 // TestSolidOverhangNotClippedInScroll checks that pressing a Solid sidebar
-// inside a clipping ui.Scroll container preserves the full horizontal overhang
+// inside a clipping ui.ScrollView container preserves the full horizontal overhang
 // at both ends without clipping while keeping the label sharp.
 func TestSolidOverhangNotClippedInScroll(t *testing.T) {
-	selected := 0
-	bg := ui.RGB(20, 22, 26)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(bg).Padding(24).Children(func() {
-			ui.Scroll(c).Height(180).Shrink(0).ScrollbarAxes(false, true).Children(func() {
-				sidebar.New(c, &selected, []sidebar.Item{
+	selected := ui.NewSignal(0)
+	bg := sty.RGB(20, 22, 26)
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(24)).Children(func() {
+			ui.ScrollView().Style(sty.Height(180), sty.Shrink(0)).ScrollbarAxes(false, true).Children(func() {
+				sidebar.New(selected, []sidebar.Item{
 					{Label: "Overview"},
 					{Label: "Buttons"},
 					{Label: "Cards"},
-				}, sidebar.Solid(true)).Width(196)
+				}, sidebar.Solid(true)).Style(sty.Width(196))
 			})
 		})
 	}
@@ -1309,7 +1316,7 @@ func TestSolidOverhangNotClippedInScroll(t *testing.T) {
 	}
 
 	// Pressed, both overhanging capsule ends must paint past the Scroll clip.
-	tt.Press(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(250 * time.Millisecond)
 	pressedImg := tt.Image()
 	leftR := pressedImg.RGBAAt(leftX, midY).R
@@ -1334,6 +1341,6 @@ func TestSolidOverhangNotClippedInScroll(t *testing.T) {
 		t.Errorf("pressed label darkest pixel = %d; want <= 60 so text stays crisp", darkest)
 	}
 
-	tt.Release(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	tt.Release(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	tt.Advance(500 * time.Millisecond)
 }

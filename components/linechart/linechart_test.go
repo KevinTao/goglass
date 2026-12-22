@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/linechart"
@@ -17,9 +18,10 @@ func TestLineChartSkinsAndHeader(t *testing.T) {
 	}
 	labels := []string{"Jan", "Feb", "Mar", "Apr", "May"}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			linechart.New(c, series,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(12)).Children(func() {
+			linechart.New(series,
 				linechart.Title("Solid Traffic"),
 				linechart.Description("Monthly trend"),
 				linechart.Labels(labels),
@@ -27,17 +29,17 @@ func TestLineChartSkinsAndHeader(t *testing.T) {
 				linechart.AreaFill(true),
 				linechart.Solid(true),
 			)
-			linechart.New(c, series,
+			linechart.New(series,
 				linechart.Title("Liquid Traffic"),
 				linechart.Labels(labels),
 				linechart.Liquid(true),
 			)
-			linechart.New(c, series,
+			linechart.New(series,
 				linechart.Title("Lens Traffic"),
 				linechart.Labels(labels),
 				linechart.Lens(true),
 			)
-			linechart.New(c, series,
+			linechart.New(series,
 				linechart.Title("Custom Material"),
 				linechart.LiquidWith(liquid.Material{Style: liquid.Regular, SoftwareLens: true}),
 			)
@@ -52,14 +54,15 @@ func TestLineChartSkinsAndHeader(t *testing.T) {
 }
 
 func TestLineChartEdgeCases(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(10)).Children(func() {
 			// Empty series
-			linechart.New(c, nil, linechart.EmptyText("No metrics available"), linechart.Small(true))
+			linechart.New(nil, linechart.EmptyText("No metrics available"), linechart.Small(true))
 			// Single point
-			linechart.New(c, []linechart.Series{{Name: "Single", Data: []float64{42}}}, linechart.ShowValues(true))
+			linechart.New([]linechart.Series{{Name: "Single", Data: []float64{42}}}, linechart.ShowValues(true))
 			// NaN gaps + reference line + negative values + stepped
-			linechart.New(c, []linechart.Series{
+			linechart.New([]linechart.Series{
 				{Name: "Delta", Data: []float64{-20, -5, math.NaN(), 15, 30}},
 			},
 				linechart.Stepped(true),
@@ -86,9 +89,10 @@ func TestLineChartLegendToggleAndClick(t *testing.T) {
 	clickedSeries := -1
 	clickedIdx := -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			linechart.New(c, series,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			linechart.New(series,
 				linechart.Name("Latency Chart"),
 				linechart.Labels([]string{"T1", "T2", "T3", "T4"}),
 				linechart.Animated(false),

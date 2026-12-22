@@ -7,15 +7,16 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/navigator"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 // page is the backdrop the pixel tests draw on, in daylight.
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 // names are the modules the tests navigate, in order.
 var names = []string{"总览", "报表", "设置", "Audit", "帮助"}
@@ -28,17 +29,18 @@ func modules(c *ui.Context) []navigator.Item {
 		body := bodies[i]
 		items = append(items, navigator.Item{
 			Label: name,
-			Body:  func() { ui.Text(c, body) },
+			Body:  func() { ui.Text(body) },
 		})
 	}
 	return items
 }
 
 // view is a page with one navigator on it, 20 DIPs in from the window's edges.
-func view(selected *int, opts ...navigator.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			navigator.New(c, selected, modules(c), opts...).Grow(1)
+func view(selected *ui.Signal[int], opts ...navigator.Option) func() {
+	return func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			navigator.New(selected, modules(c), opts...).Style(sty.Grow(1))
 		})
 	}
 }
@@ -57,7 +59,7 @@ func tab(t *testing.T, tt *ui.Tester, name string) ui.AccessInfo {
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
 	a := tab(t, tt, name)
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 }
 
 // paneGap is the room between two panes.
@@ -116,8 +118,8 @@ func within(got, want, slack float32) bool {
 }
 
 func TestTheFirstModuleIsOpen(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	first := tab(t, tt, "总览")
@@ -157,15 +159,15 @@ func TestTheFirstModuleIsOpen(t *testing.T) {
 }
 
 func TestAClickOpensAnother(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	click(t, tt, "报表")
 	tt.Advance(700 * time.Millisecond)
 
-	if selected != 1 {
-		t.Errorf("the click chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("the click chose %d; want 1", selected.Peek())
 	}
 	if !tab(t, tt, "报表").Selected {
 		t.Error("报表 does not read as open")
@@ -180,34 +182,34 @@ func TestAClickOpensAnother(t *testing.T) {
 }
 
 func TestTheArrowsChoose(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(400 * time.Millisecond)
 	tt.Key(0, ui.KeyRight)
 	tt.Advance(700 * time.Millisecond)
-	if selected != 1 {
-		t.Errorf("Right chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("Right chose %d; want 1", selected.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Advance(700 * time.Millisecond)
-	if selected != 4 {
-		t.Errorf("End chose %d; want the last, 4", selected)
+	if selected.Peek() != 4 {
+		t.Errorf("End chose %d; want the last, 4", selected.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Advance(700 * time.Millisecond)
-	if selected != 0 {
-		t.Errorf("Home chose %d; want the first, 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("Home chose %d; want the first, 0", selected.Peek())
 	}
 }
 
 // TestTheWidthsTrade checks the panes never leave a gap in the navigator on the
 // way to another choice: their widths and the gaps always fill its room.
 func TestTheWidthsTrade(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	before := spans(t, tt)[1]
@@ -246,19 +248,19 @@ func TestTheWidthsTrade(t *testing.T) {
 // TestAModuleWithoutABodyCannotOpen checks that a module with nothing to show
 // is disabled, and that the choice starts on one that opens.
 func TestAModuleWithoutABodyCannotOpen(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			navigator.New(c, &selected, []navigator.Item{
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			navigator.New(selected, []navigator.Item{
 				{Label: "Broken"},
-				{Label: "报表", Body: func() { ui.Text(c, "Weekly numbers.") }},
-			}).Grow(1)
+				{Label: "报表", Body: func() { ui.Text("Weekly numbers.") }},
+			}).Style(sty.Grow(1))
 		})
 	}, 700, 480)
 	tt.Advance(400 * time.Millisecond)
 
-	if selected != 1 {
-		t.Errorf("the choice is %d; want the first module that opens, 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("the choice is %d; want the first module that opens, 1", selected.Peek())
 	}
 	if a, ok := tt.AccessByRole(ui.RoleTab, "Broken"); !ok || !a.Disabled {
 		t.Errorf("Broken reads as %+v; want it disabled", a)
@@ -268,8 +270,8 @@ func TestAModuleWithoutABodyCannotOpen(t *testing.T) {
 // TestNarrowKeepsTheIcons checks that a navigator with less room narrows its
 // spines, its names gone and its icons kept.
 func TestNarrowKeepsTheIcons(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 640, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 640, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	if w := tab(t, tt, "报表").Bounds.W; !within(w, 56, 0.5) {
@@ -284,8 +286,8 @@ func TestNarrowKeepsTheIcons(t *testing.T) {
 // its panes in a column, the open one taller and every pane as wide as the
 // rest.
 func TestStackedStandsThePanesUp(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 460, 600)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 460, 600)
 	tt.Advance(700 * time.Millisecond)
 
 	open, closed := tab(t, tt, "总览"), tab(t, tt, "报表")
@@ -302,8 +304,8 @@ func TestStackedStandsThePanesUp(t *testing.T) {
 
 	click(t, tt, "报表")
 	tt.Advance(700 * time.Millisecond)
-	if selected != 1 {
-		t.Errorf("the click chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("the click chose %d; want 1", selected.Peek())
 	}
 	if tall := heights(t, tt); tall[1] <= tall[0] {
 		t.Errorf("报表 is %v tall and 总览 %v; want the choice to stand up in the column", tall[1], tall[0])
@@ -322,16 +324,16 @@ func TestFaces(t *testing.T) {
 		{"custom", []navigator.Option{navigator.LiquidWith(liquid.Material{Style: liquid.Clear})}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			selected := 0
-			view := ui.NewTester(view(&selected, tt.opts...), 900, 480)
+			selected := ui.NewSignal(0)
+			view := ui.NewTester(view(selected, tt.opts...), 900, 480)
 			view.Advance(700 * time.Millisecond)
 			if view.Image() == nil {
 				t.Fatal("nothing drew")
 			}
 			click(t, view, "报表")
 			view.Advance(700 * time.Millisecond)
-			if selected != 1 {
-				t.Errorf("%s: the click chose %d; want 1", tt.name, selected)
+			if selected.Peek() != 1 {
+				t.Errorf("%s: the click chose %d; want 1", tt.name, selected.Peek())
 			}
 		})
 	}
@@ -340,15 +342,15 @@ func TestFaces(t *testing.T) {
 // TestReduceMotion checks that the widths go to their places at once when the
 // desktop asks for less motion, and that a module still opens.
 func TestReduceMotion(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(300 * time.Millisecond)
 
 	click(t, tt, "报表")
 	tt.Advance(32 * time.Millisecond)
-	if selected != 1 {
-		t.Errorf("the click chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("the click chose %d; want 1", selected.Peek())
 	}
 	if widths := spans(t, tt); widths[1] < 400 {
 		t.Errorf("报表 is %v wide a frame after the click; want it open at once", widths[1])
@@ -357,18 +359,19 @@ func TestReduceMotion(t *testing.T) {
 
 // TestOnChange checks that OnChange and Changed report the module opened.
 func TestOnChange(t *testing.T) {
-	selected, changes := 0, 0
+	selected, changes := ui.NewSignal(0), 0
 	reported := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			nav := navigator.New(c, &selected, modules(c), navigator.OnChange(func(i int) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			nav := navigator.New(selected, modules(c), navigator.OnChange(func(i int) {
 				changes++
 				if i != 1 {
 					t.Errorf("OnChange reported %d; want 1", i)
 				}
 			}))
-			nav.Grow(1)
-			reported = reported || nav.Changed()
+			nav.Style(sty.Grow(1))
+			nav.OnChange(func() { reported = true })
 		})
 	}, 900, 480)
 	tt.Advance(700 * time.Millisecond)
@@ -387,8 +390,8 @@ func TestOnChange(t *testing.T) {
 // with its hairline outside the edge, and the page showing in the gaps between
 // the panes.
 func TestTheSpinesAreGlass(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.SetScale(1)
 	tt.Advance(700 * time.Millisecond)
 	img := tt.Image()
@@ -421,10 +424,11 @@ func TestTheSpinesAreGlass(t *testing.T) {
 // TestSmall checks the tight size: 56 DIP spines and a 360 DIP navigator when
 // the view gives it no height of its own.
 func TestSmall(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			navigator.New(c, &selected, modules(c), navigator.Small(true))
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			navigator.New(selected, modules(c), navigator.Small(true))
 		})
 	}, 900, 480)
 	tt.Advance(700 * time.Millisecond)
@@ -440,10 +444,11 @@ func TestSmall(t *testing.T) {
 // TestFillsItsRow checks a navigator the view gives no width of its own: it fills
 // the row it is in, and still opens a module.
 func TestUnsizedWidth(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(page).Padding(20).AlignItems(ui.Start).Children(func() {
-			navigator.New(c, &selected, modules(c))
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20), sty.Align(sty.Start)).Children(func() {
+			navigator.New(selected, modules(c))
 		})
 	}, 900, 520)
 	tt.Advance(700 * time.Millisecond)
@@ -453,21 +458,21 @@ func TestUnsizedWidth(t *testing.T) {
 	}
 	click(t, tt, "报表")
 	tt.Advance(700 * time.Millisecond)
-	if selected != 1 {
-		t.Errorf("the click chose %d; want 1", selected)
+	if selected.Peek() != 1 {
+		t.Errorf("the click chose %d; want 1", selected.Peek())
 	}
 }
 
 // viewN is a page with a navigator of n modules, named 模块1 to 模块n.
-func viewN(selected *int, n int, opts ...navigator.Option) func(*ui.Context) {
-	return func(c *ui.Context) {
+func viewN(selected *ui.Signal[int], n int, opts ...navigator.Option) func() {
+	return func() {
 		items := make([]navigator.Item, n)
 		for i := range items {
 			name := fmt.Sprintf("模块%d", i+1)
-			items[i] = navigator.Item{Label: name, Body: func() { ui.Text(c, name) }}
+			items[i] = navigator.Item{Label: name, Body: func() { ui.Text(name) }}
 		}
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			navigator.New(c, selected, items, opts...).Grow(1)
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			navigator.New(selected, items, opts...).Style(sty.Grow(1))
 		})
 	}
 }
@@ -478,8 +483,8 @@ func viewN(selected *int, n int, opts ...navigator.Option) func(*ui.Context) {
 // click on its right edge is its own.
 func TestManyModulesStack(t *testing.T) {
 	const n = 12
-	selected := 0
-	tt := ui.NewTester(viewN(&selected, n), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(viewN(selected, n), 900, 480)
 	tt.SetScale(1)
 	tt.Advance(700 * time.Millisecond)
 
@@ -511,18 +516,18 @@ func TestManyModulesStack(t *testing.T) {
 		t.Errorf("the open pane is %v wide; want about %v for its content", openW, 64+target)
 	}
 
-	tt.ClickAt(first.X+openW-6, 240)
+	tt.ClickAt(ui.Point{X: first.X + openW - 6, Y: 240})
 	tt.Advance(300 * time.Millisecond)
-	if selected != 0 {
-		t.Errorf("a click on the open pane's right edge chose %d; want it to stay 0", selected)
+	if selected.Peek() != 0 {
+		t.Errorf("a click on the open pane's right edge chose %d; want it to stay 0", selected.Peek())
 	}
 
 	// A spine under the deck is its left strip, and opens from there.
 	eighth := tab(t, tt, "模块8").Bounds
-	tt.ClickAt(eighth.X+20, 240)
+	tt.ClickAt(ui.Point{X: eighth.X + 20, Y: 240})
 	tt.Advance(700 * time.Millisecond)
-	if selected != 7 {
-		t.Errorf("a click on the eighth spine chose %d; want 7", selected)
+	if selected.Peek() != 7 {
+		t.Errorf("a click on the eighth spine chose %d; want 7", selected.Peek())
 	}
 	if box := list(t, tt); !within(box.W, 860, 0.5) {
 		t.Errorf("the navigator is %v wide after the choice; want 860", box.W)
@@ -535,10 +540,10 @@ func TestManyModulesStack(t *testing.T) {
 	// The deck fills the row with the open pane at the end of it too: its panel
 	// ends on the navigator's edge, and keeps room for its content.
 	name := fmt.Sprintf("模块%d", n)
-	tt.ClickAt(last.X+20, 240)
+	tt.ClickAt(ui.Point{X: last.X + 20, Y: 240})
 	tt.Advance(700 * time.Millisecond)
-	if selected != n-1 {
-		t.Fatalf("a click on the last spine chose %d; want %d", selected, n-1)
+	if selected.Peek() != n-1 {
+		t.Fatalf("a click on the last spine chose %d; want %d", selected.Peek(), n-1)
 	}
 	panel, ok := tt.AccessByRole(ui.RoleTabPanel, name)
 	if !ok {
@@ -556,8 +561,8 @@ func TestManyModulesStack(t *testing.T) {
 // TestStackOption checks a navigator asked to stack with room to spare: the
 // spines lie closer than their gaps, and the panes still fill the row.
 func TestStackOption(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected, navigator.Stack(true)), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected, navigator.Stack(true)), 900, 480)
 	tt.Advance(700 * time.Millisecond)
 
 	first := tab(t, tt, "总览").Bounds
@@ -583,8 +588,8 @@ func clampF(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
 // open pane, not a ring round the spine, which would run down the card as a
 // pair of vertical lines, and none at all after a pointer's choice.
 func TestKeyboardFocusRingsThePane(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(view(&selected), 900, 480)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(view(selected), 900, 480)
 	tt.SetScale(1)
 	tt.Advance(700 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
@@ -617,13 +622,13 @@ func TestKeyboardFocusRingsThePane(t *testing.T) {
 // TestLazyAndHeight checks that Lazy(true) skips building closed modules' Body
 // and Height(h) overrides the default navigator height.
 func TestLazyAndHeight(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	built := [2]int{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			navigator.New(c, &selected, []navigator.Item{
-				{Label: "One", Body: func() { built[0]++; ui.Text(c, "Body One") }},
-				{Label: "Two", Body: func() { built[1]++; ui.Text(c, "Body Two") }},
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			navigator.New(selected, []navigator.Item{
+				{Label: "One", Body: func() { built[0]++; ui.Text("Body One") }},
+				{Label: "Two", Body: func() { built[1]++; ui.Text("Body Two") }},
 			}, navigator.Lazy(true), navigator.Height(300))
 		})
 	}, 800, 400)

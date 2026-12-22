@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/route"
@@ -38,7 +39,7 @@ func sampleNodes() []route.Node {
 			Title:     "Tokyo Exit",
 			Subtitle:  "Shadowsocks",
 			Badge:     "48 ms",
-			BadgeTint: ui.Oklch(0.55, 0.16, 150),
+			BadgeTint: sty.Oklch(0.55, 0.16, 150),
 			Kind:      route.KindTerminal,
 			Status:    route.StatusActive,
 			Tooltip:   "Tokyo landing node",
@@ -47,9 +48,9 @@ func sampleNodes() []route.Node {
 }
 
 func TestRenderAndAccessibility(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			route.New(c, sampleNodes(), route.Name("Proxy Chain"), route.ShowIndex(true))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			route.New(sampleNodes(), route.Name("Proxy Chain"), route.ShowIndex(true))
 		})
 	}, 640, 160)
 
@@ -70,17 +71,17 @@ func TestRenderAndAccessibility(t *testing.T) {
 }
 
 func TestOnSelectAndDisabled(t *testing.T) {
-	selected := -1
+	selected := ui.NewSignal(-1)
 	clicks := 0
 	nodes := sampleNodes()
 	nodes[1].Disabled = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			route.New(c, nodes,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			route.New(nodes,
 				route.Selected(selected),
 				route.OnSelect(func(i int) {
-					selected = i
+					selected.Set(i)
 					clicks++
 				}),
 			)
@@ -96,15 +97,15 @@ func TestOnSelectAndDisabled(t *testing.T) {
 	if err := tt.Click("Tokyo Exit (48 ms)"); err != nil {
 		t.Fatal(err)
 	}
-	if selected != 2 || clicks != 1 {
-		t.Fatalf("expected selected=2 clicks=1, got selected=%d clicks=%d", selected, clicks)
+	if selected.Peek() != 2 || clicks != 1 {
+		t.Fatalf("expected selected=2 clicks=1, got selected=%d clicks=%d", selected.Peek(), clicks)
 	}
 }
 
 func TestVerticalOrientation(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			route.New(c, sampleNodes(), route.Direction(route.Vertical))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			route.New(sampleNodes(), route.Direction(route.Vertical))
 		})
 	}, 400, 320)
 
@@ -122,9 +123,9 @@ func TestVerticalOrientation(t *testing.T) {
 func TestAutoOrientationResponsive(t *testing.T) {
 	// 2 nodes in narrow container should stay horizontal.
 	twoNodes := sampleNodes()[:2]
-	ttTwo := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, twoNodes, route.Direction(route.Auto), route.AutoVerticalBelow(460))
+	ttTwo := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(twoNodes, route.Direction(route.Auto), route.AutoVerticalBelow(460))
 		})
 	}, 360, 200)
 	a2, okA2 := ttTwo.AccessByRole(ui.RoleGroup, "Local")
@@ -137,9 +138,9 @@ func TestAutoOrientationResponsive(t *testing.T) {
 	}
 
 	// 3 nodes in narrow container (< 460) should switch to vertical.
-	ttNarrow := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, sampleNodes(), route.Direction(route.Auto), route.AutoVerticalBelow(460))
+	ttNarrow := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(sampleNodes(), route.Direction(route.Auto), route.AutoVerticalBelow(460))
 		})
 	}, 360, 320)
 	ttNarrow.Advance(30 * time.Millisecond)
@@ -153,9 +154,9 @@ func TestAutoOrientationResponsive(t *testing.T) {
 	}
 
 	// 3 nodes in wide container (>= 460) should stay horizontal.
-	ttWide := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, sampleNodes(), route.Direction(route.Auto), route.AutoVerticalBelow(460))
+	ttWide := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(sampleNodes(), route.Direction(route.Auto), route.AutoVerticalBelow(460))
 		})
 	}, 680, 180)
 	aW, okAW := ttWide.AccessByRole(ui.RoleGroup, "Local")
@@ -179,9 +180,9 @@ func TestMaxVisibleCollapseAndExpand(t *testing.T) {
 
 	// With OnExpand callback.
 	expanded := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, fiveNodes,
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(fiveNodes,
 				route.MaxVisible(2),
 				route.OnExpand(func() { expanded = true }),
 			)
@@ -202,9 +203,9 @@ func TestMaxVisibleCollapseAndExpand(t *testing.T) {
 	}
 
 	// Without OnExpand: expands in place automatically.
-	ttAuto := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, fiveNodes, route.MaxVisible(2))
+	ttAuto := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(fiveNodes, route.MaxVisible(2))
 		})
 	}, 760, 160)
 	if !ttAuto.HasText("+3") {
@@ -239,16 +240,16 @@ func TestSkinsSizesEdgesAndStatuses(t *testing.T) {
 	}
 	for _, s := range route.Sizes {
 		for _, sk := range skins {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
-					ui.Column(c).Fill().Padding(16).Children(func() {
-						route.New(c, nodes,
+			tt := ui.NewTester(func() {
+				ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+					ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+						route.New(nodes,
 							s,
 							sk,
 							route.Edges(edges),
 							route.MinNodeWidth(100),
 							route.MaxNodeWidth(200),
-							route.Accent(ui.Oklch(0.68, 0.16, 155)),
+							route.Accent(sty.Oklch(0.68, 0.16, 155)),
 							route.Animated(true),
 						)
 					})
@@ -263,10 +264,10 @@ func TestSkinsSizesEdgesAndStatuses(t *testing.T) {
 }
 
 func TestReducedPreferencesAndEmptyNodes(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, nil)
-			route.New(c, sampleNodes(), route.Lens(true), route.Animated(true))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(nil)
+			route.New(sampleNodes(), route.Lens(true), route.Animated(true))
 		})
 	}, 640, 180)
 	tt.SetPreferences(ui.Preferences{
@@ -280,9 +281,9 @@ func TestReducedPreferencesAndEmptyNodes(t *testing.T) {
 }
 
 func TestPressGrowAndDragFollow(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			route.New(c, sampleNodes(), route.OnSelect(func(int) {}))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			route.New(sampleNodes(), route.OnSelect(func(int) {}))
 		})
 	}, 640, 160)
 
@@ -294,7 +295,7 @@ func TestPressGrowAndDragFollow(t *testing.T) {
 	cy := rest.Bounds.Y + rest.Bounds.H/2
 
 	// Press and hold: node should grow (like button), not shrink.
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Advance(180 * time.Millisecond)
 	pressed, _ := tt.AccessByRole(ui.RoleButton, "HK IPLC 01 (24 ms)")
 	if pressed.Bounds.W <= rest.Bounds.W {
@@ -302,7 +303,7 @@ func TestPressGrowAndDragFollow(t *testing.T) {
 	}
 
 	// Drag to the right: node should follow and deform toward the pointer.
-	tt.Move(cx+28, cy)
+	tt.MoveTo(ui.Point{X: cx + 28, Y: cy})
 	tt.Advance(160 * time.Millisecond)
 	dragged, _ := tt.AccessByRole(ui.RoleButton, "HK IPLC 01 (24 ms)")
 	if dragged.Bounds.X+dragged.Bounds.W/2 <= pressed.Bounds.X+pressed.Bounds.W/2 {
@@ -310,7 +311,7 @@ func TestPressGrowAndDragFollow(t *testing.T) {
 			pressed.Bounds.X+pressed.Bounds.W/2, dragged.Bounds.X+dragged.Bounds.W/2)
 	}
 
-	tt.Release(cx+28, cy)
+	tt.Release(ui.Point{X: cx + 28, Y: cy})
 	tt.Advance(400 * time.Millisecond)
 }
 
@@ -323,13 +324,13 @@ func TestCollapseExpandAnimation(t *testing.T) {
 		{ID: "n4", Title: "Exit", Kind: route.KindTerminal, Status: route.StatusActive},
 	}
 
-	maxVis := 2
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			route.New(c, fiveNodes,
+	maxVis := ui.NewSignal(2)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			route.New(fiveNodes,
 				route.SM,
 				route.MaxVisible(maxVis),
-				route.OnExpand(func() { maxVis = 0 }),
+				route.OnExpand(func() { maxVis.Set(0) }),
 				route.Animated(true),
 			)
 		})
@@ -381,7 +382,7 @@ func TestCollapseExpandAnimation(t *testing.T) {
 	}
 
 	// Trigger collapse back to MaxVisible(2).
-	maxVis = 2
+	maxVis.Set(2)
 	tt.Frame()
 	tt.Advance(80 * time.Millisecond)
 	exitCollapseMid, ok := tt.AccessByRole(ui.RoleGroup, "Exit")

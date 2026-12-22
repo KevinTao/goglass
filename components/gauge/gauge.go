@@ -3,15 +3,15 @@
 // tinted, its scale ticked and numbered, and a needle that springs to the
 // value.
 //
-//	speed := 128.0
-//	gauge.New(c, &speed, 0, 240,
+//	speed := ui.NewSignal(128.0)
+//	gauge.New(speed, 0, 240,
 //		gauge.Title("Speed"),
 //		gauge.Caption("SPEED"),
 //		gauge.Unit("km/h"),
 //		gauge.Zones(
-//			gauge.Zone{From: 0, To: 160, Color: ui.Oklch(0.62, 0.15, 160)},
-//			gauge.Zone{From: 160, To: 200, Color: ui.Oklch(0.72, 0.15, 70)},
-//			gauge.Zone{From: 200, To: 240, Color: ui.Oklch(0.60, 0.20, 25)},
+//			gauge.Zone{From: 0, To: 160, Color: sty.Oklch(0.62, 0.15, 160)},
+//			gauge.Zone{From: 160, To: 200, Color: sty.Oklch(0.72, 0.15, 70)},
+//			gauge.Zone{From: 200, To: 240, Color: sty.Oklch(0.60, 0.20, 25)},
 //		),
 //	)
 //
@@ -19,11 +19,11 @@
 // groove, a glowing progress arc with no needle, a centered numeric value, and
 // a status label in the lower opening:
 //
-//	risk := 70.0
-//	gauge.New(c, &risk, 0, 100,
+//	risk := ui.NewSignal(70.0)
+//	gauge.New(risk, 0, 100,
 //		gauge.Arc,
 //		gauge.Label("Critical"),
-//		gauge.Tint(ui.Oklch(0.64, 0.23, 25)),
+//		gauge.Tint(sty.Oklch(0.64, 0.23, 25)),
 //		gauge.Lens(true),
 //	)
 //
@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
@@ -85,7 +86,7 @@ func (s Style) String() string {
 // the next of the chart palette.
 type Zone struct {
 	From, To float64
-	Color    ui.Color
+	Color    sty.Color
 }
 
 // Option configures a gauge before New builds it.
@@ -238,7 +239,7 @@ func LightIntensity(intensity float32) Option {
 }
 
 // LightSecondary sets an optional secondary tint for dual-tone arc highlights.
-func LightSecondary(color ui.Color) Option {
+func LightSecondary(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
 }
 
@@ -350,7 +351,7 @@ func Readout(show bool) Option {
 
 // Tint is the color of the value's arc, the needle and the hub's dot: the
 // progress bar's azure by default, or a product's own.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -461,7 +462,7 @@ type config struct {
 	lightEffect     LightEffect
 	lightEffectSet  bool
 	lightIntensity  float32
-	lightSecondary  ui.Color
+	lightSecondary  sty.Color
 	lightAngle      float32
 	lightBloomWidth float32
 	lightIncidence  *float32
@@ -470,7 +471,7 @@ type config struct {
 	readout         bool
 	format          func(float64) string
 
-	tint        ui.Color
+	tint        sty.Color
 	interactive bool
 	step        float64
 	disabled    bool
@@ -482,12 +483,11 @@ type config struct {
 	custom   ui.Material
 }
 
-// Gauge is a built gauge. It is a ui.Element — the card — so Width, Grow,
-// Changed, Focused and the rest of mygo's API still apply to it.
+// Gauge holds the retained dial and its bound reading.
 type Gauge struct {
 	ui.Element
 	cfg   config
-	value *float64
+	value *ui.Signal[float64]
 	lo    float64
 	hi    float64
 }
@@ -497,17 +497,7 @@ func (g Gauge) Value() float64 {
 	if g.value == nil {
 		return 0
 	}
-	return clampValue(*g.value, g.lo, g.hi)
-}
-
-// state is what a gauge keeps from one frame to the next: whether the needle
-// has started, whether a value is waiting for OnChange, and whether a value
-// was written between frames, which the next build reports as changed.
-type state struct {
-	initDone bool
-	changed  bool
-	pending  bool
-	pointer  pointerState
+	return clampValue(g.value.Get(), g.lo, g.hi)
 }
 
 // dial is the distances a gauge is drawn by, in the element's local axes.
@@ -594,7 +584,7 @@ func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
 }
 
 // inkGlass tints a filled arc. The groove supplies its edge lighting.
-func inkGlass(cfg config, g dial, tint ui.Color) ui.Material {
+func inkGlass(cfg config, g dial, tint sty.Color) ui.Material {
 	switch cfg.skin {
 	case chart.SkinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: tint}
@@ -611,7 +601,7 @@ func inkGlass(cfg config, g dial, tint ui.Color) ui.Material {
 
 // needleGlass is the material the needle is made of, a lens a little shallower
 // than the band's: a blade has little room to bend what is behind it.
-func needleGlass(cfg config, tint ui.Color) ui.Material {
+func needleGlass(cfg config, tint sty.Color) ui.Material {
 	switch cfg.skin {
 	case chart.SkinLiquid:
 		return glass.Glass{Style: glass.Clear, Tint: tint}
@@ -639,7 +629,9 @@ func paintGlass(p *ui.Painter, path *ui.Path, box ui.Rect, radii [4]float32, m u
 // Use c.Key(id) before construction when the gauge needs a stable key. Bounds
 // that are equal are widened by one, so that the dial has a scale; bounds that
 // are NaN or infinite become 0 and 100.
-func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
+func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
+	c := ui.Current()
+
 	cfg := config{
 		start:      135,
 		sweep:      270,
@@ -682,8 +674,7 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 	cfg.major = max(0, min(12, cfg.major))
 	cfg.minor = max(0, min(10, cfg.minor))
 
-	t := theme.Resolve(c)
-	flatCard := face.FlatFill(c, t.Card)
+	readTheme := theme.Track(c)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -696,20 +687,20 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 			plotH = 220
 		}
 	}
-	radius := cfg.radius
-	if radius <= 0 {
-		radius = t.Radius * 1.4
+	radius := func(t theme.Theme) float32 {
+		if cfg.radius > 0 {
+			return cfg.radius
+		}
+		return t.Radius * 1.4
 	}
 
-	el := ui.Column(c).FillWidth().Shrink(0).TextColor(t.Foreground)
+	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
-		chart.ApplyFrame(c, el, t, radius, cfg.skin, cfg.custom)
-		el.Padding(spacing).Gap(spacing * 0.85).Clip()
+		chart.ApplyFrame(el, readTheme, radius, cfg.skin, cfg.custom)
+		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
 	} else {
-		el.Gap(spacing * 0.75)
+		el.Style(sty.Gap(spacing * 0.75))
 	}
-
-	st := ui.Local(el, "gg:gauge-state", func() state { return state{} })
 
 	name := cfg.name
 	if name == "" {
@@ -722,9 +713,11 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 		name = "Gauge"
 	}
 
-	tint := cfg.tint
-	if tint == ui.Transparent {
-		tint = t.Progress
+	tintFor := func(t theme.Theme) sty.Color {
+		if cfg.tint.A > 0 {
+			return cfg.tint
+		}
+		return t.Progress
 	}
 	fmtVal := cfg.format
 	if fmtVal == nil {
@@ -745,33 +738,20 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 	}
 
 	var dialEl ui.Element
-	// setValue writes a value chosen by the pointer or the keys: snap it,
-	// keep it in range, and report whether it moved. The element it is
-	// written on is told in the build that follows, so that a key handled
-	// between frames never touches a handle that has expired.
-	setValue := func(v float64) bool {
-		if cfg.disabled {
-			return false
-		}
+	reading := func() float64 { return clampValue(value.Get(), lo, hi) }
+	commit := func(v float64) {
 		v = clampValue(v, lo, hi)
 		if cfg.step > 0 {
 			v = snapToStep(v, lo, hi, cfg.step)
 		}
-		if math.Abs(v-*value) <= max(1e-9, math.Abs(hi-lo)*1e-6) {
-			return false
+		if math.Abs(v-value.Peek()) <= max(1e-9, math.Abs(hi-lo)*1e-6) {
+			return
 		}
-		*value = v
-		return true
-	}
-	// commit is setValue for a value chosen in this build, where the dial's
-	// element is at hand to mark changed and to re-read.
-	commit := func(v float64) {
-		if setValue(v) {
-			dialEl.SetChanged().Range(lo, hi, *value).Value(accessValue(*value))
-			el.SetChanged() // the card is the element the caller holds
-			if st != nil {
-				st.changed = true
-			}
+		value.Set(v)
+		dialEl.SetChanged()
+		el.SetChanged()
+		if cfg.onChange != nil {
+			cfg.onChange(v)
 		}
 	}
 
@@ -783,13 +763,13 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 				titleSize = 13.5
 				descSize = 11.5
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(10)).Children(func() {
+				ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
 					if cfg.title != "" {
-						ui.Text(c, cfg.title).FontSize(titleSize).FontWeight(600).TextColor(t.Foreground)
+						ui.Text(cfg.title).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 					}
 					if cfg.description != "" {
-						ui.Text(c, cfg.description).FontSize(descSize).TextColor(t.MutedText)
+						ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					}
 				})
 				if cfg.headerAction != nil {
@@ -798,39 +778,32 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 			})
 		}
 
+		dialEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH)).
+			Label(name).Range(lo, hi, reading).Value(func() string { return accessValue(reading()) })
+		enabled := cfg.interactive && !cfg.disabled
 		if cfg.interactive {
-			dialEl = ui.Box(c).FillWidth().Height(plotH).
-				Focusable().FocusRing(false).
-				Role(ui.RoleSlider).Label(name).
-				Range(lo, hi, clampValue(*value, lo, hi)).
-				Value(accessValue(*value))
+			dialEl.Focusable().FocusRing(false).Role(ui.RoleSlider).Disabled(cfg.disabled)
 			if cfg.step > 0 {
 				dialEl.Step(cfg.step)
 			}
-			if cfg.disabled {
-				dialEl.Disabled(true)
-			} else {
-				dialEl.Cursor(ui.CursorPointer)
-			}
 		} else {
-			dialEl = ui.Box(c).FillWidth().Height(plotH).
-				Role(ui.RoleProgress).Label(name).
-				Range(lo, hi, clampValue(*value, lo, hi)).
-				Value(accessValue(*value))
+			dialEl.Role(ui.RoleProgress)
 		}
-
-		// A drag across the dial, or a click anywhere on it, sets the value
-		// by the angle the pointer makes with the hub.
-		if cfg.interactive && !cfg.disabled {
-			dialEl.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind != ui.InputKeyDown || ev.Mods&^ui.Shift != 0 {
+		held := false
+		needle := ui.NewAnimated(0, needleSpring)
+		active := ui.NewSignal(false)
+		feedback := newFeedback()
+		if enabled {
+			dialEl.Style(sty.Cursor(sty.CursorPointer))
+			dialEl.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods&^ui.Shift != 0 {
 					return false
 				}
 				step := nudge
 				if ev.Mods&ui.Shift != 0 {
 					step *= 10
 				}
-				v := *value
+				v := value.Peek()
 				switch ev.Key {
 				case ui.KeyLeft, ui.KeyDown:
 					v -= step
@@ -847,83 +820,101 @@ func New(c *ui.Context, value *float64, lo, hi float64, opts ...Option) Gauge {
 				default:
 					return false
 				}
-				if setValue(v) && st != nil {
-					st.changed, st.pending = true, true
-				}
+				commit(v)
 				return true
 			})
 		}
-		if st != nil && st.pending {
-			st.pending = false
-			dialEl.SetChanged()
-			el.SetChanged() // the card is the element the caller holds
+		// Sample local coordinates from the current committed dial, including
+		// a drag that continues outside the element.
+		var lightPtr light.PointerState
+		lightAlpha := ui.AnimateTo(func() float32 { return motion.Bool(active.Get()) }, motion.Color)
+		point := func(x, y float32) {
+			lightPtr.X, lightPtr.Y = x, y
+			active.Set(true)
+			if enabled {
+				bounds := dialEl.LayoutBounds()
+				f, valid := fractionAt(dialFor(bounds.W, bounds.H, cfg.small), cfg, x, y)
+				v := lo + (hi-lo)*float64(f)
+				if valid && held {
+					commit(v)
+				}
+				if cfg.step > 0 {
+					f = fractionAtValue(snapToStep(v, lo, hi, cfg.step), lo, hi)
+				}
+				feedback.aim(f, valid, held, cfg.animated)
+			}
+			dialEl.Repaint()
 		}
-
-		animate := cfg.animated && !c.Preferences().ReduceMotion
-		var feedback dialFeedback
-		var held bool
-		if cfg.interactive && !cfg.disabled {
-			bounds := dialEl.LayoutBounds()
-			g := dialFor(bounds.W, bounds.H, cfg.small)
-			px, py, over := dialEl.PointerPosition()
-			button, pressed := dialEl.PressedButton()
-			held = pressed && button == 0
-			clicked := dialEl.Clicked()
-			f, valid := fractionAt(g, cfg, px, py)
-			preview := lo + (hi-lo)*float64(f)
-			if valid && (held || clicked) {
-				commit(preview)
-			}
-			if cfg.step > 0 {
-				f = fractionAtValue(snapToStep(preview, lo, hi, cfg.step), lo, hi)
-			}
-			var pointer *pointerState
-			if st != nil {
-				pointer = &st.pointer
-			}
-			feedback = trackDialPointer(dialEl, pointer, f, valid && (over || held), held, animate)
-		} else if st != nil {
-			st.pointer.active = false
-		}
-
-		// The needle follows the value on a spring; at first sight it swings
-		// up from the lower bound as a dashboard's does.
-		target := fractionAtValue(clampValue(*value, lo, hi), lo, hi)
-		frac := target
-		entry := float32(1)
-		if animate {
-			if st != nil && !st.initDone {
-				st.initDone = true
-				dialEl.Jump("gg:gauge-frac", 0)
-			}
-			spring := needleSpring
-			if held {
-				spring = dragSpring
-			}
-			frac = dialEl.AnimateTo("gg:gauge-frac", target, spring)
-			entry = motion.Enter(dialEl, "gg:gauge-enter", ui.Animation{
-				Duration: 620 * time.Millisecond,
-				Ease:     ui.EaseOut,
+		if enabled || effectiveLightMode(cfg) == light.Pointer {
+			dialEl.OnPointerMove(point).OnHover(func(in bool) {
+				active.Set(in)
+				if !in && !held {
+					feedback.aim(0, false, false, cfg.animated)
+				}
 			})
 		}
-
-		focus := dialEl.AnimateTo("gg:gauge-focus",
-			motion.Bool(cfg.interactive && !cfg.disabled && dialEl.FocusVisible()), fade)
-		lightPtr := light.Track(dialEl, effectiveLightMode(cfg) == light.Pointer)
-		reading := clampValue(*value, lo, hi)
-
+		if enabled {
+			dialEl.OnPointer(func(e ui.PointerEvent) {
+				switch e.Kind {
+				case ui.PointerPress:
+					held = e.Button == 0
+				case ui.PointerMove:
+					if !held {
+						return
+					}
+				case ui.PointerRelease, ui.PointerCancel:
+					held = false
+					if e.Kind == ui.PointerCancel || !active.Peek() {
+						feedback.aim(0, false, false, cfg.animated)
+						return
+					}
+				}
+				point(e.X, e.Y)
+			})
+		}
+		ui.Watch(reading, func(v, _ float64) {
+			f := fractionAtValue(v, lo, hi)
+			switch {
+			case !cfg.animated:
+				needle.Jump(f)
+			case held:
+				needle.Animate(f, dragSpring)
+			default:
+				needle.Animate(f, needleSpring)
+			}
+		})
+		entry := ui.NewAnimated(1, fade)
+		if cfg.animated {
+			entry = motion.Enter(dialEl, ui.Animation{Duration: 620 * time.Millisecond, Ease: ui.EaseOut})
+		}
+		focus := ui.AnimateTo(func() float32 { return motion.Bool(dialEl.FocusVisible()) }, fade)
+		ui.Effect(func() {
+			readTheme()
+			c.Preferences()
+			needle.Get()
+			entry.Get()
+			focus.Get()
+			lightAlpha.Get()
+			feedback.fraction.Get()
+			feedback.visible.Get()
+			feedback.press.Get()
+			value.Get()
+			dialEl.Repaint()
+		})
 		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			lightPtr.Strength = lightAlpha.Peek()
+			flatCard := t.Card
+			if p.Preferences().ReduceTransparency {
+				bg := p.Theme().Background
+				bg.A = 255
+				flatCard = flatCard.Over(bg)
+			}
 			drawGauge(p, r, t, flatCard, cfg, dialFor(r.W, r.H, cfg.small),
-				frac, entry, focus, feedback, lightPtr, reading, tint, fmtVal, fromZone, showProgress)
+				needle.Peek(), entry.Peek(), focus.Peek(), feedback.sample(), lightPtr,
+				clampValue(value.Peek(), lo, hi), tintFor(t), fmtVal, fromZone, showProgress)
 		})
 	})
-
-	if st != nil && st.changed {
-		st.changed = false
-		if cfg.onChange != nil {
-			cfg.onChange(clampValue(*value, lo, hi))
-		}
-	}
 
 	return Gauge{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
 }
@@ -951,8 +942,8 @@ func showBezelTicksFor(cfg config) bool {
 }
 
 // drawGauge paints the scale and the needle of one gauge.
-func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint ui.Color,
+func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard sty.Color, cfg config, g dial,
+	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint sty.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	if r.W <= 0 || r.H <= 0 || g.radius < 8 {
@@ -1011,8 +1002,8 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 			} else {
 				paintBand(p, dialBox, g.bandInner, g.bandOuter, start, end, bandPaint{
 					angle: 170, midAt: 0.45, mid: tint,
-					start: theme.Mix(tint, ui.RGB(255, 255, 255), 80),
-					end:   theme.Mix(tint, ui.RGB(0, 0, 0), 88),
+					start: theme.Mix(tint, sty.RGB(255, 255, 255), 80),
+					end:   theme.Mix(tint, sty.RGB(0, 0, 0), 88),
 				})
 			}
 		} else {
@@ -1101,7 +1092,7 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 		if cfg.skin != chart.SkinSolid && cfg.skin != chart.SkinCustom {
 			color = t.Ring.Alpha(0.55)
 		}
-		p.Stroke(ring, color.Alpha(focus), g.radius+1, 2)
+		p.Border(ring, color.Alpha(focus), 2, g.radius+1)
 	}
 }
 
@@ -1109,8 +1100,8 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg c
 // glass disc with a machined rim and bezel ticks, a recessed rounded groove,
 // a glowing progress arc with no needle by default, a centered numeric value,
 // and the status label in the lower opening.
-func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cfg config, g dial,
-	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint ui.Color,
+func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard sty.Color, cfg config, g dial,
+	frac, entry, focus float32, feedback dialFeedback, lightPtr light.PointerState, reading float64, tint sty.Color,
 	fmtVal func(float64) string, fromZone, showProgress bool,
 ) {
 	cx, cy := r.X+g.cx, r.Y+g.cy
@@ -1145,7 +1136,7 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 			shadowArc := arcPath(cx, cy, shadowR, start, trackEnd).Cap(ui.RoundCap)
 			shadowCol := t.WellShade.Alpha(0.10)
 			if t.Dark {
-				shadowCol = ui.RGBA(4, 10, 18, 0.24)
+				shadowCol = sty.RGBA(4, 10, 18, 0.24)
 			}
 			p.StrokePath(shadowArc, trackW*1.15, shadowCol)
 		}
@@ -1160,7 +1151,7 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 		// Main dark recessed channel.
 		channelColor := t.Muted.Alpha(0.76)
 		if t.Dark {
-			channelColor = ui.RGBA(6, 11, 18, 0.58)
+			channelColor = sty.RGBA(6, 11, 18, 0.58)
 		}
 		if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
 			channelColor = theme.Mix(t.Muted, t.Background, 70)
@@ -1172,7 +1163,7 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 			Angle: 180,
 			Stops: []ui.GradientStop{
 				{Color: t.WellShade.Alpha(0.32), At: 0},
-				{Color: ui.Transparent, At: 0.48},
+				{Color: sty.Transparent, At: 0.48},
 				{Color: t.WellRim.Alpha(0.15), At: 1},
 			},
 		})
@@ -1234,14 +1225,14 @@ func drawArcGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard ui.Color, cf
 		if cfg.skin != chart.SkinSolid && cfg.skin != chart.SkinCustom {
 			color = t.Ring.Alpha(0.55)
 		}
-		p.Stroke(ring, color.Alpha(focus), rad+1, 2)
+		p.Border(ring, color.Alpha(focus), 2, rad+1)
 	}
 }
 
 // drawArcDisc paints the circular glass body of an Arc gauge across Solid,
 // Liquid, Lens, and custom skins, with an opaque fallback for Reduce
 // Transparency.
-func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
+func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard sty.Color, cfg config,
 	cx, cy, rad float32, dialBox ui.Rect, dialRadii [4]float32,
 ) {
 	prefs := p.Preferences()
@@ -1276,11 +1267,11 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 		// Subtle smoked depth and upper-left glass reflection so the dial
 		// stays legible over vivid or high-contrast backgrounds.
 		clipDial(p, cx, cy, max(0, rad-max(t.Hairline, 0.5)), func() {
-			centerTint := ui.RGBA(255, 255, 255, 0.08)
-			edgeTint := ui.RGBA(18, 24, 34, 0.14)
+			centerTint := sty.RGBA(255, 255, 255, 0.08)
+			edgeTint := sty.RGBA(18, 24, 34, 0.14)
 			if t.Dark {
-				centerTint = ui.RGBA(14, 22, 32, 0.24)
-				edgeTint = ui.RGBA(8, 14, 22, 0.44)
+				centerTint = sty.RGBA(14, 22, 32, 0.24)
+				edgeTint = sty.RGBA(8, 14, 22, 0.44)
 			}
 			p.FillRadialGradient(dialBox, ui.RadialGradient{
 				Center: ui.Point{X: 0.5, Y: 0.44},
@@ -1296,8 +1287,8 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 				Stops: []ui.GradientStop{
 					{Color: t.Rim.Alpha(0.18), At: 0},
 					{Color: t.Rim.Alpha(0.06), At: 0.24},
-					{Color: ui.Transparent, At: 0.48},
-					{Color: ui.Transparent, At: 0.78},
+					{Color: sty.Transparent, At: 0.48},
+					{Color: sty.Transparent, At: 0.78},
 					{Color: t.Rim.Alpha(0.08), At: 1},
 				},
 			}, 0)
@@ -1308,18 +1299,18 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard ui.Color, cfg config,
 	rimW := clamp(rad*0.013, 1, 1.8)
 	paintBand(p, dialBox, rad-rimW, rad, 0, 2*math.Pi, bandPaint{
 		angle: 145, midAt: 0.35, extraAt: 0.62,
-		start: ui.RGBA(230, 244, 255, 0.62), mid: ui.RGBA(220, 238, 255, 0.28),
-		extra: t.Edge.Alpha(0.34), end: ui.RGBA(226, 242, 255, 0.36),
+		start: sty.RGBA(230, 244, 255, 0.62), mid: sty.RGBA(220, 238, 255, 0.28),
+		extra: t.Edge.Alpha(0.34), end: sty.RGBA(226, 242, 255, 0.36),
 	})
 	innerBezelR := rad - clamp(rad*0.072, 4.5, 8.5)
 	if innerBezelR > 8 {
 		bezelLine := t.Edge.Alpha(0.32)
 		if t.Dark {
-			bezelLine = ui.RGBA(210, 232, 250, 0.24)
+			bezelLine = sty.RGBA(210, 232, 250, 0.24)
 		}
 		lineW := max(0.65, t.Hairline)
 		r := innerBezelR + lineW*0.5
-		p.Stroke(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, bezelLine, r, lineW)
+		p.Border(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, bezelLine, lineW, r)
 	}
 }
 
@@ -1346,7 +1337,7 @@ func drawBezelTicks(p *ui.Painter, t theme.Theme, cx, cy, rad float32) {
 	majorAlpha := float32(0.42)
 	tickCol := t.Foreground
 	if t.Dark {
-		tickCol = ui.RGB(224, 238, 252)
+		tickCol = sty.RGB(224, 238, 252)
 		minorAlpha = 0.32
 		majorAlpha = 0.56
 	}
@@ -1404,7 +1395,7 @@ func drawArcZones(p *ui.Painter, t theme.Theme, cfg config,
 // internal/light when a light effect or glow is active, or a clean flat arc
 // when glow is explicitly disabled.
 func drawArcProgress(p *ui.Painter, r ui.Rect, cx, cy, rad, trackR, arcW, start, end float32,
-	tint ui.Color, cfg config, lightPtr light.PointerState, tipFlare, dark bool,
+	tint sty.Color, cfg config, lightPtr light.PointerState, tipFlare, dark bool,
 ) {
 	mode := effectiveLightMode(cfg)
 	if mode != light.None {
@@ -1439,7 +1430,7 @@ func drawArcProgress(p *ui.Painter, r ui.Rect, cx, cy, rad, trackR, arcW, start,
 	span := end - start
 	leadStart := start + span*0.25
 	if end > leadStart+1e-4 {
-		core := theme.Mix(tint, ui.RGB(255, 255, 255), 48)
+		core := theme.Mix(tint, sty.RGB(255, 255, 255), 48)
 		p.StrokePath(arcPath(cx, cy, trackR, leadStart, end).Cap(ui.RoundCap),
 			max(1.2, arcW*0.36), core.Alpha(0.72))
 	}
@@ -1460,51 +1451,38 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 		if rad >= 34 {
 			medR := clamp(rad*0.225, 15, 34)
 			medBox := ui.Rect{X: cx - medR, Y: medCY - medR, W: 2 * medR, H: 2 * medR}
-			var medFill, medRim ui.Color
+			var medFill, medRim sty.Color
 			if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
 				medFill = theme.Mix(t.Muted, t.Background, 55)
 				medRim = t.Edge.Alpha(0.45)
 			} else if t.Dark {
-				medFill = ui.RGBA(215, 232, 250, 0.11)
-				medRim = ui.RGBA(225, 240, 255, 0.22)
+				medFill = sty.RGBA(215, 232, 250, 0.11)
+				medRim = sty.RGBA(225, 240, 255, 0.22)
 			} else {
-				medFill = ui.RGBA(20, 32, 48, 0.065)
+				medFill = sty.RGBA(20, 32, 48, 0.065)
 				medRim = t.Edge.Alpha(0.28)
 			}
 			p.Fill(medBox, medFill, medR)
-			p.Stroke(medBox, medRim, medR, max(0.7, t.Hairline))
+			p.Border(medBox, medRim, max(0.7, t.Hairline), medR)
 		}
 
 		// Centered value (with optional small caption above it).
-		valSpan := ui.Span{
-			Text:     fmtVal(reading),
-			Size:     clamp(rad*0.215, 12.5, 32),
-			Weight:   500,
-			Color:    t.Foreground,
-			Features: "tnum",
-		}
-		vw, vh := p.MeasureText(0, valSpan)
+		valSpan := ui.Span{Text: fmtVal(reading), Style: sty.Of(sty.FontSize(clamp(rad*0.215, 12.5, 32)), sty.FontWeight(500), sty.TextColor(t.Foreground), sty.FontFeatures("tnum"))}
+		vw, vh := chart.Measure(p, 0, valSpan)
 		maxValW := rad * 0.85
 		if vw > maxValW && vw > 0 {
-			valSpan.Size *= maxValW / vw
-			vw, vh = p.MeasureText(0, valSpan)
+			resizeLabel(&valSpan, maxValW/vw)
+			vw, vh = chart.Measure(p, 0, valSpan)
 		}
 
 		valY := medCY - vh/2
 		if cfg.caption != "" && rad >= 38 {
-			capSpan := ui.Span{
-				Text:          strings.ToUpper(cfg.caption),
-				Size:          clamp(rad*0.095, 8.5, 11.5),
-				Weight:        600,
-				Color:         secondary,
-				LetterSpacing: 1,
-			}
-			cw, ch := p.MeasureText(0, capSpan)
+			capSpan := ui.Span{Text: strings.ToUpper(cfg.caption), Style: sty.Of(sty.FontSize(clamp(rad*0.095, 8.5, 11.5)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))}
+			cw, ch := chart.Measure(p, 0, capSpan)
 			if cw > rad*0.95 && cw > 0 {
 				s := (rad * 0.95) / cw
-				capSpan.Size *= s
-				capSpan.LetterSpacing *= s
-				cw, ch = p.MeasureText(0, capSpan)
+				resizeLabel(&capSpan, s)
+				cw, ch = chart.Measure(p, 0, capSpan)
 			}
 			gap := max(2, rad*0.03)
 			totalH := ch + gap + vh
@@ -1520,17 +1498,12 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 			bottomText = cfg.unit
 		}
 		if bottomText != "" && rad >= 30 {
-			lblSpan := ui.Span{
-				Text:   bottomText,
-				Size:   clamp(rad*0.16, 10.5, 21),
-				Weight: 400,
-				Color:  secondary,
-			}
-			lw, lh := p.MeasureText(0, lblSpan)
+			lblSpan := ui.Span{Text: bottomText, Style: sty.Of(sty.FontSize(clamp(rad*0.16, 10.5, 21)), sty.FontWeight(400), sty.TextColor(secondary))}
+			lw, lh := chart.Measure(p, 0, lblSpan)
 			maxLblW := rad * 1.10
 			if lw > maxLblW && lw > 0 {
-				lblSpan.Size *= maxLblW / lw
-				lw, lh = p.MeasureText(0, lblSpan)
+				resizeLabel(&lblSpan, maxLblW/lw)
+				lw, lh = chart.Measure(p, 0, lblSpan)
 			}
 			lblY := cy + rad*0.48 - lh/2
 			p.RichText(cx-lw/2, lblY, 0, lblSpan)
@@ -1589,8 +1562,8 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 			tint := color.Alpha(zoneAlpha * float32(color.A) / 255)
 			paintGlass(p, path, box, radii, inkGlass(cfg, g, tint))
 		} else {
-			light := theme.Mix(color, ui.RGB(255, 255, 255), 84)
-			dark := theme.Mix(color, ui.RGB(0, 0, 0), 86)
+			light := theme.Mix(color, sty.RGB(255, 255, 255), 84)
+			dark := theme.Mix(color, sty.RGB(0, 0, 0), 86)
 			alpha := zoneAlpha * float32(color.A) / 255
 			paintBand(p, box, g.bandInner, g.bandOuter, a0, a1, bandPaint{
 				angle: 180, midAt: 0.5,
@@ -1632,7 +1605,7 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 			p.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: h}, t.Rim.Alpha(0.45), 0)
 			p.Fill(ui.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h}, t.Shade.Alpha(0.10), 0)
 		})
-		p.Stroke(dialBox, t.Edge.Alpha(0.35), g.radius, h)
+		p.Border(dialBox, t.Edge.Alpha(0.35), h, g.radius)
 	}
 
 	// A reflection across the cover, from the upper left: what tells a
@@ -1643,8 +1616,8 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 			Stops: []ui.GradientStop{
 				{Color: t.Rim.Alpha(0.10), At: 0},
 				{Color: t.Rim.Alpha(0.16), At: 0.12},
-				{Color: ui.Transparent, At: 0.34},
-				{Color: ui.Transparent, At: 0.72},
+				{Color: sty.Transparent, At: 0.34},
+				{Color: sty.Transparent, At: 0.72},
 				{Color: t.Rim.Alpha(0.04), At: 1},
 			},
 		}, 0)
@@ -1653,8 +1626,8 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 	half := max(1, g.radius*0.012) * 0.5
 	paintBand(p, dialBox, g.radius-1-half, g.radius-1+half, 0, 2*math.Pi, bandPaint{
 		angle: 150, midAt: 0.28, extraAt: 0.58,
-		start: ui.RGBA(222, 240, 255, 0.48), mid: ui.RGBA(222, 240, 255, 0.27),
-		extra: t.Edge.Alpha(0.22), end: ui.RGBA(222, 240, 255, 0.19),
+		start: sty.RGBA(222, 240, 255, 0.48), mid: sty.RGBA(222, 240, 255, 0.27),
+		extra: t.Edge.Alpha(0.22), end: sty.RGBA(222, 240, 255, 0.19),
 	})
 }
 
@@ -1704,13 +1677,12 @@ func drawScaleLabels(p *ui.Painter, t theme.Theme, cfg config, g dial,
 	if cfg.major > 8 {
 		size = min(size, 11)
 	}
-	label := ui.Span{Size: size, Weight: 600, Features: "tnum",
-		Color: theme.Mix(t.Foreground, t.MutedText, 30).Alpha(entry)}
+	label := ui.Span{Text: "", Style: sty.Of(sty.FontSize(size), sty.FontWeight(600), sty.FontFeatures("tnum"), sty.TextColor(theme.Mix(t.Foreground, t.MutedText, 30).Alpha(entry)))}
 	placed := make([]ui.Rect, 0, cfg.major)
 	place := func(i int) {
 		f := float64(i) / float64(cfg.major-1)
 		label.Text = fmtVal(cfg.lo + (cfg.hi-cfg.lo)*f)
-		w, h := p.MeasureText(0, label)
+		w, h := chart.Measure(p, 0, label)
 		if w <= 0 || w > g.cx*2-4 || h > g.cy*2-4 {
 			return
 		}
@@ -1736,7 +1708,7 @@ func drawScaleLabels(p *ui.Painter, t theme.Theme, cfg config, g dial,
 
 // drawNeedle paints the tapered blade and its shadow.
 func drawNeedle(p *ui.Painter, t theme.Theme, cfg config, g dial,
-	cx, cy, angle float32, tint ui.Color,
+	cx, cy, angle float32, tint sty.Color,
 ) {
 	if g.tipR <= g.baseR+2 {
 		return
@@ -1751,8 +1723,8 @@ func drawNeedle(p *ui.Painter, t theme.Theme, cfg config, g dial,
 		p.FillPath(path, tint.Alpha(0.38))
 	} else {
 		deg := float64(angle) * 180 / math.Pi
-		light := theme.Mix(tint, ui.RGB(255, 255, 255), 72)
-		dark := theme.Mix(tint, ui.RGB(0, 0, 0), 80)
+		light := theme.Mix(tint, sty.RGB(255, 255, 255), 72)
+		dark := theme.Mix(tint, sty.RGB(0, 0, 0), 80)
 		p.FillPathGradient(path, ui.LinearGradient{
 			Angle: float32(deg) + 180,
 			Stops: []ui.GradientStop{
@@ -1798,7 +1770,7 @@ func needlePath(cx, cy float32, g dial, angle, dx, dy float32) *ui.Path {
 
 // drawHub paints the cap the needle turns on: a small pane of glass, its
 // center in the needle's tint.
-func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, tint ui.Color) {
+func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, tint sty.Color) {
 	box := ui.Rect{
 		X: cx - g.hubR, Y: cy - g.hubR,
 		W: 2 * g.hubR, H: 2 * g.hubR,
@@ -1808,7 +1780,7 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 	switch cfg.skin {
 	case chart.SkinLiquid:
 		glass.Glass{}.PaintMaterial(p, box, radii)
-		face.Draw(p, box, g.hubR, t.Hairline, ui.Transparent, t.Edge, []face.Line{
+		face.Draw(p, box, g.hubR, t.Hairline, sty.Transparent, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(0.5)},
 		}, 1)
 	case chart.SkinLens:
@@ -1816,7 +1788,7 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 			Style: liquid.Clear, Refraction: g.hubR * 0.6,
 			Bezel: g.hubR * 0.55, Specular: true,
 		}.PaintMaterial(p, box, radii)
-		face.Draw(p, box, g.hubR, t.Hairline, ui.Transparent, t.Edge, []face.Line{
+		face.Draw(p, box, g.hubR, t.Hairline, sty.Transparent, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(0.6)},
 		}, 1)
 	default:
@@ -1827,7 +1799,7 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 	}
 	dot := max(2.4, g.hubR*0.3)
 	p.Fill(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, tint.Alpha(0.92), dot)
-	p.Stroke(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, t.Rim.Alpha(0.4), dot, max(0.7, t.Hairline*1.4))
+	p.Border(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, t.Rim.Alpha(0.4), max(0.7, t.Hairline*1.4), dot)
 
 	// A glint on the hub's upper left, as a machined cap has.
 	glint := max(0.8, g.hubR*0.14)
@@ -1840,7 +1812,7 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 // drawReadout sets the value in a frosted inset. The caption and unit are
 // secondary so the value stays legible in compact dials and at any sweep.
 func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float32,
-	reading float64, tint ui.Color, fmtVal func(float64) string,
+	reading float64, tint sty.Color, fmtVal func(float64) string,
 ) {
 	box := ui.Rect{X: cx - radius, Y: cy - radius, W: 2 * radius, H: 2 * radius}
 	radii := [4]float32{radius, radius, radius, radius}
@@ -1854,7 +1826,7 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 		if glassy(cfg) {
 			glass.Blur{Radius: min(10, radius*0.16)}.PaintMaterial(p, box, radii)
 		}
-		light := theme.Mix(ui.RGB(245, 250, 255), tint, 80)
+		light := theme.Mix(sty.RGB(245, 250, 255), tint, 80)
 		p.FillGradient(box, ui.LinearGradient{
 			Angle: 155,
 			From:  theme.Mix(base, light, 78).Alpha(0.86),
@@ -1862,25 +1834,22 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 		}, radius)
 	}
 
-	p.Stroke(box, t.Edge.Alpha(0.42), radius, max(0.8, t.Hairline))
+	p.Border(box, t.Edge.Alpha(0.42), max(0.8, t.Hairline), radius)
 	half := max(0.9, radius*0.022) * 0.5
 	paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
 		angle: 155, midAt: 0.48,
-		start: ui.RGBA(235, 246, 255, 0.62), mid: ui.RGBA(235, 246, 255, 0.24),
-		end: ui.RGBA(235, 246, 255, 0.09),
+		start: sty.RGBA(235, 246, 255, 0.62), mid: sty.RGBA(235, 246, 255, 0.24),
+		end: sty.RGBA(235, 246, 255, 0.09),
 	})
 
 	secondary := theme.Mix(t.Foreground, t.MutedText, 25)
 	var lines []ui.Span
 	if cfg.caption != "" && radius >= 22 {
-		lines = append(lines, ui.Span{Text: strings.ToUpper(cfg.caption), Size: clamp(radius*0.16, 8.5, 11),
-			Weight: 600, Color: secondary, LetterSpacing: 1})
+		lines = append(lines, ui.Span{Text: strings.ToUpper(cfg.caption), Style: sty.Of(sty.FontSize(clamp(radius*0.16, 8.5, 11)), sty.FontWeight(600), sty.TextColor(secondary), sty.LetterSpacing(1))})
 	}
-	lines = append(lines, ui.Span{Text: fmtVal(reading), Size: clamp(radius*0.74, 10, 48),
-		Weight: 700, Color: t.Foreground, Features: "tnum"})
+	lines = append(lines, ui.Span{Text: fmtVal(reading), Style: sty.Of(sty.FontSize(clamp(radius*0.74, 10, 48)), sty.FontWeight(700), sty.TextColor(t.Foreground), sty.FontFeatures("tnum"))})
 	if cfg.unit != "" && radius >= 16 {
-		lines = append(lines, ui.Span{Text: cfg.unit, Size: clamp(radius*0.20, 8, 14),
-			Weight: 500, Color: secondary})
+		lines = append(lines, ui.Span{Text: cfg.unit, Style: sty.Of(sty.FontSize(clamp(radius*0.20, 8, 14)), sty.FontWeight(500), sty.TextColor(secondary))})
 	}
 
 	gap := min(3, radius*0.045)
@@ -1888,16 +1857,15 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 	height := gap * float32(len(lines)-1)
 	for i, line := range lines {
 		available := radius * 1.38
-		if line.Weight == 700 {
+		if sty.Resolve(line.Style).FontWeight() == 700 {
 			available = radius * 1.73
 		}
-		w, h := p.MeasureText(0, line)
+		w, h := chart.Measure(p, 0, line)
 		if w > available {
 			scale := available / w
-			line.Size *= scale
-			line.LetterSpacing *= scale
+			resizeLabel(&line, scale)
 			lines[i] = line
-			w, h = p.MeasureText(0, line)
+			w, h = chart.Measure(p, 0, line)
 		}
 		widths[i], heights[i] = w, h
 		height += h
@@ -2044,4 +2012,11 @@ func appendArc(p *ui.Path, cx, cy, r, a0, a1 float32) {
 		p.CubeTo(float32(c1x), float32(c1y), float32(c2x), float32(c2y), float32(x1), float32(y1))
 		cur = next
 	}
+}
+
+// resizeLabel keeps the letter spacing proportional when a readout has
+// to fit inside the glass disc.
+func resizeLabel(span *ui.Span, scale float32) {
+	style := sty.Resolve(span.Style)
+	span.Style = sty.Of(span.Style, sty.FontSize(style.FontSize()*scale), sty.LetterSpacing(style.LetterSpacing()*scale))
 }

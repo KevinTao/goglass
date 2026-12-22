@@ -1,8 +1,8 @@
 // Package sidebar draws Solid Glass's sidebar — titled groups, submenus, and a
 // pane that slides to the item chosen — for mygo's native UI.
 //
-//	s := 0
-//	sidebar.NewSections(c, &s, []sidebar.Section{
+//	s := ui.NewSignal(0)
+//	sidebar.NewSections(s, []sidebar.Section{
 //		{Title: "Start", Items: []sidebar.Item{
 //			{Label: "Overview", Leading: grid},
 //		}},
@@ -13,18 +13,14 @@
 //				{Label: "Fields", Leading: field},
 //			}},
 //		}},
-//	}).Width(208)
-//	switch s {
-//	case 0:
-//		app.overview(c)
-//	…
-//	}
+//	}).Style(sty.Width(208))
+//	ui.DynamicOn(s.Get, app.page)
 //
 // New is the same rail with one untitled section. A Section's Title is read as
 // a heading, or "" joins it to what is above. An item with Children is a
 // submenu: a click or Right opens it, a click or Left closes it, and its
 // chevron turns as it does; DefaultOpen shows its children first. The index in
-// *selected counts every item depth first, children included, so opening a
+// selected counts every item depth first, children included, so opening a
 // submenu leaves the choice's index alone.
 //
 // The rail is the design system's tray by default: a muted groove with a pane
@@ -54,6 +50,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -113,8 +110,8 @@ type Item struct {
 	// itself is chosen like any other.
 	Children []Item
 	// Open optionally controls a submenu's expanded state externally. When
-	// non-nil, the sidebar reads and writes *Open instead of internal state.
-	Open *bool
+	// non-nil, the sidebar reads and writes Open instead of internal state.
+	Open *ui.Signal[bool]
 	// DefaultOpen shows the children of a submenu the first time the rail is
 	// built. The state is the rail's after that (ignored when Open is non-nil).
 	DefaultOpen bool
@@ -133,7 +130,7 @@ type Section struct {
 
 // Labels makes items of labels alone, for the common rail:
 //
-//	sidebar.New(c, &s, sidebar.Labels("Overview", "Buttons", "Cards"))
+//	sidebar.New(s, sidebar.Labels("Overview", "Buttons", "Cards"))
 func Labels(labels ...string) []Item {
 	items := make([]Item, len(labels))
 	for i, label := range labels {
@@ -165,7 +162,7 @@ func Solid(solid bool) Option {
 // near their edges, with the plugin's rim. Behaviour, sizes, type and
 // accessibility are unchanged.
 //
-//	sidebar.New(c, &s, items, sidebar.Liquid(true))
+//	sidebar.New(s, items, sidebar.Liquid(true))
 func Liquid(liquid bool) Option {
 	return optionFunc(func(cfg *config) {
 		if liquid {
@@ -180,7 +177,7 @@ func Liquid(liquid bool) Option {
 // reference implementation's optics: a frosted rail, and a clearer pane that
 // slides on it.
 //
-//	sidebar.New(c, &s, items, sidebar.Lens(true))
+//	sidebar.New(s, items, sidebar.Lens(true))
 func Lens(lens bool) Option {
 	return optionFunc(func(cfg *config) {
 		if lens {
@@ -199,7 +196,7 @@ type Face func(t theme.Theme) (rail, pane ui.Material)
 // another glass: goglass's liquid package, a tuned glass plugin, or a material
 // that follows the window's own appearance.
 //
-//	sidebar.New(c, &s, items, sidebar.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material) {
+//	sidebar.New(s, items, sidebar.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material) {
 //		return glass.Glass{Style: glass.Regular}, glass.Glass{Style: glass.Clear}
 //	}))
 func LiquidWith(face Face) Option {
@@ -221,7 +218,7 @@ func Collapsed(collapsed bool) Option {
 // concentrically (itemRadius + pad), and adds slightly more horizontal item
 // padding. It is true by default; pass Pill(false) for rounded rectangles.
 //
-//	sidebar.New(c, &s, items, sidebar.Pill(false))
+//	sidebar.New(s, items, sidebar.Pill(false))
 func Pill(pill bool) Option {
 	return optionFunc(func(cfg *config) { cfg.pill = pill })
 }
@@ -240,7 +237,7 @@ func ItemIDs(ids []string) Option {
 }
 
 // OnChange runs fn with the index of the item chosen, as the pointer or the
-// keys choose another. The app can read the same change with Changed on the
+// keys choose another. The app can read the same change with OnChange on the
 // returned rail.
 func OnChange(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
@@ -273,13 +270,16 @@ type config struct {
 	onToggle  func(int, bool)
 }
 
-// Sidebar is a built sidebar. It is a ui.Element — the tree — so Changed,
+// Sidebar is a built sidebar. It is a ui.Element — the tree — so OnChange,
 // Focused and the rest of mygo's API still apply to it. Its items are read by
 // assistive technology as a tree, each with the role of a tree item.
 type Sidebar struct {
+	pane *state
+	tree *ui.Signal[*tree]
+
 	ui.Element
 	cfg      config
-	selected *int
+	selected *ui.Signal[int]
 }
 
 // Selected returns the index of the item chosen.
@@ -287,7 +287,7 @@ func (s Sidebar) Selected() int {
 	if s.selected == nil {
 		return 0
 	}
-	return *s.selected
+	return s.selected.Get()
 }
 
 // metrics are the distances a size is laid out by, in DIPs.
@@ -337,20 +337,19 @@ const (
 	jellySpeed    = 0.00035
 )
 
-// New builds a sidebar of items, of which *selected is the index of the item
-// chosen. It is NewSections with one untitled section. Use c.Key(id) before
-// construction when the rail needs a stable key.
-func New(c *ui.Context, selected *int, items []Item, opts ...Option) Sidebar {
-	return NewSections(c, selected, []Section{{Items: items}}, opts...)
+// New builds a sidebar of items, where selected holds the index of the item
+// chosen. It is NewSections with one untitled section.
+func New(selected *ui.Signal[int], items []Item, opts ...Option) Sidebar {
+	return NewSections(selected, []Section{{Items: items}}, opts...)
 }
 
-// NewSections builds a sidebar of titled sections, of which *selected is the
+// NewSections builds a sidebar of titled sections, where selected holds the
 // index of the item chosen. The index counts every item in order, depth first,
 // including the children of a submenu that is closed: the rail's items keep
 // their indexes as submenus open and close.
 //
-//	page := 0
-//	sidebar.NewSections(c, &page, []sidebar.Section{
+//	page := ui.NewSignal(0)
+//	sidebar.NewSections(page, []sidebar.Section{
 //		{Title: "Navigate", Items: []sidebar.Item{
 //			{Label: "Overview", Leading: grid},
 //		}},
@@ -361,8 +360,9 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Sidebar {
 //				{Label: "Fields", Leading: field},
 //			}},
 //		}},
-//	}).Width(196)
-func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Option) Sidebar {
+//	}).Style(sty.Width(196))
+func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) Sidebar {
+	c := ui.Current()
 	cfg := config{size: MD, name: "Navigation", pill: true}
 	for _, o := range opts {
 		if o != nil {
@@ -374,269 +374,376 @@ func NewSections(c *ui.Context, selected *int, sections []Section, opts ...Optio
 	}
 
 	tr := buildTree(sections, cfg.itemIDs)
-	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t)
-	if cfg.pill {
-		m.itemRadius = m.item / 2
-		m.radius = m.itemRadius + m.pad
-		if !cfg.collapsed {
-			m.padX += 3
+	readTheme := theme.Track(c)
+	resolvedMetrics := func(t theme.Theme) metrics {
+		m := metricsFor(cfg.size, t)
+		if cfg.pill {
+			m.itemRadius = m.item / 2
+			m.radius = m.itemRadius + m.pad
+			if !cfg.collapsed {
+				m.padX += 3
+			}
 		}
+		return m
 	}
-	rail := ui.Column(c).
-		Shrink(0).
-		Padding(m.pad).
-		Gap(m.gap).
-		Radius(m.radius).
-		AlignItems(ui.Stretch).
+	m := resolvedMetrics(ui.Untrack(readTheme))
+	rail := ui.Column().Style(sty.Shrink(0), sty.Padding(m.pad), sty.Gap(m.gap), sty.Radius(func() float32 { return resolvedMetrics(readTheme()).radius }), sty.Align(sty.Stretch)).
 		FocusGroup(ui.Vertical).
-		FocusRing(false).
-		Clip()
+		FocusRing(false).Style(sty.Overflow(sty.Clip))
 	rail.Role(ui.RoleTree).Label(cfg.name)
 	if !rail.Valid() {
 		return Sidebar{Element: rail, cfg: cfg, selected: selected}
 	}
 
-	railMaterial, pane := materials(t, cfg)
+	railMaterial, pane := materials(ui.Untrack(readTheme), cfg)
+	if cfg.skin == skinCustom {
+		railMaterial = liquid.PreserveInteraction(railMaterial, nil)
+	}
 	if railMaterial != nil {
 		rail.Material(railMaterial)
-	} else {
+	}
+	hasRailMat := ui.NewSignal(railMaterial != nil)
+	if cfg.skin == skinSolid || cfg.skin == skinCustom {
 		// The stylesheet's tray: the muted fill, shaded under its upper lip
 		// and lit along its lower one. The stylesheet gives it no backdrop
 		// filter; the pane lying in it is clear glass.
-		rail.Background(t.Muted).
-			InsetShadow(0, 1, 2, 0, t.WellShade).
-			InsetShadow(0, -t.Hairline, 0, 0, t.WellRim)
+		rail.Style(sty.Dynamic(func() sty.Attr {
+			if hasRailMat.Get() {
+				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+			}
+			t := readTheme()
+			return sty.Of(
+				sty.Background(t.Muted),
+				sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
+			)
+		}))
 	}
-
-	s := ui.Local(rail, "gg:sidebar", func() state {
-		return state{press: -1}
-	})
-	if s == nil {
-		return Sidebar{Element: rail, cfg: cfg, selected: selected}
-	}
-	if tr.total > 0 {
-		*selected = max(0, min(*selected, tr.total-1))
-	}
-	for _, n := range tr.nodes {
-		if n.item.Open != nil {
-			n.open = *n.item.Open
-		} else if open, ok := s.open[n.key]; ok {
-			n.open = open
-		} else {
-			n.open = n.item.DefaultOpen
+	ui.Watch(readTheme, func(t, _ theme.Theme) {
+		rm, p := materials(t, cfg)
+		pane = p
+		if cfg.skin == skinCustom {
+			rm = liquid.PreserveInteraction(rm, railMaterial)
+			railMaterial = rm
+			rail.Material(rm)
+			hasRailMat.Set(rm != nil)
 		}
+		rail.Repaint()
+	})
+
+	s := &state{press: -1, motion: lifted.NewPane()}
+	tr.initialize(nil)
+	b := &Sidebar{Element: rail, cfg: cfg, selected: selected, pane: s, tree: ui.NewSignal(&tr)}
+	if cfg.onChange != nil {
+		rail.OnChange(func() { cfg.onChange(selected.Peek()) })
 	}
-	if tr.total == 0 {
-		s.open = nil
-	} else {
-		// A choice the app restored inside a closed submenu opens it, so that
-		// the pane has a row to lie on.
-		for p := tr.nodes[*selected].parent; p != nil; p = p.parent {
-			p.open = true
-			if p.item.Open != nil {
-				*p.item.Open = true
+	type selection struct {
+		tree   *tree
+		index  int
+		closed bool
+	}
+	ui.Watch(func() selection {
+		tr := b.tree.Get()
+		if tr.total == 0 {
+			return selection{}
+		}
+		index := selected.Get()
+		i := max(0, min(index, tr.total-1))
+		closed := false
+		for p := tr.nodes[i].parent; p != nil; p = p.parent {
+			if !p.open.Get() {
+				closed = true
 			}
 		}
-		// Remove items that left the tree, including children of closed submenus.
-		if s.open == nil || tr.total < len(s.open)/2 {
-			s.open = make(map[string]bool, tr.total)
-		} else {
-			clear(s.open)
+		return selection{tr, index, closed}
+	}, func(v, _ selection) {
+		if v.tree == nil {
+			return
 		}
-		for _, n := range tr.nodes {
-			s.open[n.key] = n.open
+		i := max(0, min(v.index, v.tree.total-1))
+		if i != v.index {
+			selected.Set(i)
 		}
+		if v.closed {
+			for p := v.tree.nodes[i].parent; p != nil; p = p.parent {
+				p.open.Set(true)
+			}
+		}
+	})
+	feedback := lifted.NewFeedback()
+	follow := ui.NewAnimated(0, motion.Follow)
+	jelly := ui.NewAnimated(0, motion.Jelly)
+	growing := func() bool { return s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 }
+	floating := func(p *ui.Painter) bool {
+		return growing() && !p.Preferences().ReduceTransparency && cfg.skin != skinSolid && pane != nil
 	}
-
-	// Every item reserves the same icon column when any of them has an icon,
-	// so that the labels share one left edge however long they are.
-	icons := false
-	for _, n := range tr.nodes {
-		if n.item.Leading != nil {
-			icons = true
-			break
-		}
-	}
-
-	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	var elems []ui.Element
-	var rows []*node
-	s.all = s.all[:0]
-	s.disabled = s.disabled[:0]
+	rail.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		mt := resolvedMetrics(t)
+		fl := floating(p)
+		b.draw(p, r, t, mt, s, pane, fl, growing() && !fl)
+	})
+	restoreFocus := -1
 	rail.Children(func() {
-		for _, sec := range tr.sections {
-			if !cfg.collapsed && sec.title != "" {
-				if len(s.all) > 0 {
-					ui.Box(c).
-						Height(t.Hairline).
-						Background(theme.Solid(t.Foreground, 10)).
-						Margin(6, m.padX, 6, m.padX).
-						AccessHidden(true)
-				}
-				head := ui.Text(c, sec.title).
-					FontSize(max(m.font-3, 10)).
-					FontWeight(600).
-					LetterSpacing(0.4).
-					TextColor(theme.Solid(t.Foreground, 42)).
-					Padding(0, m.padX).
-					Margin(0, 0, 2, 0).
-					SingleLine().
-					Role(ui.RoleHeading).
-					Level(2)
-				if len(s.all) == 0 {
-					head.Margin(2, 0, 2, 0)
+		ui.Dynamic(func() {
+			tr := b.tree.Get()
+			s.press = -1
+			s.dragging = false
+			s.motion.Held = -1
+			angles := make(map[*node]*ui.Animated)
+			for _, n := range tr.nodes {
+				if len(n.children) > 0 {
+					angles[n] = ui.AnimateTo(func() float32 { return 90 * boolFloat(n.open.Get()) }, chevronSpring)
 				}
 			}
-			var walk func([]*node)
-			walk = func(ns []*node) {
-				for _, n := range ns {
-					rows = append(rows, n)
-					s.all = append(s.all, n.all)
-					s.disabled = append(s.disabled, n.item.Disabled)
-					elems = append(elems, itemElement(c, t, m, n, n.all == *selected, icons, cfg.collapsed, a))
-					if n.open {
-						walk(n.children)
+			ui.Dynamic(func() {
+				// Every item reserves the same icon column when any of them has an icon,
+				// so that the labels share one left edge however long they are.
+				icons := false
+				for _, n := range tr.nodes {
+					if n.item.Leading != nil {
+						icons = true
+						break
 					}
 				}
-			}
-			walk(sec.roots)
-		}
-	})
 
-	rowOf := make([]int, tr.total)
-	for i := range rowOf {
-		rowOf[i] = -1
-	}
-	for i, n := range rows {
-		rowOf[n.all] = i
-	}
-	s.chosenRow = -1
-	if tr.total > 0 {
-		s.chosenRow = rowOf[*selected]
-	}
-	if s.chosenRow < 0 && len(rows) > 0 {
-		s.chosenRow, *selected = 0, rows[0].all
-	}
-
-	chooseRow := func(row int, keys bool) {
-		if row < 0 || row >= len(rows) || rows[row].item.Disabled {
-			return
-		}
-		n := rows[row]
-		if n.all != *selected {
-			*selected = n.all
-			rail.SetChanged()
-		}
-		s.chosenRow = row
-		if keys {
-			s.follow = true
-		}
-	}
-	toggled, toggledOpen := -1, false
-	toggle := func(row int) {
-		n := rows[row]
-		if len(n.children) == 0 {
-			return
-		}
-		open := !s.open[n.key]
-		s.open[n.key] = open
-		if n.item.Open != nil {
-			*n.item.Open = open
-		}
-		// Closing the submenu around the choice takes the choice up to its
-		// parent, so that the pane is never left on a hidden row.
-		if !open && tr.total > 0 && *selected != n.all && within(tr.nodes[*selected], n) {
-			*selected = n.all
-			s.chosenRow = row
-			rail.SetChanged()
-		}
-		toggled, toggledOpen = n.all, open
-		c.AnimationFrame()
-	}
-
-	for i, el := range elems {
-		n := rows[i]
-		if el.Clicked() {
-			chooseRow(i, false)
-			if len(n.children) > 0 {
-				toggle(i)
-			}
-		}
-		switch {
-		case el.Shortcut(0, ui.KeyDown):
-			chooseRow(nextRow(rows, s.disabled, i, 1), true)
-		case el.Shortcut(0, ui.KeyUp):
-			chooseRow(nextRow(rows, s.disabled, i, -1), true)
-		case el.Shortcut(0, ui.KeyHome):
-			chooseRow(edgeRow(rows, s.disabled, false), true)
-		case el.Shortcut(0, ui.KeyEnd):
-			chooseRow(edgeRow(rows, s.disabled, true), true)
-		case el.Shortcut(0, ui.KeyRight):
-			if len(n.children) > 0 {
-				if !s.open[n.key] {
-					s.open[n.key] = true
-					if n.item.Open != nil {
-						*n.item.Open = true
+				a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
+				var elems []ui.Element
+				var rows []*node
+				s.all = s.all[:0]
+				s.disabled = s.disabled[:0]
+				for _, sec := range tr.sections {
+					if !cfg.collapsed && sec.title != "" {
+						if len(s.all) > 0 {
+							ui.Box().Style(sty.Dynamic(func() sty.Attr {
+								t := readTheme()
+								return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 10)))
+							}), sty.Margin(6, m.padX, 6, m.padX)).
+								AccessHidden(true)
+						}
+						head := ui.Text(sec.title).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.LetterSpacing(0.4), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 42) }), sty.Padding(0, m.padX), sty.Margin(0, 0, 2, 0), sty.SingleLine(true)).
+							Role(ui.RoleHeading).
+							Level(2)
+						if len(s.all) == 0 {
+							head.Style(sty.Margin(2, 0, 2, 0))
+						}
 					}
-					toggled, toggledOpen = n.all, true
-					c.AnimationFrame()
-				} else {
-					for _, child := range n.children {
-						if !child.item.Disabled {
-							if row := rowOf[child.all]; row >= 0 {
-								chooseRow(row, true)
-								break
+					var walk func([]*node)
+					walk = func(ns []*node) {
+						for _, n := range ns {
+							rows = append(rows, n)
+							s.all = append(s.all, n.all)
+							s.disabled = append(s.disabled, n.item.Disabled)
+							elems = append(elems, itemElement(readTheme, resolvedMetrics, m, n, selected, icons, cfg.collapsed, a, angles[n]))
+							if n.open.Get() {
+								walk(n.children)
 							}
 						}
 					}
+					walk(sec.roots)
 				}
-			}
-		case el.Shortcut(0, ui.KeyLeft):
-			if len(n.children) > 0 && s.open[n.key] {
-				toggle(i)
-			} else if n.parent != nil {
-				chooseRow(rowOf[n.parent.all], true)
-			}
+				rowOf := make([]int, tr.total)
+				for i := range rowOf {
+					rowOf[i] = -1
+				}
+				for i, n := range rows {
+					rowOf[n.all] = i
+				}
+				chooseRow := func(row int, keys bool) {
+					if row < 0 || row >= len(rows) || rows[row].item.Disabled {
+						return
+					}
+					n := rows[row]
+					if n.all != selected.Peek() {
+						selected.Set(n.all)
+						rail.SetChanged()
+					}
+					if keys {
+						elems[row].Focus()
+					}
+				}
+				toggle := func(row int) {
+					n := rows[row]
+					if len(n.children) == 0 {
+						return
+					}
+					open := !n.open.Peek()
+					restoreFocus = n.all
+					if !open && within(tr.nodes[selected.Peek()], n) {
+						chooseRow(row, false)
+					}
+					n.open.Set(open)
+					if cfg.onToggle != nil {
+						cfg.onToggle(n.all, open)
+					}
+				}
+				for i, el := range elems {
+					n := rows[i]
+					el.OnClick(func() {
+						if !s.dragging {
+							chooseRow(i, false)
+							toggle(i)
+						}
+					})
+					el.OnShortcut(0, ui.KeyDown, func() { chooseRow(nextRow(rows, s.disabled, i, 1), true) })
+					el.OnShortcut(0, ui.KeyUp, func() { chooseRow(nextRow(rows, s.disabled, i, -1), true) })
+					el.OnShortcut(0, ui.KeyHome, func() { chooseRow(edgeRow(rows, s.disabled, false), true) })
+					el.OnShortcut(0, ui.KeyEnd, func() { chooseRow(edgeRow(rows, s.disabled, true), true) })
+					el.OnShortcut(0, ui.KeyRight, func() {
+						if !n.open.Peek() {
+							toggle(i)
+							return
+						}
+						for _, child := range n.children {
+							if !child.item.Disabled && rowOf[child.all] >= 0 {
+								chooseRow(rowOf[child.all], true)
+								break
+							}
+						}
+					})
+					el.OnShortcut(0, ui.KeyLeft, func() {
+						if n.open.Peek() && len(n.children) > 0 {
+							toggle(i)
+						} else if n.parent != nil {
+							chooseRow(rowOf[n.parent.all], true)
+						}
+					})
+					if n.all == restoreFocus {
+						el.Focus()
+						restoreFocus = -1
+					}
+				}
+				s.motion.Mount(rail, elems, func() { selected.Get() }, func(now time.Time) bool {
+					// The pane has nowhere to go until the items have been laid out once.
+					rects := s.rects
+					if len(rects) != len(elems) {
+						rects = make([]ui.Rect, len(elems))
+					}
+					ready := len(elems) > 0
+					for i := range elems {
+						r, ok := localBounds(elems[i], rail)
+						if !ok {
+							ready = false
+						}
+						rects[i] = r
+					}
+
+					// The chosen item lies among the visible rows: a submenu that closed
+					// takes the choice up to its parent, so it has a row.
+					s.chosenRow = -1
+					for i, all := range s.all {
+						if all == b.selected.Get() {
+							s.chosenRow = i
+							break
+						}
+					}
+					if s.chosenRow < 0 && len(rects) > 0 {
+						s.chosenRow = 0
+					}
+
+					if ready {
+						s.rects = rects
+						b.track(c, s, elems, rects, now)
+						s.ready = true
+					} else if len(elems) > 0 && !s.requestedLayout {
+						s.requestedLayout = true
+						return true
+					}
+
+					// The rail itself keeps still: only the pane moves, so that a click or a
+					// drag never shifts the navigation under the pointer. Held down, the pane
+					// grows and turns clear dynamically; released, it starts shrinking at once
+					// (matching tabs).
+					active := s.press >= 0
+					if c.Preferences().ReduceMotion {
+						// Less motion asks for still glass: the pane keeps its face and place.
+						s.grow, s.followY, s.jelly = 0, 0, 0
+					} else {
+						feedback.Update(s.motion, rail, elems, false, active, 1)
+						s.grow = feedback.Bloom.Peek()
+						pull := float32(0)
+						followAnim := motion.FollowBack
+						if s.press >= 0 && (s.pressedChosen || s.dragging) {
+							pull = s.pointerY - s.grab - (s.y + s.h/2)
+							followAnim = motion.Follow
+						}
+						follow.Animate(motion.Soft(pull, followMax), followAnim)
+						s.followY = follow.Peek()
+						// Use the spring's analytical velocity (matching tabs) so jelly stretch
+						// stays smooth throughout the entire slide and settles cleanly on landing.
+						velocity := s.motion.Y.Velocity() + s.motion.H.Velocity()/2
+						stretch := float32(0)
+						if active {
+							stretch = abs(pull)*jellyPull + abs(velocity)*jellySpeed
+						}
+						jelly.Set(min(stretch, jellyMax))
+						s.jelly = jelly.Peek()
+					}
+
+					s.focusIdx = -1
+					for i := range elems {
+						if elems[i].FocusVisible() {
+							s.focusIdx = i
+						}
+					}
+					s.motion.Focus.Animate(boolFloat(s.focusIdx >= 0),
+						ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
+
+					s.focus = s.motion.Focus.Peek()
+					return s.press >= 0 || feedback.Moving() || !follow.Settled() || !jelly.Settled()
+				}, func(p *ui.Painter) {
+					t := ui.Untrack(readTheme)
+					mt := resolvedMetrics(t)
+					if floating(p) {
+						b.paintLiftedLens(p, rail, t, mt, s, pane)
+					} else if growing() {
+						b.paintOverhangOverlay(p, rail, t, mt, s, pane)
+					}
+				})
+			})
+		})
+	})
+	return *b
+}
+
+// SetSections replaces the menu. Submenus that remain keep their expansion by
+// stable ID, falling back to their position for items without an ID.
+func (b Sidebar) SetSections(sections []Section, ids []string) {
+	tr := buildTree(sections, ids)
+	tr.initialize(b.tree.Peek())
+	b.tree.Set(&tr)
+}
+
+func (tr *tree) initialize(previous *tree) {
+	states := map[string]*ui.Signal[bool]{}
+	if previous != nil {
+		for _, n := range previous.nodes {
+			states[n.key] = n.open
 		}
 	}
-	if s.follow && s.chosenRow >= 0 && s.chosenRow < len(elems) {
-		elems[s.chosenRow].Focus()
-		s.follow = false
+	for _, n := range tr.nodes {
+		n.open = n.item.Open
+		if n.open == nil {
+			n.open = states[n.key]
+		}
+		if n.open == nil {
+			n.open = ui.NewSignal(n.item.DefaultOpen)
+		}
 	}
-
-	b := &Sidebar{Element: rail, cfg: cfg, selected: selected}
-	b.paint(c, t, m, s, elems, pane)
-	if rail.Changed() && cfg.onChange != nil {
-		cfg.onChange(*selected)
-	}
-	if toggled >= 0 && cfg.onToggle != nil {
-		cfg.onToggle(toggled, toggledOpen)
-	}
-	return *b
 }
 
 // itemElement builds one row of the rail: its icon, its label, optional badge,
 // the chevron of a submenu, and the animations that follow its state.
-func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, icons, collapsed bool, a ui.Animation) ui.Element {
+func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, n *node, selected *ui.Signal[int], icons, collapsed bool, a ui.Animation, angle *ui.Animated) ui.Element {
+	chosen := func() bool { return selected.Get() == n.all }
 	padL := m.padX + float32(n.depth)*m.indent
-	justify := ui.Start
+	justify := sty.Start
 	if collapsed {
 		padL = m.padX
-		justify = ui.Center
+		justify = sty.Center
 	}
-	if n.identified {
-		c.Key(n.key)
-	}
-	el := ui.ButtonBase(c).
-		Height(m.item).
-		Padding(0, m.padX, 0, padL).
-		Gap(m.iconGap).
-		Justify(justify).
-		AlignItems(ui.Center).
-		Radius(m.itemRadius).
-		FocusRing(false).
-		Cursor(ui.CursorPointer).
+
+	el := ui.ButtonBase().Style(sty.Height(m.item), sty.Padding(0, m.padX, 0, padL), sty.Gap(m.iconGap), sty.Justify(justify), sty.Align(sty.Center), sty.Radius(func() float32 { return resolvedMetrics(readTheme()).itemRadius })).
+		FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).
 		Role(ui.RoleTreeItem).
 		Level(n.depth + 1)
 	if n.item.Disabled {
@@ -652,108 +759,94 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 			el.Tooltip(name)
 		}
 	}
-	el.AccessSelected(chosen)
+	el.Key(n.key).AccessSelected(chosen)
 	if len(n.children) > 0 {
 		el.Expanded(n.open)
 	}
-	hovered := el.Hovered()
-	if hovered && !chosen && !n.item.Disabled {
-		el.Background(t.HoverFaint)
+	hover := ui.NewSignal(false)
+	el.OnHover(hover.Set)
+	el.Style(sty.Background(func() sty.Color {
+		if hover.Get() && !chosen() && !n.item.Disabled {
+			return readTheme().HoverFaint
+		}
+		return sty.Color{}
+	}))
+	fg := func(strength float32) *ui.AnimatedColor {
+		return ui.AnimateColorTo(func() sty.Color {
+			t := readTheme()
+			if chosen() || hover.Get() && !n.item.Disabled {
+				return t.Foreground
+			}
+			return theme.Solid(t.Foreground, strength)
+		}, a)
 	}
-	color := theme.Solid(t.Foreground, 80)
-	if chosen || (hovered && !n.item.Disabled) {
-		color = t.Foreground
+	el.Style(sty.TextColor(fg(80).Get))
+	drawIcon := func() {
+		icon := ui.Icon(n.item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+		if !n.item.Disabled {
+			grown := ui.AnimateTo(func() float32 {
+				if chosen() {
+					return 1.14
+				}
+				if hover.Get() {
+					return 1.06
+				}
+				return 1
+			}, iconSpring)
+			icon.Style(sty.Scale(grown.Get))
+		}
 	}
-	el.TextColor(el.AnimateColor("gg:text", color, a))
 	el.Children(func() {
 		if collapsed {
 			if n.item.Leading != nil {
-				icon := ui.Icon(c, n.item.Leading).Size(m.icon, m.icon)
-				scale := float32(1)
-				switch {
-				case chosen && !n.item.Disabled:
-					scale = 1.14
-				case hovered && !n.item.Disabled:
-					scale = 1.06
-				}
-				grown := icon.AnimateTo("gg:side-icon", scale, iconSpring)
-				icon.Scale(grown, grown)
+				drawIcon()
 			} else if name != "" {
 				for _, r := range name {
-					ui.Text(c, string(r)).FontSize(m.font).FontWeight(600).SingleLine()
+					ui.Text(string(r)).Style(sty.FontSize(m.font), sty.FontWeight(600), sty.SingleLine(true))
 					break
 				}
 			}
 			return
 		}
 		if icons {
-			slot := ui.Box(c).
-				Size(m.icon, m.icon).
-				Shrink(0).
-				Justify(ui.Center).
-				AlignItems(ui.Center)
+			slot := ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Justify(sty.Center), sty.Align(sty.Center))
 			if n.item.Leading != nil {
 				slot.Children(func() {
-					icon := ui.Icon(c, n.item.Leading).Size(m.icon, m.icon)
-					scale := float32(1)
-					switch {
-					case chosen && !n.item.Disabled:
-						scale = 1.14
-					case hovered && !n.item.Disabled:
-						scale = 1.06
-					}
-					grown := icon.AnimateTo("gg:side-icon", scale, iconSpring)
-					icon.Scale(grown, grown)
+					drawIcon()
 				})
 			}
 		}
 		if n.item.Label != "" {
-			weight := 500
-			if chosen {
-				weight = 600
+			weight := func() sty.Weight {
+				if chosen() {
+					return 600
+				}
+				return 500
 			}
-			label := ui.Text(c, n.item.Label).
-				FontSize(m.font).
-				FontWeight(weight).
-				Grow(1).
-				SingleLine()
-			shift := float32(0)
-			switch {
-			case chosen:
-				shift = 2
-			case hovered:
-				shift = 1
-			}
-			label.Translate(label.AnimateTo("gg:side-text", shift, iconSpring), 0)
+			shift := ui.AnimateTo(func() float32 {
+				if chosen() {
+					return 2
+				}
+				if hover.Get() {
+					return 1
+				}
+				return 0
+			}, iconSpring)
+			ui.Text(n.item.Label).Style(sty.FontSize(m.font), sty.FontWeight(weight), sty.Grow(1), sty.SingleLine(true), sty.Dynamic(func() sty.Attr { return sty.Translate(shift.Get(), 0) }))
 		}
 		if (n.item.Badge != "" || len(n.children) > 0) && n.item.Label == "" {
-			ui.Spacer(c)
+			ui.Spacer()
 		}
 		if n.item.Badge != "" {
-			ui.Box(c).Padding(1, 6).Radius(999).Background(t.Secondary).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, n.item.Badge).FontSize(max(m.font-3, 10)).FontWeight(600).SingleLine()
+			ui.Box().Style(sty.Padding(1, 6), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				ui.Text(n.item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 			})
 		}
 		if len(n.children) > 0 {
-			box := ui.Box(c).
-				Size(m.chevron, m.chevron).
-				Shrink(0).
-				Justify(ui.Center).
-				AlignItems(ui.Center)
+			box := ui.Box().Style(sty.Width(m.chevron), sty.Height(m.chevron), sty.Shrink(0), sty.Justify(sty.Center), sty.Align(sty.Center))
 			box.Children(func() {
 				// A right chevron turns down as the submenu opens.
-				turn := float32(0)
-				if n.open {
-					turn = 90
-				}
-				angle := box.AnimateTo("gg:side-chevron", turn, chevronSpring)
-				chev := ui.Icon(c, chevron).Size(m.chevron-2, m.chevron-2).Rotate(angle)
-				cc := theme.Solid(t.Foreground, 55)
-				if chosen || (hovered && !n.item.Disabled) {
-					cc = t.Foreground
-				}
-				chev.TextColor(chev.AnimateColor("gg:side-chev", cc, a))
+				ui.Icon(chevron).Style(sty.Width(m.chevron-2), sty.Height(m.chevron-2), sty.Rotate(angle.Get), sty.TextColor(fg(55).Get))
 			})
 		}
 	})
@@ -763,14 +856,14 @@ func itemElement(c *ui.Context, t theme.Theme, m metrics, n *node, chosen bool, 
 // node is one item of the rail, with its place among all items and its place in
 // the tree.
 type node struct {
-	item       Item
-	depth      int
-	key        string
-	identified bool
-	all        int
-	parent     *node
-	children   []*node
-	open       bool
+	item  Item
+	depth int
+	key   string
+
+	all      int
+	parent   *node
+	children []*node
+	open     *ui.Signal[bool]
 }
 
 type treeSection struct {
@@ -806,7 +899,7 @@ func buildTree(sections []Section, ids []string) tree {
 				if id != "" && !seen[id] {
 					seen[id] = true
 					n.key = "gg:sidebar-item:" + id
-					n.identified = true
+
 				}
 			}
 			tr.nodes = append(tr.nodes, n)
@@ -894,16 +987,18 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 // and the drag of a press on an item. It lives in the rail element's local
 // state.
 type state struct {
+	motion *lifted.Pane
+
+	requestedLayout bool
+
 	ready     bool // the items have been laid out once
 	started   bool // the pane has taken its first target
 	x, y      float32
 	w, h      float32
-	rects     []ui.Rect       // the items' boxes, in the rail's coordinates
-	all       []int           // each visible row's index among all items
-	disabled  []bool          // which rows take neither the pointer nor the keys
-	chosenRow int             // the visible row of the item chosen, -1 for none
-	open      map[string]bool // which submenus are open, by ID or tree position
-	follow    bool            // the keys chose an item, which takes the focus
+	rects     []ui.Rect // the items' boxes, in the rail's coordinates
+	all       []int     // each visible row's index among all items
+	disabled  []bool    // which rows take neither the pointer nor the keys
+	chosenRow int       // the visible row of the item chosen, -1 for none
 
 	focus    float32 // the focus mark's eased strength
 	focusIdx int     // the item with the keyboard focus, -1 for none
@@ -921,105 +1016,10 @@ type state struct {
 	slideSet             bool
 }
 
-// paint sets the rail's draw callback, which lays the pane under the items and
-// then the focus mark over it.
-func (b *Sidebar) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []ui.Element, pane ui.Material) {
-	rail := b.Element
-
-	// The pane has nowhere to go until the items have been laid out once.
-	rects := make([]ui.Rect, len(elems))
-	ready := len(elems) > 0
-	for i := range elems {
-		r, ok := localBounds(elems[i], rail)
-		if !ok {
-			ready = false
-		}
-		rects[i] = r
-	}
-
-	// The chosen item lies among the visible rows: a submenu that closed
-	// takes the choice up to its parent, so it has a row.
-	s.chosenRow = -1
-	for i, all := range s.all {
-		if all == *b.selected {
-			s.chosenRow = i
-			break
-		}
-	}
-	if s.chosenRow < 0 && len(rects) > 0 {
-		s.chosenRow = 0
-	}
-
-	now := c.Now()
-	if ready {
-		s.rects = rects
-		b.track(c, s, elems, rects, now)
-		s.ready = true
-	}
-
-	// The rail itself keeps still: only the pane moves, so that a click or a
-	// drag never shifts the navigation under the pointer. Held down, the pane
-	// grows and turns clear dynamically; released, it starts shrinking at once
-	// (matching tabs).
-	active := s.press >= 0
-	if c.Preferences().ReduceMotion {
-		// Less motion asks for still glass: the pane keeps its face and place.
-		s.grow, s.followY, s.jelly = 0, 0, 0
-	} else {
-		s.grow = motion.PressBloom(rail, "gg:side-grow", active)
-		pull := float32(0)
-		followAnim := motion.FollowBack
-		if s.press >= 0 && (s.pressedChosen || s.dragging) {
-			pull = s.pointerY - s.grab - (s.y + s.h/2)
-			followAnim = motion.Follow
-		}
-		s.followY = rail.AnimateTo("gg:side-follow", motion.Soft(pull, followMax), followAnim)
-		// Use the spring's analytical velocity (matching tabs) so jelly stretch
-		// stays smooth throughout the entire slide and settles cleanly on landing.
-		velocity := rail.Velocity("gg:side-y") + rail.Velocity("gg:side-h")/2
-		stretch := float32(0)
-		if active {
-			stretch = abs(pull)*jellyPull + abs(velocity)*jellySpeed
-		}
-		s.jelly = rail.AnimateTo("gg:side-jelly", min(stretch, jellyMax), motion.Jelly)
-	}
-
-	s.focusIdx = -1
-	for i := range elems {
-		if elems[i].FocusVisible() {
-			s.focusIdx = i
-		}
-	}
-	s.focus = rail.AnimateTo("gg:side-focus", boolFloat(s.focusIdx >= 0),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-
-	// An opaque lens must stay in the draw pass beneath the labels.
-	reduceTransparency := c.Preferences().ReduceTransparency
-	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
-		s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 &&
-		b.paintLiftedLens(c, rail, t, m, s, pane)
-	// When the enlarged pane stays in the rail's draw pass (Solid skin or
-	// ReduceTransparency), paint the capsule ends that overhang past the rail's
-	// vertical edges in a pass-through overlay so clipping ancestors such as
-	// ui.Scroll never slice them off, while keeping the interior beneath labels.
-	overhangOverlay := !lifted && s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 &&
-		b.paintOverhangOverlay(c, rail, t, m, s, pane)
-	rail.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane, lifted, overhangOverlay)
-	})
-}
-
 // track follows the press and moves the pane to the item chosen, or under the
 // pointer while one is dragged.
 func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) {
-	// PressedButton stays true wherever the pointer goes, while Pressed does
-	// not: a drag that leaves the item it began on still follows.
-	pressed := -1
-	for i := range elems {
-		if button, held := elems[i].PressedButton(); held && button == 0 {
-			pressed = i
-		}
-	}
+	pressed := s.motion.Held
 
 	if s.press < 0 {
 		if pressed >= 0 {
@@ -1027,8 +1027,8 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 			// pane it holds, so that dragging it from the chosen item
 			// keeps the offset.
 			s.press = pressed
-			s.pressedChosen = pressed < len(s.all) && s.all[pressed] == *b.selected
-			_, py, _ := elems[pressed].PointerPosition()
+			s.pressedChosen = pressed < len(s.all) && s.all[pressed] == b.selected.Get()
+			py := s.motion.Point.Y
 			s.startY = rects[pressed].Y + py
 			s.pointerY = s.startY
 			s.grab = 0
@@ -1048,21 +1048,21 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 		s.press = -1
 		s.dragging = false
 		s.pressedChosen = false
-	} else if elems[s.press].PressCanceled() {
+	} else if s.motion.Canceled {
 		// The system took the press: choose nothing.
 		s.press = -1
 		s.dragging = false
 		s.pressedChosen = false
-	} else if _, held := elems[s.press].PressedButton(); !held {
+	} else if s.motion.Held < 0 {
 		// The press ended: a drag chooses the item under the pointer, where
 		// the pane was heading, and a click is the item's to choose. A click
 		// on the pane itself holds its press on a moment, so a quick one
 		// still shows its growth.
 		if s.dragging {
 			if i, ok := nearest(rects, s.disabled, s.pointerY-s.grab); ok {
-				if i < len(s.all) && s.all[i] != *b.selected {
-					*b.selected = s.all[i]
-					b.Element.SetChanged()
+				if i < len(s.all) && s.all[i] != b.selected.Get() {
+					b.selected.Set(s.all[i])
+					b.SetChanged()
 				}
 				s.chosenRow = i
 				elems[i].Focus()
@@ -1073,7 +1073,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 		s.pressedChosen = false
 	} else {
 		// The pointer, in the item's axes, wherever on the rail it goes.
-		_, py, _ := elems[s.press].PointerPosition()
+		py := s.motion.Point.Y
 		s.pointerY = rects[s.press].Y + py
 		if !s.dragging && abs(s.pointerY-s.startY) > 4 {
 			s.dragging = true
@@ -1089,10 +1089,8 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	}
 	if s.press >= 0 && !s.dragging && s.press < len(rects) && (s.press >= len(s.disabled) || !s.disabled[s.press]) {
 		if !s.started {
-			s.x = b.Element.Jump("gg:side-x", rects[i].X)
-			s.y = b.Element.Jump("gg:side-y", rects[i].Y)
-			s.w = b.Element.Jump("gg:side-w", rects[i].W)
-			s.h = b.Element.Jump("gg:side-h", rects[i].H)
+			s.motion.Jump(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.Bounds()
 		}
 		i = s.press
 	}
@@ -1121,18 +1119,14 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	}
 
 	if !s.started {
-		s.x = b.Element.Jump("gg:side-x", target.X)
-		s.y = b.Element.Jump("gg:side-y", target.Y)
-		s.w = b.Element.Jump("gg:side-w", target.W)
-		s.h = b.Element.Jump("gg:side-h", target.H)
+		s.motion.Jump(target)
+		s.x, s.y, s.w, s.h = s.motion.Bounds()
 		s.started = true
 		return
 	}
 
-	s.x = b.Element.AnimateTo("gg:side-x", target.X, spring)
-	s.y = b.Element.AnimateTo("gg:side-y", target.Y, spring)
-	s.w = b.Element.AnimateTo("gg:side-w", target.W, spring)
-	s.h = b.Element.AnimateTo("gg:side-h", target.H, spring)
+	s.motion.Move(target, spring)
+	s.x, s.y, s.w, s.h = s.motion.Bounds()
 }
 
 // draw paints the pane and the focus mark. The pane is drawn here, in the
@@ -1181,13 +1175,13 @@ func paneRadii(box, rail ui.Rect, m metrics, s *state, pill bool, scale float32)
 // paintLiftedLens draws a clear refractive lens in an overlay above the
 // sidebar's items while the pane is pressed and growing, so backdrop refraction
 // samples the already-painted labels and icons underneath it.
-func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+func (b *Sidebar) paintLiftedLens(p *ui.Painter, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
 	lb := rail.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return false
 	}
 	grow := clamp(s.grow, 0, 1)
-	lifted.PaintOverlay(c, lifted.OverlaySpec{
+	lifted.Paint(p, lifted.OverlaySpec{
 		Resolve: func() (lifted.Geometry, bool) {
 			lb := rail.LayoutBounds()
 			if lb.W <= 0 || lb.H <= 0 {
@@ -1214,57 +1208,48 @@ func (b *Sidebar) paintLiftedLens(c *ui.Context, rail ui.Element, t theme.Theme,
 
 // paintOverhangOverlay paints the left and right overhanging ends of an
 // enlarged non-lifted pane (Solid skin or ReduceTransparency) in an unclipped
-// overlay so parent clipping containers (such as ui.Scroll) never clip them,
+// overlay so parent clipping containers (such as ui.ScrollView) never clip them,
 // while the interior stays in rail.Draw beneath the item labels.
-func (b *Sidebar) paintOverhangOverlay(c *ui.Context, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+func (b *Sidebar) paintOverhangOverlay(p *ui.Painter, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) {
 	lb := rail.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
-		return false
+		return
 	}
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
-			lb := rail.LayoutBounds()
-			if lb.W <= 0 || lb.H <= 0 {
-				return
+	bar := ui.Rect{W: lb.W, H: lb.H}
+	box, _ := paneBox(bar, m, s)
+	if box.X >= 0 && box.X+box.W <= bar.W {
+		return
+	}
+	place, ok := lifted.PlacementOf(rail, box)
+	if !ok {
+		return
+	}
+	radii := paneRadii(box, bar, m, s, b.cfg.pill, 1)
+	const shadowPad = 24
+	p.Transform(place.Transform.Around(0, 0), func() {
+		if box.X < 0 {
+			left := ui.Rect{
+				X: box.X - shadowPad,
+				Y: box.Y - shadowPad,
+				W: -(box.X - shadowPad),
+				H: box.H + 2*shadowPad,
 			}
-			bar := ui.Rect{W: lb.W, H: lb.H}
-			box, _ := paneBox(bar, m, s)
-			if box.X >= 0 && box.X+box.W <= bar.W {
-				return
-			}
-			place, ok := lifted.PlacementOf(rail, box)
-			if !ok {
-				return
-			}
-			radii := paneRadii(box, bar, m, s, b.cfg.pill, 1)
-			const shadowPad = 24
-			p.Transform(place.Transform, 0, 0, func() {
-				if box.X < 0 {
-					left := ui.Rect{
-						X: box.X - shadowPad,
-						Y: box.Y - shadowPad,
-						W: -(box.X - shadowPad),
-						H: box.H + 2*shadowPad,
-					}
-					p.Clip(left, 0, func() {
-						b.paintPane(p, box, radii, t, s, pane, false)
-					})
-				}
-				if box.X+box.W > bar.W {
-					right := ui.Rect{
-						X: bar.W,
-						Y: box.Y - shadowPad,
-						W: (box.X + box.W + shadowPad) - bar.W,
-						H: box.H + 2*shadowPad,
-					}
-					p.Clip(right, 0, func() {
-						b.paintPane(p, box, radii, t, s, pane, false)
-					})
-				}
+			p.Clip(left, 0, func() {
+				b.paintPane(p, box, radii, t, s, pane, false)
 			})
-		})
+		}
+		if box.X+box.W > bar.W {
+			right := ui.Rect{
+				X: bar.W,
+				Y: box.Y - shadowPad,
+				W: (box.X + box.W + shadowPad) - bar.W,
+				H: box.H + 2*shadowPad,
+			}
+			p.Clip(right, 0, func() {
+				b.paintPane(p, box, radii, t, s, pane, false)
+			})
+		}
 	})
-	return true
 }
 
 func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted, overhangOverlay bool) {
@@ -1335,10 +1320,10 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 					p.FillGradient(box, ui.LinearGradient{
 						Angle: 180,
 						Stops: []ui.GradientStop{
-							{Color: ui.RGB(255, 255, 255).Alpha(topSheen * g), At: 0},
-							{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * g), At: 0.36},
-							{Color: ui.Transparent, At: 0.62},
-							{Color: ui.RGB(255, 255, 255).Alpha(botBounce * g), At: 1},
+							{Color: sty.RGB(255, 255, 255).Alpha(topSheen * g), At: 0},
+							{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * g), At: 0.36},
+							{Color: sty.Transparent, At: 0.62},
+							{Color: sty.RGB(255, 255, 255).Alpha(botBounce * g), At: 1},
 						},
 					}, 0)
 				})
@@ -1362,16 +1347,16 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 		rim := t.Rim
 		if t.Dark {
 			white, sheen = 0.10, 0.15
-			rim = ui.RGB(255, 255, 255).Alpha(0.35)
+			rim = sty.RGB(255, 255, 255).Alpha(0.35)
 		}
-		corner.Fill(p, box, radii, ui.RGB(255, 255, 255).Alpha(white*a))
+		corner.Fill(p, box, radii, sty.RGB(255, 255, 255).Alpha(white*a))
 		corner.Clip(p, box, radii, func() {
 			p.FillGradient(box, ui.LinearGradient{
 				Angle: 180, // down the pane
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(255, 255, 255).Alpha(sheen * a), At: 0},
-					{Color: ui.RGB(255, 255, 255).Alpha(sheen * 0.35 * a), At: 0.40},
-					{Color: ui.Transparent, At: 0.80},
+					{Color: sty.RGB(255, 255, 255).Alpha(sheen * a), At: 0},
+					{Color: sty.RGB(255, 255, 255).Alpha(sheen * 0.35 * a), At: 0.40},
+					{Color: sty.Transparent, At: 0.80},
 				},
 			}, 0)
 		})

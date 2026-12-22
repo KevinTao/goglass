@@ -5,18 +5,19 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 // TestPaneStretchesOnClick checks that clicking another tab deforms the pane
 // for the whole slide, not only while a drag moves it.
 func TestPaneStretchesOnClick(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	from, _ := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -60,8 +61,8 @@ func TestPaneStretchesOnClick(t *testing.T) {
 // TestPaneLeansOnClick checks that the pane's outline leans along its way: the
 // middle of its top edge and its bottom edge part, then meet again as it lands.
 func TestPaneLeansOnClick(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	from, _ := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -117,8 +118,8 @@ func TestPaneLeansOnClick(t *testing.T) {
 // TestGlowFollowsThePointer checks that the bar's highlight sits where the tab
 // is pressed and follows the pointer as it is dragged across the bar.
 func TestGlowFollowsThePointer(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	first, _ := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -133,7 +134,7 @@ func TestGlowFollowsThePointer(t *testing.T) {
 		return img.Pix[i]
 	}
 	x, y := first.Bounds.X+first.Bounds.W/2, first.Bounds.Y+first.Bounds.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(200 * time.Millisecond)
 	first, _ = tt.AccessByRole(ui.RoleTab, "Overview")
 	last, _ = tt.AccessByRole(ui.RoleTab, "Reports")
@@ -144,7 +145,7 @@ func TestGlowFollowsThePointer(t *testing.T) {
 		t.Errorf("pressed at the left, the bar is %d there and %d at the right; want the light on the left", near, far)
 	}
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+(last.Bounds.X+last.Bounds.W/2-x)*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + (last.Bounds.X+last.Bounds.W/2-x)*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	first, _ = tt.AccessByRole(ui.RoleTab, "Overview")
@@ -153,25 +154,25 @@ func TestGlowFollowsThePointer(t *testing.T) {
 	if near, far := at(last.Bounds, bar), at(first.Bounds, bar); near <= far {
 		t.Errorf("dragged to the right, the bar is %d there and %d at the left; want the light on the right", near, far)
 	}
-	tt.Release(last.Bounds.X+last.Bounds.W/2, y)
+	tt.Release(ui.Point{X: last.Bounds.X + last.Bounds.W/2, Y: y})
 }
 
 // TestBarStaysPutOnADrag checks that the bar itself does not follow the
 // pointer: only its pane does. The bar keeps its place while a tab is dragged,
 // and is still there when the press is let go.
 func TestBarStaysPutOnADrag(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	rest, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
 	tab, _ := tt.AccessByRole(ui.RoleTab, "Overview")
 	x, y := tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2
 	restCenter := rest.Bounds.X + rest.Bounds.W/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 6; i++ {
-		tt.Move(x+40*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + 40*float32(i)/6, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	moved, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -179,7 +180,7 @@ func TestBarStaysPutOnADrag(t *testing.T) {
 	if math.Abs(float64(movedCenter-restCenter)) > 0.75 {
 		t.Errorf("the bar's middle is at %v after a drag from %v; want it to stay", movedCenter, restCenter)
 	}
-	tt.Release(x+40, y)
+	tt.Release(ui.Point{X: x + 40, Y: y})
 	tt.Advance(700 * time.Millisecond)
 	settled, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
 	if math.Abs(float64(settled.Bounds.X+settled.Bounds.W/2-restCenter)) > 0.75 {
@@ -191,8 +192,8 @@ func TestBarStaysPutOnADrag(t *testing.T) {
 // size and lies inside the tray, and only a press blooms it a few DIPs past the
 // tray's edge. Let go, it settles back inside.
 func TestPaneBloomsPastTheBar(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(500 * time.Millisecond)
 	list, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -218,7 +219,7 @@ func TestPaneBloomsPastTheBar(t *testing.T) {
 	}
 	// Held down, it blooms past the tray on every side after a short delay;
 	// a quick tap does not grow it at once.
-	tt.Press(float32(cx), float32(cy))
+	tt.Press(ui.Point{X: float32(cx), Y: float32(cy)}, 0)
 	tt.Advance(20 * time.Millisecond)
 	if r := at(cx, above); r > page.R+8 {
 		t.Errorf("20ms into the press the pane already reads %d above the bar; want the page %d until the bloom starts", r, page.R)
@@ -231,7 +232,7 @@ func TestPaneBloomsPastTheBar(t *testing.T) {
 		t.Errorf("left of the pressed bar the pane reads %d; want it brighter than the page %d", r, page.R)
 	}
 	// Let go: it shrinks back inside.
-	tt.Release(float32(cx), float32(cy))
+	tt.Release(ui.Point{X: float32(cx), Y: float32(cy)})
 	tt.Advance(700 * time.Millisecond)
 	if r := at(cx, above); r > page.R+8 {
 		t.Errorf("after the press the pane still reads %d above the bar; want the page %d", r, page.R)
@@ -241,8 +242,8 @@ func TestPaneBloomsPastTheBar(t *testing.T) {
 // TestPaneFollowsThePointer checks that the pane, unlike the bar, follows the
 // pointer while a press is dragged, and stretches on its way.
 func TestPaneFollowsThePointer(t *testing.T) {
-	selected := 0
-	tt := ui.NewTester(bar(&selected), 420, 100)
+	selected := ui.NewSignal(0)
+	tt := ui.NewTester(bar(selected), 420, 100)
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 	from, _ := tt.AccessByRole(ui.RoleTab, "Overview")
@@ -255,7 +256,8 @@ func TestPaneFollowsThePointer(t *testing.T) {
 		start := -1
 		for x := 0; x < 420; x++ {
 			c := img.RGBAAt(x, y)
-			if abs8(c.R, base.R) < 12 && abs8(c.G, base.G) < 12 && abs8(c.B, base.B) < 12 {
+			// Exclude the slightly darker glass of the unselected track.
+			if abs8(c.R, base.R) < 6 && abs8(c.G, base.G) < 6 && abs8(c.B, base.B) < 6 {
 				if start < 0 {
 					start = x
 				}
@@ -276,14 +278,14 @@ func TestPaneFollowsThePointer(t *testing.T) {
 		t.Fatal("no pane at rest")
 	}
 	baseCenter := (lo + hi) / 2
-	tt.Press(from.Bounds.X+from.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.Press(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	bloomLo, bloomHi := run()
 	if bloomLo < 0 {
 		t.Fatal("no pane after the press")
 	}
 	heldWidth := bloomHi - bloomLo + 1
-	tt.Move(to.Bounds.X+to.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.MoveTo(ui.Point{X: to.Bounds.X + to.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2})
 	moved, widened := baseCenter, heldWidth
 	for range 8 {
 		tt.Advance(16 * time.Millisecond)
@@ -298,7 +300,7 @@ func TestPaneFollowsThePointer(t *testing.T) {
 	if widened <= heldWidth+3 {
 		t.Errorf("the pane is %d wide at its most stretched, was %d held; want it to deform with the pointer", widened, heldWidth)
 	}
-	tt.Release(to.Bounds.X+to.Bounds.W/2, from.Bounds.Y+from.Bounds.H/2)
+	tt.Release(ui.Point{X: to.Bounds.X + to.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2})
 }
 
 // TestKeyboardChoiceDoesNotBloomThePane checks that the keys move the pane
@@ -306,8 +308,8 @@ func TestPaneFollowsThePointer(t *testing.T) {
 // not to the choice itself.
 func TestKeyboardChoiceDoesNotBloomThePane(t *testing.T) {
 	area := func(choose func(*ui.Tester)) int {
-		selected := 0
-		tt := ui.NewTester(bar(&selected), 420, 100)
+		selected := ui.NewSignal(0)
+		tt := ui.NewTester(bar(selected), 420, 100)
 		tt.SetScale(1)
 		tt.Advance(500 * time.Millisecond)
 		list, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
@@ -341,20 +343,20 @@ func TestKeyboardChoiceDoesNotBloomThePane(t *testing.T) {
 // tab pane lifts it into an overlay above the tabs and sibling elements so it
 // actually refracts a sibling element placed directly below the bar.
 func TestLiftedLensRefractsElementsBelow(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	face := func(theme.Theme) (ui.Material, ui.Material) {
 		return liquid.Material{
-				Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, SoftwareLens: true,
-			}, liquid.Material{
-				Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, SoftwareLens: true,
-			}
+			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, SoftwareLens: true,
+		}, liquid.Material{
+			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, SoftwareLens: true,
+		}
 	}
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(ui.RGB(240, 240, 240)).Padding(20).Gap(2).Children(func() {
-			tabs.New(c, &selected, tabs.Labels("Overview", "Analytics", "Reports"), tabs.LiquidWith(face))
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(240, 240, 240)), sty.Padding(20), sty.Gap(2)).Children(func() {
+			tabs.New(selected, tabs.Labels("Overview", "Analytics", "Reports"), tabs.LiquidWith(face))
 			// A vivid red bar sitting immediately below the tabs, within the
 			// 6 DIP bloom overhang of the pressed lens.
-			ui.Box(c).Size(320, 24).Background(ui.RGB(220, 20, 20))
+			ui.Box().Style(sty.Width(320), sty.Height(24), sty.Background(sty.RGB(220, 20, 20)))
 		})
 	}
 	tt := ui.NewTester(view, 420, 120)
@@ -379,11 +381,11 @@ func TestLiftedLensRefractsElementsBelow(t *testing.T) {
 	}
 
 	// Hold down on the first tab until the lens blooms over the red strip.
-	tt.Press(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Press(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	after := tt.Image().RGBAAt(sampleX, sampleY)
 	if after == before {
 		t.Errorf("sibling below the bloomed lens at (%d,%d) stayed %v; want lifted lens refraction over it", sampleX, sampleY, after)
 	}
-	tt.Release(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.Release(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2})
 }

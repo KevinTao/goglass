@@ -1,7 +1,7 @@
 // Package photocard draws a darkroom micro-glass photo frame for image grids
 // and asset browsers in mygo's native UI.
 //
-//	photocard.New(c, thumb,
+//	photocard.New(thumb,
 //		photocard.Title("DSC04821.ARW"),
 //		photocard.Subtitle("4000 × 6000 · f/1.8"),
 //		photocard.Badge("RAW"),
@@ -9,7 +9,7 @@
 //		photocard.Favorite(isFav),
 //		photocard.OnSelect(func(v bool) { setSelected(v) }),
 //		photocard.OnFavorite(func(v bool) { setFav(v) }),
-//	).Width(220)
+//	).Style(sty.Width(220))
 //
 // A PhotoCard wraps the photo thumbnail in a concentric continuous-corner
 // squircle frame (default 12 DIP outer radius, 4 DIP inset, 8 DIP inner photo
@@ -37,14 +37,15 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/badge"
 	"github.com/kevintao/goglass/internal/corner"
-	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -236,6 +237,12 @@ func BottomRight(build func()) Option {
 	return optionFunc(func(cfg *config) { cfg.bottomRight = build })
 }
 
+// DarkImage supplies an alternate photo for dark themes. It replaces a
+// non-nil source only while painting, keeping the card and its overlays mounted.
+func DarkImage(src ui.ImageSource) Option {
+	return optionFunc(func(cfg *config) { cfg.darkImage = src })
+}
+
 // Placeholder builds custom content inside the photo viewport when src is nil
 // (for example a skeleton shimmer or loading spinner). When unset, a quiet
 // darkroom frame icon is drawn.
@@ -279,7 +286,7 @@ func Optics(spec OpticsSpec) Option {
 }
 
 // FavoriteColor overrides the accent tint of the favorited heart badge.
-func FavoriteColor(color ui.Color) Option {
+func FavoriteColor(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.favoriteColor = color })
 }
 
@@ -334,8 +341,12 @@ func Fit(fit ui.Fit) Option {
 // Selected marks the card as selected, lighting the outer glass frame with a
 // neutral luminous highlight edge (via internal/light Glow) and showing the
 // top-left selection badge.
-func Selected(selected bool) Option {
-	return optionFunc(func(cfg *config) { cfg.selected = selected })
+func Selected[V ui.BoolValue](selected V) Option {
+	_, static := any(selected).(bool)
+	return optionFunc(func(cfg *config) {
+		cfg.selected = values.Bool(selected)
+		cfg.dynamicSelected = !static
+	})
 }
 
 // Selectable reveals a subtle top-left selection badge on hover even when the
@@ -345,8 +356,8 @@ func Selectable(selectable bool) Option {
 }
 
 // Favorite displays the top-right favorite badge in its favorited state.
-func Favorite(favorite bool) Option {
-	return optionFunc(func(cfg *config) { cfg.favorite = favorite })
+func Favorite[V ui.BoolValue](favorite V) Option {
+	return optionFunc(func(cfg *config) { cfg.favorite = values.Bool(favorite) })
 }
 
 // Interactive makes the card clickable and keyboard-focusable with pointer
@@ -368,7 +379,7 @@ func Animated(animated bool) Option {
 
 // Tint overrides the selected-state highlight color. The zero value keeps the
 // darkroom neutral luminous glass edge with zero color cast.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -381,8 +392,8 @@ func Name(name string) Option {
 // Lighting enables or disables perimeter internal/light effects on the card
 // (default true). When false, both automatic skin/hover/selection edge light
 // and any explicit Light(...) effect are suppressed.
-func Lighting(enabled bool) Option {
-	return optionFunc(func(cfg *config) { cfg.lighting = enabled })
+func Lighting[V ui.BoolValue](enabled V) Option {
+	return optionFunc(func(cfg *config) { cfg.lighting = values.Bool(enabled) })
 }
 
 // Light selects an explicit internal/light edge lighting effect for the card's
@@ -392,12 +403,12 @@ func Light(effect LightEffect) Option {
 }
 
 // LightColor overrides the edge light tint.
-func LightColor(color ui.Color) Option {
+func LightColor(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightColor = color })
 }
 
 // LightSecondary sets an optional secondary tint for dual-tone edge highlights.
-func LightSecondary(color ui.Color) Option {
+func LightSecondary(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.lightSecondary = color })
 }
 
@@ -524,12 +535,13 @@ type config struct {
 	bottomLeft      func()
 	bottomRight     func()
 	placeholder     func()
+	darkImage       ui.ImageSource
 	outerRadius     *float32
 	framePad        *float32
 	hoverGlow       bool
 	optics          OpticsSpec
 	opticsSet       bool
-	favoriteColor   ui.Color
+	favoriteColor   sty.Color
 	checkIcon       *ui.SVG
 	heartOutline    *ui.SVG
 	heartFilled     *ui.SVG
@@ -538,18 +550,19 @@ type config struct {
 	aspectRatio     float32
 	photoHeight     float32
 	fit             ui.Fit
-	selected        bool
+	selected        func() bool
+	dynamicSelected bool
 	selectable      bool
-	favorite        bool
+	favorite        func() bool
 	interactive     bool
 	disabled        bool
 	animated        bool
-	tint            ui.Color
+	tint            sty.Color
 	name            string
-	lighting        bool
+	lighting        func() bool
 	lightEffect     LightEffect
-	lightColor      ui.Color
-	lightSecondary  ui.Color
+	lightColor      sty.Color
+	lightSecondary  sty.Color
 	lightIntensity  float32
 	lightBloomWidth float32
 	lightAngle      float32
@@ -628,14 +641,16 @@ var (
 
 // New builds a darkroom micro-glass photo card displaying src. When src is nil,
 // a restrained darkroom placeholder is rendered inside the concentric frame.
-func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
-	cfg := config{
+func New(src ui.ImageSource, opts ...Option) PhotoCard {
+	c := ui.Current()
+
+	cfg := config{selected: values.Bool(false), favorite: values.Bool(false),
 		size:        MD,
 		aspectRatio: 4.0 / 3.0,
 		fit:         ui.Cover,
 		animated:    true,
 		hoverGlow:   true,
-		lighting:    true,
+		lighting:    values.Bool(true),
 		skin:        skinLens,
 	}
 	for _, o := range opts {
@@ -644,7 +659,7 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 		}
 	}
 
-	t := theme.Resolve(c)
+	readTheme := theme.Track(c)
 	m := metricsFor(cfg.size)
 	outerRadius := m.outerRadius
 	if cfg.outerRadius != nil {
@@ -670,65 +685,63 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 		cfg.topLeft != nil || cfg.topRight != nil || cfg.bottomLeft != nil || cfg.bottomRight != nil || cfg.overlay != nil)
 	var el ui.Element
 	if interactive {
-		el = ui.ButtonBase(c).Column().Shrink(0).Radius(outerRadius).
-			AlignItems(ui.Stretch).FocusRing(false).Cursor(ui.CursorPointer).
+		el = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer)).
 			Label(label).AccessSelected(cfg.selected)
-		if hasOverlayButtons || cfg.selectable || cfg.selected {
+		if hasOverlayButtons || cfg.selectable || ui.Untrack(cfg.selected) {
 			// RoleCell is a non-leaf container role that exposes AccessSelected
 			// while keeping nested overlay buttons (select/favorite) reachable
 			// in the accessibility tree.
 			el.Role(ui.RoleCell)
 		}
 	} else {
-		el = ui.Column(c).Shrink(0).Radius(outerRadius).
-			AlignItems(ui.Stretch).Role(ui.RoleGroup).Label(label)
+		el = ui.Column().Style(sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).Role(ui.RoleGroup).Label(label)
 		if cfg.disabled {
-			el.Disabled(true).Opacity(0.5)
+			el.Disabled(true).Style(sty.Opacity(0.5))
 		}
 	}
 	if !el.Valid() {
 		return PhotoCard{Element: el}
 	}
 
-	el.Padding(framePad)
-	el.TextColor(t.Foreground)
+	el.Style(sty.Padding(framePad))
+	el.Style(sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 
 	// Smooth hover, selection, and keyboard focus states (NonMotion so color
 	// feedback stays smooth under ReduceMotion).
-	hovered := interactive && el.Hovered()
-	var pressed bool
+	hovered := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	var ptr light.PointerState
 	if interactive {
-		btn, held := el.PressedButton()
-		pressed = held && btn == 0
+		el.OnHover(hovered.Set).OnPress(pressed.Set)
+		el.OnPointerMove(func(x, y float32) { ptr.X, ptr.Y = x, y; el.Repaint() })
 	}
-	focused := interactive && el.FocusVisible()
-
-	var hov, sel, foc float32
-	if cfg.animated {
-		hov = el.AnimateTo("gg:pc-hov", motion.Bool(hovered), motion.Color)
-		sel = el.AnimateTo("gg:pc-sel", motion.Bool(cfg.selected), motion.Color)
-		foc = el.AnimateTo("gg:pc-foc", motion.Bool(focused), motion.Color)
-	} else {
-		hov = motion.Bool(hovered)
-		sel = motion.Bool(cfg.selected)
-		foc = motion.Bool(focused)
+	feedback := func(active func() bool) func() float32 {
+		target := func() float32 { return motion.Bool(active()) }
+		if cfg.animated {
+			return ui.AnimateTo(target, motion.Color).Get
+		}
+		return target
 	}
-
-	// Pointer-following glow on hover and press (drawn behind the opaque photo
-	// thumbnail so only the concentric frame and .photo-info area glow).
-	var gs, gx, gy float32
-	if interactive && cfg.hoverGlow {
-		gs, gx, gy = glow.Apply(el, hovered || pressed)
+	hover := func() float32 { return 0 }
+	focus := func() float32 { return 0 }
+	if interactive {
+		hover = feedback(hovered.Get)
+		focus = feedback(el.FocusVisible)
 	}
-
-	// Pointer-following edge light state (only needed for explicit LightPointer).
-	trackPointer := interactive && cfg.lighting && cfg.lightEffect == LightPointer
-	var lightPtr light.PointerState
-	if trackPointer {
-		lightPtr = light.Track(el, true)
+	selection := func() float32 { return motion.Bool(cfg.selected()) }
+	if cfg.dynamicSelected {
+		selection = feedback(cfg.selected)
 	}
-
-	reduceTrans := c.Preferences().ReduceTransparency
+	ui.Effect(func() {
+		readTheme()
+		c.Preferences()
+		hover()
+		selection()
+		focus()
+		pressed.Get()
+		cfg.lighting()
+		el.Repaint()
+	})
 	outerRadii := corner.Uniform(outerRadius)
 
 	// Apply skin-specific glass material to the card frame:
@@ -736,58 +749,67 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 	//   - Liquid: native Clear glass (glass.Glass)
 	//   - Lens: goglass Liquid Glass Clear refraction optics (liquid.Material.Enhanced)
 	//   - LiquidWith: caller-supplied ui.Material
-	var frameMat ui.Material
-	switch cfg.skin {
-	case skinLiquid:
-		frameMat = glass.Glass{Style: glass.Clear, Tint: liquidFrameTint(t, hov, sel)}
-		el.Material(frameMat)
-	case skinLens:
-		opt := resolveOptics(cfg)
-		var fresnel float32
-		var specTint ui.Color
-		angle := cfg.lightAngle
-		if angle == 0 {
-			angle = -135
-		}
-		if cfg.lighting && sel > 0.01 {
-			fresnel = opt.Fresnel * sel
-			specTint = selectedLightColor(t, cfg).Alpha(sel)
-		}
-		style := liquid.Regular
-		if opt.Clear {
-			style = liquid.Clear
-		}
-		frameMat = liquid.Material{
-			Style:        style,
-			Tint:         liquidFrameTint(t, hov, sel),
-			Refraction:   opt.Refraction,
-			Bezel:        opt.Bezel,
-			BezelProfile: opt.BezelProfile,
-			Dispersion:   opt.Dispersion,
-			Fresnel:      fresnel,
-			LightAngle:   angle,
-			SpecularTint: specTint,
-			Specular:     true,
-			AdaptiveRim:  true,
-			SoftwareLens: opt.SoftwareLens,
-		}
-		el.Material(frameMat)
-	case skinCustom:
-		if cfg.liquidWith != nil {
-			frameMat = cfg.liquidWith
-		} else {
-			frameMat = glass.Glass{Style: glass.Clear}
-		}
-		el.Material(frameMat)
-	}
+	if cfg.skin != skinSolid {
+		ui.Effect(func() {
+			t := readTheme()
+			var frameMat ui.Material
+			hov, sel := hover(), selection()
+			switch cfg.skin {
+			case skinLiquid:
+				frameMat = glass.Glass{Style: glass.Clear, Tint: liquidFrameTint(t, hov, sel)}
+				el.Material(frameMat)
+			case skinLens:
+				opt := resolveOptics(cfg)
+				var fresnel float32
+				var specTint sty.Color
+				angle := cfg.lightAngle
+				if angle == 0 {
+					angle = -135
+				}
+				if cfg.lighting() && sel > 0.01 {
+					fresnel = opt.Fresnel * sel
+					specTint = selectedLightColor(t, cfg).Alpha(sel)
+				}
+				style := liquid.Regular
+				if opt.Clear {
+					style = liquid.Clear
+				}
+				frameMat = liquid.Material{
+					Style:        style,
+					Tint:         liquidFrameTint(t, hov, sel),
+					Refraction:   opt.Refraction,
+					Bezel:        opt.Bezel,
+					BezelProfile: opt.BezelProfile,
+					Dispersion:   opt.Dispersion,
+					Fresnel:      fresnel,
+					LightAngle:   angle,
+					SpecularTint: specTint,
+					Specular:     true,
+					AdaptiveRim:  true,
+					SoftwareLens: opt.SoftwareLens,
+				}
+				el.Material(frameMat)
+			case skinCustom:
+				if cfg.liquidWith != nil {
+					frameMat = cfg.liquidWith
+				} else {
+					frameMat = glass.Glass{Style: glass.Clear}
+				}
+				el.Material(frameMat)
+			}
 
-	// Soft bottom contact shadow; reserve the wide 16px ambient blur shadow for
-	// hovered/selected cards so large scrolling photo grids stay smooth.
-	el.Shadow(0, 1, 2, 0, t.Contact)
-	if hov > 0.01 || sel > 0.01 {
-		el.Shadow(0, 6, 16, -8, t.Shade.Alpha(0.55*max(hov, sel)))
+		})
 	}
-
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := readTheme()
+		hov, sel := hover(), selection()
+		// Soft bottom contact shadow; reserve the wide 16px ambient blur shadow for
+		// hovered/selected cards so large scrolling photo grids stay smooth.
+		if hov > 0.01 || sel > 0.01 {
+			return sty.Shadow(sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -8, Color: t.Shade.Alpha(0.55 * max(hov, sel))})
+		}
+		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact})
+	}))
 	// Card body draw:
 	//   - Solid: smoked micro-glass fill + subtle vertical sheen + top 1px
 	//     specular hairline + outer hairline border + pointer micro-glow.
@@ -795,20 +817,23 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 	//     to avoid per-card CPU path rasterization and offscreen clip masks.
 	//   - Liquid / Lens / Custom: material paints the optical glass backdrop;
 	//     Draw adds subtle pointer micro-glow on the frame & .photo-info strip.
-	fill, rim, edge := frameColors(c, t, hov, sel, reduceTrans)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		hov, sel := hover(), selection()
+		reduceTrans := p.Preferences().ReduceTransparency
+		fill, rim, edge := frameColors(p, t, hov, sel, reduceTrans)
 		if cfg.skin == skinSolid {
 			p.Fill(r, fill, outerRadius)
 			if !reduceTrans {
-				sheenTop := ui.RGB(255, 255, 255).Alpha(0.032 + 0.025*hov + 0.035*sel)
+				sheenTop := sty.RGB(255, 255, 255).Alpha(0.032 + 0.025*hov + 0.035*sel)
 				if !t.Dark {
-					sheenTop = ui.RGB(255, 255, 255).Alpha(0.24 + 0.10*hov + 0.12*sel)
+					sheenTop = sty.RGB(255, 255, 255).Alpha(0.24 + 0.10*hov + 0.12*sel)
 				}
 				p.FillGradient(r, ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
 						{Color: sheenTop, At: 0},
-						{Color: ui.Transparent, At: 0.42},
+						{Color: sty.Transparent, At: 0.42},
 					},
 				}, outerRadius)
 			}
@@ -816,16 +841,16 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 				insetX := outerRadius * 0.65
 				p.Fill(ui.Rect{X: r.X + insetX, Y: r.Y + t.Hairline, W: r.W - 2*insetX, H: t.Hairline}, rim, 0)
 			}
-			p.Stroke(r, edge, outerRadius, t.Hairline)
+			p.Border(r, edge, t.Hairline, outerRadius)
 		}
 
 		// Pointer-following micro-glow on frame & bottom .photo-info strip.
-		if gs > 0.004 {
-			strength := gs * 0.56
-			if pressed {
-				strength = gs * 0.85
+		if cfg.hoverGlow {
+			strength := hov * .56
+			if pressed.Peek() {
+				strength = .85
 			}
-			glow.DrawRadii(p, r, outerRadii, r.X+gx, r.Y+gy, strength, t.Dark)
+			glow.DrawRadii(p, r, outerRadii, r.X+ptr.X, r.Y+ptr.Y, strength, t.Dark)
 		}
 	})
 
@@ -837,105 +862,106 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 	//         natively inside liquid.Material when selected.
 	//       * Solid / Liquid skins fall back to a tight 2 DIP Specular rim when
 	//         selected so all skins share the same restrained selected-only look.
-	drawPerimeterLight := cfg.lighting && cfg.lightEffect != LightNone &&
-		(cfg.lightEffect != LightAuto || (cfg.skin != skinLens && sel > 0.01))
-
-	if drawPerimeterLight || foc > 0.01 {
-		th := c.Theme()
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		th := p.Theme()
+		t := ui.Untrack(readTheme)
 		fw := th.FocusRingWidth
 		if fw <= 0 {
 			fw = 2
 		}
 		foff := th.FocusRingOffset
+		foc, sel := focus(), selection()
 		outerFocus := t.FocusLine.Alpha(foc)
-
-		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawPerimeterLight {
-				paintPerimeterLight(p, r, outerRadius, t, cfg, lightPtr, sel)
+		lightPtr := ptr
+		lightPtr.Strength = hover()
+		if cfg.lighting() && cfg.lightEffect != LightNone && (cfg.lightEffect != LightAuto || (cfg.skin != skinLens && sel > .01)) {
+			paintPerimeterLight(p, r, outerRadius, t, cfg, lightPtr, sel)
+		}
+		if foc > 0.01 {
+			box := ui.Rect{
+				X: r.X - foff - fw,
+				Y: r.Y - foff - fw,
+				W: r.W + 2*(foff+fw),
+				H: r.H + 2*(foff+fw),
 			}
-			if foc > 0.01 {
-				box := ui.Rect{
-					X: r.X - foff - fw,
-					Y: r.Y - foff - fw,
-					W: r.W + 2*(foff+fw),
-					H: r.H + 2*(foff+fw),
-				}
-				corner.Stroke(p, box, corner.Uniform(outerRadius+foff+fw), fw, outerFocus)
-			}
-		})
-	}
-
-	var checkClicked, favClicked bool
+			corner.Stroke(p, box, corner.Uniform(outerRadius+foff+fw), fw, outerFocus)
+		}
+	})
 
 	el.Children(func() {
 		// Concentric photo viewport: 8px continuous squircle inside 4px inset.
 		// The photo itself has zero scale, zero filter, zero blur in all skins.
-		photoBox := ui.Box(c).FillWidth().Radius(innerRadius).ZIndex(1)
+		photoBox := ui.Box().Style(sty.Width(sty.Fill), sty.Radius(innerRadius), sty.ZIndex(1))
 		if cfg.photoHeight > 0 {
-			photoBox.Height(cfg.photoHeight)
+			photoBox.Style(sty.Height(cfg.photoHeight))
 		} else {
-			photoBox.AspectRatio(cfg.aspectRatio)
+			photoBox.Style(sty.AspectRatio(cfg.aspectRatio))
 		}
 
-		photoBg := photoMatColor(t)
-		photoEdge := ui.RGB(255, 255, 255).Alpha(0.06)
-		if !t.Dark {
-			photoEdge = ui.RGB(0, 0, 0).Alpha(0.08)
-		}
-
+		ui.Effect(func() { readTheme(); photoBox.Repaint() })
 		photoBox.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			photoBg := photoMatColor(t)
+			photoEdge := sty.RGB(255, 255, 255).Alpha(0.06)
+			if !t.Dark {
+				photoEdge = sty.RGB(0, 0, 0).Alpha(0.08)
+			}
 			p.Clip(r, innerRadius, func() {
 				p.Fill(r, photoBg, 0)
 				if src != nil {
-					p.Image(src, r, cfg.fit)
+					image := src
+					if p.Theme().Dark && cfg.darkImage != nil {
+						image = cfg.darkImage
+					}
+					p.Image(image, r, cfg.fit)
 				} else if cfg.placeholder == nil {
 					drawPlaceholderIcon(p, r, t)
 				}
 			})
 			// Subtle inner seating hairline around the photo thumbnail.
-			p.Stroke(r, photoEdge, innerRadius, t.Hairline)
+			p.Border(r, photoEdge, t.Hairline, innerRadius)
 		})
 
 		// Corner overlays: callers may override any of the four corners via
 		// TopLeft, TopRight, BottomLeft, BottomRight, or rely on the built-in
 		// selection, favorite, Badge, and Meta badges.
-		showCheck := cfg.topLeft == nil && (cfg.selected || (cfg.selectable && !cfg.disabled && (hovered || hov > 0.05)))
-		showFav := cfg.topRight == nil && (cfg.favorite || (cfg.onFavorite != nil && !cfg.disabled && (hovered || hov > 0.05)))
-		hasCustomPlaceholder := src == nil && cfg.placeholder != nil
-		hasOverlays := cfg.topLeft != nil || cfg.topRight != nil || cfg.bottomLeft != nil || cfg.bottomRight != nil ||
-			showCheck || showFav || cfg.badge != "" || cfg.meta != "" || cfg.overlay != nil || hasCustomPlaceholder
+		showCheck := func() bool {
+			return cfg.selected() || (cfg.selectable && !cfg.disabled && (hovered.Get() || hover() > .05))
+		}
+		showFav := func() bool {
+			return cfg.favorite() || (cfg.onFavorite != nil && !cfg.disabled && (hovered.Get() || hover() > .05))
+		}
 
-		if hasOverlays {
+		hasCustomPlaceholder := src == nil && cfg.placeholder != nil
+		{
 			photoBox.Children(func() {
 				if hasCustomPlaceholder {
-					ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).ZIndex(1).Children(cfg.placeholder)
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center), sty.ZIndex(1)).Children(cfg.placeholder)
 				}
 				if cfg.topLeft != nil {
-					ui.Row(c).Absolute().Top(m.cornerInset).Left(m.cornerInset).
-						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.topLeft)
-				} else if showCheck {
-					checkClicked = buildCheckBadge(c, t, cfg, m, hov, sel)
+					ui.Row().Style(sty.Position(sty.Absolute), sty.Top(m.cornerInset), sty.Left(m.cornerInset), sty.Align(sty.Center), sty.Gap(4), sty.ZIndex(2)).Children(cfg.topLeft)
+				} else {
+					ui.Show(showCheck, func() { buildCornerButton(readTheme, cfg, m, false, hover, selection) })
 				}
+
 				if cfg.topRight != nil {
-					ui.Row(c).Absolute().Top(m.cornerInset).Right(m.cornerInset).
-						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.topRight)
-				} else if showFav {
-					favClicked = buildFavoriteBadge(c, t, cfg, m, hov)
+					ui.Row().Style(sty.Position(sty.Absolute), sty.Top(m.cornerInset), sty.Right(m.cornerInset), sty.Align(sty.Center), sty.Gap(4), sty.ZIndex(2)).Children(cfg.topRight)
+				} else {
+					ui.Show(showFav, func() { buildCornerButton(readTheme, cfg, m, true, hover, selection) })
 				}
+
 				if cfg.bottomLeft != nil {
-					ui.Row(c).Absolute().Bottom(m.cornerInset).Left(m.cornerInset).
-						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.bottomLeft)
+					ui.Row().Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.Left(m.cornerInset), sty.Align(sty.Center), sty.Gap(4), sty.ZIndex(2)).Children(cfg.bottomLeft)
 				} else if cfg.badge != "" {
-					buildCornerTextBadge(c, t, cfg, m, cfg.badge, true)
+					buildCornerTextBadge(readTheme, cfg, m, cfg.badge, true)
 				}
 				if cfg.bottomRight != nil {
-					ui.Row(c).Absolute().Bottom(m.cornerInset).Right(m.cornerInset).
-						AlignItems(ui.Center).Gap(4).ZIndex(2).Children(cfg.bottomRight)
+					ui.Row().Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.Right(m.cornerInset), sty.Align(sty.Center), sty.Gap(4), sty.ZIndex(2)).Children(cfg.bottomRight)
 				} else if cfg.meta != "" {
-					buildCornerTextBadge(c, t, cfg, m, cfg.meta, false)
+					buildCornerTextBadge(readTheme, cfg, m, cfg.meta, false)
 				}
 				if cfg.overlay != nil {
-					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(2).Children(cfg.overlay)
+					ui.Box().Style(sty.Position(sty.Absolute), sty.Top(0), sty.Left(0), sty.Right(0), sty.Bottom(0), sty.ZIndex(2)).Children(cfg.overlay)
 				}
 			})
 		}
@@ -943,32 +969,24 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 		// Optional bottom info strip (.photo-info) and/or custom Footer slot.
 		if hasInfo {
 			hasHeaderRow := cfg.title != "" || cfg.subtitle != "" || cfg.trailing != nil
-			ui.Column(c).FillWidth().Gap(4).
-				Padding(m.infoPadY+1, m.infoPadX, m.infoPadY-1, m.infoPadX).
-				ZIndex(1).Children(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Gap(4), sty.Padding(m.infoPadY+1, m.infoPadX, m.infoPadY-1, m.infoPadX), sty.ZIndex(1)).Children(func() {
 				if hasHeaderRow {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(m.infoGap).Children(func() {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+						ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(m.infoGap)).Children(func() {
 							if cfg.title != "" {
-								ui.Text(c, cfg.title).
-									FontSize(m.titleFont).FontWeight(500).LineHeight(1.3).
-									TextColor(t.Foreground).
-									SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+								ui.Text(cfg.title).Style(sty.FontSize(m.titleFont), sty.FontWeight(500), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
 							}
 							if cfg.subtitle != "" {
-								ui.Text(c, cfg.subtitle).
-									FontSize(m.subFont).LineHeight(1.25).
-									TextColor(t.MutedText).
-									SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+								ui.Text(cfg.subtitle).Style(sty.FontSize(m.subFont), sty.LineHeight(1.25), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Shrink(1), sty.MinWidth(0))
 							}
 						})
 						if cfg.trailing != nil {
-							ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(cfg.trailing)
+							ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center)).Children(cfg.trailing)
 						}
 					})
 				}
 				if cfg.footer != nil {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(cfg.footer)
+					ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).Children(cfg.footer)
 				}
 			})
 		}
@@ -976,19 +994,14 @@ func New(c *ui.Context, src ui.ImageSource, opts ...Option) PhotoCard {
 
 	// Route clicks cleanly: overlay buttons handle their own actions without
 	// double-firing the card's click handler.
-	if checkClicked && cfg.onSelect != nil && !cfg.disabled {
-		c.AnimationFrame()
-		cfg.onSelect(!cfg.selected)
-	} else if favClicked && cfg.onFavorite != nil && !cfg.disabled {
-		c.AnimationFrame()
-		cfg.onFavorite(!cfg.favorite)
-	} else if interactive && el.Clicked() {
-		if cfg.onClick != nil {
-			cfg.onClick()
-		} else if cfg.onSelect != nil {
-			c.AnimationFrame()
-			cfg.onSelect(!cfg.selected)
-		}
+	if interactive {
+		el.OnClick(func() {
+			if cfg.onClick != nil {
+				cfg.onClick()
+			} else if cfg.onSelect != nil {
+				cfg.onSelect(!cfg.selected())
+			}
+		})
 	}
 
 	return PhotoCard{Element: el}
@@ -1077,7 +1090,7 @@ func resolveOptics(cfg config) OpticsSpec {
 	return opt
 }
 
-func selectedLightColor(t theme.Theme, cfg config) ui.Color {
+func selectedLightColor(t theme.Theme, cfg config) sty.Color {
 	if cfg.lightColor.A > 0 {
 		return cfg.lightColor
 	}
@@ -1087,7 +1100,7 @@ func selectedLightColor(t theme.Theme, cfg config) ui.Color {
 	return t.Progress
 }
 
-func neutralLightColor(t theme.Theme, cfg config) ui.Color {
+func neutralLightColor(t theme.Theme, cfg config) sty.Color {
 	if cfg.lightColor.A > 0 {
 		return cfg.lightColor
 	}
@@ -1095,42 +1108,44 @@ func neutralLightColor(t theme.Theme, cfg config) ui.Color {
 		return cfg.tint
 	}
 	if t.Dark {
-		return ui.RGB(248, 250, 255)
+		return sty.RGB(248, 250, 255)
 	}
-	return ui.Oklch(0.32, 0.01, 265)
+	return sty.Oklch(0.32, 0.01, 265)
 }
 
-func liquidFrameTint(t theme.Theme, hov, sel float32) ui.Color {
+func liquidFrameTint(t theme.Theme, hov, sel float32) sty.Color {
 	if t.Dark {
-		return ui.RGB(255, 255, 255).Alpha(0.032 + 0.024*hov + 0.042*sel)
+		return sty.RGB(255, 255, 255).Alpha(0.032 + 0.024*hov + 0.042*sel)
 	}
-	return ui.RGB(255, 255, 255).Alpha(0.18 + 0.08*hov + 0.12*sel)
+	return sty.RGB(255, 255, 255).Alpha(0.18 + 0.08*hov + 0.12*sel)
 }
 
-func frameColors(c *ui.Context, t theme.Theme, hov, sel float32, reduceTrans bool) (fill, rim, edge ui.Color) {
+func frameColors(p *ui.Painter, t theme.Theme, hov, sel float32, reduceTrans bool) (fill, rim, edge sty.Color) {
 	if t.Dark {
 		// Darkroom micro-glass: ultra-restrained smoked glass rgba(255,255,255,0.032)
 		baseAlpha := float32(0.032) + 0.024*hov + 0.038*sel
-		fill = ui.RGB(255, 255, 255).Alpha(baseAlpha)
-		rim = ui.RGB(255, 255, 255).Alpha(0.14 + 0.14*hov + 0.34*sel)
-		edge = ui.RGB(255, 255, 255).Alpha(0.11 + 0.13*hov + 0.12*sel)
+		fill = sty.RGB(255, 255, 255).Alpha(baseAlpha)
+		rim = sty.RGB(255, 255, 255).Alpha(0.14 + 0.14*hov + 0.34*sel)
+		edge = sty.RGB(255, 255, 255).Alpha(0.11 + 0.13*hov + 0.12*sel)
 	} else {
 		baseAlpha := float32(0.56) + 0.14*hov + 0.18*sel
-		fill = ui.Oklch(0.985, 0.003, 265).Alpha(min(baseAlpha, 0.94))
-		rim = ui.RGB(255, 255, 255).Alpha(0.82 + 0.12*hov + 0.06*sel)
+		fill = sty.Oklch(0.985, 0.003, 265).Alpha(min(baseAlpha, 0.94))
+		rim = sty.RGB(255, 255, 255).Alpha(0.82 + 0.12*hov + 0.06*sel)
 		edge = t.Edge.Alpha(0.85 + 0.15*hov)
 	}
 	if reduceTrans {
-		fill = face.FlatFill(c, fill)
+		bg := p.Theme().Background
+		bg.A = 255
+		fill = fill.Over(bg)
 	}
 	return fill, rim, edge
 }
 
-func photoMatColor(t theme.Theme) ui.Color {
+func photoMatColor(t theme.Theme) sty.Color {
 	if t.Dark {
-		return ui.RGB(14, 15, 22)
+		return sty.RGB(14, 15, 22)
 	}
-	return ui.Oklch(0.89, 0.006, 265)
+	return sty.Oklch(0.89, 0.006, 265)
 }
 
 func badgeSkinOption(cfg config) badge.Option {
@@ -1151,252 +1166,190 @@ func badgeSkinOption(cfg config) badge.Option {
 
 // buildSolidTextBadge draws a zero-blur GPU pill badge over the photo viewport
 // for Solid skin so large scrolling photo grids avoid per-badge Backdrop Blur passes.
-func buildSolidTextBadge(c *ui.Context, t theme.Theme, m metrics, label string) ui.Element {
+func buildSolidTextBadge(readTheme func() theme.Theme, m metrics, label string) ui.Element {
 	h, padX, font := float32(20), float32(7), float32(11)
 	if m.badgeSize == badge.MD {
 		h, padX, font = 24, 9, 12
 	}
-	fill := ui.RGB(14, 16, 24).Alpha(0.72)
-	border := ui.RGB(255, 255, 255).Alpha(0.18)
-	textCol := ui.RGB(246, 248, 252)
-	el := ui.Row(c).Shrink(0).Height(h).Padding(0, padX).Radius(h / 2).
-		AlignItems(ui.Center).Justify(ui.Center)
+	fill := sty.RGB(14, 16, 24).Alpha(0.72)
+	border := sty.RGB(255, 255, 255).Alpha(0.18)
+	textCol := sty.RGB(246, 248, 252)
+	el := ui.Row().Style(sty.Shrink(0), sty.Height(h), sty.Padding(0, padX), sty.Radius(h/2), sty.Align(sty.Center), sty.Justify(sty.Center))
+	ui.Effect(func() { readTheme(); el.Repaint() })
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
 		rad := r.H / 2
 		p.Fill(r, fill, rad)
-		p.Stroke(r, border, rad, t.Hairline)
+		p.Border(r, border, t.Hairline, rad)
 	})
 	el.Children(func() {
-		ui.Text(c, label).FontSize(font).FontWeight(500).TextColor(textCol).SingleLine()
+		ui.Text(label).Style(sty.FontSize(font), sty.FontWeight(500), sty.TextColor(textCol), sty.SingleLine(true))
 	})
 	return el
 }
 
 // buildSolidIconBadge draws a zero-blur GPU circular icon pill over the photo
 // viewport for Solid skin (check / favorite badges).
-func buildSolidIconBadge(c *ui.Context, t theme.Theme, m metrics, icon *ui.SVG, tint ui.Color) ui.Element {
+func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, icon *ui.SVG, tintFor func(theme.Theme) sty.Color) ui.Element {
 	iconSize := float32(11)
 	if m.badgeSize == badge.MD {
 		iconSize = 12
 	}
-	fill := ui.RGB(14, 16, 24).Alpha(0.68)
-	border := ui.RGB(255, 255, 255).Alpha(0.20)
-	if tint.A > 0 {
-		fill = tint.Alpha(0.90)
-		border = ui.RGB(255, 255, 255).Alpha(0.28)
-	}
-	iconCol := ui.RGB(255, 255, 255)
-	el := ui.Row(c).Shrink(0).Width(m.iconBtn).Height(m.iconBtn).Radius(m.iconBtn / 2).
-		AlignItems(ui.Center).Justify(ui.Center)
+	iconCol := sty.RGB(255, 255, 255)
+	el := ui.Row().Style(sty.Shrink(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn), sty.Radius(m.iconBtn/2), sty.Align(sty.Center), sty.Justify(sty.Center))
+	ui.Effect(func() { readTheme(); el.Repaint() })
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		fill := sty.RGB(14, 16, 24).Alpha(0.68)
+		border := sty.RGB(255, 255, 255).Alpha(0.20)
+		if tint := tintFor(t); tint.A > 0 {
+			fill = tint.Alpha(0.90)
+			border = sty.RGB(255, 255, 255).Alpha(0.28)
+		}
 		rad := r.H / 2
 		p.Fill(r, fill, rad)
-		p.Stroke(r, border, rad, t.Hairline)
+		p.Border(r, border, t.Hairline, rad)
 	})
 	el.Children(func() {
-		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconCol).Shrink(0)
+		ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.TextColor(iconCol), sty.Shrink(0))
 	})
 	return el
 }
 
-func buildCornerTextBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, label string, left bool) {
+func buildCornerTextBadge(readTheme func() theme.Theme, cfg config, m metrics, label string, left bool) {
 	var b ui.Element
 	if cfg.skin == skinSolid {
-		b = buildSolidTextBadge(c, t, m, label).Absolute().Bottom(m.cornerInset).ZIndex(2)
+		b = buildSolidTextBadge(readTheme, m, label).Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.ZIndex(2))
 	} else {
-		b = badge.New(c, label, m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)).
-			Absolute().Bottom(m.cornerInset).ZIndex(2)
+		b = badge.New(label, m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)).Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.ZIndex(2))
 	}
 	if left {
-		b.Left(m.cornerInset)
+		b.Style(sty.Left(m.cornerInset))
 	} else {
-		b.Right(m.cornerInset)
+		b.Style(sty.Right(m.cornerInset))
 	}
 }
 
-type togglePopState struct {
-	initialized bool
-	lastActive  bool
-}
-
-// overlayButtonScale computes the combined hover-lift, press-shrink, and
-// activation spring-pop scale for an interactive corner overlay button.
-func overlayButtonScale(btn ui.Element, key string, active, animated bool) float32 {
-	if !animated || !btn.Valid() {
-		return 1
-	}
-	b, held := btn.PressedButton()
-	pressed := held && b == 0
-	pressScale := motion.PressScale(btn, key+":press", pressed, 0.86)
-
-	hoverTarget := float32(1)
-	if btn.Hovered() && !pressed {
-		hoverTarget = 1.08
-	}
-	hoverScale := btn.AnimateTo(key+":hov", hoverTarget, motion.Toggle)
-
-	st := ui.Local(btn, key+":pop-state", func() togglePopState { return togglePopState{} })
-	popScale := float32(1)
-	if st != nil {
-		if !st.initialized {
-			st.initialized = true
-			st.lastActive = active
-			btn.Jump(key+":pop", 1)
-		} else if st.lastActive != active {
-			st.lastActive = active
-			if active {
-				btn.Jump(key+":pop", 1.24)
-			} else {
-				btn.Jump(key+":pop", 0.90)
-			}
-		}
-		popScale = btn.AnimateTo(key+":pop", 1, motion.Toggle)
-	}
-	enter := 0.86 + 0.14*motion.Enter(btn, key+":enter", motion.Pop)
-	return enter * pressScale * hoverScale * popScale
-}
-
-func buildCheckBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, hov, sel float32) bool {
-	alpha := max(sel, hov*0.92)
-	if alpha <= 0.01 {
-		return false
-	}
-
-	var ic *ui.SVG
-	var tint ui.Color
-	if cfg.selected {
-		ic = checkIcon
-		if cfg.checkIcon != nil {
-			ic = cfg.checkIcon
-		}
-		if cfg.tint.A > 0 {
-			tint = cfg.tint
+// animateCorner keeps press, hover and activation animations on the button
+// while only its icon changes when the corresponding flag is toggled.
+func animateCorner(btn ui.Element, active func() bool) {
+	pressed := motion.PressScale(btn, .86)
+	hover := ui.NewAnimated(1, motion.Toggle)
+	btn.OnHover(func(in bool) {
+		if in {
+			hover.Set(1.08)
 		} else {
-			tint = t.Progress
+			hover.Set(1)
 		}
-	} else {
-		ic = circleIcon
+	})
+	pop := ui.NewAnimated(1, motion.Toggle)
+	ui.Watch(active, func(v, prev bool) {
+		if v == prev {
+			return
+		}
+		if v {
+			pop.Jump(1.24)
+		} else {
+			pop.Jump(.90)
+		}
+		pop.Set(1)
+	})
+	enter := motion.Enter(btn, motion.Pop)
+	scale := func() float32 {
+		s := pressed.Get()
+		if s >= 1 {
+			s *= hover.Get()
+		}
+		return (.86 + .14*enter.Get()) * s * pop.Get()
 	}
-
-	renderBadge := func() ui.Element {
-		if cfg.skin == skinSolid {
-			return buildSolidIconBadge(c, t, m, ic, tint)
-		}
-		opts := []badge.Option{
-			m.badgeSize,
-			badge.Pill(true),
-			badgeSkinOption(cfg),
-			badge.Leading(ic),
-		}
-		if cfg.selected {
-			if cfg.tint.A > 0 {
-				opts = append(opts, badge.Tint(cfg.tint))
-			} else {
-				opts = append(opts, badge.Primary)
-			}
-		}
-		return badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
-	}
-
-	if cfg.onSelect != nil && !cfg.disabled {
-		lbl := "Select photo"
-		if cfg.selected {
-			lbl = "Deselect photo"
-		}
-		btn := ui.ButtonBase(c).Absolute().Top(m.cornerInset).Left(m.cornerInset).
-			Radius(m.iconBtn / 2).AlignItems(ui.Center).Justify(ui.Center).
-			Cursor(ui.CursorPointer).FocusRing(false).ZIndex(2).
-			Label(lbl).AccessSelected(cfg.selected)
-		if alpha < 0.99 {
-			btn.Opacity(alpha)
-		}
-		sc := overlayButtonScale(btn, "gg:pc-sel-btn", cfg.selected, cfg.animated)
-		if sc != 1 {
-			btn.Scale(sc, sc)
-		}
-		btn.Children(func() {
-			renderBadge()
-		})
-		return btn.Clicked()
-	}
-
-	b := renderBadge().Absolute().Top(m.cornerInset).Left(m.cornerInset).ZIndex(2)
-	if alpha < 0.99 {
-		b.Opacity(alpha)
-	}
-	return false
+	btn.Style(sty.ScaleX(scale), sty.ScaleY(scale))
 }
 
-func buildFavoriteBadge(c *ui.Context, t theme.Theme, cfg config, m metrics, hov float32) bool {
-	alpha := hov * 0.95
-	if cfg.favorite {
-		alpha = 1
+func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favorite bool, hover, selection func() float32) {
+	active, change := cfg.selected, cfg.onSelect
+	side := sty.Left(m.cornerInset)
+	off, on := "Select photo", "Deselect photo"
+	if favorite {
+		active, change = cfg.favorite, cfg.onFavorite
+		side = sty.Right(m.cornerInset)
+		off, on = "Favorite photo", "Unfavorite photo"
 	}
-	if alpha <= 0.01 {
-		return false
-	}
-
-	var ic *ui.SVG
-	var tint ui.Color
-	if cfg.favorite {
-		ic = heartFilledIcon
-		if cfg.heartFilled != nil {
-			ic = cfg.heartFilled
+	alpha := func() float32 {
+		if favorite {
+			if active() {
+				return 1
+			}
+			return hover() * .95
 		}
-		tint = cfg.favoriteColor
-		if tint.A == 0 {
-			tint = ui.Oklch(0.68, 0.21, 18)
+		return max(selection(), hover()*.92)
+	}
+	var shell ui.Element
+	if change != nil && !cfg.disabled {
+		shell = ui.ButtonBase().Style(sty.Cursor(sty.CursorPointer)).FocusRing(false).
+			Label(func() string {
+				if active() {
+					return on
+				}
+				return off
+			}).AccessSelected(active).
+			OnClick(func() { change(!active()) })
+		if cfg.animated {
+			animateCorner(shell, active)
 		}
 	} else {
-		ic = heartOutlineIcon
-		if cfg.heartOutline != nil {
-			ic = cfg.heartOutline
-		}
+		shell = ui.Box()
 	}
-
-	renderBadge := func() ui.Element {
+	shell.Style(sty.Position(sty.Absolute), sty.Top(m.cornerInset), side, sty.Radius(m.iconBtn/2), sty.Align(sty.Center), sty.Justify(sty.Center), sty.ZIndex(2), sty.Opacity(alpha))
+	render := func(enabled bool) {
+		var tintFor func(theme.Theme) sty.Color
+		var icon *ui.SVG
+		switch {
+		case favorite && enabled:
+			icon = cfg.heartFilled
+			if icon == nil {
+				icon = heartFilledIcon
+			}
+			tint := cfg.favoriteColor
+			if tint.A == 0 {
+				tint = sty.Oklch(.68, .21, 18)
+			}
+			tintFor = func(theme.Theme) sty.Color { return tint }
+		case favorite:
+			icon = cfg.heartOutline
+			if icon == nil {
+				icon = heartOutlineIcon
+			}
+			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
+		case enabled:
+			icon = cfg.checkIcon
+			if icon == nil {
+				icon = checkIcon
+			}
+			tintFor = func(t theme.Theme) sty.Color {
+				if cfg.tint.A > 0 {
+					return cfg.tint
+				}
+				return t.Progress
+			}
+		default:
+			icon = circleIcon
+			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
+		}
 		if cfg.skin == skinSolid {
-			return buildSolidIconBadge(c, t, m, ic, tint)
+			buildSolidIconBadge(readTheme, m, icon, tintFor)
+			return
 		}
-		opts := []badge.Option{
-			m.badgeSize,
-			badge.Pill(true),
-			badgeSkinOption(cfg),
-			badge.Leading(ic),
+		opts := []badge.Option{m.badgeSize, badge.Pill(true), badgeSkinOption(cfg), badge.Leading(icon)}
+		if enabled {
+			if !favorite && cfg.tint.A == 0 {
+				opts = append(opts, badge.Primary)
+			} else {
+				opts = append(opts, badge.Tint(tintFor(ui.Untrack(readTheme))))
+			}
 		}
-		if cfg.favorite {
-			opts = append(opts, badge.Tint(tint))
-		}
-		return badge.New(c, "", opts...).Padding(0).Width(m.iconBtn).Height(m.iconBtn)
+		badge.New("", opts...).Style(sty.Padding(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn))
 	}
-
-	if cfg.onFavorite != nil && !cfg.disabled {
-		lbl := "Favorite photo"
-		if cfg.favorite {
-			lbl = "Unfavorite photo"
-		}
-		btn := ui.ButtonBase(c).Absolute().Top(m.cornerInset).Right(m.cornerInset).
-			Radius(m.iconBtn / 2).AlignItems(ui.Center).Justify(ui.Center).
-			Cursor(ui.CursorPointer).FocusRing(false).ZIndex(2).
-			Label(lbl).AccessSelected(cfg.favorite)
-		if alpha < 0.99 {
-			btn.Opacity(alpha)
-		}
-		sc := overlayButtonScale(btn, "gg:pc-fav-btn", cfg.favorite, cfg.animated)
-		if sc != 1 {
-			btn.Scale(sc, sc)
-		}
-		btn.Children(func() {
-			renderBadge()
-		})
-		return btn.Clicked()
-	}
-
-	b := renderBadge().Absolute().Top(m.cornerInset).Right(m.cornerInset).ZIndex(2)
-	if alpha < 0.99 {
-		b.Opacity(alpha)
-	}
-	return false
+	shell.Children(func() { ui.Show(active, func() { render(true) }, func() { render(false) }) })
 }
 
 // drawPlaceholderIcon draws a quiet framed mountain/sun glyph when src is nil.

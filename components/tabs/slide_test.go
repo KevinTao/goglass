@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/motion"
@@ -31,40 +32,46 @@ func TestSlideSpringGrowsWithDistance(t *testing.T) {
 
 // Changing destination between clock ticks must preserve the visible pose.
 func TestSlideRetargetKeepsPaneContinuous(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	var pane *state
-	view := func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			bar := New(c, &selected, Labels("One", "A much wider tab", "Three"))
-			pane = ui.Local(bar.Element, "gg:tabs", func() state { return state{} })
+	view := func() {
+		ui.Row().Children(func() {
+			bar := New(selected, Labels("One", "A much wider tab", "Three"))
+			pane = bar.pane
 		})
 	}
-	tt := ui.NewTester(view, 420, 100)
-	tt.Frame()
-	tt.Advance(100 * time.Millisecond)
+	// A Tester advances by a refresh on every Frame in MyGo 1.0.
+	// Record both sides of a retarget at exactly the same time.
+	rec := ui.NewRecorder(view, ui.RecorderOptions{Width: 420, Height: 100})
+	defer rec.Close()
+	var clock time.Duration
+	frame := func() { rec.Frame(clock, nil) }
+	advance := func(d time.Duration) { clock += d; frame() }
+	frame()
+	advance(100 * time.Millisecond)
 	if !pane.started {
 		t.Fatal("pane has not been laid out")
 	}
 	retarget := func(to int) {
 		t.Helper()
-		tt.Frame() // sample at the test clock, including a partial refresh interval
+		frame()
 		x, w, stretch, lead := pane.x, pane.w, pane.stretch, pane.lead
-		selected = to
-		tt.Frame()
+		selected.Set(to)
+		frame()
 		if pane.x != x || pane.w != w || pane.stretch != stretch || pane.lead != lead {
 			t.Fatalf("retarget to %d changed pose without elapsed time: (%v %v %v %v) -> (%v %v %v %v)",
 				to, x, w, stretch, lead, pane.x, pane.w, pane.stretch, pane.lead)
 		}
 	}
 	retarget(2)
-	tt.Advance(48 * time.Millisecond)
+	advance(48 * time.Millisecond)
 	if pane.stretch <= 0 || pane.lead <= 0 {
 		t.Fatal("expected the pane to be moving right before reversal")
 	}
 	retarget(0)
-	tt.Advance(16 * time.Millisecond)
+	advance(16 * time.Millisecond)
 	retarget(1)
-	tt.Advance(time.Second)
+	advance(time.Second)
 	target := pane.rects[1]
 	if abs(pane.x-target.X) > 0.1 || abs(pane.w-target.W) > 0.1 || pane.stretch > 0.001 || abs(pane.lead) > 0.01 {
 		t.Errorf("pane failed to settle on the final tab: x=%v width=%v stretch=%v lead=%v", pane.x, pane.w, pane.stretch, pane.lead)
@@ -73,12 +80,12 @@ func TestSlideRetargetKeepsPaneContinuous(t *testing.T) {
 
 func TestPaneSlidesOnPress(t *testing.T) {
 	for _, cancel := range []bool{false, true} {
-		selected, changes := 0, 0
+		selected, changes := ui.NewSignal(0), 0
 		var pane *state
-		view := func(c *ui.Context) {
-			ui.Row(c).Children(func() {
-				bar := New(c, &selected, Labels("One", "Second tab"), OnChange(func(int) { changes++ }))
-				pane = ui.Local(bar.Element, "gg:tabs", func() state { return state{} })
+		view := func() {
+			ui.Row().Children(func() {
+				bar := New(selected, Labels("One", "Second tab"), OnChange(func(int) { changes++ }))
+				pane = bar.pane
 			})
 		}
 		tt := ui.NewTester(view, 320, 80)
@@ -87,40 +94,40 @@ func TestPaneSlidesOnPress(t *testing.T) {
 			t.Fatal("missing second tab")
 		}
 		x, y := tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		tt.Advance(20 * time.Millisecond)
-		if pane.x <= pane.rects[0].X || pane.x >= pane.rects[1].X || changes != 0 || selected != 0 {
-			t.Fatalf("while held: x=%v, want between %v and %v; selected=%d changes=%d", pane.x, pane.rects[0].X, pane.rects[1].X, selected, changes)
+		if pane.x <= pane.rects[0].X || pane.x >= pane.rects[1].X || changes != 0 || selected.Peek() != 0 {
+			t.Fatalf("while held: x=%v, want between %v and %v; selected=%d changes=%d", pane.x, pane.rects[0].X, pane.rects[1].X, selected.Peek(), changes)
 		}
 		want := 1
 		if cancel {
 			tt.CancelPress()
 			want = 0
 		} else {
-			tt.Release(x, y)
+			tt.Release(ui.Point{X: x, Y: y})
 		}
 		tt.Advance(time.Second)
-		if selected != want || changes != want || abs(pane.x-pane.rects[want].X) > 0.1 {
-			t.Errorf("cancel=%v: selected=%d changes=%d x=%v, want tab %d at %v", cancel, selected, changes, pane.x, want, pane.rects[want].X)
+		if selected.Peek() != want || changes != want || abs(pane.x-pane.rects[want].X) > 0.1 {
+			t.Errorf("cancel=%v: selected=%d changes=%d x=%v, want tab %d at %v", cancel, selected.Peek(), changes, pane.x, want, pane.rects[want].X)
 		}
 	}
 }
 
 func TestFirstAppearanceStartsAtRestPosition(t *testing.T) {
-	selected := 1
+	selected := ui.NewSignal(1)
 	var pane *state
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			bar := New(c, &selected, Labels("One", "Two", "Three"), Equal(true))
-			bar.Width(360)
-			pane = ui.Local(bar.Element, "gg:tabs", func() state { return state{} })
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			bar := New(selected, Labels("One", "Two", "Three"), Equal(true))
+			bar.Style(sty.Width(360))
+			pane = bar.pane
 		})
 	}
 	tt := ui.NewTester(view, 420, 100)
 	for frame := range 10 {
 		tt.Advance(16 * time.Millisecond)
 		if pane != nil && pane.ready {
-			want := pane.rects[selected]
+			want := pane.rects[selected.Peek()]
 			if abs(pane.x-want.X) > 0.01 || abs(pane.w-want.W) > 0.01 || abs(pane.bloom) > 0.001 || abs(pane.stretch) > 0.001 {
 				t.Errorf("frame %d: pane=(x=%.2f w=%.2f bloom=%.3f stretch=%.3f), want=(x=%.2f w=%.2f 0 0)",
 					frame, pane.x, pane.w, pane.bloom, pane.stretch, want.X, want.W)

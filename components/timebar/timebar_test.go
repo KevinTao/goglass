@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/timebar"
@@ -14,7 +15,7 @@ import (
 
 // pageColor is the plain ground every test stands a bar on, so that the clear
 // rail reads lighter than it and its marks darker.
-func pageColor() ui.Color { return ui.Oklch(0.90, 0.006, 265) }
+func pageColor() sty.Color { return sty.Oklch(0.90, 0.006, 265) }
 
 func rng2026() timebar.Range {
 	return timebar.Range{
@@ -29,36 +30,36 @@ func day2026(m time.Month, d int) time.Time {
 
 // feed is a page of rows long enough to scroll, with a bar docked to an edge of
 // it. The day and the container's state are the caller's.
-func feed(day *time.Time, r timebar.Range, dock timebar.Dock, scroll *ui.ScrollState, opts ...timebar.Option) func(*ui.Context) {
+func feed(day *ui.Signal[time.Time], r timebar.Range, dock timebar.Dock, scroll *ui.ScrollState, opts ...timebar.Option) func() {
 	all := append([]timebar.Option{dock, timebar.Label("Timeline"), timebar.Scroll(scroll)}, opts...)
-	scroller := func(c *ui.Context) {
-		ui.Scroll(c).Grow(1).FillHeight().TrackScroll(scroll).Children(func() {
-			ui.Column(c).Padding(12).Gap(8).Children(func() {
+	scroller := func() {
+		ui.ScrollView().Style(sty.Grow(1), sty.Height(sty.Fill)).TrackScroll(scroll).Children(func() {
+			ui.Column().Style(sty.Padding(12), sty.Gap(8)).Children(func() {
 				for i := 0; i < 80; i++ {
-					ui.Text(c, fmt.Sprintf("Entry %02d", i)).FontSize(13)
+					ui.Text(fmt.Sprintf("Entry %02d", i)).Style(sty.FontSize(13))
 				}
 			})
 		})
 	}
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Background(pageColor()).Children(func() {
+	return func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(pageColor())).Children(func() {
 			switch dock {
 			case timebar.Left:
-				ui.Row(c).Grow(1).Children(func() {
-					timebar.New(c, day, r, all...)
-					scroller(c)
+				ui.Row().Style(sty.Grow(1)).Children(func() {
+					timebar.New(day, r, all...)
+					scroller()
 				})
 			case timebar.Right:
-				ui.Row(c).Grow(1).Children(func() {
-					scroller(c)
-					timebar.New(c, day, r, all...)
+				ui.Row().Style(sty.Grow(1)).Children(func() {
+					scroller()
+					timebar.New(day, r, all...)
 				})
 			case timebar.Top:
-				timebar.New(c, day, r, all...)
-				scroller(c)
+				timebar.New(day, r, all...)
+				scroller()
 			case timebar.Bottom:
-				scroller(c)
-				timebar.New(c, day, r, all...)
+				scroller()
+				timebar.New(day, r, all...)
 			}
 		})
 	}
@@ -172,10 +173,10 @@ func brightCount(tt *ui.Tester, x, y, w, h int) int {
 // is docked to, its short axis at the size, and squares the corners on that
 // border.
 func TestLayout(t *testing.T) {
-	day := day2026(6, 15)
+	day := ui.NewSignal(day2026(6, 15))
 	for _, dock := range []timebar.Dock{timebar.Left, timebar.Right, timebar.Top, timebar.Bottom} {
-		var scroll ui.ScrollState
-		tt := ui.NewTester(feed(&day, rng2026(), dock, &scroll), 420, 600)
+		scroll := ui.NewScrollState()
+		tt := ui.NewTester(feed(day, rng2026(), dock, scroll), 420, 600)
 		tt.SetScale(1)
 		tt.Advance(300 * time.Millisecond)
 		bar := barOf(t, tt)
@@ -197,9 +198,9 @@ func TestMonthTicks(t *testing.T) {
 		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
 		End:   time.Date(2026, 3, 31, 0, 0, 0, 0, time.Local),
 	}
-	day := day2026(1, 10)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 10))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, r, timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -220,14 +221,14 @@ func TestGradient(t *testing.T) {
 		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
 		End:   time.Date(2026, 1, 31, 0, 0, 0, 0, time.Local),
 	}
-	day := day2026(1, 16)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 16))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, r, timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
 	// The pointer on the day, so that the swell stands and the marks spread.
-	tt.Move(bar.X+bar.W/2, bar.Y+tickAt(bar, true, 31, 15))
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, 31, 15)})
 	tt.Advance(400 * time.Millisecond)
 	// The marks move while the rail stretches, so they are read where they
 	// stand: the longest is the day under the pointer, and the rest follow it.
@@ -255,9 +256,9 @@ func TestGradient(t *testing.T) {
 
 	// The pointer goes: the swell falls back onto the day the bar is on, and
 	// only that mark stays long.
-	tt.Move(bar.X+bar.W/2, bar.Y+tickAt(bar, true, 31, 5))
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, 31, 5)})
 	tt.Advance(200 * time.Millisecond)
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	tt.Advance(500 * time.Millisecond)
 	current := tickLen(t, tt, bar, true, tickAt(bar, true, 31, 15))
 	if current < 28 || current > 36 {
@@ -273,100 +274,100 @@ func TestGradient(t *testing.T) {
 // TestDragScrolls checks that dragging the bar to a place scrolls the page
 // there, and that the day arrives with it.
 func TestDragScrolls(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
 	x := bar.X + bar.W/2
 	start := bar.Y + tickAt(bar, true, 365, 91)
 	end := bar.Y + tickAt(bar, true, 365, 273)
-	tt.Press(x, start)
+	tt.Press(ui.Point{X: x, Y: start}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Move(x, end)
+	tt.MoveTo(ui.Point{X: x, Y: end})
 	tt.Advance(300 * time.Millisecond)
-	tt.Release(x, end)
+	tt.Release(ui.Point{X: x, Y: end})
 	tt.Advance(400 * time.Millisecond)
 
-	if scroll.MaxY <= 0 {
+	if scroll.MaxY() <= 0 {
 		t.Fatal("the page did not scroll")
 	}
-	if got, want := scroll.Y/scroll.MaxY, float32(0.75); math.Abs(float64(got-want)) > 0.01 {
+	if got, want := scroll.Y()/scroll.MaxY(), float32(0.75); math.Abs(float64(got-want)) > 0.01 {
 		t.Errorf("dragging to three quarters scrolled to %v of the page; want %v", got, want)
 	}
-	if want := day2026(10, 1); !sameDay(day, want) {
-		t.Errorf("the bar is on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(10, 1); !sameDay(day.Peek(), want) {
+		t.Errorf("the bar is on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 }
 
 // TestScrollDrivesBar checks the other way round: scrolling the page moves the
 // bar to its day.
 func TestScrollDrivesBar(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
-	if scroll.MaxY <= 0 {
+	if scroll.MaxY() <= 0 {
 		t.Fatal("the page did not lay out")
 	}
-	scroll.Y = scroll.MaxY / 2
+	scroll.ScrollTo(0, scroll.MaxY()/2)
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
-	if got, want := day.Format("2006-01-02"), "2026-07-02"; got != want {
+	if got, want := day.Peek().Format("2006-01-02"), "2026-07-02"; got != want {
 		t.Errorf("half way down the page the bar is on %v; want %v", got, want)
 	}
 
 	// A wheel over the page moves it too, and the bar follows.
-	tt.Scroll(150, 300, 0, 300)
+	tt.Scroll(ui.Point{X: 150, Y: 300}, 0, 300)
 	tt.Advance(600 * time.Millisecond)
-	if day.Before(time.Date(2026, 7, 2, 0, 0, 0, 0, time.Local)) {
-		t.Errorf("scrolling on down left the bar on %v; want it to follow", day.Format("2006-01-02"))
+	if day.Peek().Before(time.Date(2026, 7, 2, 0, 0, 0, 0, time.Local)) {
+		t.Errorf("scrolling on down left the bar on %v; want it to follow", day.Peek().Format("2006-01-02"))
 	}
 }
 
 // TestNoEcho checks that the bar does not answer its own scroll: the day it
 // wrote stays written.
 func TestNoEcho(t *testing.T) {
-	day := day2026(6, 30)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 30))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
-	want := day
+	want := day.Peek()
 	for i := 0; i < 12; i++ {
 		tt.Frame()
 	}
-	if day != want {
-		t.Errorf("twelve still frames moved the bar from %v to %v", want.Format("2006-01-02"), day.Format("2006-01-02"))
+	if day.Peek() != want {
+		t.Errorf("twelve still frames moved the bar from %v to %v", want.Format("2006-01-02"), day.Peek().Format("2006-01-02"))
 	}
 }
 
 // TestKeyAnimates checks that a day chosen far away with the keys glides there
 // rather than jumping: the page moves every frame, and never more than a step.
 func TestKeyAnimates(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
-	before := scroll.Y
+	before := scroll.Y()
 	tt.Key(0, ui.KeyEnd)
 	seen := map[float32]bool{before: true}
 	steps := []float32{}
 	last := before
 	for i := 0; i < 24; i++ {
 		tt.Advance(16 * time.Millisecond)
-		seen[scroll.Y] = true
-		steps = append(steps, scroll.Y-last)
-		last = scroll.Y
+		seen[scroll.Y()] = true
+		steps = append(steps, scroll.Y()-last)
+		last = scroll.Y()
 	}
 	if len(seen) < 5 {
 		t.Errorf("End moved the page in %d steps; want it to glide", len(seen))
 	}
-	total := scroll.Y - before
+	total := scroll.Y() - before
 	for i, step := range steps {
 		if step < -0.01 {
 			t.Fatalf("step %d went back up by %v", i, step)
@@ -375,7 +376,7 @@ func TestKeyAnimates(t *testing.T) {
 			t.Errorf("step %d moved %v of a %v way; want smaller steps", i, step, total)
 		}
 	}
-	if got, want := scroll.Y/scroll.MaxY, float32(1); math.Abs(float64(got-want)) > 0.01 {
+	if got, want := scroll.Y()/scroll.MaxY(), float32(1); math.Abs(float64(got-want)) > 0.01 {
 		t.Errorf("End left the page at %v; want the end", got)
 	}
 }
@@ -383,9 +384,9 @@ func TestKeyAnimates(t *testing.T) {
 // TestKeyboard checks the keys: an arrow a day, Shift a week, Page a month,
 // Home and End the ends.
 func TestKeyboard(t *testing.T) {
-	day := day2026(1, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
@@ -393,48 +394,48 @@ func TestKeyboard(t *testing.T) {
 		t.Fatal("the bar did not take the keyboard focus")
 	}
 	tt.Key(0, ui.KeyRight)
-	if want := day2026(1, 16); !sameDay(day, want) {
-		t.Errorf("Right left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(1, 16); !sameDay(day.Peek(), want) {
+		t.Errorf("Right left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(ui.Shift, ui.KeyRight)
-	if want := day2026(1, 22); !sameDay(day, want) {
-		t.Errorf("Shift-Right left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(1, 22); !sameDay(day.Peek(), want) {
+		t.Errorf("Shift-Right left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	tt.Key(0, ui.KeyPageDown)
-	if want := day2026(2, 22); !sameDay(day, want) {
-		t.Errorf("PageDown left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(2, 22); !sameDay(day.Peek(), want) {
+		t.Errorf("PageDown left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	tt.Key(0, ui.KeyPageUp)
-	if want := day2026(1, 22); !sameDay(day, want) {
-		t.Errorf("PageUp left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(1, 22); !sameDay(day.Peek(), want) {
+		t.Errorf("PageUp left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	tt.Key(0, ui.KeyEnd)
-	if want := day2026(12, 31); !sameDay(day, want) {
-		t.Errorf("End left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(12, 31); !sameDay(day.Peek(), want) {
+		t.Errorf("End left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	tt.Key(0, ui.KeyHome)
-	if want := day2026(1, 1); !sameDay(day, want) {
-		t.Errorf("Home left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(1, 1); !sameDay(day.Peek(), want) {
+		t.Errorf("Home left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 }
 
 // TestWheel checks that a notch of the wheel steps the bar a day, and takes the
 // page with it.
 func TestWheel(t *testing.T) {
-	day := day2026(3, 10)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(3, 10))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
-	before := scroll.Y
-	tt.Scroll(bar.X+bar.W/2, bar.Y+bar.H/2, 0, 60)
+	before := scroll.Y()
+	tt.Scroll(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2}, 0, 60)
 	tt.Advance(300 * time.Millisecond)
-	if want := day2026(3, 11); !sameDay(day, want) {
-		t.Errorf("a notch of the wheel left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(3, 11); !sameDay(day.Peek(), want) {
+		t.Errorf("a notch of the wheel left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
-	if scroll.Y == before {
+	if scroll.Y() == before {
 		t.Error("the bar's day did not take the page with it")
 	}
 }
@@ -442,10 +443,10 @@ func TestWheel(t *testing.T) {
 // TestHoverLabel checks the label: it comes after the pointer rests, writes the
 // day under it, and goes when the pointer leaves.
 func TestHoverLabel(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
 	seen := map[string]bool{}
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.Format(func(d time.Time) string {
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.Format(func(d time.Time) string {
 		s := d.Format("2006-01-02")
 		seen[s] = true
 		return s
@@ -454,7 +455,7 @@ func TestHoverLabel(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
 	at := tickAt(bar, true, 365, 45)
-	tt.Move(bar.X+bar.W/2, bar.Y+at)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + at})
 	tt.Advance(100 * time.Millisecond)
 	tt.Advance(200 * time.Millisecond)
 	if want := "2026-02-15"; !seen[want] {
@@ -466,7 +467,7 @@ func TestHoverLabel(t *testing.T) {
 	if n := region(); n < 400 {
 		t.Errorf("the label drew %d light pixels beside the rail; want a pill", n)
 	}
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Advance(200 * time.Millisecond)
 	tt.Advance(200 * time.Millisecond)
 	if n := region(); n > 100 {
@@ -477,9 +478,9 @@ func TestHoverLabel(t *testing.T) {
 // TestAccess checks what assistive technology reads: the bar is a slider over
 // the days of the range, on the day it holds.
 func TestAccess(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	info, ok := tt.AccessByRole(ui.RoleSlider, "Timeline")
@@ -493,18 +494,18 @@ func TestAccess(t *testing.T) {
 
 // TestDisabled checks that a disabled bar takes no press.
 func TestDisabled(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.Disabled(true)), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.Disabled(true)), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
-	tt.Press(bar.X+bar.W/2, bar.Y+bar.H*0.8)
+	tt.Press(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H*0.8}, 0)
 	tt.Advance(200 * time.Millisecond)
-	tt.Release(bar.X+bar.W/2, bar.Y+bar.H*0.8)
+	tt.Release(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H*0.8})
 	tt.Advance(300 * time.Millisecond)
-	if want := day2026(6, 15); !sameDay(day, want) {
-		t.Errorf("a disabled bar moved to %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(6, 15); !sameDay(day.Peek(), want) {
+		t.Errorf("a disabled bar moved to %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 }
 
@@ -515,51 +516,51 @@ func TestDST(t *testing.T) {
 	if err != nil {
 		t.Skip("no zone database")
 	}
-	day := time.Date(2024, 6, 1, 0, 0, 0, 0, ny)
+	day := ui.NewSignal(time.Date(2024, 6, 1, 0, 0, 0, 0, ny))
 	r := timebar.Range{
 		Start: time.Date(2024, 1, 1, 0, 0, 0, 0, ny),
 		End:   time.Date(2024, 12, 31, 0, 0, 0, 0, ny),
 	}
 	var bar timebar.TimeBar
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { bar = timebar.New(c, &day, r) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() { bar = timebar.New(day, r) })
 	}, 200, 400)
 	tt.Advance(200 * time.Millisecond)
 	if got, want := bar.Days(), 366; got != want {
 		t.Errorf("a leap year is %d days; want %d", got, want)
 	}
 
-	day2 := time.Date(2024, 3, 9, 1, 30, 0, 0, ny)
+	day2 := ui.NewSignal(time.Date(2024, 3, 9, 1, 30, 0, 0, ny))
 	r2 := timebar.Range{
 		Start: time.Date(2024, 3, 9, 0, 0, 0, 0, ny),
 		End:   time.Date(2024, 3, 12, 0, 0, 0, 0, ny),
 	}
 	var bar2 timebar.TimeBar
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { bar2 = timebar.New(c, &day2, r2) })
+	tt2 := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() { bar2 = timebar.New(day2, r2) })
 	}, 200, 400)
 	tt2.Advance(200 * time.Millisecond)
 	if got, want := bar2.Days(), 4; got != want {
 		t.Errorf("March 9 to 12 is %d days; want %d", got, want)
 	}
 	// The value keeps the range's own midnight, whatever time it came with.
-	if day2.Hour() != 0 || day2.Day() != 9 {
-		t.Errorf("the day was kept as %v; want March 9 at midnight", day2)
+	if day2.Peek().Hour() != 0 || day2.Peek().Day() != 9 {
+		t.Errorf("the day was kept as %v; want March 9 at midnight", day2.Peek())
 	}
 }
 
 // TestResize checks that the bar keeps its day across a resize.
 func TestResize(t *testing.T) {
-	day := day2026(4, 4)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(4, 4))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
-	want := day
-	tt.SetSize(420, 800)
+	want := day.Peek()
+	tt.Resize(float32(420), float32(800))
 	tt.Advance(300 * time.Millisecond)
-	if day != want {
-		t.Errorf("a resize moved the bar to %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if day.Peek() != want {
+		t.Errorf("a resize moved the bar to %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	if bar := barOf(t, tt); bar.H != 800 {
 		t.Errorf("after a resize the bar is %v tall; want 800", bar.H)
@@ -569,40 +570,40 @@ func TestResize(t *testing.T) {
 // TestTopBarScrollsVertically checks the common page: a bar across the top that
 // scrolls a page running down, with AxisY.
 func TestTopBarScrollsVertically(t *testing.T) {
-	day := day2026(3, 1)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Top, &scroll, timebar.AxisY), 420, 600)
+	day := ui.NewSignal(day2026(3, 1))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Top, scroll, timebar.AxisY), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
 	y := bar.Y + bar.H/2
 	from := bar.X + tickAt(bar, false, 365, 90)
 	to := bar.X + tickAt(bar, false, 365, 274)
-	tt.Press(from, y)
+	tt.Press(ui.Point{X: from, Y: y}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Move(to, y)
+	tt.MoveTo(ui.Point{X: to, Y: y})
 	tt.Advance(300 * time.Millisecond)
-	tt.Release(to, y)
+	tt.Release(ui.Point{X: to, Y: y})
 	tt.Advance(300 * time.Millisecond)
-	if got, want := scroll.Y/scroll.MaxY, float32(0.75); math.Abs(float64(got-want)) > 0.02 {
+	if got, want := scroll.Y()/scroll.MaxY(), float32(0.75); math.Abs(float64(got-want)) > 0.02 {
 		t.Errorf("a top bar scrolled the page to %v; want %v", got, want)
 	}
-	if !sameDay(day, day2026(10, 2)) {
-		t.Errorf("the top bar is on %v; want October 2", day.Format("2006-01-02"))
+	if !sameDay(day.Peek(), day2026(10, 2)) {
+		t.Errorf("the top bar is on %v; want October 2", day.Peek().Format("2006-01-02"))
 	}
 }
 
 // TestFloat checks a floating bar: all four corners round, and its length left
 // to the caller.
 func TestFloat(t *testing.T) {
-	day := day2026(2, 2)
+	day := ui.NewSignal(day2026(2, 2))
 	r := timebar.Range{
 		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
 		End:   time.Date(2026, 3, 31, 0, 0, 0, 0, time.Local),
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(pageColor()).Padding(20).Children(func() {
-			timebar.New(c, &day, r, timebar.Bottom, timebar.Floating(true)).Width(300)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(pageColor()), sty.Padding(20)).Children(func() {
+			timebar.New(day, r, timebar.Bottom, timebar.Floating(true)).Style(sty.Width(300))
 		})
 	}, 420, 300)
 	tt.SetScale(1)
@@ -622,9 +623,9 @@ func sameDay(a, b time.Time) bool {
 // TestDecimation checks that a year's worth of days is not a wall of ink: only
 // the days the rail has room for are drawn, with the months kept.
 func TestDecimation(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -662,20 +663,20 @@ func TestDecimation(t *testing.T) {
 // TestSeek checks that OnSeek reports each day the user chooses, and that a
 // programmatic change does not.
 func TestSeek(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
 	var seen []time.Time
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll,
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll,
 		timebar.OnSeek(func(d time.Time) { seen = append(seen, d) })), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
 	x := bar.X + bar.W/2
-	tt.Press(x, bar.Y+tickAt(bar, true, 365, 100))
+	tt.Press(ui.Point{X: x, Y: bar.Y + tickAt(bar, true, 365, 100)}, 0)
 	tt.Advance(100 * time.Millisecond)
-	tt.Move(x, bar.Y+tickAt(bar, true, 365, 120))
+	tt.MoveTo(ui.Point{X: x, Y: bar.Y + tickAt(bar, true, 365, 120)})
 	tt.Advance(200 * time.Millisecond)
-	tt.Release(x, bar.Y+tickAt(bar, true, 365, 120))
+	tt.Release(ui.Point{X: x, Y: bar.Y + tickAt(bar, true, 365, 120)})
 	tt.Advance(300 * time.Millisecond)
 	if len(seen) == 0 {
 		t.Fatal("a drag reported no day")
@@ -684,10 +685,16 @@ func TestSeek(t *testing.T) {
 		t.Errorf("the last seek was %v; want %v", seen[len(seen)-1].Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 	before := len(seen)
-	day = day2026(8, 8) // the app moves the bar itself
+	day.Set(day2026(8, 8)) // the app moves the bar itself
 	tt.Advance(300 * time.Millisecond)
 	if len(seen) != before {
 		t.Errorf("the app's own change reported %d seeks; want none", len(seen)-before)
+	}
+	if want := day2026(8, 8); !sameDay(day.Peek(), want) {
+		t.Fatalf("external selection %v was overwritten by scroll position %v", want, day.Peek())
+	}
+	if got, want := scroll.Y()/scroll.MaxY(), float32(219)/364; math.Abs(float64(got-want)) > 0.01 {
+		t.Errorf("page after external move is %v of its range, want %v", got, want)
 	}
 }
 
@@ -695,40 +702,40 @@ func TestSeek(t *testing.T) {
 // label and the wave take it, the day and the page stay where they are until a
 // press chooses it.
 func TestHoverPreviews(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
 	bar := barOf(t, tt)
 	x := bar.X + bar.W/2
 	at := bar.Y + tickAt(bar, true, 365, 200)
-	before := scroll.Y
+	before := scroll.Y()
 
-	tt.Move(x, at)
+	tt.MoveTo(ui.Point{X: x, Y: at})
 	tt.Advance(300 * time.Millisecond)
-	if want := day2026(1, 1); !sameDay(day, want) {
-		t.Errorf("resting on the rail chose %v; want the day to stay %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(1, 1); !sameDay(day.Peek(), want) {
+		t.Errorf("resting on the rail chose %v; want the day to stay %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
-	if scroll.Y != before {
-		t.Errorf("resting on the rail scrolled the page to %v; want it still", scroll.Y)
+	if scroll.Y() != before {
+		t.Errorf("resting on the rail scrolled the page to %v; want it still", scroll.Y())
 	}
 	// The wave, however, is on the day under the pointer.
 	if l := tickLen(t, tt, bar, true, tickAt(bar, true, 365, 200)); l < 30 {
 		t.Errorf("the day under the pointer is %d px long; want the wave's longest", l)
 	}
 
-	tt.Press(x, at)
+	tt.Press(ui.Point{X: x, Y: at}, 0)
 	tt.Advance(400 * time.Millisecond)
-	tt.Release(x, at)
+	tt.Release(ui.Point{X: x, Y: at})
 	tt.Advance(400 * time.Millisecond)
-	if want := day2026(7, 20); !sameDay(day, want) {
-		t.Errorf("a press left the bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(7, 20); !sameDay(day.Peek(), want) {
+		t.Errorf("a press left the bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
-	if scroll.MaxY <= 0 {
+	if scroll.MaxY() <= 0 {
 		t.Fatal("the page did not lay out")
 	}
-	if got, want := scroll.Y/scroll.MaxY, float32(200)/364; math.Abs(float64(got-want)) > 0.02 {
+	if got, want := scroll.Y()/scroll.MaxY(), float32(200)/364; math.Abs(float64(got-want)) > 0.02 {
 		t.Errorf("the page is at %v; want %v", got, want)
 	}
 }
@@ -737,9 +744,9 @@ func TestHoverPreviews(t *testing.T) {
 // flush with it on that side, and clear of the page on the other.
 func TestFlush(t *testing.T) {
 	for _, dock := range []timebar.Dock{timebar.Left, timebar.Right} {
-		day := day2026(6, 15)
-		var scroll ui.ScrollState
-		tt := ui.NewTester(feed(&day, rng2026(), dock, &scroll), 420, 600)
+		day := ui.NewSignal(day2026(6, 15))
+		scroll := ui.NewScrollState()
+		tt := ui.NewTester(feed(day, rng2026(), dock, scroll), 420, 600)
 		tt.SetScale(2)
 		tt.Advance(400 * time.Millisecond)
 		bar := barOf(t, tt)
@@ -776,9 +783,9 @@ func TestFaces(t *testing.T) {
 		"lens":              timebar.Lens(true),
 		"empty custom face": timebar.LiquidWith(timebar.Face{}),
 	} {
-		day := day2026(6, 15)
-		var scroll ui.ScrollState
-		tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, opt), 420, 600)
+		day := ui.NewSignal(day2026(6, 15))
+		scroll := ui.NewScrollState()
+		tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, opt), 420, 600)
 		tt.SetScale(2)
 		tt.Advance(400 * time.Millisecond)
 		bar := barOf(t, tt)
@@ -786,7 +793,7 @@ func TestFaces(t *testing.T) {
 			t.Errorf("%s: a day's mark is %d px long; want it drawn", name, n)
 		}
 		// The label wears the same face, and must draw without complaint.
-		tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2})
 		tt.Advance(300 * time.Millisecond)
 	}
 }
@@ -795,30 +802,30 @@ type testMaterial struct{ paints int }
 
 func (m *testMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 	m.paints++
-	p.FillRadii(r, radii, ui.RGB(190, 30, 60))
+	p.FillRadii(r, radii, sty.RGB(190, 30, 60))
 }
 
 func TestCustomFace(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
 	tick, label := &testMaterial{}, &testMaterial{}
-	active := ui.RGB(13, 57, 120)
-	colors := make(map[ui.Color]bool)
+	active := sty.RGB(13, 57, 120)
+	colors := make(map[sty.Color]bool)
 	custom := timebar.Face{
-		Tick: func(ink ui.Color) ui.Material {
+		Tick: func(ink sty.Color) ui.Material {
 			colors[ink] = true
 			return tick
 		},
 		Label: label,
 	}
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll,
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll,
 		timebar.Lens(true), timebar.LiquidWith(custom), timebar.Tint(active), timebar.ShowToday(false)), 420, 600)
 	tt.Advance(400 * time.Millisecond)
 	if tick.paints == 0 || !colors[active] || len(colors) < 2 {
 		t.Fatalf("expected custom tick material with active and inactive inks, got %d paints and inks %v", tick.paints, colors)
 	}
 	bar := barOf(t, tt)
-	tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2})
 	tt.Advance(300 * time.Millisecond)
 	if label.paints == 0 {
 		t.Fatal("expected custom date label material to paint")
@@ -831,9 +838,9 @@ func TestCustomFace(t *testing.T) {
 }
 
 func TestInitialLayoutPaintsTicks(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.Advance(100 * time.Millisecond)
 	bar := barOf(t, tt)
 	img := tt.Image()
@@ -852,9 +859,9 @@ func TestInitialLayoutPaintsTicks(t *testing.T) {
 // the ladder: each mark drawn beside the day under the pointer stands 2 DIPs
 // shorter than the one before it.
 func TestWaveOnDecimated(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 240)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 240)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -862,7 +869,7 @@ func TestWaveOnDecimated(t *testing.T) {
 	// only be read across the marks.
 	const step = 7
 	wave := 168 // a mark of the rail
-	tt.Move(bar.X+bar.W/2, bar.Y+tickAt(bar, true, 365, wave))
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, 365, wave)})
 	tt.Advance(200 * time.Millisecond)
 
 	lengths := make([]int, 4)
@@ -914,9 +921,9 @@ func markRows(tt *ui.Tester, bar ui.Rect) []int {
 // TestEvenGaps checks that a thinned rail keeps its marks evenly spaced: a
 // month's first takes the mark nearest it rather than opening a gap in the row.
 func TestEvenGaps(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.ShowToday(false)), 420, 240)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.ShowToday(false)), 420, 240)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	rows := markRows(tt, barOf(t, tt))
@@ -938,13 +945,13 @@ func TestEvenGaps(t *testing.T) {
 // stand half its own height from the border, not a fixed distance meant for a
 // horizontal rail.
 func TestLabelEdge(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
-	tt.Move(bar.X+bar.W/2, bar.Y+3)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + 3})
 	tt.Advance(300 * time.Millisecond)
 
 	img := tt.Image()
@@ -973,9 +980,9 @@ func TestLabelEdge(t *testing.T) {
 // TestAutoHide checks a rail that keeps out of the way: it shows while its page
 // scrolls or the pointer is on it, and goes two seconds after both stop.
 func TestAutoHide(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll,
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll,
 		timebar.AutoHide(true), timebar.ShowToday(false)), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(400 * time.Millisecond)
@@ -997,7 +1004,7 @@ func TestAutoHide(t *testing.T) {
 	}
 
 	// A scroll wakes it.
-	tt.Scroll(150, 300, 0, 300)
+	tt.Scroll(ui.Point{X: 150, Y: 300}, 0, 300)
 	tt.Advance(400 * time.Millisecond)
 	if n := marks(); n < 40 {
 		t.Errorf("the rail shows %d ink pixels while the page scrolls; want it up", n)
@@ -1009,12 +1016,12 @@ func TestAutoHide(t *testing.T) {
 	}
 
 	// The pointer wakes it, and leaving lets it go again.
-	tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2})
 	tt.Advance(300 * time.Millisecond)
 	if n := marks(); n < 40 {
 		t.Errorf("the rail shows %d ink pixels under the pointer; want it up", n)
 	}
-	tt.Move(5, 5)
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	tt.Advance(2600 * time.Millisecond)
 	if n := marks(); n > 4 {
 		t.Errorf("the rail still shows %d ink pixels after the pointer went; want it gone", n)
@@ -1027,9 +1034,9 @@ func TestTodayColour(t *testing.T) {
 	now := time.Now()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).AddDate(0, 0, -30)
 	r := timebar.Range{Start: start, End: start.AddDate(0, 0, 60)}
-	day := start
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(start)
+	scroll := ui.NewScrollState()
+	tt := ui.NewTesterWith(feed(day, r, timebar.Right, scroll), 420, 600, ui.TesterOptions{Now: now})
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1077,9 +1084,9 @@ func TestTodayOnThinnedRail(t *testing.T) {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	start := today.AddDate(0, 0, -29)
 	r := timebar.Range{Start: start, End: start.AddDate(0, 0, 60)}
-	day := start
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll), 420, 240)
+	day := ui.NewSignal(start)
+	scroll := ui.NewScrollState()
+	tt := ui.NewTesterWith(feed(day, r, timebar.Right, scroll), 420, 240, ui.TesterOptions{Now: now})
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1107,9 +1114,9 @@ func markLengths(t *testing.T, tt *ui.Tester, bar ui.Rect) []int {
 // TestHoverSpreads checks the stretch: the marks spread toward the rail's ends
 // while the pointer is on it, widening the gaps between them.
 func TestHoverSpreads(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1118,7 +1125,7 @@ func TestHoverSpreads(t *testing.T) {
 		return rows[len(rows)-1] - rows[0]
 	}
 	before := span()
-	tt.Move(bar.X+bar.W/2, bar.Y+bar.H/2)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2})
 	tt.Advance(400 * time.Millisecond)
 	after := span()
 	if after <= before {
@@ -1132,15 +1139,15 @@ func TestHoverSpreads(t *testing.T) {
 // TestHoverSpreadStaysInBounds checks that hovering near either end of the rail
 // never pushes ticks outside the bar's bounds.
 func TestHoverSpreadStaysInBounds(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.ShowToday(false)), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.ShowToday(false)), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
 
 	for _, y := range []float32{bar.Y + 2, bar.Y + bar.H - 2} {
-		tt.Move(bar.X+bar.W/2, y)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: y})
 		tt.Advance(400 * time.Millisecond)
 		rows := markRows(tt, bar)
 		if len(rows) < 20 {
@@ -1165,9 +1172,9 @@ func TestDecimatedLastTickNoOverlap(t *testing.T) {
 		Start: time.Date(2024, 1, 1, 0, 0, 0, 0, time.Local),
 		End:   time.Date(2024, 12, 31, 0, 0, 0, 0, time.Local),
 	}
-	day := time.Date(2024, 6, 15, 0, 0, 0, 0, time.Local)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll, timebar.ShowToday(false)), 420, 240)
+	day := ui.NewSignal(time.Date(2024, 6, 15, 0, 0, 0, 0, time.Local))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, r, timebar.Right, scroll, timebar.ShowToday(false)), 420, 240)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	rows := markRows(tt, barOf(t, tt))
@@ -1183,17 +1190,17 @@ func TestDecimatedLastTickNoOverlap(t *testing.T) {
 // TestHoverFormatCacheNoThrash checks that hovering a different day from the
 // selected day does not call Format on every frame.
 func TestHoverFormatCacheNoThrash(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
 	calls := 0
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.Format(func(d time.Time) string {
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.Format(func(d time.Time) string {
 		calls++
 		return d.Format("2006-01-02")
 	})), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
-	tt.Move(bar.X+bar.W/2, bar.Y+tickAt(bar, true, 365, 200))
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, 365, 200)})
 	tt.Advance(250 * time.Millisecond)
 	before := calls
 	for i := 0; i < 10; i++ {
@@ -1207,9 +1214,9 @@ func TestHoverFormatCacheNoThrash(t *testing.T) {
 // TestSmallThicknessBounds checks that a narrow Thickness keeps ticks inside
 // the bar's width.
 func TestSmallThicknessBounds(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.Thickness(10)), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.Thickness(10)), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1224,18 +1231,18 @@ func TestSmallThicknessBounds(t *testing.T) {
 // TestScrollInterruptsSeek checks that scrolling the page externally while a
 // seek animation is running cancels the animation instead of fighting it.
 func TestScrollInterruptsSeek(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	tt.Advance(48 * time.Millisecond)
 	// User grabs the page and scrolls back near the top.
-	scroll.Y = scroll.MaxY * 0.1
+	scroll.ScrollTo(0, scroll.MaxY()*0.1)
 	tt.Advance(300 * time.Millisecond)
-	if got := scroll.Y / scroll.MaxY; got > 0.25 {
+	if got := scroll.Y() / scroll.MaxY(); got > 0.25 {
 		t.Errorf("after external scroll to 0.1, page ended at %v; want user scroll to win", got)
 	}
 }
@@ -1243,25 +1250,25 @@ func TestScrollInterruptsSeek(t *testing.T) {
 // TestHorizontalWheelDX checks that a horizontal rail responds to horizontal
 // wheel/trackpad events (DX).
 func TestHorizontalWheelDX(t *testing.T) {
-	day := day2026(3, 10)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Top, &scroll, timebar.AxisY), 420, 600)
+	day := ui.NewSignal(day2026(3, 10))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Top, scroll, timebar.AxisY), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
-	tt.Scroll(bar.X+bar.W/2, bar.Y+bar.H/2, 60, 0)
+	tt.Scroll(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H/2}, 60, 0)
 	tt.Advance(200 * time.Millisecond)
-	if want := day2026(3, 11); !sameDay(day, want) {
-		t.Errorf("horizontal scroll left bar on %v; want %v", day.Format("2006-01-02"), want.Format("2006-01-02"))
+	if want := day2026(3, 11); !sameDay(day.Peek(), want) {
+		t.Errorf("horizontal scroll left bar on %v; want %v", day.Peek().Format("2006-01-02"), want.Format("2006-01-02"))
 	}
 }
 
 // TestKeyboardShowsLabel checks that navigating with the keyboard displays the
 // date label pill and fades it out afterwards.
 func TestKeyboardShowsLabel(t *testing.T) {
-	day := day2026(6, 15)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll), 420, 600)
+	day := ui.NewSignal(day2026(6, 15))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1284,12 +1291,12 @@ func TestKeyboardShowsLabel(t *testing.T) {
 // TestDynamicRangeReanchors checks that changing the Range updates the bar
 // cleanly and clamps the value.
 func TestDynamicRangeReanchors(t *testing.T) {
-	r := rng2026()
-	day := day2026(6, 15)
+	r := ui.NewSignal(rng2026())
+	day := ui.NewSignal(day2026(6, 15))
 	var bar timebar.TimeBar
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			bar = timebar.New(c, &day, r, timebar.Right, timebar.Label("Timeline"))
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			ui.Dynamic(func() { bar = timebar.New(day, r.Get(), timebar.Right, timebar.Label("Timeline")) })
 		})
 	}, 200, 400)
 	tt.Advance(200 * time.Millisecond)
@@ -1297,7 +1304,7 @@ func TestDynamicRangeReanchors(t *testing.T) {
 		t.Fatalf("initial days = %d; want 365", bar.Days())
 	}
 	// Narrow the range to June 2026.
-	r = timebar.Range{Start: day2026(6, 1), End: day2026(6, 30)}
+	r.Set(timebar.Range{Start: day2026(6, 1), End: day2026(6, 30)})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	if bar.Days() != 30 {
@@ -1315,16 +1322,16 @@ func TestDynamicRangeReanchors(t *testing.T) {
 // TestLabelFitsLongText checks that the floating pill expands past a narrow
 // vertical rail's width to display a full date string without truncation.
 func TestLabelFitsLongText(t *testing.T) {
-	day := day2026(1, 1)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, rng2026(), timebar.Right, &scroll, timebar.Format(func(d time.Time) string {
+	day := ui.NewSignal(day2026(1, 1))
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, rng2026(), timebar.Right, scroll, timebar.Format(func(d time.Time) string {
 		return "Wed, Sep 30, 2026"
 	})), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
 	at := tickAt(bar, true, 365, 180)
-	tt.Move(bar.X+bar.W/2, bar.Y+at)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + at})
 	tt.Advance(250 * time.Millisecond)
 
 	img := tt.Image()
@@ -1352,9 +1359,9 @@ func TestScrollAnimatesActiveTick(t *testing.T) {
 		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
 		End:   time.Date(2026, 1, 31, 0, 0, 0, 0, time.Local),
 	}
-	day := day2026(1, 6) // index 5
-	var scroll ui.ScrollState
-	tt := ui.NewTester(feed(&day, r, timebar.Right, &scroll, timebar.ShowToday(false)), 420, 600)
+	day := ui.NewSignal(day2026(1, 6)) // index 5
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(feed(day, r, timebar.Right, scroll, timebar.ShowToday(false)), 420, 600)
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -1368,7 +1375,7 @@ func TestScrollAnimatesActiveTick(t *testing.T) {
 	}
 
 	// Scroll to day index 20 (20/30 of the page).
-	scroll.Y = scroll.MaxY * 20 / 30
+	scroll.ScrollTo(0, scroll.MaxY()*20/30)
 	tt.Frame()
 	tt.Advance(32 * time.Millisecond)
 

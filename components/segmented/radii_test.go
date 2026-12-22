@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -41,26 +43,28 @@ func TestPaneRadiiScalesWithBloom(t *testing.T) {
 // skips stale LayoutBounds on its first build and jumps straight to its true
 // selected segment without shrinking from the previous view's width.
 func TestFirstAppearanceIgnoresRecycledRowBounds(t *testing.T) {
-	showSeg := false
+	showSeg := ui.NewSignal(false)
 	var pane *state
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			if !showSeg {
-				ui.Row(c).Width(420).Height(40).Children(func() {
-					ui.ButtonBase(c).Width(260).Height(36)
-					ui.ButtonBase(c).Width(120).Height(36)
-				})
-				return
-			}
-			seg := New(c, 0, Labels("One", "Two"), Equal(true))
-			seg.Width(160)
-			pane = ui.Local(seg.Element, "gg:seg", func() state { return state{} })
+	view := func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			ui.Dynamic(func() {
+				if !showSeg.Get() {
+					ui.Row().Style(sty.Width(420), sty.Height(40)).Children(func() {
+						ui.ButtonBase().Style(sty.Width(260), sty.Height(36))
+						ui.ButtonBase().Style(sty.Width(120), sty.Height(36))
+					})
+					return
+				}
+				seg := New(ui.NewSignal(0), Labels("One", "Two"), Equal(true))
+				seg.Style(sty.Width(160))
+				pane = seg.pane
+			})
 		})
 	}
 	tt := ui.NewTester(view, 500, 120)
 	tt.Advance(32 * time.Millisecond)
 
-	showSeg = true
+	showSeg.Set(true)
 	tt.Frame()
 	for frame := range 10 {
 		tt.Advance(16 * time.Millisecond)

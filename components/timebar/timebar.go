@@ -2,11 +2,11 @@
 // short ticks, one a day, the first of a month longer than the rest, that the
 // pointer previews and a press or a drag chooses, scrolling a page to the day.
 //
-//	day := time.Now()
-//	timebar.New(c, &day,
+//	day := ui.NewSignal(time.Now())
+//	timebar.New(day,
 //		timebar.Range{Start: jan1, End: dec31},
 //		timebar.Right,
-//		timebar.Scroll(&app.feed),
+//		timebar.Scroll(app.feed),
 //		timebar.Label("Timeline"),
 //	)
 //
@@ -47,7 +47,7 @@
 // It reports navigation and drag gestures by tick ID. The caller supplies the
 // highlighted ID, for example from the center of a gallery's viewport.
 //
-//	timebar.NewDiscrete(c, app.ticks, app.centerTickID,
+//	timebar.NewDiscrete(app.ticks, app.centerTickID,
 //		timebar.OnSeekID(app.seekToTick),
 //		timebar.OnDrag(app.scrubToTick),
 //		timebar.OnWheel(app.scrollPhotos),
@@ -71,6 +71,7 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
@@ -209,10 +210,10 @@ type config struct {
 	onSeek    func(time.Time)
 	onSeekID  func(string)
 	onDrag    func(DragEvent)
-	onWheel   func(ui.InputEvent) bool
+	onWheel   func(ui.ScrollEvent) bool
 	label     string
 	format    func(time.Time) string
-	tint      ui.Color
+	tint      sty.Color
 	disabled  bool
 	today     bool
 	autoHide  bool
@@ -259,7 +260,7 @@ func Lens(lens bool) Option {
 // the current mark's ink, including the active and today colors. A nil field
 // or a nil material returned by Tick uses the Solid drawing for that part.
 type Face struct {
-	Tick  func(ink ui.Color) ui.Material
+	Tick  func(ink sty.Color) ui.Material
 	Label ui.Material
 }
 
@@ -273,7 +274,7 @@ func LiquidWith(custom Face) Option {
 
 // Tint is the ink the day under the pointer takes: the theme's foreground by
 // default, or a product's own. A transparent tint keeps the default.
-func Tint(color ui.Color) Option {
+func Tint(color sty.Color) Option {
 	return optionFunc(func(cfg *config) { cfg.tint = color })
 }
 
@@ -291,7 +292,7 @@ func Floating(floating bool) Option {
 }
 
 // Scroll makes the bar drive and follow s, the state of a scroll container of
-// the page (ui.Scroll and TrackScroll). A press, a drag, the keys or the wheel
+// the page (ui.ScrollView and TrackScroll). A press, a drag, the keys or the wheel
 // scroll the container to the day chosen; scrolling the container moves the
 // bar, without either echoing the other.
 func Scroll(s *ui.ScrollState) Option {
@@ -329,7 +330,7 @@ func ShowToday(show bool) Option {
 // the pointer is on it, while its page scrolls, or while it holds the keyboard
 // focus, and fades out two seconds after all three have stopped.
 //
-//	timebar.New(c, &day, r, timebar.Right, timebar.Scroll(&feed), timebar.AutoHide(true))
+//	timebar.New(day, r, timebar.Right, timebar.Scroll(feed), timebar.AutoHide(true))
 func AutoHide(auto bool) Option {
 	return optionFunc(func(cfg *config) { cfg.autoHide = auto })
 }
@@ -340,16 +341,17 @@ func Disabled(disabled bool) Option {
 	return optionFunc(func(cfg *config) { cfg.disabled = disabled })
 }
 
-// TimeBar is a built bar. It is a ui.Element, so Width, Grow, Changed, Focused
+// TimeBar is a built bar. It is a ui.Element, so Style, Focused
 // and the rest of mygo's API still apply to it.
 type TimeBar struct {
 	ui.Element
-	cfg   config
-	value *time.Time
-	start time.Time
-	end   time.Time
-	days  int
-	st    *state
+	cfg       config
+	value     *ui.Signal[time.Time]
+	start     time.Time
+	end       time.Time
+	days      int
+	st        *state
+	readTheme func() theme.Theme
 }
 
 // Value returns the day the range bar is on, or the zero time for a discrete bar.
@@ -357,7 +359,7 @@ func (b TimeBar) Value() time.Time {
 	if b.value == nil {
 		return time.Time{}
 	}
-	return *b.value
+	return b.value.Get()
 }
 
 // Days returns how many days the range holds, or how many ticks were supplied
@@ -424,6 +426,11 @@ type coreTick struct {
 // where the page is, the label, and the cache of the months and the ticks the
 // frame's span allows.
 type state struct {
+	anim         railMotion
+	pointer      ui.Point
+	hover, held  bool
+	scrollExtent float32
+
 	init        bool
 	wave        float32 // the day the marks swell around: the pointer's on hover, the day's otherwise
 	seek        float32 // the day the page is at, as the bar drives it
@@ -476,11 +483,13 @@ type state struct {
 	discrete    *discreteState
 }
 
-// New builds a bar over range r, on the day *value, with opts applied in order.
-// Use c.Key(id) before construction when the bar needs a stable key. A value
+// New builds a bar over range r, on the day value, with opts applied in order.
+// A value
 // outside the range is kept at its nearer end, and the day is written back to
-// *value at its start.
-func New(c *ui.Context, value *time.Time, r Range, opts ...Option) TimeBar {
+// value at its start.
+func New(value *ui.Signal[time.Time], r Range, opts ...Option) TimeBar {
+	c := ui.Current()
+
 	if value == nil {
 		return TimeBar{}
 	}
@@ -495,7 +504,11 @@ func New(c *ui.Context, value *time.Time, r Range, opts ...Option) TimeBar {
 	if days < 1 {
 		days = 1
 	}
-	*value = clampDay(*value, start, end)
+	ui.Watch(value.Get, func(day, _ time.Time) {
+		if d := clampDay(day, start, end); d != day {
+			value.Set(d)
+		}
+	})
 	if cfg.format == nil {
 		locale := c.Locale()
 		cfg.format = func(d time.Time) string {
@@ -506,9 +519,8 @@ func New(c *ui.Context, value *time.Time, r Range, opts ...Option) TimeBar {
 	b := TimeBar{cfg: cfg, value: value, start: start, end: end, days: days}
 	b.mount(c)
 	if b.st != nil {
-		b.Element.Range(0, float64(days-1), float64(dayIndex(start, *value)))
-		b.Element.HandleInput(b.input)
-		b.paint(c, theme.Resolve(c))
+		b.Element.Range(0, float64(days-1), float64(dayIndex(start, value.Peek())))
+		b.listen(c)
 	}
 	return b
 }
@@ -524,7 +536,8 @@ func options(size Size, opts []Option) config {
 }
 
 func (b *TimeBar) mount(c *ui.Context) {
-	el := ui.Box(c)
+	b.readTheme = theme.Track(c)
+	el := ui.Box()
 	b.Element = el
 	if !el.Valid() {
 		return
@@ -532,35 +545,132 @@ func (b *TimeBar) mount(c *ui.Context) {
 	cfg := b.cfg
 	thickness := cfg.thicknessOf()
 	if cfg.dock.vertical() {
-		el.Width(thickness)
+		el.Style(sty.Width(thickness))
 		if !cfg.floating {
-			el.FillHeight()
+			el.Style(sty.Height(sty.Fill))
 		}
 	} else {
-		el.Height(thickness)
+		el.Style(sty.Height(thickness))
 		if !cfg.floating {
-			el.FillWidth()
+			el.Style(sty.Width(sty.Fill))
 		}
 	}
 	el.FocusRing(false).
-		DimDisabled(false).
-		// The day's label reaches out over the page beside the rail, so the
-		// whole bar paints above its siblings, whatever they draw there.
-		ZIndex(1)
+		DimDisabled(false).Style(sty.ZIndex(1))
 	if b.days > 0 {
 		el.Focusable().Role(ui.RoleSlider).Label(cfg.label).Disabled(cfg.disabled)
 		if !cfg.disabled {
-			el.Cursor(ui.CursorPointer)
+			el.Style(sty.Cursor(sty.CursorPointer))
 		}
 	} else {
 		el.IgnoreInput(true).AccessHidden(true)
 	}
 
-	initial := func() state { return state{lastIndex: -1, activeDay: -1, anchor: 0.5} }
-	b.st = ui.Local(el, "gg:timebar", initial)
-	if b.st != nil && b.value != nil && b.st.discrete != nil {
-		b.st.cancelDiscrete()
-		*b.st = initial()
+	b.st = &state{lastIndex: -1, activeDay: -1, anchor: 0.5}
+}
+
+type railMotion struct {
+	wave, seek, spread, swell, fade, focus, label, roll, active, entry *ui.Animated
+	position                                                           *ui.Signal[float32]
+	line, previous                                                     *ui.Signal[string]
+	direction                                                          *ui.Signal[float32]
+	show                                                               *ui.Signal[bool]
+}
+
+func (b *TimeBar) listen(c *ui.Context) {
+	el, s := b.Element, b.st
+	a := &s.anim
+	a.entry = motion.Enter(el, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut})
+	a.wave = ui.NewAnimated(0, seekSpring)
+	a.seek = ui.NewAnimated(0, seekSpring)
+	a.active = ui.NewAnimated(1, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
+	a.roll = ui.NewAnimated(1, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut})
+	a.spread = ui.NewAnimated(0, ui.Animation{})
+	a.swell = ui.NewAnimated(0, ui.Animation{})
+	a.focus = ui.NewAnimated(0, ui.Animation{})
+	a.label = ui.NewAnimated(0, ui.Animation{})
+	a.fade = ui.NewAnimated(motion.Bool(!b.cfg.autoHide), ui.Animation{})
+	a.position = ui.NewSignal(float32(0))
+	a.line = ui.NewSignal("")
+	a.previous = ui.NewSignal("")
+	a.direction = ui.NewSignal(float32(1))
+	a.show = ui.NewSignal(false)
+	el.Style(sty.Opacity(func() float32 {
+		v := a.entry.Get() * a.fade.Get()
+		if b.cfg.disabled {
+			return v * .5
+		}
+		return v
+	}))
+	el.Children(func() {
+		ui.Show(a.show, func() { ui.Dynamic(func() { c.Preferences(); b.label(c, b.readTheme()) }) })
+	})
+	// The rail keeps one drawing surface. Only its geometry and the bound
+	// position and text of its label change during an interaction.
+	loop := ui.OnFrame(func(ui.Frame) bool {
+		b.paint(c, ui.Untrack(b.readTheme))
+		return !(a.wave.Settled() && a.seek.Settled() && a.spread.Settled() && a.swell.Settled() && a.focus.Settled() && a.label.Settled() && a.roll.Settled() && a.active.Settled())
+	})
+	el.OnHover(func(over bool) { s.hover = over; loop.Start() }).OnFocus(func(bool) { loop.Start() })
+	el.OnPointerMove(func(x, y float32) { s.pointer = ui.Point{X: x, Y: y}; loop.Start() })
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		s.pointer = ui.Point{X: ev.X, Y: ev.Y}
+		switch ev.Kind {
+		case ui.PointerPress:
+			s.held = true
+		case ui.PointerMove:
+			if s.held {
+				s.scrub = true
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			s.held = false
+		}
+		if s.discrete != nil {
+			b.inputDiscrete(ev)
+		}
+		loop.Start()
+	})
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if b.cfg.disabled {
+			return false
+		}
+		loop.Start()
+		if d := s.discrete; d != nil {
+			if k.Key == ui.KeyEscape && k.Mods == 0 && d.press.down {
+				d.waitRelease = true
+				return s.cancelDiscrete()
+			}
+			return !d.press.down && b.seekDiscreteKey(k)
+		}
+		return b.key(k)
+	})
+	el.OnScroll(func(ev ui.ScrollEvent) bool {
+		if b.cfg.disabled {
+			return false
+		}
+		if d := s.discrete; d != nil {
+			d.keyIndex = -1
+			return b.cfg.onWheel != nil && b.cfg.onWheel(ev)
+		}
+		loop.Start()
+		return b.wheel(ev)
+	})
+	bounds := el.Size()
+	ui.Effect(func() {
+		bounds.Get()
+		b.readTheme()
+		c.Preferences()
+		if b.value != nil {
+			b.value.Get()
+		}
+		scrollPos(b.cfg)
+		loop.Start()
+	})
+	if s.discrete != nil {
+		ui.OnCleanup(func() { s.cancelDiscrete() })
 	}
 }
 
@@ -653,64 +763,51 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 		s.discrete.metrics = m
 	}
 	if bounds.W <= 0 || bounds.H <= 0 || (m.span <= 0 && s.discrete == nil) {
-		// The first build has no bounds. Request a new build when layout has
-		// given the rail room to draw, including when a collapsed rail opens.
-		el.Draw(func(_ *ui.Painter, rect ui.Rect) {
-			if rect.W > 0 && rect.H > 0 && (s.discrete != nil || metricsFor(b.cfg, rect, b.days).span > 0) {
-				c.Invalidate()
-			}
-		})
 		return
 	}
-
 	if s.discrete != nil {
 		b.paintDiscrete(c, t, m)
 		return
 	}
-
-	held := false
-	if button, pressed := el.PressedButton(); pressed && button == 0 {
-		held = true
-	}
-	held = held && !b.cfg.disabled
+	held := s.held && !b.cfg.disabled
 	if !held {
 		s.scrub = false
-	} else if dx, dy, moved := el.Dragged(); moved && abs(dx)+abs(dy) > 0.5 {
-		s.scrub = true
 	}
-
-	px, py, over := el.PointerPosition()
-	over = over && !b.cfg.disabled
-	main := px
+	over := s.hover && !b.cfg.disabled
+	main := s.pointer.X
 	if m.vertical {
-		main = py
+		main = s.pointer.Y
 	}
 
 	s.trackSpread(el, &m, main, over || held)
 	s.trackHover(main, over)
 
-	if d := clampDay(*b.value, b.start, b.end); !sameDay(d, *b.value) {
-		*b.value = d
+	// ScrollState stops its animation when the user takes over.
+	if b.cfg.scroll != nil && s.init && !held && s.driving && s.haveWrote && !b.cfg.scroll.Scrolling() && !s.report && sameDay(b.value.Peek(), s.lastValue) {
+		s.driving = false
+		s.haveWrote = false
 	}
-
-	// If the user or app scrolled the container externally while the bar was
-	// animating a seek, let them take over immediately instead of fighting.
-	if b.cfg.scroll != nil && s.init && !held && s.driving && s.haveWrote {
-		if at, max, ok := scrollPos(b.cfg); ok && max > 0 && abs(at-s.wroteScroll) > 1 {
-			s.driving = false
-			s.haveWrote = false
+	// MyGo preserves the offset in pixels on resize. Keep the selected
+	// day instead by mapping its position onto the new scroll range.
+	if b.cfg.scroll != nil {
+		if _, extent, ok := scrollPos(b.cfg); ok {
+			if s.scrollExtent > 0 && extent != s.scrollExtent {
+				s.driving, s.needSync, s.haveWrote = true, true, false
+			}
+			s.scrollExtent = extent
 		}
 	}
 
 	// A scroll the bar is not driving is the user's own: read the day it
-	// shows, and let the rail follow it.
-	if b.cfg.scroll != nil && s.init && !held && !s.driving {
+	// shows, and let the rail follow it. A newly selected date from the
+	// app takes precedence over the previous frame's scroll offset.
+	if b.cfg.scroll != nil && s.init && !held && !s.driving && sameDay(b.value.Peek(), s.lastValue) {
 		if at, max, ok := scrollPos(b.cfg); ok && max > 0 {
 			day := dayAt(b.start, b.days, clamp(at/max, 0, 1)*float32(b.days-1))
-			if !sameDay(day, *b.value) {
-				*b.value = day
+			if !sameDay(day, b.value.Peek()) {
+				b.value.Set(day)
 				s.seek = clamp(at/max, 0, 1) * float32(b.days-1)
-				el.Jump(seekKey, s.seek)
+				s.anim.seek.Jump(s.seek)
 				s.fromScroll = true
 			}
 		}
@@ -724,17 +821,17 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	if held {
 		f := m.day(main)
 		if started || s.scrub {
-			if day := dayAt(b.start, b.days, f); !sameDay(day, *b.value) {
-				*b.value = day
+			if day := dayAt(b.start, b.days, f); !sameDay(day, b.value.Peek()) {
+				b.value.Set(day)
 				s.report = true
 			}
-			s.lastValue = *b.value
+			s.lastValue = b.value.Peek()
 			chosen = true
 		}
 		s.driving = true
 	}
-	if !sameDay(*b.value, s.lastValue) {
-		s.lastValue = *b.value
+	if !sameDay(b.value.Peek(), s.lastValue) {
+		s.lastValue = b.value.Peek()
 		if !s.fromScroll {
 			s.driving = true
 			chosen = true
@@ -750,10 +847,10 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	rangeChanged := s.init && (!s.start.Equal(b.start) || !s.end.Equal(b.end))
 	if !s.init || rangeChanged {
 		s.init = true
-		s.wave = float32(dayIndex(b.start, *b.value))
+		s.wave = float32(dayIndex(b.start, b.value.Peek()))
 		s.seek = s.wave
-		el.Jump(waveKey, s.wave)
-		el.Jump(seekKey, s.seek)
+		s.anim.wave.Jump(s.wave)
+		s.anim.seek.Jump(s.seek)
 		s.driving = b.cfg.scroll != nil
 		s.needSync = b.cfg.scroll != nil
 		s.haveWrote = false
@@ -762,18 +859,21 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 			f := m.day(main)
 			if s.scrub || !held {
 				s.wave = f
-				el.Jump(waveKey, f)
+				s.anim.wave.Jump(f)
 			} else {
-				s.wave = el.AnimateTo(waveKey, f, previewSpring)
+				s.anim.wave.Animate(f, previewSpring)
+				s.wave = s.anim.wave.Peek()
 			}
 		} else {
-			s.wave = el.AnimateTo(waveKey, float32(dayIndex(b.start, *b.value)), seekSpring)
+			s.anim.wave.Animate(float32(dayIndex(b.start, b.value.Peek())), seekSpring)
+			s.wave = s.anim.wave.Peek()
 		}
 		if held && s.scrub {
 			s.seek = m.day(main)
-			el.Jump(seekKey, s.seek)
+			s.anim.seek.Jump(s.seek)
 		} else if s.driving || chosen {
-			s.seek = el.AnimateTo(seekKey, float32(dayIndex(b.start, *b.value)), seekSpring)
+			s.anim.seek.Animate(float32(dayIndex(b.start, b.value.Peek())), seekSpring)
+			s.seek = s.anim.seek.Peek()
 		}
 	}
 
@@ -781,21 +881,25 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 
 	if b.cfg.scroll != nil && (s.driving || s.needSync) {
 		if _, max, ok := scrollPos(b.cfg); ok && max > 0 {
-			if target, wrote := writeScroll(b.cfg, s.seek, b.days); wrote {
-				s.wroteScroll = target
-				s.haveWrote = true
-			}
-			s.needSync = false
-			if !held && abs(s.seek-float32(dayIndex(b.start, *b.value))) < 0.05 {
-				s.driving = false
-				s.haveWrote = false
+			if chosen || s.needSync || held || !s.haveWrote {
+				at := float32(dayIndex(b.start, b.value.Peek()))
+				var animation []ui.Animation
+				if s.scrub && held {
+					at = s.seek
+				} else if !s.needSync {
+					animation = []ui.Animation{seekSpring}
+				}
+				if target, wrote := writeScroll(b.cfg, at, b.days, animation...); wrote {
+					s.wroteScroll = target
+					s.haveWrote = true
+				}
+				s.needSync = false
 			}
 		}
 	}
-
 	b.paintChrome(c, over, held, previewing, false)
 	b.paintLabel(c, t, m, previewing, false, m.pos(s.wave), func() (string, int) {
-		day := *b.value
+		day := b.value.Peek()
 		if previewing {
 			day = dayAt(b.start, b.days, s.wave)
 		}
@@ -803,13 +907,13 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 		return text, dayIndex(b.start, day)
 	})
 
-	index := dayIndex(b.start, *b.value)
+	index := dayIndex(b.start, b.value.Peek())
 	if !s.indexSet || index != s.lastIndex {
 		s.indexSet = true
 		s.lastIndex = index
 		el.Range(0, float64(max(b.days-1, 0)), float64(index))
 	}
-	if text, changed := b.dayText(&s.valTextDay, &s.valText, *b.value); changed {
+	if text, changed := b.dayText(&s.valTextDay, &s.valText, b.value.Peek()); changed {
 		el.Value(text)
 	}
 
@@ -834,7 +938,7 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 	if s.report {
 		s.report = false
 		if b.cfg.onSeek != nil {
-			b.cfg.onSeek(*b.value)
+			b.cfg.onSeek(b.value.Peek())
 		}
 	}
 }
@@ -852,7 +956,8 @@ func (s *state) trackSpread(el ui.Element, m *metrics, main float32, engaged boo
 		spreadTo = 1
 		spreadAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.08}}
 	}
-	s.spread = el.AnimateTo("gg:timebar-spread", spreadTo, spreadAnim)
+	s.anim.spread.Animate(spreadTo, spreadAnim)
+	s.spread = s.anim.spread.Peek()
 	m.spread = s.spread
 }
 
@@ -873,16 +978,14 @@ func (b *TimeBar) paintChrome(c *ui.Context, over, held, previewing, activity bo
 	if previewing {
 		swellAnim = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
 	}
-	s.swell = el.AnimateTo("gg:timebar-swell", motion.Bool(previewing), swellAnim)
+	s.anim.swell.Animate(motion.Bool(previewing), swellAnim)
+	s.swell = s.anim.swell.Peek()
 
-	s.focus = el.AnimateTo("gg:timebar-focus", motion.Bool(el.FocusVisible() && !b.cfg.disabled), ui.Animation{
+	s.anim.focus.Animate(motion.Bool(el.FocusVisible() && !b.cfg.disabled), ui.Animation{
 		Duration: transition, Ease: ui.EaseOut, NonMotion: true,
 	})
+	s.focus = s.anim.focus.Peek()
 
-	entry := motion.Enter(el, "gg:timebar-enter", ui.Animation{
-		Duration: 160 * time.Millisecond, Ease: ui.EaseOut,
-	})
-	shown := float32(1)
 	if b.cfg.autoHide {
 		// A rail that keeps out of the way: the pointer, the page's own
 		// scrolling and the focus keep it up, and it goes two seconds after
@@ -894,7 +997,7 @@ func (b *TimeBar) paintChrome(c *ui.Context, over, held, previewing, activity bo
 			s.idleAt = now
 		}
 		if at, _, ok := scrollPos(b.cfg); ok {
-			if s.haveScroll && abs(at-s.lastScroll) > 0.25 {
+			if s.haveScroll && abs(at-s.lastScroll) > 0.25 && (!s.haveWrote || abs(at-s.wroteScroll) > 1) && !(s.idleAt.IsZero() && abs(at-s.wroteScroll) < 1) {
 				s.idleAt = now
 				up = true
 			}
@@ -902,24 +1005,22 @@ func (b *TimeBar) paintChrome(c *ui.Context, over, held, previewing, activity bo
 		}
 		fade := ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 		if up {
-			shown = el.AnimateTo("gg:timebar-shown", 1, fade)
+			s.anim.fade.Animate(1, fade)
+			if !over && !held && !activity && !el.FocusVisible() {
+				fade.Delay = idleAfter
+				s.anim.fade.Animate(0, fade)
+			}
 		} else {
 			if wait := s.idleAt.Add(idleAfter).Sub(now); wait > 0 {
 				fade.Delay = wait
 			}
-			shown = el.AnimateTo("gg:timebar-shown", 0, fade)
+			s.anim.fade.Animate(0, fade)
 		}
 	}
-	s.shown = shown
-	opacity := entry * shown
-	if b.cfg.disabled {
-		opacity *= 0.5
-	}
-	el.Opacity(opacity)
 }
 
 func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing, instant bool, at float32, label func() (string, int)) {
-	el, s := b.Element, b.st
+	s := b.st
 	now := c.Now()
 	// The label rests on the page's side of the rail and writes the day the
 	// pointer is on, or the day chosen via keyboard/wheel for a brief moment.
@@ -944,14 +1045,15 @@ func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing
 		}
 	}
 	if instant {
-		el.Jump("gg:timebar-label", 1)
+		s.anim.label.Jump(1)
 	}
-	labelOn := el.AnimateTo("gg:timebar-label", labelTarget, labelAnim)
+	s.anim.label.Animate(labelTarget, labelAnim)
+	labelOn := s.anim.label.Peek()
 	if labelOn > 0.01 {
 		text, index := label()
 		if instant {
 			s.labelPrev = ""
-			el.Jump(rollKey, 1)
+			s.anim.roll.Jump(1)
 		} else if s.labelShown && text != s.labelText {
 			if now.Sub(s.rollAt) > 90*time.Millisecond {
 				s.labelPrev = s.labelText
@@ -960,17 +1062,23 @@ func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing
 					s.rollDir = -1
 				}
 				s.rollAt = now
-				el.Jump(rollKey, 0)
+				s.anim.roll.Jump(0)
 			}
 		}
 		s.labelText = text
 		s.labelIndex = index
 		s.labelShown = true
-		s.roll = el.AnimateTo(rollKey, 1, ui.Animation{
+		s.anim.roll.Animate(1, ui.Animation{
 			Duration: 120 * time.Millisecond, Ease: ui.EaseOut,
 		})
-		b.label(c, t, m, s, at, labelOn)
+		s.roll = s.anim.roll.Peek()
+		s.anim.line.Set(s.labelText)
+		s.anim.previous.Set(s.labelPrev)
+		s.anim.position.Set(at)
+		s.anim.direction.Set(s.rollDir)
+		s.anim.show.Set(true)
 	} else {
+		s.anim.show.Set(false)
 		s.labelShown = false
 		s.labelPrev = ""
 		s.roll = 1
@@ -1022,15 +1130,15 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 			}
 			if targetDay != s.activeDay {
 				s.activeDay = targetDay
-				el.Jump(activeKey, 0)
+				s.anim.active.Jump(0)
 			}
 		} else {
 			s.activeDay = targetDay
 			s.coreTicks = append(s.coreTicks[:0], coreTick{day: targetDay, weight: 1})
-			el.Jump(activeKey, 1)
+			s.anim.active.Jump(1)
 		}
 		s.coreAt = now
-		el.AnimateTo(activeKey, 1, ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
+		s.anim.active.Set(1)
 		coreSnapshot = make([]coreTick, len(s.coreTicks))
 		copy(coreSnapshot, s.coreTicks)
 	}
@@ -1045,18 +1153,9 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 	el.Draw(func(p *ui.Painter, r ui.Rect) { frame.draw(p, r) })
 }
 
-// The animations the rail's two places are kept under: the wave the marks
-// swell around, and the day the page is at.
-const (
-	waveKey   = "gg:timebar-wave"
-	seekKey   = "gg:timebar-seek"
-	rollKey   = "gg:timebar-roll"
-	activeKey = "gg:timebar-active"
-)
-
 // ink is the color the day under the pointer takes.
-func (b *TimeBar) ink(t theme.Theme) ui.Color {
-	if b.cfg.tint != ui.Transparent {
+func (b *TimeBar) ink(t theme.Theme) sty.Color {
+	if b.cfg.tint.A != 0 {
 		return b.cfg.tint
 	}
 	return t.Foreground
@@ -1074,79 +1173,55 @@ func (b *TimeBar) dayText(cachedDay *time.Time, cachedText *string, day time.Tim
 
 // label builds the pill that writes the day, beside the rail on the page's
 // side, clamped to the window's edge and never past it.
-func (b *TimeBar) label(c *ui.Context, t theme.Theme, m metrics, s *state, at, on float32) {
-	// The pill may come as close to the ends as half its own size allows: it is
-	// short on a vertical rail and wide on a horizontal one, so the two ends
-	// keep different room.
-	room := float32(22)
-	if !m.vertical {
-		room = 70
+func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
+	a := &b.st.anim
+	size := b.Element.Size()
+	pill := ui.Box().Style(sty.Position(sty.Absolute), sty.Padding(4, 8), sty.Radius(8), sty.Shadow(sty.BoxShadow{Y: 4, Blur: 12, Spread: -4, Color: t.Shade}), sty.Opacity(a.label.Get)).IgnoreInput(true).AccessHidden(true)
+	switch {
+	case b.cfg.skin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
+		pill.Material(b.cfg.face.Label)
+	case b.cfg.skin == skinLiquid:
+		pill.Material(glass.Glass{Style: glass.Regular, Tint: t.Popover})
+	case b.cfg.skin == skinLens:
+		pill.Material(liquid.Material{Style: liquid.Regular, Tint: t.Popover, Specular: true, Refraction: 12, Bezel: 6})
+	default:
+		pill.Style(sty.Background(face.FlatFill(c, t.Popover)), sty.BorderWidth(t.Hairline), sty.BorderColor(t.PopoverEdge))
 	}
-	lo := min(room, m.length/2)
-	hi := max(m.length-lo, lo)
-	at = clamp(at, lo, hi)
-	offset := peakLength(m.thickness) + labelGap
-
-	b.Element.Children(func() {
-		pill := ui.Box(c).Absolute().
-			Padding(4, 8).Radius(8).
-			Shadow(0, 4, 12, -4, t.Shade).
-			Opacity(on).IgnoreInput(true).AccessHidden(true)
-		switch {
-		case b.cfg.skin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
-			pill.Material(b.cfg.face.Label)
-		case b.cfg.skin == skinLiquid:
-			pill.Material(glass.Glass{Style: glass.Regular, Tint: t.Popover})
-		case b.cfg.skin == skinLens:
-			pill.Material(liquid.Material{
-				Style: liquid.Regular, Tint: t.Popover, Specular: true,
-				Refraction: 12, Bezel: 6,
-			})
-		default:
-			pill.Background(face.FlatFill(c, t.Popover)).Border(t.Hairline, t.PopoverEdge)
+	pill.Style(sty.Dynamic(func() sty.Attr {
+		bounds := size.Get()
+		m := metricsFor(b.cfg, ui.Rect{W: bounds.Width, H: bounds.Height}, b.days)
+		room := float32(22)
+		if !m.vertical {
+			room = 70
 		}
+		lo := min(room, m.length/2)
+		at := clamp(a.position.Get(), lo, max(lo, m.length-lo))
+		offset := peakLength(m.thickness) + labelGap
 		switch b.cfg.dock {
 		case Right:
-			pill.Left(m.thickness-offset).Top(at).TranslatePercent(-100, -50)
+			return sty.Of(sty.Left(m.thickness-offset), sty.Top(at), sty.TranslatePercent(-100, -50))
 		case Left:
-			pill.Left(offset).Top(at).TranslatePercent(0, -50)
+			return sty.Of(sty.Left(offset), sty.Top(at), sty.TranslatePercent(0, -50))
 		case Top:
-			pill.Left(at).Top(offset).TranslatePercent(-50, 0)
-		case Bottom:
-			pill.Left(at).Top(m.thickness-offset).TranslatePercent(-50, -100)
+			return sty.Of(sty.Left(at), sty.Top(offset), sty.TranslatePercent(-50, 0))
+		default:
+			return sty.Of(sty.Left(at), sty.Top(m.thickness-offset), sty.TranslatePercent(-50, -100))
 		}
-		// The day rolls in from the way the pointer went: the text it leaves
-		// slides out, the new one slides in, and the box clips both.
-		roll := s.roll
-		pill.Children(func() {
-			ui.Box(c).Height(labelLine).Clip().
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				// Invisible flow child with NoWrap sets min-content == max-content
-				// so the absolute pill expands past a narrow vertical rail's width
-				// and fits any date format cleanly.
-				ui.Text(c, s.labelText).
-					FontSize(11).FontWeight(600).NoWrap().FontFeatures("tnum").
-					Opacity(0)
-				if s.labelPrev != "" && roll < 0.999 {
-					b.rollText(c, t, s.labelPrev, -s.rollDir*roll, 1-roll)
-				}
-				b.rollText(c, t, s.labelText, s.rollDir*(1-roll), roll)
+	}))
+	pill.Children(func() {
+		const lineHeight = 14
+		text := sty.Of(sty.FontSize(11), sty.FontWeight(600), sty.NoWrap(true), sty.FontFeatures("tnum"), sty.TextColor(t.Foreground))
+		ui.Box().Style(sty.Height(lineHeight), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+			ui.Text(a.line).Style(text, sty.Opacity(0))
+			ui.Show(func() bool { return a.previous.Get() != "" && a.roll.Get() < 0.999 }, func() {
+				ui.Text(a.previous).Style(text, sty.Position(sty.Absolute), sty.Dynamic(func() sty.Attr {
+					v := a.roll.Get()
+					return sty.Of(sty.Opacity(1-v), sty.Translate(0, -a.direction.Get()*v*lineHeight))
+				}))
 			})
+			ui.Text(a.line).Style(text, sty.Position(sty.Absolute), sty.Opacity(a.roll.Get), sty.Dynamic(func() sty.Attr { return sty.Translate(0, a.direction.Get()*(1-a.roll.Get())*lineHeight) }))
 		})
 	})
-}
-
-// labelLine is the height of the label's line of type, in DIPs.
-const labelLine = 14
-
-// rollText writes one line of the rolling label, moved vertically by dir
-// line-heights, at an opacity. Rolling vertically on both orientations keeps
-// adjacent characters from colliding horizontally.
-func (b *TimeBar) rollText(c *ui.Context, t theme.Theme, text string, dir, opacity float32) {
-	ui.Text(c, text).Absolute().
-		FontSize(11).FontWeight(600).TextColor(t.Foreground).NoWrap().FontFeatures("tnum").
-		Opacity(opacity).
-		Translate(0, dir*labelLine)
 }
 
 // fillTicks rebuilds the marks the rail's length has room for: an even grid of
@@ -1225,11 +1300,11 @@ type frame struct {
 	swell    float32
 	focus    float32
 	compact  bool
-	tint     ui.Color
+	tint     sty.Color
 	today    int
 	radius   float32
 	skin     skin
-	tickFace func(ui.Color) ui.Material
+	tickFace func(sty.Color) ui.Material
 	dock     Dock
 }
 
@@ -1290,7 +1365,7 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 	if f.focus > 0.01 {
 		const inset = 2
 		ring := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
-		p.Stroke(ring, f.t.Ring.Alpha(f.focus), max(0, f.radius-inset), 2)
+		p.Border(ring, f.t.Ring.Alpha(f.focus), 2, max(0, f.radius-inset))
 	}
 }
 
@@ -1375,7 +1450,7 @@ func (f frame) box(r ui.Rect, at, length, width float32) ui.Rect {
 }
 
 // mark paints one tick in the face the bar wears.
-func (f frame) mark(p *ui.Painter, box ui.Rect, color ui.Color) {
+func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color) {
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
@@ -1405,7 +1480,7 @@ func (f frame) mark(p *ui.Painter, box ui.Rect, color ui.Color) {
 }
 
 // input takes the keys and the wheel that choose a day.
-func (b *TimeBar) input(ev ui.InputEvent) bool {
+func (b *TimeBar) key(ev ui.KeyEvent) bool {
 	if b.cfg.disabled || b.value == nil {
 		return false
 	}
@@ -1413,57 +1488,59 @@ func (b *TimeBar) input(ev ui.InputEvent) bool {
 	if ev.Mods&ui.Shift != 0 {
 		step = 7
 	}
-	switch ev.Kind {
-	case ui.InputKeyDown:
-		if ev.Mods&^ui.Shift != 0 {
-			return false
-		}
-		var next time.Time
-		switch ev.Key {
-		case ui.KeyLeft, ui.KeyUp:
-			next = addDays(*b.value, -step)
-		case ui.KeyRight, ui.KeyDown:
-			next = addDays(*b.value, step)
-		case ui.KeyPageUp:
-			next = addMonths(*b.value, -1)
-		case ui.KeyPageDown:
-			next = addMonths(*b.value, 1)
-		case ui.KeyHome:
-			next = b.start
-		case ui.KeyEnd:
-			next = b.end
-		default:
-			return false
-		}
-		b.set(next)
-		return true
-	case ui.InputScroll:
-		delta := ev.DY
-		if !b.cfg.dock.vertical() && abs(ev.DX) > abs(ev.DY) {
-			delta = ev.DX
-		} else if delta == 0 {
-			delta = ev.DX
-		}
-		if delta == 0 {
-			return false
-		}
-		dir := 1
-		if delta < 0 {
-			dir = -1
-		}
-		b.set(addDays(*b.value, dir*step))
-		return true
+
+	if ev.Mods&^ui.Shift != 0 {
+		return false
 	}
-	return false
+	var next time.Time
+	switch ev.Key {
+	case ui.KeyLeft, ui.KeyUp:
+		next = addDays(b.value.Peek(), -step)
+	case ui.KeyRight, ui.KeyDown:
+		next = addDays(b.value.Peek(), step)
+	case ui.KeyPageUp:
+		next = addMonths(b.value.Peek(), -1)
+	case ui.KeyPageDown:
+		next = addMonths(b.value.Peek(), 1)
+	case ui.KeyHome:
+		next = b.start
+	case ui.KeyEnd:
+		next = b.end
+	default:
+		return false
+	}
+	b.set(next)
+	return true
+}
+func (b *TimeBar) wheel(ev ui.ScrollEvent) bool {
+	step := 1
+	if ev.Mods&ui.Shift != 0 {
+		step = 7
+	}
+	delta := ev.DY
+	if !b.cfg.dock.vertical() && abs(ev.DX) > abs(ev.DY) {
+		delta = ev.DX
+	} else if delta == 0 {
+		delta = ev.DX
+	}
+	if delta == 0 {
+		return false
+	}
+	dir := 1
+	if delta < 0 {
+		dir = -1
+	}
+	b.set(addDays(b.value.Peek(), dir*step))
+	return true
 }
 
 // set moves the bar to a day, and takes the page with it.
 func (b *TimeBar) set(day time.Time) {
 	day = clampDay(day, b.start, b.end)
-	if sameDay(day, *b.value) {
+	if sameDay(day, b.value.Peek()) {
 		return
 	}
-	*b.value = day
+	b.value.Set(day)
 	b.st.report = true
 	b.st.driving = true
 	b.st.keyNav = true
@@ -1476,13 +1553,13 @@ func scrollPos(cfg config) (at, max float32, ok bool) {
 		return 0, 0, false
 	}
 	if cfg.scrollAxis() == AxisX {
-		return s.X, s.MaxX, true
+		return s.X(), s.MaxX(), true
 	}
-	return s.Y, s.MaxY, true
+	return s.Y(), s.MaxY(), true
 }
 
 // writeScroll puts a place on the rail, in days, on the container, in DIPs.
-func writeScroll(cfg config, at float32, days int) (float32, bool) {
+func writeScroll(cfg config, at float32, days int, animation ...ui.Animation) (float32, bool) {
 	s := cfg.scroll
 	if s == nil || days <= 1 {
 		return 0, false
@@ -1496,10 +1573,10 @@ func writeScroll(cfg config, at float32, days int) (float32, bool) {
 		return pos, true
 	}
 	if cfg.scrollAxis() == AxisX {
-		s.X = target
+		s.ScrollTo(target, s.Y(), animation...)
 		return target, true
 	}
-	s.Y = target
+	s.ScrollTo(s.X(), target, animation...)
 	return target, true
 }
 

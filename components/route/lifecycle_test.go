@@ -11,9 +11,10 @@ func TestRouteKeepsOnlyCurrentIcons(t *testing.T) {
 	icon := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="9"/></svg>`)
 	nodes := []Node{{ID: "a", Icon: icon}, {ID: "b", Icon: icon}}
 	var st *routeState
-	tt := ui.NewTester(func(c *ui.Context) {
-		r := New(c, nodes, Animated(false))
-		st = ui.Local(r.Element, "gg:route-state", func() routeState { return routeState{} })
+	var r Route
+	tt := ui.NewTester(func() {
+		r = New(nodes, Animated(false))
+		st = r.state
 	}, 440, 100)
 	cached := st.icons[string(icon)]
 	if len(st.icons) != 1 || cached == nil || cached.svg == nil {
@@ -27,6 +28,7 @@ func TestRouteKeepsOnlyCurrentIcons(t *testing.T) {
 	for i := range 40 {
 		nodes[0].Icon = fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="%d"/></svg>`, i+1)
 		nodes[1].Icon = fmt.Appendf(nil, "invalid SVG %d", i)
+		r.SetNodes(nodes)
 		tt.Frame()
 		valid, invalid := st.icons[string(nodes[0].Icon)], st.icons[string(nodes[1].Icon)]
 		if len(st.icons) != 2 || valid == nil || valid.svg == nil || invalid == nil || invalid.svg != nil {
@@ -34,6 +36,7 @@ func TestRouteKeepsOnlyCurrentIcons(t *testing.T) {
 		}
 	}
 	nodes = nil
+	r.SetNodes(nodes)
 	tt.Frame()
 	if st.icons != nil {
 		t.Fatal("an empty route retained its SVG cache")

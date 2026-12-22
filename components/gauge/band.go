@@ -3,14 +3,15 @@ package gauge
 import (
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
 
 type bandPaint struct {
-	base, border           ui.Color
+	base, border           sty.Color
 	borderWidth            float32
-	start, mid, extra, end ui.Color
+	start, mid, extra, end sty.Color
 	midAt, extraAt, angle  float32
 }
 

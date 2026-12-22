@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/lifted"
@@ -17,30 +18,26 @@ import (
 // rotation and skew. On every frame the lens box the overlay maps to the window
 // must keep the same centre as the "Drafts" item.
 func TestLiftedLensCenterTracksLabelUnderAnimatedParentTransform(t *testing.T) {
-	active := 0
+	active := ui.NewSignal(0)
 	var lensX, lensY float32
 	var lensOK bool
-	var progress float32
-	var animated bool
+	progress := ui.NewSignal(float32(0))
 	face := func(theme.Theme) (ui.Material, ui.Material) {
 		return liquid.Material{Style: liquid.Regular, Refraction: 24, Bezel: 12, Specular: true, SoftwareLens: true},
 			liquid.Material{Style: liquid.Regular, Refraction: 18, Bezel: 10, Specular: true, Nested: true, SoftwareLens: true}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		var tr ui.Transform
-		if animated {
-			tr = ui.Translation(3*progress, progress).
-				Then(ui.Scaling(1+0.004*progress, 1+0.004*progress)).
-				Then(ui.Rotation(progress * 2)).
-				Then(ui.Skewing(progress*0.5, 0))
-		}
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			ui.Box(c).Size(260, 140).Transform(tr).Children(func() {
-				sb := New(c, &active, []Item{{Label: "Inbox"}, {Label: "Drafts"}, {Label: "Sent"}},
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			ui.Box().Style(sty.Width(260), sty.Height(140), ui.Transforms(func() []sty.Transform {
+				v := progress.Get()
+				return []sty.Transform{{X: 3 * v, Y: v}, {ScaleX: 1 + .004*v, ScaleY: 1 + .004*v}, {Rotate: v * 2}, {SkewX: v * .5}}
+			})).Children(func() {
+				sb := New(active, []Item{{Label: "Inbox"}, {Label: "Drafts"}, {Label: "Sent"}},
 					SM, LiquidWith(face))
 				rail := sb.Element
 				m := metricsFor(SM, theme.Resolve(c))
-				s := ui.Local[state](rail, "gg:sidebar", func() state { return state{} })
+				s := sb.pane
 				rail.DrawOver(func(p *ui.Painter, r ui.Rect) {
 					if s == nil || !s.ready {
 						return
@@ -63,11 +60,11 @@ func TestLiftedLensCenterTracksLabelUnderAnimatedParentTransform(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Drafts item")
 	}
-	tt.Press(drafts.Bounds.X+drafts.Bounds.W/2, drafts.Bounds.Y+drafts.Bounds.H/2)
+	tt.Press(ui.Point{X: drafts.Bounds.X + drafts.Bounds.W/2, Y: drafts.Bounds.Y + drafts.Bounds.H/2}, 0)
 	tt.Advance(320 * time.Millisecond)
-	animated = true
+
 	for i := 1; i <= 12; i++ {
-		progress = float32(i)
+		progress.Set(float32(i))
 		tt.Frame()
 		rect, found := tt.Find("Drafts")
 		if !found {
@@ -83,9 +80,9 @@ func TestLiftedLensCenterTracksLabelUnderAnimatedParentTransform(t *testing.T) {
 		}
 	}
 	last, _ := tt.Find("Drafts")
-	tt.Release(last.X+last.W/2, last.Y+last.H/2)
+	tt.Release(ui.Point{X: last.X + last.W/2, Y: last.Y + last.H/2})
 	tt.Advance(200 * time.Millisecond)
-	if active != 1 {
-		t.Fatalf("released press selected %d; want 1", active)
+	if active.Peek() != 1 {
+		t.Fatalf("released press selected %d; want 1", active.Peek())
 	}
 }

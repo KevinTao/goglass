@@ -62,27 +62,31 @@ func OnDrag(f func(DragEvent)) Option {
 // OnWheel hands wheel input over the discrete rail to the caller. Return
 // true to consume it, or false to let enclosing scroll containers handle it.
 // Without this option, wheel events pass through to the enclosing containers.
-func OnWheel(f func(ui.InputEvent) bool) Option {
+func OnWheel(f func(ui.ScrollEvent) bool) Option {
 	return optionFunc(func(cfg *config) { cfg.onWheel = f })
 }
 
 // NewDiscrete builds a controlled rail in the supplied tick order. The caller
 // owns activeID. An ID absent from ticks leaves the rail without a highlight.
 // An empty list has no marks or input. A single tick supports clicks and keys
-// with drag disabled. As with New, use c.Key(id) for a stable control identity.
+// with drag disabled.
 // The discrete rail defaults to SM and uses the labels and levels in ticks.
 // Range-based options Scroll, OnSeek, Format, and ShowToday apply to New.
-func NewDiscrete(c *ui.Context, ticks []Tick, activeID string, opts ...Option) TimeBar {
+func NewDiscrete(ticks []Tick, activeID *ui.Signal[string], opts ...Option) TimeBar {
+	c := ui.Current()
+
 	cfg := options(SM, opts)
 	cfg.scroll = nil
 	b := TimeBar{cfg: cfg, days: len(ticks)}
 	b.mount(c)
 	if b.st != nil {
-		b.syncDiscrete(ticks, activeID)
-		b.Element.HandleInput(b.inputDiscrete)
-		if b.days > 0 {
-			b.paint(c, theme.Resolve(c))
+		if activeID == nil {
+			activeID = ui.NewSignal("")
 		}
+		b.syncDiscrete(ticks, activeID.Peek())
+		b.listen(c)
+		ui.Watch(activeID.Get, func(v, prev string) { b.syncDiscrete(ticks, v); b.paint(c, ui.Untrack(b.readTheme)) })
+
 	}
 	return b
 }
@@ -137,7 +141,7 @@ func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
 	if b.cfg.disabled {
 		d.waitRelease = s.cancelDiscrete() || d.waitRelease
 	}
-	if !b.Element.Focused() || b.cfg.disabled {
+	if !ui.Untrack(b.Element.Focused) || b.cfg.disabled {
 		d.keyIndex = -1
 	}
 	active := d.active
@@ -153,6 +157,8 @@ func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
 	}
 	if active >= 0 {
 		b.Element.Range(0, float64(b.days-1), float64(active)).Step(1).Value(d.items[active].Label)
+	} else {
+		b.Element.Value("")
 	}
 }
 
@@ -170,52 +176,37 @@ func (s *state) cancelDiscrete() bool {
 	return true
 }
 
-func (b *TimeBar) inputDiscrete(ev ui.InputEvent) bool {
+func (b *TimeBar) inputDiscrete(ev ui.PointerEvent) bool {
 	s := b.st
 	d := s.discrete
 	if d == nil {
 		return false
 	}
 	if d.waitRelease {
-		switch {
-		case ev.Kind == ui.InputPointerUp && ev.Button == 0:
+		if ev.Kind == ui.PointerPress || ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
 			d.waitRelease = false
-			return true
-		case ev.Kind == ui.InputPointerDown && ev.Button == 0,
-			ev.Kind == ui.InputPointerMove && ev.Button == -1:
-			d.waitRelease = false
+		} else {
+			return false
 		}
 	}
 	if b.cfg.disabled || len(d.items) == 0 {
 		return false
 	}
-
 	switch ev.Kind {
-	case ui.InputScroll:
-		d.keyIndex = -1
-		return b.cfg.onWheel != nil && b.cfg.onWheel(ev)
-	case ui.InputKeyDown:
-		if ev.Key == ui.KeyEscape && ev.Mods == 0 && d.press.down {
-			d.waitRelease = true
-			return s.cancelDiscrete()
-		}
-		if !d.press.down {
-			return b.seekDiscreteKey(ev)
-		}
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button == 0 && d.metrics.length > 0 {
 			d.keyIndex = -1
 			d.press = discretePress{x: ev.X, y: ev.Y, target: d.pointerTick(ev), down: true, onDrag: b.cfg.onDrag}
 			return true
 		}
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if ev.Button == 0 && d.press.down {
 			d.movePointer(ev)
 			return true
 		}
-	case ui.InputPointerUp:
+	case ui.PointerRelease, ui.PointerCancel:
 		if ev.Button == 0 && d.press.down {
-			if ev.Canceled {
+			if ev.Kind == ui.PointerCancel {
 				return s.cancelDiscrete()
 			}
 			p := d.press
@@ -232,7 +223,7 @@ func (b *TimeBar) inputDiscrete(ev ui.InputEvent) bool {
 	return false
 }
 
-func (d *discreteState) pointerTick(ev ui.InputEvent) int {
+func (d *discreteState) pointerTick(ev ui.PointerEvent) int {
 	main := ev.X
 	if d.metrics.vertical {
 		main = ev.Y
@@ -244,7 +235,7 @@ func (m metrics) tickAt(main float32) int {
 	return int(math.Round(float64(m.day(main))))
 }
 
-func (d *discreteState) movePointer(ev ui.InputEvent) {
+func (d *discreteState) movePointer(ev ui.PointerEvent) {
 	p := &d.press
 	if !p.moved {
 		const dragSlop = 3
@@ -267,7 +258,7 @@ func (d *discreteState) movePointer(ev ui.InputEvent) {
 	}
 }
 
-func (b *TimeBar) seekDiscreteKey(ev ui.InputEvent) bool {
+func (b *TimeBar) seekDiscreteKey(ev ui.KeyEvent) bool {
 	if ev.Mods&^ui.Shift != 0 {
 		return false
 	}
@@ -314,7 +305,7 @@ func (b *TimeBar) seekDiscreteKey(ev ui.InputEvent) bool {
 func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	el, s := b.Element, b.st
 	d := s.discrete
-	x, y, over := el.PointerPosition()
+	x, y, over := s.pointer.X, s.pointer.Y, s.hover
 	over = over && !b.cfg.disabled
 	main := x
 	if m.vertical {
@@ -336,12 +327,14 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 			labelIndex = d.press.target
 			pinned = labelIndex
 			s.wave = float32(labelIndex)
-			el.Jump(waveKey, s.wave)
+			s.anim.wave.Jump(s.wave)
 		} else {
-			s.wave = el.AnimateTo(waveKey, float32(labelIndex), previewSpring)
+			s.anim.wave.Animate(float32(labelIndex), previewSpring)
+			s.wave = s.anim.wave.Peek()
 		}
 	} else {
-		s.wave = el.AnimateTo(waveKey, float32(max(d.active, 0)), seekSpring)
+		s.anim.wave.Animate(float32(max(d.active, 0)), seekSpring)
+		s.wave = s.anim.wave.Peek()
 	}
 	at := m.pos(float32(max(labelIndex, 0)))
 	if dragging {

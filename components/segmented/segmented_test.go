@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/components/segmented"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
-var page = ui.RGB(200, 210, 220)
+var page = sty.RGB(200, 210, 220)
 
 func snapshot(img *image.RGBA) []byte {
 	if img == nil {
@@ -25,17 +26,17 @@ func snapshot(img *image.RGBA) []byte {
 }
 
 func TestControlledOnSelectDoesNotMutateSelected(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	calls := 0
 	last := -1
 	reported := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			seg := segmented.New(c, selected, []segmented.Item{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			seg := segmented.New(selected, []segmented.Item{
 				{Label: "Off"},
-				{Label: "Proxy", Tint: ui.RGB(16, 185, 129)},
-				{Label: "TUN", Tint: ui.RGB(168, 85, 247)},
+				{Label: "Proxy", Tint: sty.RGB(16, 185, 129)},
+				{Label: "TUN", Tint: sty.RGB(168, 85, 247)},
 			},
 				segmented.Name("Proxy Mode"),
 				segmented.OnSelect(func(i int) {
@@ -44,7 +45,7 @@ func TestControlledOnSelectDoesNotMutateSelected(t *testing.T) {
 					// Intentionally do NOT mutate selected (strictly controlled).
 				}),
 			)
-			reported = reported || seg.Changed()
+			seg.OnChange(func() { reported = true })
 		})
 	}, 420, 100)
 
@@ -63,8 +64,8 @@ func TestControlledOnSelectDoesNotMutateSelected(t *testing.T) {
 	if calls != 1 || last != 1 || !reported {
 		t.Fatalf("calls=%d last=%d reported=%v; want 1, 1, true", calls, last, reported)
 	}
-	if selected != 0 {
-		t.Fatalf("selected mutated to %d; want 0", selected)
+	if selected.Peek() != 0 {
+		t.Fatalf("selected mutated to %d; want 0", selected.Peek())
 	}
 	// Checked state remains on Off (index 0).
 	if a, ok := tt.AccessByRole(ui.RoleRadio, "Off"); !ok || !a.Checked {
@@ -76,18 +77,18 @@ func TestControlledOnSelectDoesNotMutateSelected(t *testing.T) {
 }
 
 func TestRadioGroupAccessibilityAndKeyboard(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	last := -1
 	calls := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, selected, segmented.Labels("Off", "Proxy", "TUN"),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(selected, segmented.Labels("Off", "Proxy", "TUN"),
 				segmented.Name("Takeover"),
 				segmented.OnSelect(func(i int) {
 					calls++
 					last = i
-					selected = i
+					selected.Set(i)
 				}),
 			)
 		})
@@ -104,8 +105,8 @@ func TestRadioGroupAccessibilityAndKeyboard(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeySpace)
-	if calls != 1 || last != 1 || selected != 1 {
-		t.Fatalf("after Right+Space: calls=%d last=%d selected=%d; want 1, 1, 1", calls, last, selected)
+	if calls != 1 || last != 1 || selected.Peek() != 1 {
+		t.Fatalf("after Right+Space: calls=%d last=%d selected=%d; want 1, 1, 1", calls, last, selected.Peek())
 	}
 	if a, ok := tt.AccessByRole(ui.RoleRadio, "Proxy"); !ok || !a.Checked {
 		t.Errorf("Proxy radio = %+v (found=%v); want checked", a, ok)
@@ -114,21 +115,21 @@ func TestRadioGroupAccessibilityAndKeyboard(t *testing.T) {
 	// End + Enter selects TUN.
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if selected != 2 {
-		t.Fatalf("after End+Enter: selected=%d; want 2", selected)
+	if selected.Peek() != 2 {
+		t.Fatalf("after End+Enter: selected=%d; want 2", selected.Peek())
 	}
 }
 
 func TestPendingPreviewAndRevert(t *testing.T) {
-	selected := 0
-	pending := -1
+	selected := ui.NewSignal(0)
+	pending := ui.NewSignal(-1)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, selected, []segmented.Item{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(selected, []segmented.Item{
 				{Label: "Off"},
-				{Label: "Proxy", Tint: ui.RGB(16, 185, 129)},
-				{Label: "TUN", Tint: ui.RGB(168, 85, 247)},
+				{Label: "Proxy", Tint: sty.RGB(16, 185, 129)},
+				{Label: "TUN", Tint: sty.RGB(168, 85, 247)},
 			},
 				segmented.Solid(true),
 				segmented.Equal(true),
@@ -144,7 +145,7 @@ func TestPendingPreviewAndRevert(t *testing.T) {
 	}
 
 	// Enter pending toward TUN (index 2).
-	pending = 2
+	pending.Set(2)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	// True Checked state is still Off (index 0).
@@ -160,7 +161,7 @@ func TestPendingPreviewAndRevert(t *testing.T) {
 	}
 
 	// Backend fails: pending reverts to -1, selected stays 0.
-	pending = -1
+	pending.Set(-1)
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	revertedPix := snapshot(tt.Image())
@@ -170,12 +171,12 @@ func TestPendingPreviewAndRevert(t *testing.T) {
 }
 
 func TestRejectedShakeAndFlash(t *testing.T) {
-	selected := 0
-	rejectSeq := 0
+	selected := ui.NewSignal(0)
+	rejectSeq := ui.NewSignal(0)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, selected, segmented.Labels("Off", "Proxy", "TUN"),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(selected, segmented.Labels("Off", "Proxy", "TUN"),
 				segmented.Solid(true),
 				segmented.Rejected(rejectSeq),
 			)
@@ -186,7 +187,7 @@ func TestRejectedShakeAndFlash(t *testing.T) {
 	beforePix := snapshot(tt.Image())
 
 	// Trigger rejection feedback.
-	rejectSeq++
+	rejectSeq.Set(rejectSeq.Peek() + 1)
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
 	midPix := snapshot(tt.Image())
@@ -203,10 +204,10 @@ func TestRejectedShakeAndFlash(t *testing.T) {
 }
 
 func TestRejectedRespectsReduceMotion(t *testing.T) {
-	rejectSeq := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, 0, segmented.Labels("Off", "Proxy", "TUN"),
+	rejectSeq := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(ui.NewSignal(0), segmented.Labels("Off", "Proxy", "TUN"),
 				segmented.Solid(true),
 				segmented.Rejected(rejectSeq),
 			)
@@ -216,7 +217,7 @@ func TestRejectedRespectsReduceMotion(t *testing.T) {
 	tt.Advance(100 * time.Millisecond)
 	beforePix := snapshot(tt.Image())
 
-	rejectSeq++
+	rejectSeq.Set(rejectSeq.Peek() + 1)
 	tt.Frame()
 	tt.Advance(40 * time.Millisecond)
 	flashPix := snapshot(tt.Image())
@@ -226,8 +227,8 @@ func TestRejectedRespectsReduceMotion(t *testing.T) {
 }
 
 func TestItemTintAndSkins(t *testing.T) {
-	green := ui.RGB(16, 185, 129)
-	purple := ui.RGB(168, 85, 247)
+	green := sty.RGB(16, 185, 129)
+	purple := sty.RGB(168, 85, 247)
 
 	for _, tc := range []struct {
 		name string
@@ -237,15 +238,15 @@ func TestItemTintAndSkins(t *testing.T) {
 		{"solid", segmented.Solid(true)},
 		{"liquid", segmented.Liquid(true)},
 		{"lens", segmented.Lens(true)},
-		{"custom", segmented.LiquidWith(func(t theme.Theme, tint ui.Color) (ui.Material, ui.Material) {
+		{"custom", segmented.LiquidWith(func(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
 			return liquid.Material{Style: liquid.Regular}, liquid.Material{Style: liquid.Clear, Tint: tint}
 		})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			selected := 1
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-					segmented.New(c, selected, []segmented.Item{
+			selected := ui.NewSignal(1)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+					segmented.New(selected, []segmented.Item{
 						{Label: "Off"},
 						{Label: "Proxy", Tint: green},
 						{Label: "TUN", Tint: purple},
@@ -258,7 +259,7 @@ func TestItemTintAndSkins(t *testing.T) {
 				t.Fatalf("%s drew nil image", tc.name)
 			}
 
-			selected = 2
+			selected.Set(2)
 			tt.Frame()
 			tt.Advance(350 * time.Millisecond)
 			purplePix := snapshot(tt.Image())
@@ -270,13 +271,13 @@ func TestItemTintAndSkins(t *testing.T) {
 }
 
 func TestDragToSelectFiresOnSelectOnce(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	calls := 0
 	last := -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, selected, segmented.Labels("Off", "Proxy", "TUN"),
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(selected, segmented.Labels("Off", "Proxy", "TUN"),
 				segmented.Equal(true),
 				segmented.OnSelect(func(i int) {
 					calls++
@@ -295,25 +296,25 @@ func TestDragToSelectFiresOnSelectOnce(t *testing.T) {
 		t.Fatal("TUN not found")
 	}
 
-	tt.Press(offRect.X+offRect.W/2, offRect.Y+offRect.H/2)
-	tt.Move(tunRect.X+tunRect.W/2, tunRect.Y+tunRect.H/2)
-	tt.Release(tunRect.X+tunRect.W/2, tunRect.Y+tunRect.H/2)
+	tt.Press(ui.Point{X: offRect.X + offRect.W/2, Y: offRect.Y + offRect.H/2}, 0)
+	tt.MoveTo(ui.Point{X: tunRect.X + tunRect.W/2, Y: tunRect.Y + tunRect.H/2})
+	tt.Release(ui.Point{X: tunRect.X + tunRect.W/2, Y: tunRect.Y + tunRect.H/2})
 
 	if calls != 1 || last != 2 {
 		t.Fatalf("drag Off->TUN: calls=%d last=%d; want 1, 2", calls, last)
 	}
-	if selected != 0 {
-		t.Fatalf("drag mutated selected to %d; want 0", selected)
+	if selected.Peek() != 0 {
+		t.Fatalf("drag mutated selected to %d; want 0", selected.Peek())
 	}
 }
 
 func TestDisabledItemAndControl(t *testing.T) {
-	selected := 0
+	selected := ui.NewSignal(0)
 	calls := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(page).Padding(20).Children(func() {
-			segmented.New(c, selected, []segmented.Item{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
+			segmented.New(selected, []segmented.Item{
 				{Label: "Off"},
 				{Label: "TUN", Disabled: true},
 			}, segmented.OnSelect(func(i int) { calls++ }))
@@ -334,9 +335,9 @@ func TestSizesAndStrings(t *testing.T) {
 		if s.String() == "" {
 			t.Errorf("size %d has empty String()", s)
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(16).Children(func() {
-				segmented.New(c, 0, segmented.Labels("A", "B"), s)
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+				segmented.New(ui.NewSignal(0), segmented.Labels("A", "B"), s)
 			})
 		}, 300, 90)
 		tt.Advance(100 * time.Millisecond)
@@ -348,15 +349,27 @@ func TestSizesAndStrings(t *testing.T) {
 
 func TestPill(t *testing.T) {
 	for _, pill := range []bool{true, false} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(16).Gap(8).Children(func() {
-				segmented.New(c, 0, segmented.Labels("Day", "Week", "Month"), segmented.Solid(true), segmented.Pill(pill))
-				segmented.New(c, 1, segmented.Labels("Day", "Week", "Month"), segmented.Lens(true), segmented.Pill(pill))
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(8)).Children(func() {
+				segmented.New(ui.NewSignal(0), segmented.Labels("Day", "Week", "Month"), segmented.Solid(true), segmented.Pill(pill))
+				segmented.New(ui.NewSignal(1), segmented.Labels("Day", "Week", "Month"), segmented.Lens(true), segmented.Pill(pill))
 			})
 		}, 340, 140)
 		tt.Advance(200 * time.Millisecond)
 		if tt.Image() == nil || !tt.HasText("Week") {
 			t.Fatalf("pill=%v: segmented did not render cleanly", pill)
 		}
+	}
+}
+
+func TestSelectionRequestNotifiesNativeChangeWithoutMutating(t *testing.T) {
+	selected := ui.NewSignal(0)
+	requested := 0
+	tt := ui.NewTester(func() { segmented.New(selected, segmented.Labels("First", "Second")).OnChange(func() { requested++ }) }, 300, 80)
+	if err := tt.Click("Second"); err != nil {
+		t.Fatal(err)
+	}
+	if requested != 1 || selected.Peek() != 0 {
+		t.Fatalf("requests=%d selection=%d, want one request and unchanged selection", requested, selected.Peek())
 	}
 }

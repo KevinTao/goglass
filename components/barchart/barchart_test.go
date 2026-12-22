@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/barchart"
@@ -17,28 +18,29 @@ func TestBarChartSkinsAndModes(t *testing.T) {
 	}
 	cats := []string{"North", "South", "East", "West"}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			barchart.New(c, series,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(12)).Children(func() {
+			barchart.New(series,
 				barchart.Title("Solid Grouped"),
 				barchart.Description("Regional sales"),
 				barchart.Categories(cats),
 				barchart.Solid(true),
 			)
-			barchart.New(c, series,
+			barchart.New(series,
 				barchart.Title("Liquid Stacked"),
 				barchart.Categories(cats),
 				barchart.BarMode(barchart.Stacked),
 				barchart.Liquid(true),
 			)
-			barchart.New(c, series,
+			barchart.New(series,
 				barchart.Title("Lens Horizontal"),
 				barchart.Categories(cats),
 				barchart.BarOrientation(barchart.Horizontal),
 				barchart.ShowValues(true),
 				barchart.Lens(true),
 			)
-			barchart.New(c, series,
+			barchart.New(series,
 				barchart.Title("Percent Custom"),
 				barchart.Categories(cats),
 				barchart.BarMode(barchart.StackedPercent),
@@ -55,20 +57,21 @@ func TestBarChartSkinsAndModes(t *testing.T) {
 }
 
 func TestBarChartEdgeCases(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(10)).Children(func() {
 			// Empty state
-			barchart.New(c, nil, barchart.EmptyText("No bar data"), barchart.Small(true))
+			barchart.New(nil, barchart.EmptyText("No bar data"), barchart.Small(true))
 			// Negative + positive + NaN + per-bar colors + reference line
-			barchart.New(c, []barchart.Series{
+			barchart.New([]barchart.Series{
 				{
 					Name:   "Net",
 					Values: []float64{-24, 15, math.NaN(), 42},
-					BarColors: []ui.Color{
-						ui.RGB(220, 80, 80),
-						ui.RGB(80, 180, 120),
-						ui.Color{},
-						ui.RGB(70, 140, 230),
+					BarColors: []sty.Color{
+						sty.RGB(220, 80, 80),
+						sty.RGB(80, 180, 120),
+						sty.Color{},
+						sty.RGB(70, 140, 230),
 					},
 				},
 			},
@@ -92,16 +95,17 @@ func TestBarChartLegendAndSelectClick(t *testing.T) {
 		{Name: "Desktop", Values: []float64{30, 50, 40}},
 		{Name: "Mobile", Values: []float64{45, 60, 55}},
 	}
-	selected := -1
+	selected := ui.NewSignal(-1)
 	clickedSeries := -1
 	clickedCat := -1
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			barchart.New(c, series,
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			barchart.New(series,
 				barchart.Name("Traffic Bars"),
 				barchart.Categories([]string{"Mon", "Tue", "Wed"}),
-				barchart.Selected(&selected),
+				barchart.Selected(selected),
 				barchart.Animated(false),
 				barchart.OnBarClick(func(si, ci int, v float64) {
 					clickedSeries = si
@@ -117,7 +121,7 @@ func TestBarChartLegendAndSelectClick(t *testing.T) {
 	if err := tt.Click("Traffic Bars"); err != nil {
 		t.Fatal(err)
 	}
-	if selected < 0 || clickedSeries != 1 || clickedCat < 0 {
-		t.Fatalf("expected click on visible series 1, got selected=%d series=%d cat=%d", selected, clickedSeries, clickedCat)
+	if selected.Get() < 0 || clickedSeries != 1 || clickedCat < 0 {
+		t.Fatalf("expected click on visible series 1, got selected=%d series=%d cat=%d", selected.Get(), clickedSeries, clickedCat)
 	}
 }

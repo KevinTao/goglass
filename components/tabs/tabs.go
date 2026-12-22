@@ -1,8 +1,8 @@
 // Package tabs draws a tab bar — a tray of glass with a pane that slides to the
 // tab that is chosen, as Liquid Glass's tab bars do — for mygo's native UI.
 //
-//	t := 0
-//	tabs.New(c, &t, []tabs.Item{
+//	t := ui.NewSignal(0)
+//	tabs.New(t, []tabs.Item{
 //		{Label: "Overview"},
 //		{Label: "Analytics"},
 //		{Label: "Reports"},
@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -134,7 +135,7 @@ type Item struct {
 
 // Labels makes items of labels alone, for the common bar:
 //
-//	tabs.New(c, &t, tabs.Labels("Overview", "Analytics", "Reports"))
+//	tabs.New(t, tabs.Labels("Overview", "Analytics", "Reports"))
 func Labels(labels ...string) []Item {
 	items := make([]Item, len(labels))
 	for i, label := range labels {
@@ -169,7 +170,7 @@ func Solid(solid bool) Option {
 // edges, with the plugin's rim. Behaviour, sizes, type and accessibility are
 // unchanged.
 //
-//	tabs.New(c, &t, items, tabs.Liquid(true))
+//	tabs.New(t, items, tabs.Liquid(true))
 func Liquid(liquid bool) Option {
 	return optionFunc(func(cfg *config) {
 		if liquid {
@@ -184,7 +185,7 @@ func Liquid(liquid bool) Option {
 // reference implementation's optics: a frosted bar, and a clearer pane that
 // slides on it.
 //
-//	tabs.New(c, &t, items, tabs.Lens(true))
+//	tabs.New(t, items, tabs.Lens(true))
 func Lens(lens bool) Option {
 	return optionFunc(func(cfg *config) {
 		if lens {
@@ -203,7 +204,7 @@ type Face func(t theme.Theme) (bar, pane ui.Material)
 // another glass: goglass's liquid package, a tuned glass plugin, or a material
 // that follows the window's own appearance.
 //
-//	tabs.New(c, &t, items, tabs.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material) {
+//	tabs.New(t, items, tabs.LiquidWith(func(t theme.Theme) (ui.Material, ui.Material) {
 //		return glass.Glass{Style: glass.Clear}, glass.Glass{Style: glass.Regular}
 //	}))
 func LiquidWith(face Face) Option {
@@ -219,7 +220,7 @@ func LiquidWith(face Face) Option {
 // caption's, and a tab without an icon shows its label alone, still centered in
 // the taller tab.
 //
-//	tabs.New(c, &t, items, tabs.Stacked(true))
+//	tabs.New(t, items, tabs.Stacked(true))
 func Stacked(stacked bool) Option {
 	return optionFunc(func(cfg *config) { cfg.stacked = stacked })
 }
@@ -237,7 +238,7 @@ func Name(name string) Option {
 }
 
 // OnChange runs fn with the index of the tab chosen, as the pointer or the keys
-// choose another. The app can read the same change with Changed on the returned
+// choose another. The app can read the same change with OnChange on the returned
 // bar.
 func OnChange(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
@@ -286,13 +287,14 @@ func (cfg config) isCapsule() bool {
 	return cfg.skin != skinSolid
 }
 
-// Tabs is a built tab bar. It is a ui.Element — the tab list — so Changed,
+// Tabs is a built tab bar. It is a ui.Element — the tab list — so OnChange,
 // Focused and the rest of mygo's API still apply to it. Its tabs are read by
 // assistive technology as a tab list, each with the role of a tab.
 type Tabs struct {
+	pane *state
 	ui.Element
 	cfg      config
-	selected *int
+	selected *ui.Signal[int]
 }
 
 // Selected returns the index of the tab chosen.
@@ -300,7 +302,7 @@ func (t Tabs) Selected() int {
 	if t.selected == nil {
 		return 0
 	}
-	return *t.selected
+	return t.selected.Get()
 }
 
 // metrics are the distances a size is laid out by, in DIPs.
@@ -388,9 +390,10 @@ const (
 	paneOverhang = 9
 )
 
-// New builds a tab bar of items, of which *selected is the index of the tab
-// chosen. Use c.Key(id) before construction when the bar needs a stable key.
-func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
+// New builds a tab bar of items, where selected holds the index of the tab
+// chosen.
+func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
+	c := ui.Current()
 	cfg := config{size: MD, name: "Sections"}
 	for _, o := range opts {
 		if o != nil {
@@ -401,78 +404,82 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 		return Tabs{}
 	}
 
-	parts := ui.TabsBase(c, selected, len(items))
+	readTheme := theme.Track(c)
+	parts := ui.TabsBase(selected)
 	if !parts.List.Valid() {
 		return Tabs{Element: parts.List, selected: selected}
 	}
-	t := theme.Resolve(c)
-	m := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
-	radii := barRadii(cfg.side, m.radius)
+	m := metricsFor(cfg.size, ui.Untrack(readTheme), cfg.isCapsule(), cfg.stacked)
 	// Clip keeps the tabs inside the tray. The pane is not a child: it is
 	// painted in the list's draw callback, before that clip, and may stand
 	// past the tray's edge.
-	list := parts.List.
-		Shrink(0).
-		Height(m.bar).
-		Padding(m.pad).
-		Radius(radii[0], radii[1], radii[2], radii[3]).
-		AlignItems(ui.Center).
-		FocusRing(false).
-		// A docked bar grows inward from the border it fuses with, so a press
-		// never lifts its outer edge off the frame.
-		TransformOrigin(0.5, scaleOrigin(cfg.side)).
-		Clip()
+	list := parts.List.Style(sty.Shrink(0), sty.Height(m.bar), sty.Padding(m.pad), sty.Dynamic(func() sty.Attr {
+		r := barRadii(cfg.side, metricsFor(cfg.size, readTheme(), cfg.isCapsule(), cfg.stacked).radius)
+		return sty.Radius(r[0], r[1], r[2], r[3])
+	}), sty.Align(sty.Center)).
+		FocusRing(false).Style(sty.Origin(0.5, scaleOrigin(cfg.side)), sty.Overflow(sty.Clip))
 	list.Label(cfg.name)
 
-	bar, pane := materials(t, cfg)
+	bar, pane := materials(ui.Untrack(readTheme), cfg)
+	if cfg.skin == skinCustom {
+		bar = liquid.PreserveInteraction(bar, nil)
+	}
 	if bar != nil {
 		list.Material(bar)
-	} else {
+	}
+	hasBar := ui.NewSignal(bar != nil)
+	if cfg.skin == skinSolid || cfg.skin == skinCustom {
 		// The stylesheet's tray: the muted fill, shaded under its upper lip
 		// and lit along its lower one. The stylesheet gives it no backdrop
 		// filter; the pane lying in it is clear glass. A docked bar draws the
 		// one line it keeps on its inner edge itself, around its square
 		// corners, as the border takes the other.
-		list.Background(t.Muted)
-		if cfg.side == Floating {
-			list.InsetShadow(0, 1, 2, 0, t.WellShade).
-				InsetShadow(0, -t.Hairline, 0, 0, t.WellRim)
+		list.Style(sty.Dynamic(func() sty.Attr {
+			if hasBar.Get() {
+				return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
+			}
+			t := readTheme()
+			if cfg.side == Floating {
+				return sty.Of(
+					sty.Background(t.Muted),
+					sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.WellShade, Inset: true}, sty.BoxShadow{X: 0, Y: -t.Hairline, Blur: 0, Spread: 0, Color: t.WellRim, Inset: true}),
+				)
+			}
+			return sty.Background(t.Muted)
+		}))
+	}
+	ui.Watch(readTheme, func(t, _ theme.Theme) {
+		b, p := materials(t, cfg)
+		pane = p
+		if cfg.skin == skinCustom {
+			b = liquid.PreserveInteraction(b, bar)
+			bar = b
+			list.Material(b)
+			hasBar.Set(b != nil)
 		}
-	}
+		list.Repaint()
+	})
 
-	s := ui.Local(list, "gg:tabs", func() state { return state{press: -1, scale: 1} })
-	if s == nil {
-		return Tabs{Element: list, cfg: cfg, selected: selected}
-	}
+	s := &state{motion: lifted.NewPane(), press: -1, scale: 1, focusIdx: -1}
 	s.side = cfg.side
-	if cap(s.disabled) < len(items) {
-		s.disabled = make([]bool, len(items))
-	}
-	s.disabled = s.disabled[:len(items)]
+	s.disabled = make([]bool, len(items))
 	for i, item := range items {
 		s.disabled[i] = item.Disabled
 	}
 
 	var elems []ui.Element
 	list.Children(func() {
-		for i, item := range items {
-			tab := parts.Tab(i).
-				Height(m.tab).
-				Padding(0, m.padX).
-				Radius(m.tabRadius).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Gap(m.gap).
-				FocusRing(false).
-				Cursor(ui.CursorPointer)
+		for _, item := range items {
+			tab := parts.Tab().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule(), cfg.stacked).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
+				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			if cfg.equal {
-				tab.Grow(1)
+				tab.Style(sty.Grow(1))
 			}
 			if cfg.stacked {
 				// A column centers the icon and the label as one group in the
 				// taller tab; a tab without a label, or without an icon, is
 				// still centered.
-				tab.Column()
+				tab.Style(sty.Direction(sty.Vertical))
 			}
 			if item.Disabled {
 				tab.Disabled(true)
@@ -485,15 +492,14 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 			}
 			tab.Children(func() {
 				if item.Leading != nil {
-					ui.Icon(c, item.Leading).Size(m.icon, m.icon)
+					ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 				}
 				if item.Label != "" {
-					ui.Text(c, item.Label).FontSize(m.font).FontWeight(500).SingleLine()
+					ui.Text(item.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 				}
 				if item.Badge != "" {
-					ui.Box(c).Padding(1, 5).Radius(999).Background(t.Secondary).
-						AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, item.Badge).FontSize(max(m.font-3, 10)).FontWeight(600).SingleLine()
+					ui.Box().Style(sty.Padding(1, 5), sty.Radius(999), sty.Background(func() sty.Color { return readTheme().Secondary }), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Text(item.Badge).Style(sty.FontSize(max(m.font-3, 10)), sty.FontWeight(600), sty.SingleLine(true))
 					})
 				}
 			})
@@ -504,30 +510,82 @@ func New(c *ui.Context, selected *int, items []Item, opts ...Option) Tabs {
 	// A tab's type follows the choice, the pointer and the keys.
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
 	for i, tab := range elems {
-		color := theme.Solid(t.Foreground, 60)
-		if i == *selected || (tab.Hovered() && !items[i].Disabled) {
-			color = t.Foreground
-		}
-		tab.TextColor(tab.AnimateColor("gg:text", color, a))
+		hover := ui.NewSignal(false)
+		tab.OnHover(hover.Set)
+		color := ui.AnimateColorTo(func() sty.Color {
+			t := readTheme()
+			if selected.Get() == i || hover.Get() && !s.disabled[i] {
+				return t.Foreground
+			}
+			return theme.Solid(t.Foreground, 60)
+		}, a)
+		tab.Style(sty.TextColor(color.Get))
 	}
+	b := &Tabs{Element: list, cfg: cfg, selected: selected, pane: s}
+	if cfg.onChange != nil {
+		list.OnChange(func() { cfg.onChange(selected.Peek()) })
+	}
+	feedback := lifted.NewFeedback()
 
-	b := &Tabs{Element: list, cfg: cfg, selected: selected}
-	b.paint(c, t, m, s, elems, pane)
-	if list.Changed() && cfg.onChange != nil {
-		cfg.onChange(*selected)
+	list.Style(sty.Scale(feedback.Lift.Get))
+	active := func(p *ui.Painter) bool {
+		return !p.Preferences().ReduceTransparency && b.cfg.skin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004
 	}
+	list.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := ui.Untrack(readTheme)
+		mt := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
+		b.draw(p, r, t, mt, s, pane, active(p))
+	})
+	s.motion.Mount(list, elems, func() { selected.Get() }, func(now time.Time) bool {
+		rects := s.rects
+		if len(rects) != len(elems) {
+			rects = make([]ui.Rect, len(elems))
+		}
+		ready := len(elems) > 0
+		for i, el := range elems {
+			r, ok := localBounds(el, list)
+			ready = ready && ok
+			rects[i] = r
+		}
+		if ready {
+			s.rects = rects
+			s.ready = true
+			b.track(c, s, elems, rects, now)
+		}
+		lift := (s.press >= 0 || s.dragging || now.Before(s.pressUntil)) && !c.Preferences().ReduceMotion
+		bloom := s.press >= 0 && !now.Before(s.bloomAt) && !c.Preferences().ReduceMotion
+		feedback.Update(s.motion, list, elems, lift, bloom, pressScale)
+		s.scale = feedback.Lift.Peek()
+		s.bloom = feedback.Bloom.Peek()
+		s.glow, s.glowX, s.glowY = feedback.Glow.Peek(), feedback.X, feedback.Y
+		s.focusIdx = -1
+		for i, el := range elems {
+			if el.FocusVisible() {
+				s.focusIdx = i
+			}
+		}
+		s.motion.Focus.Animate(boolFloat(s.focusIdx >= 0), ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
+		s.focus = s.motion.Focus.Peek()
+		return feedback.Moving() || s.press >= 0 || now.Before(s.pressUntil)
+	}, func(p *ui.Painter) {
+		if active(p) {
+			t := ui.Untrack(readTheme)
+			mt := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
+			b.paintLiftedLens(p, list, t, mt, s, pane)
+		}
+	})
 	return *b
 }
 
 // paintLiftedLens draws a clear refractive lens in an overlay above the tabs
 // and sibling elements while the pane is blooming under a press, so backdrop
 // refraction samples the already-painted tab labels, icons and surrounding page.
-func (b *Tabs) paintLiftedLens(c *ui.Context, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+func (b *Tabs) paintLiftedLens(p *ui.Painter, list ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
 	lb := list.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return false
 	}
-	lifted.PaintOverlay(c, lifted.OverlaySpec{
+	lifted.Paint(p, lifted.OverlaySpec{
 		Resolve: func() (lifted.Geometry, bool) {
 			lb := list.LayoutBounds()
 			if lb.W <= 0 || lb.H <= 0 {
@@ -557,9 +615,9 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 	case skinFrost:
 		// The default: a frosted bar and a brighter frosted resting pane so the
 		// active tab contrasts clearly; on press it lifts into a crystal-clear lens.
-		paneTint := ui.RGB(255, 255, 255).Alpha(0.36)
+		paneTint := sty.RGB(255, 255, 255).Alpha(0.36)
 		if t.Dark {
-			paneTint = ui.RGB(255, 255, 255).Alpha(0.18)
+			paneTint = sty.RGB(255, 255, 255).Alpha(0.18)
 		}
 		return glass.Glass{Style: glass.Regular, Interactive: true}, glass.Glass{Style: glass.Regular, Tint: paneTint}
 	case skinLiquid:
@@ -584,9 +642,10 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 // how far it is stretched, and the drag of a press on a tab. It lives in the
 // list element's local state.
 type state struct {
-	builtOnce bool // at least one build pass has committed layout for this bar
-	ready     bool // the tabs have been laid out once
-	started   bool // the pane has taken its first target
+	motion *lifted.Pane
+
+	ready    bool // the tabs have been laid out once
+	started  bool // the pane has taken its first target
 	x, y     float32
 	w, h     float32
 	rects    []ui.Rect // the tabs' boxes, in the list's coordinates
@@ -624,95 +683,13 @@ type state struct {
 	chosenKnown bool
 }
 
-// paint sets the list's draw callback, which lays the pane under the tabs and
-// then the focus mark over it.
-func (b *Tabs) paint(c *ui.Context, t theme.Theme, m metrics, s *state, elems []ui.Element, pane ui.Material) {
-	list := b.Element
-
-	// The pane has nowhere to go until this bar has committed layout at least
-	// once. On the very first build frame, recycled elements can still report
-	// stale LayoutBounds from a previous view.
-	rects := make([]ui.Rect, len(elems))
-	ready := s.builtOnce && len(elems) > 0
-	if !s.builtOnce {
-		s.builtOnce = true
-		c.AnimationFrame()
-	}
-	if ready {
-		for i := range elems {
-			r, ok := localBounds(elems[i], list)
-			if !ok {
-				ready = false
-			}
-			rects[i] = r
-		}
-	}
-
-	now := c.Now()
-	if ready {
-		s.rects = rects
-		b.track(c, s, elems, rects, now)
-		s.ready = true
-	}
-
-	// The bar itself lifts under a press, and settles when the press ends.
-	// A tap holds its growth for a moment so that a quick click shows it too.
-	if c.Preferences().ReduceMotion {
-		if s.scale != 1 {
-			s.scale = 1
-			list.Scale(1, 1)
-		}
-		s.bloom = 0
-	} else {
-		s.scale = motion.BarScale(list, "gg:tab-scale", s.press >= 0 || s.dragging || now.Before(s.pressUntil), pressScale)
-		list.Scale(s.scale, s.scale)
-
-		// The pane is the tab's own size at rest. Held down, it starts to
-		// grow after a short delay; let go, it shrinks again with a slight bounce.
-		s.bloom = motion.PressBloom(list, "gg:tab-bloom", s.press >= 0 && !now.Before(s.bloomAt))
-	}
-
-	// The highlight the bar wears while it is held, at the pointer, as the
-	// reference's interactive glass does.
-	s.glow, s.glowX, s.glowY = glow.Apply(list, s.press >= 0)
-
-	s.focusIdx = -1
-	for i := range elems {
-		if elems[i].FocusVisible() {
-			s.focusIdx = i
-		}
-	}
-	s.focus = list.AnimateTo("gg:focus", boolFloat(s.focusIdx >= 0),
-		ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
-
-	// An opaque lens must stay in the draw pass beneath the labels.
-	reduceTransparency := c.Preferences().ReduceTransparency
-	lifted := !reduceTransparency && b.cfg.skin != skinSolid && pane != nil &&
-		s.ready && s.w > 0 && s.h > 0 && s.bloom > 0.004 &&
-		b.paintLiftedLens(c, list, t, m, s, pane)
-	list.Draw(func(p *ui.Painter, r ui.Rect) {
-		b.draw(p, r, t, m, s, pane, lifted)
-	})
-}
-
-// track follows the press and moves the pane to the tab chosen, or under the
-// pointer while one is dragged.
 func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) {
 	pulse := func() {
 		if until := now.Add(motion.PressHold); s.pressUntil.Before(until) {
 			s.pressUntil = until
-			c.After(motion.PressHold)
 		}
 	}
-
-	// PressedButton stays true wherever the pointer goes, while Pressed does
-	// not: a drag that leaves the tab it began on still follows.
-	pressed := -1
-	for i := range elems {
-		if button, held := elems[i].PressedButton(); held && button == 0 {
-			pressed = i
-		}
-	}
+	pressed := s.motion.Held
 
 	if s.press < 0 {
 		if pressed >= 0 {
@@ -724,11 +701,11 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 			// A quick tap passes without the pane's growth: the bloom
 			// waits for the press to be held a moment.
 			s.bloomAt = now.Add(motion.BloomDelay)
-			px, _, _ := elems[pressed].PointerPosition()
+			px := s.motion.Point.X
 			s.startX = rects[pressed].X + px
 			s.pointerX = s.startX
 			s.grab = 0
-			if pressed == *b.selected {
+			if pressed == b.selected.Get() {
 				// The pane's middle, from where it is; on a bar whose pane
 				// starts in this very frame, from the tab it starts on.
 				x, w := s.x, s.w
@@ -743,18 +720,18 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		// The items shrank while a tab was held: drop the stale press safely.
 		s.press = -1
 		s.dragging = false
-	} else if elems[s.press].PressCanceled() {
+	} else if s.motion.Canceled {
 		// The system took the press: choose nothing.
 		s.press = -1
 		s.dragging = false
-	} else if _, held := elems[s.press].PressedButton(); !held {
+	} else if s.motion.Held < 0 {
 		// The press ended: a drag chooses the tab under the pointer, where
 		// the pane was heading, and a click is TabsBase's to choose.
 		if s.dragging {
 			if i, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
-				if i != *b.selected {
-					*b.selected = i
-					b.Element.SetChanged()
+				if i != b.selected.Get() {
+					b.selected.Set(i)
+					b.SetChanged()
 				}
 				elems[i].Focus()
 			}
@@ -763,7 +740,7 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		s.dragging = false
 	} else {
 		// The pointer, in the tab's axes, wherever on the list it goes.
-		px, _, _ := elems[s.press].PointerPosition()
+		px := s.motion.Point.X
 		s.pointerX = rects[s.press].X + px
 		if !s.dragging && abs(s.pointerX-s.startX) > 4 {
 			s.dragging = true
@@ -772,7 +749,7 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 
 	// Preview the pressed tab immediately. TabsBase commits a click on release.
 	var spring ui.Animation
-	i := *b.selected
+	i := b.selected.Get()
 	if i < 0 || i >= len(rects) {
 		i = 0
 	}
@@ -780,24 +757,20 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		// A first press can arrive on the first frame with layout bounds.
 		// Start the spring at the selection just as on an already painted bar.
 		if !s.started {
-			s.x = b.Element.Jump("gg:tab-x", rects[i].X)
-			s.y = b.Element.Jump("gg:tab-y", rects[i].Y)
-			s.w = b.Element.Jump("gg:tab-w", rects[i].W)
-			s.h = b.Element.Jump("gg:tab-h", rects[i].H)
+			s.motion.Jump(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.Bounds()
 			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
 	if !s.started {
-		s.x = b.Element.Jump("gg:tab-x", target.X)
-		s.y = b.Element.Jump("gg:tab-y", target.Y)
-		s.w = b.Element.Jump("gg:tab-w", target.W)
-		s.h = b.Element.Jump("gg:tab-h", target.H)
+		s.motion.Jump(target)
+		s.x, s.y, s.w, s.h = s.motion.Bounds()
 		s.stretch, s.lead = 0, 0
 		s.started = true
 		if !s.chosenKnown {
-			s.lastChosen, s.chosenKnown = *b.selected, true
+			s.lastChosen, s.chosenKnown = b.selected.Get(), true
 		}
 		return
 	}
@@ -826,22 +799,20 @@ func (b *Tabs) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rec
 		spring = s.slide
 	}
 
-	s.x = b.Element.AnimateTo("gg:tab-x", target.X, spring)
-	s.y = b.Element.AnimateTo("gg:tab-y", target.Y, spring)
-	s.w = b.Element.AnimateTo("gg:tab-w", target.W, spring)
-	s.h = b.Element.AnimateTo("gg:tab-h", target.H, spring)
+	s.motion.Move(target, spring)
+	s.x, s.y, s.w, s.h = s.motion.Bounds()
 
 	s.started = true
 	// The center moves with both the left edge and the width. Its spring
 	// velocity stays continuous on retarget and is zero under Reduce Motion.
-	velocity := b.Element.Velocity("gg:tab-x") + b.Element.Velocity("gg:tab-w")/2
+	velocity := s.motion.X.Velocity() + s.motion.W.Velocity()/2
 	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
 	if !s.chosenKnown {
-		s.lastChosen, s.chosenKnown = *b.selected, true
-	} else if *b.selected != s.lastChosen {
+		s.lastChosen, s.chosenKnown = b.selected.Get(), true
+	} else if b.selected.Get() != s.lastChosen {
 		// The keys, a click or a drag chose another tab: the bar grows as
 		// the pane lands.
-		s.lastChosen = *b.selected
+		s.lastChosen = b.selected.Get()
 		pulse()
 	}
 }
@@ -912,7 +883,7 @@ func (b *Tabs) drawTrayLines(p *ui.Painter, r ui.Rect, t theme.Theme, barR [4]fl
 				Stops: []ui.GradientStop{
 					{Color: t.WellShade, At: 0},
 					{Color: t.WellShade.Alpha(float32(t.WellShade.A) / 255 * 0.35), At: 0.5},
-					{Color: ui.Transparent, At: 1},
+					{Color: sty.Transparent, At: 1},
 				},
 			}, 0)
 		}
@@ -985,10 +956,10 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 						p.FillGradient(box, ui.LinearGradient{
 							Angle: 180,
 							Stops: []ui.GradientStop{
-								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
-								{Color: ui.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
-								{Color: ui.Transparent, At: 0.62},
-								{Color: ui.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
+								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
+								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
+								{Color: sty.Transparent, At: 0.62},
+								{Color: sty.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
 							},
 						}, 0)
 					})
@@ -1006,7 +977,7 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 		// that its outline bends rather than only widening.
 		lean := clamp(-s.lead*1.5, -18, 18)
 		if lean != 0 {
-			p.Transform(ui.Skewing(lean, 0), box.X+box.W/2, box.Y+box.H/2, paint)
+			p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paint)
 		} else {
 			paint()
 		}
@@ -1022,13 +993,13 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 			a = 0.06
 		}
 		corner.Clip(p, r, barR, func() {
-			p.Fill(r, ui.RGB(255, 255, 255).Alpha(0.03*lit), 0)
+			p.Fill(r, sty.RGB(255, 255, 255).Alpha(0.03*lit), 0)
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: 180, // down the bar
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(255, 255, 255).Alpha(a * lit), At: 0},
-					{Color: ui.RGB(255, 255, 255).Alpha(a * 0.35 * lit), At: 0.45},
-					{Color: ui.Transparent, At: 0.75},
+					{Color: sty.RGB(255, 255, 255).Alpha(a * lit), At: 0},
+					{Color: sty.RGB(255, 255, 255).Alpha(a * 0.35 * lit), At: 0.45},
+					{Color: sty.Transparent, At: 0.75},
 				},
 			}, 0)
 		})
@@ -1046,11 +1017,9 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	if b.cfg.skin == skinSolid {
 		// A crisp line a DIP off the tab, as the design system draws focus.
 		off, width := float32(1), float32(2)
-		p.Stroke(ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
-			W: box.W + 2*(off+width), H: box.H + 2*(off+width)},
-			t.FocusLine.Alpha(s.focus), m.tabRadius+off+width, width)
-		p.Stroke(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off},
-			t.Background.Alpha(s.focus), m.tabRadius+off, off)
+		p.Border(ui.Rect{X: box.X - off - width, Y: box.Y - off - width,
+			W: box.W + 2*(off+width), H: box.H + 2*(off+width)}, t.FocusLine.Alpha(s.focus), width, m.tabRadius+off+width)
+		p.Border(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off}, t.Background.Alpha(s.focus), off, m.tabRadius+off)
 		return
 	}
 	// On glass, the keyboard's mark is the quiet tint of the tab under it, as
