@@ -13,6 +13,7 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/motion"
@@ -30,9 +31,15 @@ type Options struct {
 	// NoGrow leaves the component's size to its own press feedback, for a
 	// control that shrinks as it is pressed.
 	NoGrow bool
+	// NoGrowFunc, when set, dynamically decides on each press whether to skip
+	// press growth (for controls whose material can change at runtime).
+	NoGrowFunc func() bool
 	// NoFollow disables the press-and-drag translation and soft-body stretch
 	// while still allowing press growth unless NoGrow is also set.
 	NoFollow bool
+	// OffsetY and Scale compose the control's press feedback into the drag pose.
+	OffsetY func() float32
+	Scale   func() float32
 }
 
 // The springs of a follow: one while the pointer moves, one as it settles.
@@ -45,120 +52,68 @@ var (
 	growBackSpring = motion.BarLiftBack
 )
 
-// state is what a component remembers between frames: whether a press is
-// held, how far the pointer moved, and where the follow last was.
-type state struct {
-	held     bool
-	dx, dy   float32
-	lastTime time.Time
-	lastX    float32
-	lastY    float32
-}
-
-// Apply makes target follow the pointer while pressed is held. pressed is the
-// element that took the press: target itself for a control, or a part of it.
-// Call it once in target's build, after the component's own transforms.
+// Apply installs one gesture and one reactive pose on the target. The
+// distance is measured in window space, independent of the target's motion.
 func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
-	if !target.Valid() || !pressed.Valid() {
+	if !target.Valid() || !pressed.Valid() || o.NoFollow && o.NoGrow && o.NoGrowFunc == nil && o.OffsetY == nil && o.Scale == nil {
 		return
 	}
-	s := ui.Local(target, "gg:follow", func() state { return state{} })
-	if s == nil {
-		return
-	}
-	if c.Preferences().ReduceMotion || (o.NoFollow && o.NoGrow) {
-		// Less motion asks for still glass: no follow, no deformation.
-		s.held, s.dx, s.dy = false, 0, 0
-		target.Translate(0, 0)
-		target.Scale(1, 1)
-		return
-	}
-
-	now := c.Now()
-	button, held := pressed.PressedButton()
-	held = held && button == 0
-	started := false
-	if held {
-		if !s.held {
-			s.held = true
-			s.dx, s.dy = 0, 0
-			s.lastX, s.lastY = 0, 0
-			s.lastTime = now
-			started = true
-		}
-		// The pointer's movement since the frame before, wherever it goes:
-		// Dragged follows a press past the edge of the element.
-		if !o.NoFollow {
-			if dx, dy, moved := pressed.Dragged(); moved {
-				s.dx += dx
-				s.dy += dy
+	xAnim := ui.NewAnimated(0, trackSpring)
+	yAnim := ui.NewAnimated(0, trackSpring)
+	lift := ui.NewAnimated(0, growAnimation)
+	var origin ui.Point
+	var active bool
+	pressed.OnPointer(func(e ui.PointerEvent) {
+		switch e.Kind {
+		case ui.PointerPress:
+			if e.Button != 0 {
+				return
 			}
+			origin, active = e.Window, true
+			noGrow := o.NoGrow
+			if o.NoGrowFunc != nil {
+				noGrow = o.NoGrowFunc()
+			}
+			if !noGrow {
+				lift.Animate(1, growAnimation)
+			}
+		case ui.PointerMove:
+			if !active || o.NoFollow {
+				return
+			}
+			r := target.LayoutBounds()
+			limit, _, pull := parameters(o, max(r.W, r.H))
+			xAnim.Animate(limit*motion.Soft(e.Window.X-origin.X, pull)/pull, trackSpring)
+			yAnim.Animate(limit*motion.Soft(e.Window.Y-origin.Y, pull)/pull, trackSpring)
+		case ui.PointerRelease, ui.PointerCancel:
+			active = false
+			xAnim.Animate(0, backSpring)
+			yAnim.Animate(0, backSpring)
+			lift.Animate(0, growBackSpring)
 		}
-	} else if s.held {
-		s.held = false
-	}
-
-	b := target.LayoutBounds()
-	size := max(b.W, b.H)
-	sx, sy := float32(1), float32(1)
-	if o.NoFollow {
-		s.dx, s.dy, s.lastX, s.lastY = 0, 0, 0, 0
-		s.lastTime = now
-		target.Translate(0, 0)
+	})
+	target.Style(sty.Dynamic(func() sty.Attr {
+		if c.Preferences().ReduceMotion {
+			return sty.Attr{}
+		}
+		x, y, grow := xAnim.Get(), yAnim.Get(), lift.Get()
+		offset, scale := float32(0), float32(1)
+		if o.OffsetY != nil {
+			offset = o.OffsetY()
+		}
+		if o.Scale != nil {
+			scale = o.Scale()
+		}
+		if x == 0 && y == 0 && grow == 0 && offset == 0 && scale == 1 {
+			return sty.Attr{}
+		}
+		b := target.LayoutBounds()
 		if b.W <= 0 || b.H <= 0 {
-			return
+			return sty.Attr{}
 		}
-	} else {
-		limit := o.Max
-		if limit <= 0 {
-			if size <= 72 {
-				limit = min(2.0, 0.8+0.02*size)
-			} else {
-				limit = min(1.8, 0.6+0.006*size)
-			}
-		}
-		if limit <= 0 {
-			limit = 1.5
-		}
-		deform := o.Deform
-		if deform <= 0 {
-			if size <= 72 {
-				deform = 0.11
-			} else {
-				deform = 0.07
-			}
-		}
-
-		// Both displacement and soft-body deformation are driven by the same
-		// normalized pull curve u = Soft(d, pullScale) / pullScale so they
-		// progress and saturate in lockstep across a long drag without hitting
-		// a sudden wall.
-		pullScale := min(float32(100), max(float32(48), 0.65*size))
-		spring := backSpring
-		targetX, targetY := float32(0), float32(0)
-		if s.held {
-			spring = trackSpring
-			targetX = limit * (motion.Soft(s.dx, pullScale) / pullScale)
-			targetY = limit * (motion.Soft(s.dy, pullScale) / pullScale)
-		}
-		x := target.AnimateTo("gg:follow-x", targetX, spring)
-		y := target.AnimateTo("gg:follow-y", targetY, spring)
-		if b.W <= 0 || b.H <= 0 {
-			target.Translate(x, y)
-			return
-		}
-
-		// How fast the follow is moving now adds to the stretch; it fades as the
-		// pointer stops and the spring settles.
-		vx, vy := float32(0), float32(0)
-		if !started {
-			if dt := now.Sub(s.lastTime).Seconds(); dt > 0 {
-				vx = (x - s.lastX) / float32(dt)
-				vy = (y - s.lastY) / float32(dt)
-			}
-		}
-		s.lastX, s.lastY, s.lastTime = x, y, now
-
+		limit, deform, _ := parameters(o, max(b.W, b.H))
+		vx, vy := xAnim.Velocity(), yAnim.Velocity()
+		sx, sy := float32(1), float32(1)
 		// Moving one way stretches that way and thins the other, as a soft body
 		// would: derive deformation directly from the coupled pull ratio x/limit,
 		// blending the velocity kick smoothly into the remaining headroom so it
@@ -178,25 +133,40 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		eps := 0.15 * limit
 		anchorX := (x / max(abs(x), eps)) * max(0, sx-1) * b.W * 0.5
 		anchorY := (y / max(abs(y), eps)) * max(0, sy-1) * b.H * 0.5
-		target.Translate(x+anchorX, y+anchorY)
-	}
-	if !o.NoGrow {
-		// Pressed, the component itself grows by a step that follows its
-		// size, as the reference's interactive glass does: a button grows
-		// clearly, a card or a bar a little. The scale carries the label,
-		// the icons and the content with it.
-		growTarget := float32(0)
-		growAnim := growBackSpring
-		if s.held {
-			growTarget = 1
-			growAnim = growAnimation
+
+		g := 1 + min(.045, max(.01, 4.4/(b.W+b.H)))*grow
+		return sty.Of(sty.Translate(x+anchorX, y+anchorY+offset), sty.ScaleX(sx*g*scale), sty.ScaleY(sy*g*scale))
+	}))
+}
+
+func parameters(o Options, size float32) (float32, float32, float32) {
+	limit := o.Max
+	if limit <= 0 {
+		if size <= 72 {
+			limit = min(2.0, 0.8+0.02*size)
+		} else {
+			limit = min(1.8, 0.6+0.006*size)
 		}
-		grow := target.AnimateTo("gg:follow-grow", growTarget, growAnim)
-		e := min(0.045, max(0.01, 2.2/size)) * grow
-		sx *= 1 + e
-		sy *= 1 + e
 	}
-	target.Scale(sx, sy)
+	if limit <= 0 {
+		limit = 1.5
+	}
+	deform := o.Deform
+	if deform <= 0 {
+		if size <= 72 {
+			deform = 0.11
+		} else {
+			deform = 0.07
+		}
+	}
+
+	// Both displacement and soft-body deformation are driven by the same
+	// normalized pull curve u = Soft(d, pullScale) / pullScale so they
+	// progress and saturate in lockstep across a long drag without hitting
+	// a sudden wall.
+	pullScale := min(float32(100), max(float32(48), 0.65*size))
+
+	return limit, deform, pullScale
 }
 
 func abs(v float32) float32 {

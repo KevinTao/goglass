@@ -6,6 +6,7 @@ package corner
 import (
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -348,7 +349,7 @@ func snapRect(p *ui.Painter, box ui.Rect) ui.Rect {
 }
 
 // Fill paints box rounded with continuous corners (DefaultSmoothing).
-func Fill(p *ui.Painter, box ui.Rect, radii [4]float32, c ui.Color) {
+func Fill(p *ui.Painter, box ui.Rect, radii [4]float32, c sty.Color) {
 	if c.A == 0 || box.W <= 0 || box.H <= 0 {
 		return
 	}
@@ -366,7 +367,7 @@ func Fill(p *ui.Painter, box ui.Rect, radii [4]float32, c ui.Color) {
 // Stroke paints an inward stroke of width DIPs around box with continuous
 // corners (DefaultSmoothing), matching ui.Painter.Stroke's inside-the-box
 // geometry and minimum one-device-pixel hairline guarantee.
-func Stroke(p *ui.Painter, box ui.Rect, radii [4]float32, width float32, c ui.Color) {
+func Stroke(p *ui.Painter, box ui.Rect, radii [4]float32, width float32, c sty.Color) {
 	if c.A == 0 || width <= 0 || box.W <= 0 || box.H <= 0 {
 		return
 	}
@@ -374,7 +375,7 @@ func Stroke(p *ui.Painter, box ui.Rect, radii [4]float32, width float32, c ui.Co
 		width = max(width, 1/s)
 	}
 	if !HasRadius(radii) {
-		p.Stroke(box, c, 0, width)
+		p.Border(box, c, width, 0)
 		return
 	}
 	if 2*width >= min(box.W, box.H) {

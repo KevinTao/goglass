@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -34,7 +35,7 @@ type Morph struct {
 	FromEllipse bool
 	// FromTint keeps the anchor's tint while blending into Material.Tint
 	// along the joined glass surface. Nil uses the material tint throughout.
-	FromTint *ui.Color
+	FromTint *sty.Color
 	// To is the expanding or separating glass surface in window DIPs.
 	To ui.Rect
 	// ToRadii are the four corner radii (TL, TR, BR, BL) of To in DIPs.
@@ -130,16 +131,19 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 	union.Y = float32(math.Floor(float64(union.Y*scale))) / scale
 	union.W, union.H = x1-union.X, y1-union.Y
 
-	opt := m.ResolveOptics(p.Theme().Dark)
+	th := p.Theme()
+	m.Material.Tint = th.Resolve(m.Material.Tint)
+	m.Material.SpecularTint = th.Resolve(m.Material.SpecularTint)
+	opt := m.ResolveOptics(th.Dark)
 	if opt.Bezel <= 0 {
 		return
 	}
-	tint := func(c ui.Color) [4]float32 {
+	tint := func(c sty.Color) [4]float32 {
 		return [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255}
 	}
 	fromTint, toTint := opt.tint, opt.tint
 	if m.FromTint != nil {
-		fromTint = tint(*m.FromTint)
+		fromTint = tint(th.Resolve(*m.FromTint))
 	}
 	tintStart, tintEnd := bridge.tintRange()
 	radiiA := fitRadii(m.From, m.FromRadii)
@@ -328,7 +332,7 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 		paneRim := func(box ui.Rect, radii [4]float32) {
 			strokeRadii(p, box, radii, ink, width, sm)
 			if m.Material.Specular {
-				lightLines(p, box, radii, ui.RGB(255, 255, 255).Alpha(0.45), width, sm)
+				lightLines(p, box, radii, sty.RGB(255, 255, 255).Alpha(0.45), width, sm)
 			}
 		}
 		var root, outsideRoot ui.Path
@@ -377,7 +381,7 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 					p.ClipPath(&ellipse, func() {
 						p.StrokePath(&ellipse, width*2, ink)
 						if m.Material.Specular {
-							light := ui.RGB(255, 255, 255).Alpha(0.45)
+							light := sty.RGB(255, 255, 255).Alpha(0.45)
 							p.Fill(ui.Rect{X: m.From.X, Y: m.From.Y, W: m.From.W, H: width}, light, 0)
 							p.Fill(ui.Rect{X: m.From.X, Y: m.From.Y + m.From.H - width, W: m.From.W, H: width}, light, 0)
 						}

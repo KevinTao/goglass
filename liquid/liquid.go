@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -156,7 +157,7 @@ type Material struct {
 	Style Style
 	// Tint colors the glass, its alpha blending the tint over the toned
 	// backdrop as AppKit's does. A zero alpha draws no tint.
-	Tint ui.Color
+	Tint sty.Color
 	// Refraction is how far, at most, the lens bends what shows through,
 	// toward the pane's middle, in DIPs. Zero is the reference's 60; it is
 	// clamped to 90% of the pane's shorter side.
@@ -193,7 +194,7 @@ type Material struct {
 	LightAngle float32
 	// SpecularTint optionally tints the specular/Fresnel edge highlight. Zero
 	// alpha uses neutral white specular.
-	SpecularTint ui.Color
+	SpecularTint sty.Color
 	// AdaptiveRim modulates the edge highlight and contact shade against the
 	// local sampled backdrop luminance so glass contours remain legible over
 	// both bright white and dark backgrounds.
@@ -221,6 +222,7 @@ type Material struct {
 
 	// hover, press and lift are the eased state of an interactive or raised pane.
 	hover, press, lift float32
+	interaction        *interaction
 }
 
 func (m Material) smoothing() float32 {
@@ -236,27 +238,111 @@ func (m Material) smoothing() float32 {
 	return m.Smoothing
 }
 
-// BuildMaterial follows the element's hover and press when the material is
-// interactive.
-func (m Material) BuildMaterial(e ui.Element) ui.Material {
+// Each attached material owns its animation independently, even if the
+// application uses the same Material value in multiple places.
+type interaction struct{ press, hover spring }
+type spring struct {
+	from, value, target float32
+	start               time.Time
+}
+
+func (s *spring) sample(p *ui.Painter, on bool, spec ui.SpringOptions) float32 {
+	target := float32(0)
+	if on {
+		target = 1
+	}
+	now := p.Now()
+	if s.target != target {
+		s.from, s.start, s.target = s.value, now, target
+	}
+	if s.value == target || p.Preferences().ReduceMotion || now.Sub(s.start) > spec.Duration*3 {
+		s.value = target
+	} else {
+		s.value = s.from + (target-s.from)*float32(spec.Progress(now.Sub(s.start)))
+		p.RepaintNext()
+	}
+	return s.value
+}
+
+// AttachMaterial allocates motion for this surface when MyGo mounts it.
+func (m Material) AttachMaterial(el ui.Element) ui.Material {
+	if m.Interactive && m.interaction == nil {
+		m.interaction = new(interaction)
+	}
+	return m
+}
+
+// WithInteraction gives the material and a custom glow drawn over it the
+// same motion. Use a separate value for each interactive element.
+func (m Material) WithInteraction() Material {
+	m.Interactive = true
+	m.interaction = new(interaction)
+	return m
+}
+
+// PreserveInteraction keeps the press/hover motion of prev when next is an
+// interactive liquid.Material (or *liquid.Material), allocating one once on
+// initial mount so replacing a custom material on theme changes does not reset
+// ongoing animations.
+func PreserveInteraction(next, prev ui.Material) ui.Material {
+	prevState := interactionOf(prev)
+	switch m := next.(type) {
+	case Material:
+		if !m.Interactive {
+			return next
+		}
+		if prevState != nil {
+			m.interaction = prevState
+		} else if m.interaction == nil {
+			m.interaction = new(interaction)
+		}
+		return m
+	case *Material:
+		if m == nil || !m.Interactive {
+			return next
+		}
+		cp := *m
+		if prevState != nil {
+			cp.interaction = prevState
+		} else if cp.interaction == nil {
+			cp.interaction = new(interaction)
+		}
+		return &cp
+	}
+	return next
+}
+
+func interactionOf(m ui.Material) *interaction {
+	switch v := m.(type) {
+	case Material:
+		return v.interaction
+	case *Material:
+		if v != nil {
+			return v.interaction
+		}
+	}
+	return nil
+}
+
+func (m Material) pose(p *ui.Painter) Material {
 	if !m.Interactive {
 		return m
 	}
-	hover := float32(0)
-	if e.Hovered() {
-		hover = 1
+	if m.interaction == nil {
+		if p.Pressed() {
+			m.press = 1
+		}
+		if p.Hovered() {
+			m.hover = 1
+		}
+		return m
 	}
-	press := float32(0)
-	if e.Pressed() {
-		press = 1
+	spec := ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: .42}
+	if p.Pressed() {
+		spec = ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: .2}
 	}
-	pressAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
-	if press > 0 {
-		pressAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.2}}
-	}
-	m.hover = e.AnimateTo("gg:liquid-hover", hover,
-		ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond}})
-	m.press = e.AnimateTo("gg:liquid-press", press, pressAnim)
+	m.press = m.interaction.press.sample(p, p.Pressed(), spec)
+	m.hover = m.interaction.hover.sample(p, p.Hovered(), ui.SpringOptions{Duration: 160 * time.Millisecond})
 	return m
 }
 
@@ -273,6 +359,7 @@ func (m Material) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	// An interactive pane grows as it is pressed. The reference scales the
 	// whole surface, text included; growing the glass alone keeps the text
 	// sharp, as mygo's own glass plugin does.
+	m = m.pose(p)
 	box, radii = m.grown(box, radii)
 
 	if !p.Accelerated() && !m.SoftwareLens {
@@ -305,21 +392,17 @@ func (m Material) grown(box ui.Rect, radii [4]float32) (ui.Rect, [4]float32) {
 	return box, radii
 }
 
-// GlowBox returns the box and corner radius the pane is painted at for el,
+// GlowBox returns the box and corner radius the pane is painted at for the current frame,
 // including the growth of an interactive press. A press highlight drawn over
 // that box, rounded by that radius, reaches the grown pane's edge instead of
 // stopping where the element's own box did.
-func (m Material) GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, float32) {
+func (m Material) GlowBox(p *ui.Painter, box ui.Rect, radius float32) (ui.Rect, float32) {
 	if !m.Interactive {
 		return box, radius
 	}
-	if !el.Valid() {
-		return box, radius
-	}
-	if built, ok := m.BuildMaterial(el).(Material); ok {
-		m = built
-	}
+	m = m.pose(p)
 	radii := [4]float32{radius, radius, radius, radius}
+	m = m.pose(p)
 	box, radii = m.grown(box, radii)
 	return box, radii[0]
 }
@@ -327,7 +410,12 @@ func (m Material) GlowBox(el ui.Element, box ui.Rect, radius float32) (ui.Rect, 
 const frostBlur = optics.FrostBlur
 
 func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
-	opt := m.ResolveOptics(box.W, box.H, p.Theme().Dark)
+	// The shader takes raw channels, unlike Painter fills which resolve
+	// Palette and LightDark colors themselves.
+	th := p.Theme()
+	m.Tint = th.Resolve(m.Tint)
+	m.SpecularTint = th.Resolve(m.SpecularTint)
+	opt := m.ResolveOptics(box.W, box.H, th.Dark)
 	if opt.Bezel <= 0 || opt.Refraction <= 0 {
 		return
 	}
@@ -392,9 +480,9 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 			p.FillGradient(box, ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(255, 255, 255).Alpha(sheen), At: 0},
-					{Color: ui.RGB(255, 255, 255).Alpha(sheen * 0.22), At: 0.42},
-					{Color: ui.Transparent, At: 0.85},
+					{Color: sty.RGB(255, 255, 255).Alpha(sheen), At: 0},
+					{Color: sty.RGB(255, 255, 255).Alpha(sheen * 0.22), At: 0.42},
+					{Color: sty.Transparent, At: 0.85},
 				},
 			}, 0)
 		}
@@ -405,7 +493,7 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		}
 	}
 	if m.Nested {
-		lift := ui.RGB(255, 255, 255).Alpha(0.06)
+		lift := sty.RGB(255, 255, 255).Alpha(0.06)
 		if corner.HasRadius(radii) && sm > 0 {
 			p.FillPath(corner.Path(box, radii, sm), lift)
 		} else {
@@ -427,13 +515,13 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		edgeAlpha = 0.22
 	}
 	edge := p.Theme().Text.Alpha(edgeAlpha)
-	light := ui.Color{}
+	light := sty.Color{}
 	if m.Specular {
-		light = ui.RGB(255, 255, 255).Alpha(0.45 + 0.18*m.hover)
+		light = sty.RGB(255, 255, 255).Alpha(0.45 + 0.18*m.hover)
 	}
 	width := 1 / p.Scale()
 	if p.Preferences().HighContrast {
-		edge, light, width = p.Theme().Text, ui.Color{}, 2
+		edge, light, width = p.Theme().Text, sty.Color{}, 2
 	}
 	strokeRadii(p, box, radii, edge, width, sm)
 	lightLines(p, box, radii, light, width, sm)
@@ -441,7 +529,7 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 
 // lightLines lights the top and bottom edges of a pane, width DIPs thick,
 // within its rounded shape so that the light follows the corners.
-func lightLines(p *ui.Painter, box ui.Rect, radii [4]float32, c ui.Color, width, smoothing float32) {
+func lightLines(p *ui.Painter, box ui.Rect, radii [4]float32, c sty.Color, width, smoothing float32) {
 	if c.A == 0 || box.W <= 0 || box.H <= 0 {
 		return
 	}
@@ -462,13 +550,13 @@ func fitRadii(box ui.Rect, r [4]float32) [4]float32 {
 	return corner.FitRadii(box.W, box.H, r)
 }
 
-func strokeRadii(p *ui.Painter, box ui.Rect, radii [4]float32, c ui.Color, width, smoothing float32) {
+func strokeRadii(p *ui.Painter, box ui.Rect, radii [4]float32, c sty.Color, width, smoothing float32) {
 	if !corner.HasRadius(radii) {
-		p.Stroke(box, c, 0, width)
+		p.Border(box, c, width, 0)
 		return
 	}
 	if smoothing <= 0 && radii == [4]float32{radii[0], radii[0], radii[0], radii[0]} {
-		p.Stroke(box, c, radii[0], width)
+		p.Border(box, c, width, radii[0])
 		return
 	}
 	if 2*width >= min(box.W, box.H) {

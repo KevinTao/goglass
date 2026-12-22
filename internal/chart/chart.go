@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
@@ -43,7 +44,7 @@ const (
 type ReferenceLine struct {
 	Value  float64
 	Label  string
-	Color  ui.Color // zero uses theme Destructive/Link accent
+	Color  sty.Color // zero uses theme Destructive/Link accent
 	Dashed bool
 }
 
@@ -51,35 +52,35 @@ type ReferenceLine struct {
 type TooltipItem struct {
 	Name  string
 	Value string
-	Color ui.Color
+	Color sty.Color
 }
 
 var (
-	lightPalette = []ui.Color{
-		ui.Oklch(0.58, 0.17, 250), // azure
-		ui.Oklch(0.60, 0.16, 160), // emerald
-		ui.Oklch(0.58, 0.18, 300), // violet
-		ui.Oklch(0.68, 0.17, 65),  // amber
-		ui.Oklch(0.60, 0.20, 18),  // coral rose
-		ui.Oklch(0.60, 0.14, 205), // cyan
-		ui.Oklch(0.55, 0.18, 275), // indigo
-		ui.Oklch(0.64, 0.16, 130), // lime
+	lightPalette = []sty.Color{
+		sty.Oklch(0.58, 0.17, 250), // azure
+		sty.Oklch(0.60, 0.16, 160), // emerald
+		sty.Oklch(0.58, 0.18, 300), // violet
+		sty.Oklch(0.68, 0.17, 65),  // amber
+		sty.Oklch(0.60, 0.20, 18),  // coral rose
+		sty.Oklch(0.60, 0.14, 205), // cyan
+		sty.Oklch(0.55, 0.18, 275), // indigo
+		sty.Oklch(0.64, 0.16, 130), // lime
 	}
-	darkPalette = []ui.Color{
-		ui.Oklch(0.73, 0.15, 245), // bright azure
-		ui.Oklch(0.74, 0.15, 162), // bright emerald
-		ui.Oklch(0.74, 0.16, 300), // bright violet
-		ui.Oklch(0.79, 0.15, 72),  // bright amber
-		ui.Oklch(0.73, 0.17, 18),  // bright rose
-		ui.Oklch(0.75, 0.13, 205), // bright cyan
-		ui.Oklch(0.71, 0.16, 275), // bright indigo
-		ui.Oklch(0.77, 0.15, 132), // bright lime
+	darkPalette = []sty.Color{
+		sty.Oklch(0.73, 0.15, 245), // bright azure
+		sty.Oklch(0.74, 0.15, 162), // bright emerald
+		sty.Oklch(0.74, 0.16, 300), // bright violet
+		sty.Oklch(0.79, 0.15, 72),  // bright amber
+		sty.Oklch(0.73, 0.17, 18),  // bright rose
+		sty.Oklch(0.75, 0.13, 205), // bright cyan
+		sty.Oklch(0.71, 0.16, 275), // bright indigo
+		sty.Oklch(0.77, 0.15, 132), // bright lime
 	}
 )
 
 // DefaultPalette returns goglass's built-in OKLCH chart series colors tuned for
 // light or dark glass surfaces.
-func DefaultPalette(dark bool) []ui.Color {
+func DefaultPalette(dark bool) []sty.Color {
 	if dark {
 		return darkPalette
 	}
@@ -88,7 +89,7 @@ func DefaultPalette(dark bool) []ui.Color {
 
 // SeriesColor resolves a series' color: explicit if non-transparent, otherwise
 // cycling through palette (or DefaultPalette when palette is empty).
-func SeriesColor(explicit ui.Color, palette []ui.Color, index int, dark bool) ui.Color {
+func SeriesColor(explicit sty.Color, palette []sty.Color, index int, dark bool) sty.Color {
 	if explicit.A > 0 {
 		return explicit
 	}
@@ -283,8 +284,14 @@ func trimZero(s string) string {
 
 // ApplyFrame configures a chart container element with the Solid, Liquid, Lens,
 // or custom glass card surface.
-func ApplyFrame(c *ui.Context, el ui.Element, t theme.Theme, radius float32, skin Skin, custom ui.Material) {
-	el.Radius(radius)
+func ApplyFrame(el ui.Element, readTheme func() theme.Theme, radius func(theme.Theme) float32, skin Skin, custom ui.Material) {
+	radFor := func(t theme.Theme) float32 {
+		if radius != nil {
+			return radius(t)
+		}
+		return t.Radius * 1.4
+	}
+	el.Style(sty.Radius(func() float32 { return radFor(readTheme()) }))
 	switch skin {
 	case SkinLiquid:
 		el.Material(glass.Glass{})
@@ -297,14 +304,21 @@ func ApplyFrame(c *ui.Context, el ui.Element, t theme.Theme, radius float32, ski
 			el.Material(glass.Glass{})
 		}
 	default:
-		face.ApplyPane(c, el, t.Blur, t.Card)
-		el.Draw(card.Edge(t, radius))
+		face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+		el.Draw(func(p *ui.Painter, r ui.Rect) {
+			t := ui.Untrack(readTheme)
+			card.Edge(t, radFor(t))(p, r)
+		})
 	}
-	el.Shadow(0, 1, 2, 0, t.Contact).Shadow(0, 12, 32, -14, t.Shade)
+	ui.Effect(func() { readTheme(); el.Repaint() })
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := readTheme()
+		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade})
+	}))
 }
 
 // DrawDashedLine paints a dashed horizontal or vertical line between two points.
-func DrawDashedLine(p *ui.Painter, x0, y0, x1, y1, width float32, c ui.Color, dash, gap float32) {
+func DrawDashedLine(p *ui.Painter, x0, y0, x1, y1, width float32, c sty.Color, dash, gap float32) {
 	var path ui.Path
 	path.MoveTo(x0, y0).LineTo(x1, y1).Dash(0, dash, gap)
 	p.StrokePath(&path, width, c)
@@ -339,7 +353,7 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 
 	var contentW, contentH float32
 	if title != "" {
-		tw, th := p.MeasureText(0, ui.Span{Text: title, Size: titleSz, Weight: 600, Color: t.Foreground})
+		tw, th := Measure(p, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(t.Foreground))})
 		contentW = max(contentW, tw)
 		contentH += th + gapY + 2
 	}
@@ -352,8 +366,8 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 	}
 	rows := make([]rowMetrics, len(items))
 	for i, it := range items {
-		nw, nh := p.MeasureText(0, ui.Span{Text: it.Name, Size: rowSz, Weight: 400, Color: t.MutedText})
-		vw, vh := p.MeasureText(0, ui.Span{Text: it.Value, Size: rowSz, Weight: 600, Color: t.Foreground})
+		nw, nh := Measure(p, 0, ui.Span{Text: it.Name, Style: sty.Of(sty.FontSize(rowSz), sty.FontWeight(400), sty.TextColor(t.MutedText))})
+		vw, vh := Measure(p, 0, ui.Span{Text: it.Value, Style: sty.Of(sty.FontSize(rowSz), sty.FontWeight(600), sty.TextColor(t.Foreground))})
 		rh := max(nh, vh)
 		rowW := dotSize + dotGap + nw + colGap + vw
 		contentW = max(contentW, rowW)
@@ -394,7 +408,7 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 			glass.Glass{}.PaintMaterial(p, box, radii)
 		}
 		p.Fill(box, t.Popover.Alpha(0.72*alpha), tipRad)
-		face.Draw(p, box, tipRad, t.Hairline, ui.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
+		face.Draw(p, box, tipRad, t.Hairline, sty.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
 		}, 1)
 	case SkinLens:
@@ -402,7 +416,7 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 			liquid.Material{Style: liquid.Regular, Refraction: 20, Bezel: 10, Specular: true}.Enhanced().PaintMaterial(p, box, radii)
 		}
 		p.Fill(box, t.Popover.Alpha(0.68*alpha), tipRad)
-		face.Draw(p, box, tipRad, t.Hairline, ui.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
+		face.Draw(p, box, tipRad, t.Hairline, sty.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
 		}, 1)
 	default:
@@ -414,7 +428,7 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 
 	cy := box.Y + padY
 	if title != "" {
-		_, th := p.RichText(box.X+padX, cy, 0, ui.Span{Text: title, Size: titleSz, Weight: 600, Color: t.Foreground.Alpha(alpha)})
+		_, th := p.RichText(box.X+padX, cy, 0, ui.Span{Text: title, Style: sty.Of(sty.FontSize(titleSz), sty.FontWeight(600), sty.TextColor(t.Foreground.Alpha(alpha)))})
 		cy += th + gapY + 2
 	}
 	for i, rm := range rows {
@@ -428,12 +442,24 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 			H: dotSize,
 		}
 		p.Fill(dotRect, rm.item.Color.Alpha(alpha), dotSize/2)
-		p.RichText(box.X+padX+dotSize+dotGap, cy, 0, ui.Span{
-			Text: rm.item.Name, Size: rowSz, Weight: 400, Color: t.MutedText.Alpha(alpha),
-		})
-		p.RichText(box.X+box.W-padX-rm.valW, cy, 0, ui.Span{
-			Text: rm.item.Value, Size: rowSz, Weight: 600, Color: t.Foreground.Alpha(alpha),
-		})
+		p.RichText(box.X+padX+dotSize+dotGap, cy, 0, ui.Span{Text: rm.item.Name, Style: sty.Of(sty.FontSize(rowSz), sty.FontWeight(400), sty.TextColor(t.MutedText.Alpha(alpha)))})
+		p.RichText(box.X+box.W-padX-rm.valW, cy, 0, ui.Span{Text: rm.item.Value, Style: sty.Of(sty.FontSize(rowSz), sty.FontWeight(600), sty.TextColor(t.Foreground.Alpha(alpha)))})
 		cy += rm.height
 	}
+}
+
+// Measure shapes chart labels with the chart's own font and size.
+func Measure(p *ui.Painter, width float32, spans ...ui.Span) (float32, float32) {
+	size := p.Theme().FontSize
+	if len(spans) > 0 {
+		size = sty.Resolve(spans[0].Style).FontSize()
+		for _, span := range spans[1:] {
+			size = min(size, sty.Resolve(span.Style).FontSize())
+		}
+		if size == 0 {
+			size = p.Theme().FontSize
+		}
+	}
+	layout := ui.ShapeRichText(spans, sty.Of(sty.Font(p.Theme().Font), sty.FontSize(size)), width)
+	return layout.Width, layout.Height
 }

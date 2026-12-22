@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/liquid"
@@ -19,9 +20,9 @@ import (
 // sample from one band into the other and a blur softens the edge between them.
 func stripes(p *ui.Painter, r ui.Rect) {
 	for i, x := 0, r.X; x < r.X+r.W; i, x = i+1, x+8 {
-		c := ui.RGB(245, 245, 245)
+		c := sty.RGB(245, 245, 245)
 		if i%2 == 1 {
-			c = ui.RGB(12, 12, 12)
+			c = sty.RGB(12, 12, 12)
 		}
 		p.Fill(ui.Rect{X: x, Y: r.Y, W: 8, H: r.H}, c, 0)
 	}
@@ -31,8 +32,9 @@ func stripes(p *ui.Painter, r ui.Rect) {
 func pane(t *testing.T, refraction float32) *image.RGBA {
 	t.Helper()
 	m := liquid.Material{Style: liquid.Clear, SoftwareLens: true, Refraction: refraction, Bezel: 20}
-	view := func(c *ui.Context) {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+	view := func() {
+
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			stripes(p, r)
 			m.PaintMaterial(p, ui.Rect{X: 40, Y: 40, W: 160, H: 100}, [4]float32{20, 20, 20, 20})
 		})
@@ -78,24 +80,26 @@ func TestRefractionMovesTheEdgeOnly(t *testing.T) {
 // it grows into, so a highlight drawn over it can reach the grown edge: a light
 // on the element's own box would leave a ring of unlit glass between them.
 func TestGlowBoxFollowsThePress(t *testing.T) {
-	m := liquid.Material{Style: liquid.Clear, Interactive: true, SoftwareLens: true}
+	m := liquid.Material{Style: liquid.Clear, SoftwareLens: true}.WithInteraction()
 	const radius = float32(20)
 	phase := 0
 	var rest, pressed, still, boxAtPress ui.Rect
 	var restRadius, pressedRadius, stillRadius float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			el := ui.ButtonBase(c).Size(40, 40).Radius(radius).Material(m)
-			box := el.LayoutBounds()
-			if phase == 0 {
-				rest, restRadius = m.GlowBox(el, box, radius)
-				return
-			}
-			boxAtPress = box
-			pressed, pressedRadius = m.GlowBox(el, box, radius)
-			// A pane that does not grow keeps its box, whatever the element
-			// does.
-			still, stillRadius = liquid.Material{Style: liquid.Clear}.GlowBox(el, box, radius)
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			el := ui.ButtonBase().Style(sty.Width(40), sty.Height(40), sty.Radius(radius)).Material(m)
+			el.Draw(func(p *ui.Painter, box ui.Rect) {
+				if phase == 0 {
+					rest, restRadius = m.GlowBox(p, box, radius)
+					return
+				}
+				boxAtPress = box
+				pressed, pressedRadius = m.GlowBox(p, box, radius)
+				// A pane that does not grow keeps its box, whatever the element
+				// does.
+				still, stillRadius = liquid.Material{Style: liquid.Clear}.GlowBox(p, box, radius)
+			})
 		})
 	}, 100, 100)
 	tt.SetScale(1)
@@ -109,7 +113,7 @@ func TestGlowBoxFollowsThePress(t *testing.T) {
 	}
 
 	phase = 1
-	tt.Press(rest.X+rest.W/2, rest.Y+rest.H/2)
+	tt.Press(ui.Point{X: rest.X + rest.W/2, Y: rest.Y + rest.H/2}, 0)
 	tt.Advance(800 * time.Millisecond)
 	tt.Frame()
 	if pressed.W <= rest.W || pressed.H <= rest.H {
@@ -128,17 +132,19 @@ func TestGlowBoxFollowsThePress(t *testing.T) {
 }
 
 func TestInteractiveReboundBouncesSlightly(t *testing.T) {
-	m := liquid.Material{Style: liquid.Clear, Interactive: true, SoftwareLens: true}
+	m := liquid.Material{Style: liquid.Clear, SoftwareLens: true}.WithInteraction()
 	const radius = float32(20)
 	var rest, cur ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			el := ui.ButtonBase(c).Size(40, 40).Radius(radius).Material(m)
-			box := el.LayoutBounds()
-			if rest.W == 0 {
-				rest = box
-			}
-			cur, _ = m.GlowBox(el, box, radius)
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			el := ui.ButtonBase().Style(sty.Width(40), sty.Height(40), sty.Radius(radius)).Material(m)
+			el.Draw(func(p *ui.Painter, box ui.Rect) {
+				if rest.W == 0 {
+					rest = box
+				}
+				cur, _ = m.GlowBox(p, box, radius)
+			})
 		})
 	}, 100, 100)
 	tt.SetScale(1)
@@ -146,14 +152,14 @@ func TestInteractiveReboundBouncesSlightly(t *testing.T) {
 	tt.Frame()
 
 	cx, cy := rest.X+rest.W/2, rest.Y+rest.H/2
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	if cur.W <= rest.W {
 		t.Fatalf("pressed GlowBox W = %v; want > %v", cur.W, rest.W)
 	}
 
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	minW := rest.W
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
@@ -178,9 +184,10 @@ func TestInteractiveReboundBouncesSlightly(t *testing.T) {
 // the software fallback, so a snapshot matches an accelerated frame.
 func TestSpecularIsAHairlineTopAndBottom(t *testing.T) {
 	render := func(m liquid.Material) *image.RGBA {
-		view := func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(120, 120, 120), 0)
+		view := func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(120, 120, 120), 0)
 				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 80, H: 60}, [4]float32{12, 12, 12, 12})
 			})
 		}
@@ -219,11 +226,12 @@ func TestSpecularIsAHairlineTopAndBottom(t *testing.T) {
 // pane over black and over white. goglass's Card is translucent, so filling it
 // as it is would let each background through differently.
 func TestReduceTransparencyIsOpaque(t *testing.T) {
-	render := func(bg ui.Color) *image.RGBA {
+	render := func(bg sty.Color) *image.RGBA {
 		m := liquid.Material{Style: liquid.Regular}
-		view := func(c *ui.Context) {
-			ui.Themed(c, theme.Light().UI()).Fill().Children(func() {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		view := func() {
+
+			ui.Themed(theme.Light().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Fill(r, bg, 0)
 					m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 120, H: 80}, [4]float32{16, 16, 16, 16})
 				})
@@ -238,7 +246,7 @@ func TestReduceTransparencyIsOpaque(t *testing.T) {
 		}
 		return img
 	}
-	black, white := render(ui.RGB(0, 0, 0)), render(ui.RGB(255, 255, 255))
+	black, white := render(sty.RGB(0, 0, 0)), render(sty.RGB(255, 255, 255))
 	if a, b := black.RGBAAt(80, 60), white.RGBAAt(80, 60); a != b {
 		t.Errorf("Reduce Transparency differs over black and white: %v then %v", a, b)
 	}
@@ -249,14 +257,15 @@ func TestReduceTransparencyIsOpaque(t *testing.T) {
 
 // renderMaterial puts the test surface over a real hole in the frame so the
 // resulting alpha is observable. The pane occupies [10,90) in both axes.
-func renderMaterial(m liquid.Material, radii [4]float32, prefs ui.Preferences, bg ui.Color, th *ui.Theme) *image.RGBA {
-	view := func(c *ui.Context) {
-		ui.Themed(c, th).Fill().Children(func() {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+func renderMaterial(m liquid.Material, radii [4]float32, prefs ui.Preferences, bg sty.Color, th *ui.Theme) *image.RGBA {
+	view := func() {
+
+		ui.Themed(th).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Hole(r, [4]float32{})
 				p.Fill(r, bg, 0)
 			}).Children(func() {
-				ui.Box(c).Absolute().Left(10).Top(10).Size(80, 80).Radius(radii[:]...).Material(m)
+				ui.Box().Style(sty.Position(sty.Absolute), sty.Left(10), sty.Top(10), sty.Width(80), sty.Height(80), sty.Radius(radii[0], radii[1:]...)).Material(m)
 			})
 		})
 	}
@@ -264,13 +273,13 @@ func renderMaterial(m liquid.Material, radii [4]float32, prefs ui.Preferences, b
 }
 
 func TestBackdropAlpha(t *testing.T) {
-	bg := ui.RGB(204, 102, 51)
+	bg := sty.RGB(204, 102, 51)
 	for _, full := range []bool{false, true} {
 		m := liquid.Material{Style: liquid.Regular, SoftwareLens: full}
-		pixel := func(bg ui.Color) color.RGBA {
+		pixel := func(bg sty.Color) color.RGBA {
 			return renderMaterial(m, [4]float32{}, ui.Preferences{}, bg, ui.LightTheme()).RGBAAt(50, 50)
 		}
-		if got := pixel(ui.Transparent); got != (color.RGBA{}) {
+		if got := pixel(sty.Transparent); got != (color.RGBA{}) {
 			t.Errorf("full lens %t: transparent backdrop became %v", full, got)
 		}
 		// Both renderers composite the sampled premultiplied color over the
@@ -292,12 +301,12 @@ func TestBackdropAlpha(t *testing.T) {
 
 func TestIndependentCorners(t *testing.T) {
 	for _, full := range []bool{false, true} {
-		m := liquid.Material{Style: liquid.Regular, SoftwareLens: full, Tint: ui.RGB(255, 255, 255)}
+		m := liquid.Material{Style: liquid.Regular, SoftwareLens: full, Tint: sty.RGB(255, 255, 255)}
 		corners := []image.Point{{11, 11}, {88, 11}, {88, 88}, {11, 88}}
 		for rounded := range corners {
 			var radii [4]float32
 			radii[rounded] = 28
-			img := renderMaterial(m, radii, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme())
+			img := renderMaterial(m, radii, ui.Preferences{}, sty.RGB(0, 0, 0), ui.LightTheme())
 			for i, pt := range corners {
 				value := img.RGBAAt(pt.X, pt.Y).R
 				if i == rounded && value != 0 || i != rounded && value < 150 {
@@ -311,16 +320,16 @@ func TestIndependentCorners(t *testing.T) {
 func TestLensLargeSingleCorner(t *testing.T) {
 	// A 70 DIP corner fits an 80 DIP square when its neighbours are square.
 	// Its arc reaches past the midline; clamping it to 40 would fill (44,14).
-	m := liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: ui.RGB(255, 255, 255)}
-	img := renderMaterial(m, [4]float32{70, 0, 0, 0}, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme())
+	m := liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: sty.RGB(255, 255, 255)}
+	img := renderMaterial(m, [4]float32{70, 0, 0, 0}, ui.Preferences{}, sty.RGB(0, 0, 0), ui.LightTheme())
 	if outside, inside := img.RGBAAt(44, 14).R, img.RGBAAt(44, 24).R; outside != 0 || inside < 150 {
 		t.Errorf("large arc: outside gray level %d, inside %d", outside, inside)
 	}
 }
 
 func TestLensCornerCoverage(t *testing.T) {
-	m := liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: ui.RGB(255, 255, 255)}
-	img := renderMaterial(m, [4]float32{20, 20, 20, 20}, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme())
+	m := liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: sty.RGB(255, 255, 255)}
+	img := renderMaterial(m, [4]float32{20, 20, 20, 20}, ui.Preferences{}, sty.RGB(0, 0, 0), ui.LightTheme())
 	// The sample at (15.5,16.5) lies on the arc centered at (30,30), which is
 	// in the circular middle of the Apple squircle (phi <= pa).
 	coverage := 0.5 + 20 - math.Hypot(14.5, 13.5)
@@ -338,12 +347,12 @@ func TestLensContinuousCornerTransition(t *testing.T) {
 	// curves further inward than a circular arc.
 	radii := [4]float32{20, 20, 20, 20}
 	squircleImg := renderMaterial(
-		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: ui.RGB(255, 255, 255)},
-		radii, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme(),
+		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Tint: sty.RGB(255, 255, 255)},
+		radii, ui.Preferences{}, sty.RGB(0, 0, 0), ui.LightTheme(),
 	)
 	circularImg := renderMaterial(
-		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Circular: true, Tint: ui.RGB(255, 255, 255)},
-		radii, ui.Preferences{}, ui.RGB(0, 0, 0), ui.LightTheme(),
+		liquid.Material{Style: liquid.Regular, SoftwareLens: true, Circular: true, Tint: sty.RGB(255, 255, 255)},
+		radii, ui.Preferences{}, sty.RGB(0, 0, 0), ui.LightTheme(),
 	)
 	if sq, circ := squircleImg.RGBAAt(28, 10).R, circularImg.RGBAAt(28, 10).R; sq >= circ {
 		t.Errorf("squircle shoulder at (28,10): squircle=%d, circular=%d; want squircle to ease inward earlier", sq, circ)
@@ -367,8 +376,8 @@ func TestHighContrastOutline(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		m := liquid.Material{Style: liquid.Regular, SoftwareLens: full}
 		th := ui.LightTheme()
-		th.Text = ui.RGB(0, 0, 0)
-		bg := ui.RGB(230, 230, 230)
+		th.Text = sty.RGB(0, 0, 0)
+		bg := sty.RGB(230, 230, 230)
 		radii := [4]float32{0, 28, 4, 12}
 		normal := renderMaterial(m, radii, ui.Preferences{}, bg, th)
 		contrast := renderMaterial(m, radii, ui.Preferences{HighContrast: true}, bg, th)
@@ -383,8 +392,8 @@ func TestHighContrastOutline(t *testing.T) {
 
 func TestReduceTransparencyCompositesThemeSurface(t *testing.T) {
 	th := ui.LightTheme()
-	th.Surface, th.Background = ui.RGB(255, 255, 255).Alpha(0.25), ui.RGB(0, 0, 0)
-	for _, bg := range []ui.Color{ui.Transparent, ui.RGB(255, 255, 255)} {
+	th.Surface, th.Background = sty.RGB(255, 255, 255).Alpha(0.25), sty.RGB(0, 0, 0)
+	for _, bg := range []sty.Color{sty.Transparent, sty.RGB(255, 255, 255)} {
 		got := renderMaterial(liquid.Material{Style: liquid.Regular}, [4]float32{}, ui.Preferences{ReduceTransparency: true}, bg, th).RGBAAt(50, 50)
 		if got != (color.RGBA{64, 64, 64, 255}) {
 			t.Errorf("over %v: got %v, want opaque gray 64", bg, got)
@@ -394,8 +403,9 @@ func TestReduceTransparencyCompositesThemeSurface(t *testing.T) {
 
 func TestSoftwareRegularUsesBackdropBlur(t *testing.T) {
 	render := func(m ui.Material) *image.RGBA {
-		return ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		return ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				stripes(p, r)
 				m.PaintMaterial(p, r, [4]float32{})
 			})
@@ -415,9 +425,10 @@ func TestSoftwareRegularUsesBackdropBlur(t *testing.T) {
 func BenchmarkSoftwareRegularFrame(b *testing.B) {
 	var red uint8
 	m := liquid.Material{Style: liquid.Regular, Specular: true}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, ui.RGB(red, 0, 0), 0)
+	tt := ui.NewTester(func() {
+
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, sty.RGB(red, 0, 0), 0)
 			m.PaintMaterial(p, r, [4]float32{12, 12, 12, 12})
 		})
 	}, 200, 100)
@@ -457,8 +468,9 @@ func TestDispersionSplitsChannelsInBezelOnly(t *testing.T) {
 			Bezel:        20,
 			Dispersion:   disp,
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				stripes(p, r)
 				m.PaintMaterial(p, ui.Rect{X: 40, Y: 40, W: 160, H: 100}, [4]float32{20, 20, 20, 20})
 			})
@@ -512,7 +524,7 @@ func TestDispersionSplitsChannelsInBezelOnly(t *testing.T) {
 // TestFresnelDiagonalSpecularAndTint verifies that Fresnel produces smooth
 // angle-dependent bevel reflectivity and respects SpecularTint.
 func TestFresnelDiagonalSpecularAndTint(t *testing.T) {
-	render := func(angle float32, tint ui.Color) *image.RGBA {
+	render := func(angle float32, tint sty.Color) *image.RGBA {
 		m := liquid.Material{
 			Style:        liquid.Clear,
 			SoftwareLens: true,
@@ -523,10 +535,11 @@ func TestFresnelDiagonalSpecularAndTint(t *testing.T) {
 			LightAngle:   angle,
 			SpecularTint: tint,
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(r, ui.RGB(24, 28, 36), 0)
+		tt := ui.NewTester(func() {
+
+			ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, sty.RGB(24, 28, 36), 0)
 					m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 120, H: 80}, [4]float32{18, 18, 18, 18})
 				})
 			})
@@ -539,8 +552,8 @@ func TestFresnelDiagonalSpecularAndTint(t *testing.T) {
 		return int(c.R) + int(c.G) + int(c.B)
 	}
 
-	tl := render(-135, ui.Transparent)
-	tr := render(-45, ui.Transparent)
+	tl := render(-135, sty.Transparent)
+	tr := render(-45, sty.Transparent)
 	// Top-left corner area (28,28) vs top-right corner area (131,28).
 	if lum(tl, 28, 28) <= lum(tr, 28, 28) {
 		t.Errorf("LightAngle=-135 should light top-left brighter than -45: got %d vs %d",
@@ -551,7 +564,7 @@ func TestFresnelDiagonalSpecularAndTint(t *testing.T) {
 			lum(tr, 131, 28), lum(tl, 131, 28))
 	}
 
-	cyan := render(-135, ui.RGB(80, 220, 255))
+	cyan := render(-135, sty.RGB(80, 220, 255))
 	c := cyan.RGBAAt(25, 25)
 	if c.B <= c.R {
 		t.Errorf("SpecularTint cyan should have B > R on lit corner, got %v", c)
@@ -571,9 +584,10 @@ func TestAdaptiveRimContrastOnBrightBackdrop(t *testing.T) {
 			Fresnel:      0.6,
 			AdaptiveRim:  adaptive,
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(255, 255, 255), 0)
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(255, 255, 255), 0)
 				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 100, H: 60}, [4]float32{14, 14, 14, 14})
 			})
 		}, 140, 100)
@@ -617,8 +631,9 @@ func TestBezelProfilesDifferInBezelOnly(t *testing.T) {
 			Bezel:        20,
 			BezelProfile: profile,
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 				stripes(p, r)
 				m.PaintMaterial(p, ui.Rect{X: 40, Y: 40, W: 160, H: 100}, [4]float32{20, 20, 20, 20})
 			})
@@ -673,10 +688,11 @@ func TestNestedGlassElevation(t *testing.T) {
 			Bezel:        14,
 			Nested:       nested,
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(r, ui.RGB(28, 34, 46), 0)
+		tt := ui.NewTester(func() {
+
+			ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, sty.RGB(28, 34, 46), 0)
 					m.PaintMaterial(p, ui.Rect{X: 20, Y: 20, W: 100, H: 60}, [4]float32{14, 14, 14, 14})
 				})
 			})
@@ -705,10 +721,11 @@ func TestSubpixelEdgeContinuity(t *testing.T) {
 		Refraction:   30,
 		Bezel:        16,
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, theme.Dark().UI()).Fill().Children(func() {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(20, 24, 32), 0)
+	tt := ui.NewTester(func() {
+
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(20, 24, 32), 0)
 				m.PaintMaterial(p, ui.Rect{X: 20, Y: 20.3, W: 140, H: 60.4}, [4]float32{16, 16, 16, 16})
 			})
 		})
@@ -746,5 +763,21 @@ func TestLiftedLensEnablesOpticalGlassDefaults(t *testing.T) {
 	}
 	if lm.Magnify <= 1 {
 		t.Fatalf("expected Magnify > 1, got %v", lm.Magnify)
+	}
+}
+
+func TestLensResolvesThemeColorsBeforeShading(t *testing.T) {
+	for _, th := range []*ui.Theme{ui.LightTheme(), ui.DarkTheme()} {
+		m := liquid.Material{SoftwareLens: true, Specular: true, Style: liquid.Clear,
+			Tint: sty.LightDark(sty.RGB(210, 20, 10), sty.RGB(10, 20, 210)), SpecularTint: sty.Palette.Text}
+		render := func(m liquid.Material) []byte {
+			return renderMaterial(m, [4]float32{12, 12, 12, 12}, ui.Preferences{}, sty.RGB(128, 128, 128), th).Pix
+		}
+		got := render(m)
+		m.Tint = th.Resolve(m.Tint)
+		m.SpecularTint = th.Resolve(m.SpecularTint)
+		if !slices.Equal(got, render(m)) {
+			t.Errorf("shader did not resolve scoped colors, dark=%t", th.Dark)
+		}
 	}
 }

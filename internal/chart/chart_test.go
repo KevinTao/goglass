@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	sty "github.com/egoist/mygo/style"
 
 	"github.com/kevintao/goglass/internal/chart"
 )
@@ -76,12 +76,12 @@ func TestFormatNumber(t *testing.T) {
 }
 
 func TestSeriesColor(t *testing.T) {
-	custom := ui.RGB(255, 0, 0)
+	custom := sty.RGB(255, 0, 0)
 	if got := chart.SeriesColor(custom, nil, 0, false); got != custom {
 		t.Fatalf("expected explicit color, got %v", got)
 	}
-	c0 := chart.SeriesColor(ui.Color{}, nil, 0, false)
-	c1 := chart.SeriesColor(ui.Color{}, nil, 1, false)
+	c0 := chart.SeriesColor(sty.Color{}, nil, 0, false)
+	c1 := chart.SeriesColor(sty.Color{}, nil, 1, false)
 	if c0 == c1 || c0.A == 0 || c1.A == 0 {
 		t.Fatalf("expected distinct non-transparent palette colors, got %v and %v", c0, c1)
 	}

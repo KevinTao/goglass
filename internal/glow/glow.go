@@ -1,53 +1,38 @@
 // Package glow draws the highlight a glass component wears while it is pressed:
 // a soft light at the pointer that follows it as the component is dragged, as
 // the reference implementation's interactive glass does.
-//
-// A component asks for the light's strength and place each frame, then draws it
-// over its face, under its content:
-//
-//	s, x, y := glow.Apply(el, held)
-//	el.Draw(func(p *ui.Painter, r ui.Rect) {
-//		glow.Draw(p, r, radius, r.X+x, r.Y+y, s, t.Dark)
-//	})
 package glow
 
 import (
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
 )
 
-// state is where the light last was, in the component's own DIPs.
-type state struct {
-	x, y float32
-}
-
-// Apply returns the highlight's eased strength and its center relative to el's
-// box, while pressed is true. It reads the pointer each frame of the press, so
-// the light follows a drag past the edge, and keeps its last place as it fades
-// after the release.
-func Apply(el ui.Element, pressed bool) (strength, x, y float32) {
-	if !el.Valid() {
-		return 0, 0, 0
-	}
-	s := ui.Local(el, "gg:glow", func() state { return state{} })
-	if s == nil {
-		return 0, 0, 0
-	}
-	if pressed {
-		if px, py, ok := el.PointerPosition(); ok {
-			s.x, s.y = px, py
+// Track captures the highlight on press and keeps the last position for
+// the fade-out. The returned sampler is read by the element's Draw callback.
+func Track(el ui.Element) func() (strength, x, y float32) {
+	var position ui.Point
+	intensity := ui.NewAnimated(0, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
 		}
-	}
-	target := float32(0)
-	if pressed {
-		target = 1
-	}
-	strength = el.AnimateTo("gg:glow", target,
-		ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
-	return strength, s.x, s.y
+		switch ev.Kind {
+		case ui.PointerPress:
+			intensity.Set(1)
+		case ui.PointerRelease, ui.PointerCancel:
+			intensity.Set(0)
+			return
+		}
+		position = ui.Point{X: ev.X, Y: ev.Y}
+		el.Repaint()
+	})
+	ui.Effect(func() { intensity.Get(); el.Repaint() })
+	return func() (float32, float32, float32) { return intensity.Peek(), position.X, position.Y }
 }
 
 // Draw paints the highlight over box r, rounded by radius (as continuous
@@ -82,9 +67,9 @@ func DrawRadii(p *ui.Painter, r ui.Rect, radii [4]float32, x, y, strength float3
 			Center: ui.Point{X: cx, Y: cy},
 			Radius: size,
 			Stops: []ui.GradientStop{
-				{Color: ui.RGB(255, 255, 255).Alpha(a), At: 0},
-				{Color: ui.RGB(255, 255, 255).Alpha(a * 0.5), At: 0.5},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.RGB(255, 255, 255).Alpha(a), At: 0},
+				{Color: sty.RGB(255, 255, 255).Alpha(a * 0.5), At: 0.5},
+				{Color: sty.Transparent, At: 1},
 			},
 		}, 0)
 	})

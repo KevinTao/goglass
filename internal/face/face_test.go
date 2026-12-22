@@ -3,6 +3,7 @@ package face
 import (
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,11 +11,12 @@ import (
 // outside the box, at a 1x window as well as a 2x one. Half a DIP of a shadow's
 // spread would round away where a DIP is a pixel and take the line with it.
 func TestRingStandsOutside(t *testing.T) {
-	bg := ui.RGB(200, 200, 200)
-	ink := ui.RGB(0, 0, 0)
-	view := func(c *ui.Context) {
-		ui.Column(c).Fill().Background(bg).Padding(20).Children(func() {
-			ui.Box(c).Size(40, 40).Draw(func(p *ui.Painter, r ui.Rect) {
+	bg := sty.RGB(200, 200, 200)
+	ink := sty.RGB(0, 0, 0)
+	view := func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(20)).Children(func() {
+			ui.Box().Style(sty.Width(40), sty.Height(40)).Draw(func(p *ui.Painter, r ui.Rect) {
 				Ring(p, r, 0, 0.5, ink)
 			})
 		})

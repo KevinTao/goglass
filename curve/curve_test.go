@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/curve"
@@ -91,14 +92,17 @@ func TestIntervalAndFlipped(t *testing.T) {
 }
 
 func TestElementAnimationWithCurve(t *testing.T) {
-	target := float32(0)
+	var target *ui.Signal[float32]
 	var current float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		box := ui.Box(c).Size(40, 40)
-		current = box.AnimateTo("v", target, curve.EaseOutCubic.Animation(200*time.Millisecond))
+	tt := ui.NewTester(func() {
+
+		target = ui.NewSignal(float32(0))
+		x := ui.AnimateTo(target.Get, curve.EaseOutCubic.Animation(200*time.Millisecond))
+		ui.Box().Style(sty.Width(40), sty.Height(40), sty.Opacity(x.Get))
+		ui.Effect(func() { current = x.Get() })
 	}, 120, 120)
 	tt.Frame()
-	target = 1
+	target.Set(1)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	if current <= 0.65 || current >= 1.0 {

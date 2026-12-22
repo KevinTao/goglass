@@ -3,6 +3,7 @@ package light
 import (
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -176,7 +177,7 @@ func drawPolylineGlow(p *ui.Painter, pts []pt, closed bool, w float32, spec Spec
 	}
 }
 
-func glowColorAt(col, sec ui.Color, hasSec bool, t, intensity float32) ui.Color {
+func glowColorAt(col, sec sty.Color, hasSec bool, t, intensity float32) sty.Color {
 	base := col
 	if hasSec {
 		base = mixColor(col, sec, t)
@@ -185,7 +186,7 @@ func glowColorAt(col, sec ui.Color, hasSec bool, t, intensity float32) ui.Color 
 	c := scaleAlpha(base, ramp*min(1, intensity))
 	if t > 0.78 {
 		lead := (t - 0.78) / 0.22
-		c = mixColor(c, mixColor(base, ui.RGB(255, 255, 255), 0.22), lead*0.55)
+		c = mixColor(c, mixColor(base, sty.RGB(255, 255, 255), 0.22), lead*0.55)
 	}
 	return c
 }
@@ -231,7 +232,7 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 		return
 	}
 	angle := segmentAngle(beamPts[0], beamPts[len(beamPts)-1])
-	hot := mixColor(col, ui.RGB(255, 255, 255), 0.58)
+	hot := mixColor(col, sty.RGB(255, 255, 255), 0.58)
 
 	if !reduceTrans {
 		if gaussian != nil {
@@ -242,7 +243,7 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 				Angle: angle,
 				Oklab: true,
 				Stops: []ui.GradientStop{
-					{Color: ui.Transparent, At: 0},
+					{Color: sty.Transparent, At: 0},
 					{Color: scaleAlpha(sec, 0.16*scale), At: 0.45},
 					{Color: scaleAlpha(col, 0.34*scale), At: 0.90},
 					{Color: scaleAlpha(col, 0.18*scale), At: 1},
@@ -254,7 +255,7 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 		Angle: angle,
 		Oklab: true,
 		Stops: []ui.GradientStop{
-			{Color: ui.Transparent, At: 0},
+			{Color: sty.Transparent, At: 0},
 			{Color: scaleAlpha(sec, 0.42*intensity), At: 0.45},
 			{Color: scaleAlpha(hot, min(1, 0.95*intensity)), At: 0.92},
 			{Color: scaleAlpha(hot, min(1, 0.72*intensity)), At: 1},
@@ -271,7 +272,7 @@ func drawPolylineSweep(p *ui.Painter, pts []pt, closed bool, w, phase float32, s
 	}
 }
 
-func drawPolylineTip(p *ui.Painter, tip pt, w, radius float32, tint ui.Color, intensity float32, spec Spec, gaussianBloom bool) {
+func drawPolylineTip(p *ui.Painter, tip pt, w, radius float32, tint sty.Color, intensity float32, spec Spec, gaussianBloom bool) {
 	if !gaussianBloom {
 		drawGradientTipFlare(p, tip.x, tip.y, w, radius, tint, intensity, spec.Dark)
 		return
@@ -343,16 +344,16 @@ func drawPolylinePointer(p *ui.Painter, pts []pt, closed bool, w, px, py float32
 	}
 	angle := segmentAngle(litPts[0], litPts[len(litPts)-1])
 	peakStop := clampF32((bestArc-d0)/(d1-d0), 0.1, 0.9)
-	hot := mixColor(col, ui.RGB(255, 255, 255), peakWeight*0.65)
+	hot := mixColor(col, sty.RGB(255, 255, 255), peakWeight*0.65)
 
 	if !reduceTrans {
 		p.StrokePathGradient(litPath, w*2.8, ui.LinearGradient{
 			Angle: angle,
 			Oklab: true,
 			Stops: []ui.GradientStop{
-				{Color: ui.Transparent, At: 0},
+				{Color: sty.Transparent, At: 0},
 				{Color: scaleAlpha(col, 0.34*peakWeight*scale), At: peakStop},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		})
 	}
@@ -360,9 +361,9 @@ func drawPolylinePointer(p *ui.Painter, pts []pt, closed bool, w, px, py float32
 		Angle: angle,
 		Oklab: true,
 		Stops: []ui.GradientStop{
-			{Color: ui.Transparent, At: 0},
+			{Color: sty.Transparent, At: 0},
 			{Color: scaleAlpha(hot, min(1, 0.96*peakWeight*intensity)), At: peakStop},
-			{Color: ui.Transparent, At: 1},
+			{Color: sty.Transparent, At: 1},
 		},
 	})
 }

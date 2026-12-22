@@ -19,6 +19,7 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -69,31 +70,18 @@ type PointerState struct {
 	Strength float32
 }
 
-type ptrLocal struct {
-	x, y float32
-}
-
-// Track reads the pointer position over el and returns an eased PointerState
-// for Pointer lighting. It stores the last seen position in ui.Local so the
-// edge highlight fades smoothly at its last location when the pointer leaves.
-func Track(el ui.Element, active bool) PointerState {
-	if !active || !el.Valid() {
-		return PointerState{}
+// Track attaches the edge light to pointer movement. A fading light keeps
+// its last local position until the pointer enters again.
+func Track(el ui.Element, active bool) func() PointerState {
+	if !active {
+		return func() PointerState { return PointerState{} }
 	}
-	s := ui.Local(el, "gg:light-ptr", func() ptrLocal { return ptrLocal{} })
-	if s == nil {
-		return PointerState{}
-	}
-	px, py, over := el.PointerPosition()
-	if over {
-		s.x, s.y = px, py
-	}
-	strength := el.AnimateTo("gg:light-ptr-s", motion.Bool(over), motion.Color)
-	return PointerState{
-		X:        s.x,
-		Y:        s.y,
-		Strength: strength,
-	}
+	var pos PointerState
+	strength := ui.NewAnimated(0, motion.Color)
+	el.OnHover(func(over bool) { strength.Set(motion.Bool(over)) })
+	el.OnPointerMove(func(x, y float32) { pos.X, pos.Y = x, y; el.Repaint() })
+	ui.Effect(func() { strength.Get(); el.Repaint() })
+	return func() PointerState { pos.Strength = strength.Peek(); return pos }
 }
 
 // Spec configures how an edge, line, or arc light is rendered. Zero values
@@ -103,9 +91,9 @@ type Spec struct {
 	Mode Mode
 	// Color is the primary light tint. Zero alpha defaults to a cool azure
 	// highlight.
-	Color ui.Color
+	Color sty.Color
 	// Secondary is an optional second tint blended along gradients or trails.
-	Secondary ui.Color
+	Secondary sty.Color
 	// Width is the core stroke width in DIPs (<= 0 uses a geometry default).
 	Width float32
 	// BloomWidthScale multiplies the Gaussian halo width of Glow and Sweep.
@@ -147,9 +135,9 @@ type Spec struct {
 }
 
 // defaultColor is the fallback light tint when Spec.Color is unset.
-var defaultColor = ui.Oklch(0.70, 0.16, 245)
+var defaultColor = sty.Oklch(0.70, 0.16, 245)
 
-func (s Spec) resolvedColor() ui.Color {
+func (s Spec) resolvedColor() sty.Color {
 	if s.Color.A == 0 {
 		return defaultColor
 	}
@@ -418,11 +406,11 @@ func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 		}
 		sec := spec.Secondary
 		if sec.A == 0 {
-			sec = mixColor(col, ui.RGB(255, 255, 255), 0.35)
+			sec = mixColor(col, sty.RGB(255, 255, 255), 0.35)
 		}
 		// Treat an arbitrary path as a flat ribbon facing the camera.
 		fresnel := float32(0.04 + 0.96*math.Pow(1-math.Cos(spec.resolvedIncidence()), 5))
-		peak := mixColor(col, ui.RGB(255, 255, 255), 0.25+0.45*fresnel)
+		peak := mixColor(col, sty.RGB(255, 255, 255), 0.25+0.45*fresnel)
 		reflection := 0.36 + 0.64*fresnel
 		rimScale := float32(0.85)
 		if spec.Dark {
@@ -455,12 +443,12 @@ func DrawPath(p *ui.Painter, path *ui.Path, spec Spec) {
 		}
 	}
 	p.StrokePath(path, w, scaleAlpha(col, min(1, 0.92*intensity)))
-	core := mixColor(col, ui.RGB(255, 255, 255), 0.52)
+	core := mixColor(col, sty.RGB(255, 255, 255), 0.52)
 	p.StrokePath(path, max(0.8, w*0.36), scaleAlpha(core, min(1, 0.80*intensity)))
 }
 
 // DrawTipFlare paints a Gaussian halo and crisp white-hot core dot at (x, y).
-func DrawTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Color, intensity float32, dark bool) {
+func DrawTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color sty.Color, intensity float32, dark bool) {
 	if p == nil || intensity <= 0.004 {
 		return
 	}
@@ -481,7 +469,7 @@ func DrawTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Colo
 
 // drawGradientTipFlare is the colored flare used by Iridescent and by the
 // original Glow and Sweep comparison samples.
-func drawGradientTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color ui.Color, intensity float32, dark bool) {
+func drawGradientTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color sty.Color, intensity float32, dark bool) {
 	if p == nil || intensity <= 0.004 {
 		return
 	}
@@ -506,20 +494,20 @@ func drawGradientTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color
 			Stops: []ui.GradientStop{
 				{Color: scaleAlpha(color, 0.42*scale), At: 0},
 				{Color: scaleAlpha(color, 0.16*scale), At: 0.42},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		}, 0)
 
 		innerR := clampF32(outerRadius*0.42, 6, 20)
 		innerBox := ui.Rect{X: x - innerR, Y: y - innerR, W: 2 * innerR, H: 2 * innerR}
-		hot := mixColor(color, ui.RGB(255, 255, 255), 0.45)
+		hot := mixColor(color, sty.RGB(255, 255, 255), 0.45)
 		p.FillRadialGradient(innerBox, ui.RadialGradient{
 			Center: ui.Point{X: 0.5, Y: 0.5},
 			Radius: innerR,
 			Stops: []ui.GradientStop{
 				{Color: scaleAlpha(hot, 0.90*scale), At: 0},
 				{Color: scaleAlpha(color, 0.45*scale), At: 0.45},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		}, 0)
 	}
@@ -527,9 +515,9 @@ func drawGradientTipFlare(p *ui.Painter, x, y, width, outerRadius float32, color
 	drawTipCore(p, x, y, width, color, intensity)
 }
 
-func drawTipCore(p *ui.Painter, x, y, width float32, color ui.Color, intensity float32) {
+func drawTipCore(p *ui.Painter, x, y, width float32, color sty.Color, intensity float32) {
 	dotR := max(1.3, width*0.42)
-	core := mixColor(color, ui.RGB(255, 255, 255), 0.78)
+	core := mixColor(color, sty.RGB(255, 255, 255), 0.78)
 	p.Fill(ui.Rect{X: x - dotR, Y: y - dotR, W: 2 * dotR, H: 2 * dotR}, scaleAlpha(core, min(1, 0.96*intensity)), dotR)
 }
 
@@ -543,7 +531,7 @@ func drawLegacyLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec)
 	if sec.A == 0 {
 		sec = tint
 	}
-	peak := mixColor(tint, ui.RGB(255, 255, 255), 0.58)
+	peak := mixColor(tint, sty.RGB(255, 255, 255), 0.58)
 	intensity := clampF32(spec.resolvedIntensity(), 0, 2.0)
 	scale := float32(0.76)
 	if spec.Dark {
@@ -567,11 +555,11 @@ func drawLegacyLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec)
 			Angle: angle,
 			Oklab: true,
 			Stops: []ui.GradientStop{
-				{Color: ui.Transparent, At: 0},
+				{Color: sty.Transparent, At: 0},
 				{Color: scaleAlpha(tint, 0.10*scale*intensity), At: loStop},
 				{Color: scaleAlpha(tint, 0.22*scale*intensity), At: center},
 				{Color: scaleAlpha(sec, 0.10*scale*intensity), At: hiStop},
-				{Color: ui.Transparent, At: 1},
+				{Color: sty.Transparent, At: 1},
 			},
 		})
 	}
@@ -580,18 +568,18 @@ func drawLegacyLineSpecular(p *ui.Painter, x0, y0, x1, y1, w float32, spec Spec)
 		Angle: angle,
 		Oklab: true,
 		Stops: []ui.GradientStop{
-			{Color: ui.Transparent, At: 0},
+			{Color: sty.Transparent, At: 0},
 			{Color: scaleAlpha(tint, 0.28*scale*intensity), At: loStop},
 			{Color: scaleAlpha(peak, 0.66*scale*intensity), At: center},
 			{Color: scaleAlpha(sec, 0.28*scale*intensity), At: hiStop},
-			{Color: ui.Transparent, At: 1},
+			{Color: sty.Transparent, At: 1},
 		},
 	})
 }
 
-func lineSpecularTint(color ui.Color) ui.Color {
+func lineSpecularTint(color sty.Color) sty.Color {
 	if color.A == 0 {
-		return ui.RGB(244, 248, 255)
+		return sty.RGB(244, 248, 255)
 	}
 	return color
 }
@@ -626,13 +614,13 @@ func lineSpecularCenter(spec Spec) float32 {
 }
 
 // iridescentPalette samples the 5-stop neon-iridescent spectrum for t in [0, 1).
-func iridescentPalette(t float32) ui.Color {
+func iridescentPalette(t float32) sty.Color {
 	u := wrap01(t)
-	c0 := ui.RGB(89, 219, 255)  // ice cyan
-	c1 := ui.RGB(158, 115, 255) // electric violet
-	c2 := ui.RGB(245, 117, 219) // orchid magenta
-	c3 := ui.RGB(255, 168, 92)  // warm amber-peach
-	c4 := ui.RGB(140, 184, 255) // periwinkle blue
+	c0 := sty.RGB(89, 219, 255)  // ice cyan
+	c1 := sty.RGB(158, 115, 255) // electric violet
+	c2 := sty.RGB(245, 117, 219) // orchid magenta
+	c3 := sty.RGB(255, 168, 92)  // warm amber-peach
+	c4 := sty.RGB(140, 184, 255) // periwinkle blue
 
 	switch {
 	case u < 0.22:
@@ -654,26 +642,26 @@ func iridescentLinearGradient(angle, alpha float32) ui.LinearGradient {
 		Angle: angle,
 		Oklab: true,
 		Stops: []ui.GradientStop{
-			{Color: ui.RGB(89, 219, 255).Alpha(a), At: 0},
-			{Color: ui.RGB(158, 115, 255).Alpha(a), At: 0.28},
-			{Color: ui.RGB(245, 117, 219).Alpha(a), At: 0.55},
-			{Color: ui.RGB(255, 168, 92).Alpha(a), At: 0.80},
-			{Color: ui.RGB(140, 184, 255).Alpha(a), At: 1},
+			{Color: sty.RGB(89, 219, 255).Alpha(a), At: 0},
+			{Color: sty.RGB(158, 115, 255).Alpha(a), At: 0.28},
+			{Color: sty.RGB(245, 117, 219).Alpha(a), At: 0.55},
+			{Color: sty.RGB(255, 168, 92).Alpha(a), At: 0.80},
+			{Color: sty.RGB(140, 184, 255).Alpha(a), At: 1},
 		},
 	}
 }
 
-func scaleAlpha(c ui.Color, factor float32) ui.Color {
+func scaleAlpha(c sty.Color, factor float32) sty.Color {
 	a := (float32(c.A) / 255.0) * clampF32(factor, 0, 1)
 	return c.Alpha(clampF32(a, 0, 1))
 }
 
-func mixColor(a, b ui.Color, t float32) ui.Color {
+func mixColor(a, b sty.Color, t float32) sty.Color {
 	t = clampF32(t, 0, 1)
 	lerp := func(x, y uint8) uint8 {
 		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*float64(t)))
 	}
-	return ui.Color{
+	return sty.Color{
 		R: lerp(a.R, b.R),
 		G: lerp(a.G, b.G),
 		B: lerp(a.B, b.B),

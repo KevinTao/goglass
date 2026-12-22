@@ -179,10 +179,10 @@ func (s DropSurface) Paint(p *ui.Painter, r ui.Rect, radius float32) {
 
 // Keep the glass, light and content in the same local coordinate space.
 func (s DropSurface) Control(c *ui.Context, el, source ui.Element, cornerRadius float32) {
-	follow.Apply(c, el, source, follow.Options{})
-	button, held := source.PressedButton()
-	strength, x, y := glow.Apply(el, held && button == 0)
+	follow.Apply(c, el, source, follow.Options{Max: 1.8})
+	light := glow.Track(el)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		strength, x, y := light()
 		radius := min(cornerRadius, r.W/2, r.H/2)
 		s.Paint(p, r, radius)
 		glow.Draw(p, r, radius, r.X+x, r.Y+y, strength, s.t.Dark)
@@ -200,7 +200,7 @@ func (f DropFrame) Joined() bool {
 func (f DropFrame) PaintJoined(p *ui.Painter, s DropSurface, x, y float32) {
 	cx, cy := x+f.Bar.X+f.Bar.W/2, y+f.Bar.Y+f.Bar.H/2
 	angle := [...]float32{0, 180, -90, 90}[f.dir]
-	p.Transform(ui.Rotation(angle), cx, cy, func() {
+	p.Transform(ui.Rotation(angle).Around(cx, cy), func() {
 		if f.dir == Up || f.dir == Right {
 			f.offset = -f.offset
 		}

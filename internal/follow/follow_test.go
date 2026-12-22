@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/motion"
@@ -36,18 +37,23 @@ func TestReboundHasSlightBounce(t *testing.T) {
 
 	var box ui.Rect
 	var lastX, lastGrow float32
-	released := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			el := ui.ButtonBase(c).Size(60, 36)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			el := ui.ButtonBase().Style(sty.Width(60), sty.Height(36))
+			el.Label("Spring")
 			Apply(c, el, el, Options{})
-			box = el.LayoutBounds()
-			if released {
-				lastX = el.AnimateTo("gg:follow-x", 0, backSpring)
-				lastGrow = el.AnimateTo("gg:follow-grow", 0, growBackSpring)
-			}
 		})
 	}, 200, 120)
+	sample := func() {
+		a, _ := tt.AccessNamed("Spring")
+		lastX = a.Bounds.X + a.Bounds.W/2 - box.X - box.W/2
+		lastGrow = a.Bounds.H - box.H
+	}
+	a, _ := tt.AccessNamed("Spring")
+	box = a.Bounds
 	// Warm up layout.
 	tt.Frame()
 	if box.W <= 0 {
@@ -56,8 +62,8 @@ func TestReboundHasSlightBounce(t *testing.T) {
 
 	// Press and drag right, letting the follow and grow reach steady state.
 	cx, cy := box.X+box.W/2, box.Y+box.H/2
-	tt.Press(cx, cy)
-	tt.Move(cx+24, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx + 24, Y: cy})
 	for range 20 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -65,12 +71,13 @@ func TestReboundHasSlightBounce(t *testing.T) {
 
 	// Release and sample the rebound: both follow-x and follow-grow should
 	// slightly overshoot past 0 before settling back to 0.
-	released = true
-	tt.Release(cx+24, cy)
+
+	tt.Release(ui.Point{X: cx + 24, Y: cy})
 	minX, minGrow := float32(0), float32(0)
 	for range 40 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
+		sample()
 		if lastX < minX {
 			minX = lastX
 		}
@@ -87,15 +94,18 @@ func TestReboundHasSlightBounce(t *testing.T) {
 	// After settling, both return to 0.
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
+	sample()
 	if abs(lastX) > 0.01 || abs(lastGrow) > 0.01 {
 		t.Errorf("rebound did not settle: x=%v grow=%v", lastX, lastGrow)
 	}
 }
 
 func TestDeformAnchorsAtFarthestEdge(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(40).Children(func() {
-			el := ui.ButtonBase(c).Size(100, 40).Label("Anchor")
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(40)).Children(func() {
+			el := ui.ButtonBase().Style(sty.Width(100), sty.Height(40)).Label("Anchor")
 			Apply(c, el, el, Options{NoGrow: true})
 		})
 	}, 240, 140)
@@ -109,8 +119,8 @@ func TestDeformAnchorsAtFarthestEdge(t *testing.T) {
 	cx, cy := rest.Bounds.X+rest.Bounds.W/2, rest.Bounds.Y+rest.Bounds.H/2
 
 	// Drag right: left (farthest) edge must not pull backward, right edge stretches forward.
-	tt.Press(cx, cy)
-	tt.Move(cx+80, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx + 80, Y: cy})
 	for range 12 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -123,12 +133,12 @@ func TestDeformAnchorsAtFarthestEdge(t *testing.T) {
 	if rightDelta <= leftDelta+1 {
 		t.Errorf("dragging right should stretch right edge (delta=%.2f) clearly past left edge (delta=%.2f)", rightDelta, leftDelta)
 	}
-	tt.Release(cx+80, cy)
+	tt.Release(ui.Point{X: cx + 80, Y: cy})
 	tt.Advance(600 * time.Millisecond)
 
 	// Drag left: right (farthest) edge must not pull rightward, left edge stretches leftward.
-	tt.Press(cx, cy)
-	tt.Move(cx-80, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx - 80, Y: cy})
 	for range 12 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -138,5 +148,5 @@ func TestDeformAnchorsAtFarthestEdge(t *testing.T) {
 	if dragRight > restRight+0.05 {
 		t.Errorf("dragging left pulled right edge rightward: got right=%.2f, rest=%.2f", dragRight, restRight)
 	}
-	tt.Release(cx-80, cy)
+	tt.Release(ui.Point{X: cx - 80, Y: cy})
 }

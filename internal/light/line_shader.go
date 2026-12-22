@@ -1,6 +1,7 @@
 package light
 
 import (
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -43,7 +44,7 @@ func (s strokeShape) shaderInputs(pad float32) (ui.Rect, map[string]any) {
 	}
 }
 
-func drawGaussianStroke(p *ui.Painter, shape strokeShape, sigma float32, start, end ui.Color) {
+func drawGaussianStroke(p *ui.Painter, shape strokeShape, sigma float32, start, end sty.Color) {
 	r, uniforms := shape.shaderInputs(4 * sigma)
 	uniforms["Sigma"] = sigma
 	uniforms["StartTint"] = start

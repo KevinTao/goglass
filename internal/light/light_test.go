@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/light"
@@ -35,21 +36,22 @@ func TestDrawRectModesAndPreferences(t *testing.T) {
 	modes := []light.Mode{light.None, light.Glow, light.Sweep, light.Pointer, light.Iridescent, light.Specular}
 	for _, dark := range []bool{false, true} {
 		for _, mode := range modes {
-			bg := ui.RGB(238, 242, 248)
+			bg := sty.RGB(238, 242, 248)
 			if dark {
-				bg = ui.RGB(14, 18, 28)
+				bg = sty.RGB(14, 18, 28)
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(bg).Padding(24).Children(func() {
-					box := ui.Box(c).Size(180, 96).Radius(16).Background(bg)
+			tt := ui.NewTester(func() {
+
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(24)).Children(func() {
+					box := ui.Box().Style(sty.Width(180), sty.Height(96), sty.Radius(16), sty.Background(bg))
 					ptr := light.Track(box, mode == light.Pointer)
 					box.DrawOver(func(p *ui.Painter, r ui.Rect) {
 						light.DrawRect(p, r, 16, light.Spec{
 							Mode:     mode,
-							Color:    ui.Oklch(0.70, 0.17, 240),
+							Color:    sty.Oklch(0.70, 0.17, 240),
 							Dark:     dark,
 							Animated: true,
-							Pointer:  ptr,
+							Pointer:  ptr(),
 							TipFlare: mode == light.Sweep,
 						})
 					})
@@ -57,7 +59,7 @@ func TestDrawRectModesAndPreferences(t *testing.T) {
 			}, 240, 150)
 			tt.SetScale(1)
 			if mode == light.Pointer {
-				tt.Move(60, 26)
+				tt.MoveTo(ui.Point{X: 60, Y: 26})
 			}
 			tt.Advance(200 * time.Millisecond)
 			img := tt.Image()
@@ -83,36 +85,37 @@ func TestDrawRectModesAndPreferences(t *testing.T) {
 }
 
 func TestDrawLineAndArcModes(t *testing.T) {
-	bg := ui.RGB(12, 16, 26)
+	bg := sty.RGB(12, 16, 26)
 	modes := []light.Mode{light.Glow, light.Sweep, light.Pointer, light.Iridescent, light.Specular}
 	for _, mode := range modes {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(bg).Padding(20).Gap(20).Children(func() {
-				lineBox := ui.Box(c).Size(200, 16)
+		tt := ui.NewTester(func() {
+
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(20), sty.Gap(20)).Children(func() {
+				lineBox := ui.Box().Style(sty.Width(200), sty.Height(16))
 				linePtr := light.Track(lineBox, mode == light.Pointer)
 				lineBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					light.DrawLine(p, r.X, r.Y+r.H/2, r.X+r.W, r.Y+r.H/2, light.Spec{
 						Mode:     mode,
-						Color:    ui.Oklch(0.72, 0.16, 210),
+						Color:    sty.Oklch(0.72, 0.16, 210),
 						Dark:     true,
 						Animated: true,
-						Pointer:  linePtr,
+						Pointer:  linePtr(),
 						TipFlare: true,
 					})
 				})
 
-				arcBox := ui.Box(c).Size(120, 120)
+				arcBox := ui.Box().Style(sty.Width(120), sty.Height(120))
 				arcPtr := light.Track(arcBox, mode == light.Pointer)
 				arcBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					cx, cy := r.X+r.W/2, r.Y+r.H/2
 					light.DrawArcPointer(p, cx, cy, 42, float32(math.Pi*0.75), float32(math.Pi*1.95),
-						r.X+arcPtr.X, r.Y+arcPtr.Y, light.Spec{
+						r.X+arcPtr().X, r.Y+arcPtr().Y, light.Spec{
 							Mode:     mode,
-							Color:    ui.Oklch(0.68, 0.20, 28),
+							Color:    sty.Oklch(0.68, 0.20, 28),
 							Width:    5,
 							Dark:     true,
 							Animated: true,
-							Pointer:  arcPtr,
+							Pointer:  arcPtr(),
 							TipFlare: true,
 						})
 				})
@@ -120,7 +123,7 @@ func TestDrawLineAndArcModes(t *testing.T) {
 		}, 260, 200)
 		tt.SetScale(1)
 		if mode == light.Pointer {
-			tt.Move(100, 28)
+			tt.MoveTo(ui.Point{X: 100, Y: 28})
 		}
 		tt.Advance(180 * time.Millisecond)
 		if countNonBgPixels(tt.Image(), bg) == 0 {
@@ -132,10 +135,11 @@ func TestDrawLineAndArcModes(t *testing.T) {
 func TestLineGaussianBloom(t *testing.T) {
 	for _, mode := range []light.Mode{light.Glow, light.Sweep} {
 		t.Run(mode.String(), func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
 					light.DrawLine(p, 16.5, 32.5, 112.5, 32.5, light.Spec{
-						Mode: mode, Width: 2, Color: ui.RGB(255, 255, 255), Dark: true,
+						Mode: mode, Width: 2, Color: sty.RGB(255, 255, 255), Dark: true,
 					})
 				})
 			}, 130, 64)
@@ -164,11 +168,12 @@ func TestLineGaussianBloom(t *testing.T) {
 
 func TestLineFresnelReflectsAtGrazingAngles(t *testing.T) {
 	render := func(angle float32, incidence *float32) *image.RGBA {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
 				light.DrawLine(p, 16.5, 32.5, 112.5, 32.5, light.Spec{
 					Mode: light.Specular, Width: 6.25, Angle: angle, IncidenceAngle: incidence,
-					Color: ui.RGB(255, 255, 255), Dark: true,
+					Color: sty.RGB(255, 255, 255), Dark: true,
 				})
 			})
 		}, 130, 64)
@@ -189,11 +194,12 @@ func TestLineFresnelReflectsAtGrazingAngles(t *testing.T) {
 
 func TestPhysicalLightingDefaults(t *testing.T) {
 	drawSamples := func(explicit bool, prefs ui.Preferences) *image.RGBA {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Gap(8).Padding(12).Background(ui.RGB(15, 19, 29)).Children(func() {
+		tt := ui.NewTester(func() {
+
+			ui.Column().Style(sty.Gap(8), sty.Padding(12), sty.Background(sty.RGB(15, 19, 29))).Children(func() {
 				for _, mode := range []light.Mode{light.Glow, light.Sweep, light.Specular} {
-					ui.Box(c).Size(238, 62).Draw(func(p *ui.Painter, r ui.Rect) {
-						spec := light.Spec{Mode: mode, Color: ui.RGB(110, 227, 255), Dark: true, TipFlare: true}
+					ui.Box().Style(sty.Width(238), sty.Height(62)).Draw(func(p *ui.Painter, r ui.Rect) {
+						spec := light.Spec{Mode: mode, Color: sty.RGB(110, 227, 255), Dark: true, TipFlare: true}
 						if explicit {
 							incidence := float32(54)
 							spec.BloomWidthScale = 1
@@ -225,10 +231,11 @@ func TestGaussianArcHaloFollowsTheCurve(t *testing.T) {
 		if !clockwise {
 			end = -math.Pi
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
 				light.DrawArc(p, 60.5, 60.5, 30, -math.Pi/2, end, light.Spec{
-					Mode: light.Glow, Width: 2, Color: ui.RGB(255, 255, 255), Dark: true, BloomWidthScale: width,
+					Mode: light.Glow, Width: 2, Color: sty.RGB(255, 255, 255), Dark: true, BloomWidthScale: width,
 				})
 			})
 		}, 121, 121)
@@ -251,16 +258,17 @@ func TestGaussianArcHaloFollowsTheCurve(t *testing.T) {
 }
 
 func TestDrawPathAndDegenerateInputs(t *testing.T) {
-	bg := ui.RGB(10, 12, 20)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
+	bg := sty.RGB(10, 12, 20)
+	tt := ui.NewTester(func() {
+
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg)).Draw(func(p *ui.Painter, r ui.Rect) {
 			// Degenerate inputs must be safe no-ops.
 			light.DrawRect(p, ui.Rect{}, 8, light.Spec{Mode: light.Glow})
 			light.DrawLine(p, 10, 10, 10, 10, light.Spec{Mode: light.Sweep})
 			light.DrawArc(p, 50, 50, 0, 0, 1, light.Spec{Mode: light.Glow})
 			light.DrawArc(p, 50, 50, 20, 1, 1, light.Spec{Mode: light.Glow})
 			light.DrawPath(p, nil, light.Spec{Mode: light.Glow})
-			light.DrawTipFlare(p, 20, 20, 4, 16, ui.Transparent, 0, true)
+			light.DrawTipFlare(p, 20, 20, 4, 16, sty.Transparent, 0, true)
 
 			var wave ui.Path
 			wave.MoveTo(r.X+10, r.Y+40).LineTo(r.X+60, r.Y+20).LineTo(r.X+110, r.Y+50)
@@ -275,10 +283,11 @@ func TestDrawPathAndDegenerateInputs(t *testing.T) {
 }
 
 func TestSweepDeterministicUnderReduceMotion(t *testing.T) {
-	bg := ui.RGB(10, 14, 22)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(bg).Padding(16).Children(func() {
-			ui.Box(c).Size(140, 60).Radius(12).DrawOver(func(p *ui.Painter, r ui.Rect) {
+	bg := sty.RGB(10, 14, 22)
+	tt := ui.NewTester(func() {
+
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(16)).Children(func() {
+			ui.Box().Style(sty.Width(140), sty.Height(60), sty.Radius(12)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				light.DrawRect(p, r, 12, light.Spec{
 					Mode:     light.Sweep,
 					Dark:     true,
@@ -309,14 +318,15 @@ func TestSweepDeterministicUnderReduceMotion(t *testing.T) {
 }
 
 func TestSpecularStaysWithinBoxBounds(t *testing.T) {
-	bg := ui.RGB(14, 18, 28)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(bg).Padding(30).Children(func() {
-			ui.Box(c).Size(120, 60).Radius(14).Background(bg).DrawOver(func(p *ui.Painter, r ui.Rect) {
+	bg := sty.RGB(14, 18, 28)
+	tt := ui.NewTester(func() {
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(30)).Children(func() {
+			ui.Box().Style(sty.Width(120), sty.Height(60), sty.Radius(14), sty.Background(bg)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 				light.DrawRect(p, r, 14, light.Spec{
 					Mode:      light.Specular,
-					Color:     ui.Oklch(0.74, 0.16, 210),
-					Secondary: ui.Oklch(0.72, 0.14, 165),
+					Color:     sty.Oklch(0.74, 0.16, 210),
+					Secondary: sty.Oklch(0.72, 0.14, 165),
 					Dark:      true,
 				})
 			})
@@ -336,11 +346,12 @@ func TestSpecularStaysWithinBoxBounds(t *testing.T) {
 }
 
 func TestSpecularAngleSpreadAndTintVariations(t *testing.T) {
-	bg := ui.RGB(14, 18, 28)
+	bg := sty.RGB(14, 18, 28)
 	render := func(spec light.Spec) *image.RGBA {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(bg).Padding(20).Children(func() {
-				ui.Box(c).Size(120, 80).Radius(16).Background(bg).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(bg), sty.Padding(20)).Children(func() {
+				ui.Box().Style(sty.Width(120), sty.Height(80), sty.Radius(16), sty.Background(bg)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 					light.DrawRect(p, r, 16, spec)
 				})
 			})
@@ -375,8 +386,8 @@ func TestSpecularAngleSpreadAndTintVariations(t *testing.T) {
 	}
 
 	// 3. Tint: cyan vs rose should shift R/B channel dominance.
-	cyan := render(light.Spec{Mode: light.Specular, Color: ui.RGB(80, 220, 255), Angle: -135, Spread: 26, Dark: true})
-	rose := render(light.Spec{Mode: light.Specular, Color: ui.RGB(255, 110, 175), Angle: -135, Spread: 26, Dark: true})
+	cyan := render(light.Spec{Mode: light.Specular, Color: sty.RGB(80, 220, 255), Angle: -135, Spread: 26, Dark: true})
+	rose := render(light.Spec{Mode: light.Specular, Color: sty.RGB(255, 110, 175), Angle: -135, Spread: 26, Dark: true})
 	cCyan := cyan.RGBAAt(28, 28)
 	cRose := rose.RGBAAt(28, 28)
 	if cCyan.B <= cCyan.R || cRose.R <= cRose.B {
@@ -386,10 +397,11 @@ func TestSpecularAngleSpreadAndTintVariations(t *testing.T) {
 	// 4. AdaptiveRim: on a pure white backdrop, AdaptiveRim should darken the
 	// rim edge slightly for legible contrast instead of washing out.
 	renderWhite := func(adaptive bool) *image.RGBA {
-		white := ui.RGB(255, 255, 255)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Background(white).Padding(20).Children(func() {
-				ui.Box(c).Size(120, 80).Radius(16).Background(white).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		white := sty.RGB(255, 255, 255)
+		tt := ui.NewTester(func() {
+
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(white), sty.Padding(20)).Children(func() {
+				ui.Box().Style(sty.Width(120), sty.Height(80), sty.Radius(16), sty.Background(white)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 					light.DrawRect(p, r, 16, light.Spec{
 						Mode:        light.Specular,
 						Angle:       -135,
@@ -410,7 +422,7 @@ func TestSpecularAngleSpreadAndTintVariations(t *testing.T) {
 	}
 }
 
-func countNonBgPixels(img *image.RGBA, bg ui.Color) int {
+func countNonBgPixels(img *image.RGBA, bg sty.Color) int {
 	if img == nil {
 		return 0
 	}

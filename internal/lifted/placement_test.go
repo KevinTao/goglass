@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/lifted"
@@ -20,7 +21,8 @@ func paintPlacement(t *testing.T, sizeW, sizeH int, view func(c *ui.Context, set
 	var box ui.Rect
 	called := false
 	var failure string
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		view(c, func(h ui.Element, b ui.Rect) {
 			host, box = h, b
 			h.DrawOver(func(p *ui.Painter, _ ui.Rect) {
@@ -54,7 +56,7 @@ func paintPlacement(t *testing.T, sizeW, sizeH int, view func(c *ui.Context, set
 				called = true
 			})
 		})
-	}, sizeW, sizeH)
+	}, float32(sizeW), float32(sizeH))
 	tt.Frame()
 	if !called {
 		t.Fatal("host DrawOver callback did not run; placement was not checked")
@@ -71,23 +73,22 @@ func paintPlacement(t *testing.T, sizeW, sizeH int, view func(c *ui.Context, set
 func TestPlacementTracksTranslationScaleRotationAndShear(t *testing.T) {
 	cases := []struct {
 		name string
-		tr   ui.Transform
+		tr   []sty.Transform
 	}{
-		{"translation", ui.Translation(37, -11)},
-		{"uniform scale", ui.Scaling(1.5, 1.5)},
-		{"non-uniform scale", ui.Scaling(1.25, 0.8)},
-		{"rotation", ui.Rotation(17)},
-		{"skew", ui.Skewing(12, -8)},
-		{"translate-scale-rotate-skew",
-			ui.Translation(13, 7).Then(ui.Scaling(1.1, 0.9)).Then(ui.Rotation(-11)).Then(ui.Skewing(7, 3))},
+		{"translation", []sty.Transform{{X: 37, Y: -11}}},
+		{"uniform scale", []sty.Transform{{Scale: 1.5}}},
+		{"non-uniform scale", []sty.Transform{{ScaleX: 1.25, ScaleY: .8}}},
+		{"rotation", []sty.Transform{{Rotate: 17}}},
+		{"skew", []sty.Transform{{SkewX: 12, SkewY: -8}}},
+		{"translate-scale-rotate-skew", []sty.Transform{{X: 13, Y: 7}, {ScaleX: 1.1, ScaleY: .9}, {Rotate: -11}, {SkewX: 7, SkewY: 3}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			box := ui.Rect{X: 8, Y: 5, W: 62, H: 28}
 			paintPlacement(t, 360, 220, func(c *ui.Context, setHost func(ui.Element, ui.Rect)) {
-				ui.Column(c).Fill().Padding(20).Children(func() {
-					ui.Box(c).Size(240, 96).Transform(tc.tr).Children(func() {
-						host := ui.Box(c).Size(120, 40)
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					ui.Box().Style(sty.Width(240), sty.Height(96), ui.Transforms(tc.tr)).Children(func() {
+						host := ui.Box().Style(sty.Width(120), sty.Height(40))
 						setHost(host, box)
 					})
 				})
@@ -103,18 +104,17 @@ func TestPlacementUsesPaintTimeCoordinates(t *testing.T) {
 	const step = float32(10)
 	builtX := float32(0)
 	paintX := float32(0)
-	frame := 0
+	offset := ui.NewSignal(step)
 	view := func(c *ui.Context, setHost func(ui.Element, ui.Rect)) {
-		frame++
-		offset := float32(frame) * step
-		ui.Column(c).Fill().Padding(20).Children(func() {
-			ui.Box(c).Size(240, 40).Transform(ui.Translation(offset, 0)).Children(func() {
-				host := ui.Box(c).Size(120, 32)
-				if frame > 1 {
-					// Sample the centre of the box the placement is checked
-					// against: X=10 W=80 → 50, Y=4 H=24 → 16.
+
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+			ui.Box().Style(sty.Width(240), sty.Height(40), sty.Dynamic(func() sty.Attr { return sty.Translate(offset.Get(), 0) })).Children(func() {
+				host := ui.Box().Style(sty.Width(120), sty.Height(32))
+				ui.OnFrame(func(ui.Frame) bool {
 					builtX, _ = host.LocalToWindow(50, 16)
-				}
+					offset.Set(offset.Peek() + step)
+					return true
+				})
 				setHost(host, ui.Rect{X: 10, Y: 4, W: 80, H: 24})
 			})
 		})
@@ -122,7 +122,8 @@ func TestPlacementUsesPaintTimeCoordinates(t *testing.T) {
 
 	var host ui.Element
 	var box ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		view(c, func(h ui.Element, b ui.Rect) {
 			host, box = h, b
 			h.DrawOver(func(p *ui.Painter, _ ui.Rect) {
@@ -160,17 +161,18 @@ func TestPlacementFollowsScrollAndPartialClip(t *testing.T) {
 	// Use a Tester so real wheel scroll events move the content. The box fills
 	// the host so its centre is also the text's centre.
 	box := ui.Rect{W: 120, H: 40}
-	tt := ui.NewTester(func(c *ui.Context) {
-		frame++
-		ui.Box(c).Size(300, 140).Clip().Children(func() {
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).Padding(10).Gap(8).Children(func() {
-					ui.Box(c).Height(40)
-					host := ui.Row(c).Size(120, 40).AlignItems(ui.Center).Justify(ui.Center)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(300), sty.Height(140), sty.Overflow(sty.Clip)).Children(func() {
+			ui.ScrollView().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+				ui.Column().Style(sty.Padding(10), sty.Gap(8)).Children(func() {
+					ui.Box().Style(sty.Height(40))
+					host := ui.Row().Style(sty.Width(120), sty.Height(40), sty.Align(sty.Center), sty.Justify(sty.Center))
 					h := host
 					var label ui.Element
-					host.Children(func() { label = ui.Text(c, "Drafts") })
+					host.Children(func() { label = ui.Text("Drafts") })
 					h.DrawOver(func(p *ui.Painter, _ ui.Rect) {
+						frame++
+						p.RepaintNext()
 						place, ok := lifted.PlacementOf(h, box)
 						if !ok {
 							t.Fatal("PlacementOf returned ok=false")
@@ -188,7 +190,7 @@ func TestPlacementFollowsScrollAndPartialClip(t *testing.T) {
 						}
 						lastY = place.CenterY
 					})
-					ui.Box(c).Height(200)
+					ui.Box().Style(sty.Height(200))
 				})
 			})
 		})
@@ -196,7 +198,7 @@ func TestPlacementFollowsScrollAndPartialClip(t *testing.T) {
 	// Let the column settle, then scroll the clipped viewport by a fixed amount.
 	tt.Frame()
 	before := lastY
-	tt.Scroll(150, 70, 0, 70)
+	tt.Scroll(ui.Point{X: 150, Y: 70}, 0, 70)
 	for range 5 {
 		tt.Frame()
 	}
@@ -214,16 +216,17 @@ func TestPlacementStaysAlignedWhileTransformAnimates(t *testing.T) {
 	var host ui.Element
 	box := ui.Rect{W: 140, H: 40}
 	frames := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		frames++
-		progress := float32(frames)
-		tr := ui.Translation(4*progress, 2*progress).Then(ui.Scaling(1+0.004*progress, 1+0.004*progress)).
-			Then(ui.Rotation(progress)).Then(ui.Skewing(progress*0.5, 0))
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			ui.Box(c).Size(320, 100).Transform(tr).Children(func() {
-				host = ui.Row(c).Size(140, 40).AlignItems(ui.Center).Justify(ui.Center)
+	tt := ui.NewTester(func() {
+		progress := ui.NewSignal(float32(0))
+		ui.OnFrame(func(ui.Frame) bool { frames++; progress.Set(float32(frames)); return true })
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			ui.Box().Style(sty.Width(320), sty.Height(100), ui.Transforms(func() []sty.Transform {
+				v := progress.Get()
+				return []sty.Transform{{X: 4 * v, Y: 2 * v}, {ScaleX: 1 + .004*v, ScaleY: 1 + .004*v}, {Rotate: v}, {SkewX: v * .5}}
+			})).Children(func() {
+				host = ui.Row().Style(sty.Width(140), sty.Height(40), sty.Align(sty.Center), sty.Justify(sty.Center))
 				h := host
-				host.Children(func() { label = ui.Text(c, "Lens") })
+				host.Children(func() { label = ui.Text("Lens") })
 				host.DrawOver(func(p *ui.Painter, _ ui.Rect) {
 					place, ok := lifted.PlacementOf(h, box)
 					if !ok {
@@ -253,19 +256,18 @@ func TestPlacementStaysAlignedWhileTransformAnimates(t *testing.T) {
 // itself, not only the placement arithmetic: its changed pixels are centred on
 // the window point the rotated and sheared host maps its box centre to.
 func TestPaintOverlayPlacesLensUnderRotatedShearedHost(t *testing.T) {
-	withOverlay := false
+	withOverlay := ui.NewSignal(false)
 	var wantX, wantY float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(30, 30, 30)).Children(func() {
-			ui.Box(c).Size(300, 120).
-				Transform(ui.Translation(40, 80).Then(ui.Rotation(10)).Then(ui.Skewing(6, 0))).
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(30, 30, 30))).Children(func() {
+			ui.Box().Style(sty.Width(300), sty.Height(120), ui.Transforms([]sty.Transform{{X: 40, Y: 80}, {Rotate: 10}, {SkewX: 6}})).
 				Children(func() {
-					host := ui.Box(c).Size(120, 44).Background(ui.RGB(90, 90, 90))
-					host.Children(func() { ui.Text(c, "Label").FontSize(20).TextColor(ui.RGB(240, 240, 240)) })
+					host := ui.Box().Style(sty.Width(120), sty.Height(44), sty.Background(sty.RGB(90, 90, 90)))
+					host.Children(func() { ui.Text("Label").Style(sty.FontSize(20), sty.TextColor(sty.RGB(240, 240, 240))) })
 					h := host
 					h.DrawOver(func(p *ui.Painter, _ ui.Rect) { wantX, wantY = h.LocalToWindow(60, 22) })
-					if withOverlay {
-						lifted.PaintOverlay(c, lifted.OverlaySpec{
+					ui.Show(withOverlay, func() {
+						lifted.PaintOverlay(lifted.OverlaySpec{
 							Resolve: func() (lifted.Geometry, bool) {
 								return lifted.Geometry{
 									Host:  h,
@@ -275,15 +277,15 @@ func TestPaintOverlayPlacesLensUnderRotatedShearedHost(t *testing.T) {
 							},
 							Bloom: 1,
 							Pane:  liquid.Material{Style: liquid.Clear, Specular: true, SoftwareLens: true},
-							Shade: ui.RGB(0, 0, 0),
+							Shade: sty.RGB(0, 0, 0),
 						})
-					}
+					})
 				})
 		})
 	}, 460, 420)
 	tt.Frame()
 	before := tt.Image()
-	withOverlay = true
+	withOverlay.Set(true)
 	tt.Frame()
 	after := tt.Image()
 

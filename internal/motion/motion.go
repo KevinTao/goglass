@@ -6,6 +6,7 @@ package motion
 import (
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -84,49 +85,40 @@ func Clamp01(v float32) float32 {
 	return v
 }
 
-// Enter animates an element's first appearance from 0 to 1 using anim.
-// Subsequent frames stay settled at 1.
-func Enter(el ui.Element, key string, anim ui.Animation) float32 {
-	if !el.Valid() {
-		return 1
-	}
-	entered := ui.Local(el, key+":init", func() bool { return false })
-	if entered == nil {
-		return 1
-	}
-	if !*entered {
-		*entered = true
-		el.Jump(key, 0)
-	}
-	return el.AnimateTo(key, 1, anim)
+// Enter starts a single appearance transition when an element mounts.
+func Enter(el ui.Element, anim ui.Animation) *ui.Animated {
+	x := ui.NewAnimated(0, anim)
+	x.Set(1)
+	ui.Effect(func() { x.Get(); el.Repaint() })
+	return x
 }
 
-// PressScale animates el's scale toward pressedScale while pressed, returning
-// the current scale factor (1.0 at rest).
-func PressScale(el ui.Element, key string, pressed bool, pressedScale float32) float32 {
-	if !el.Valid() {
-		return 1
-	}
-	target := float32(1)
-	anim := PressBack
-	if pressed {
-		target = pressedScale
-		anim = Press
-	}
-	return el.AnimateTo(key, target, anim)
+// PressScale follows both pointer and keyboard presses.
+func PressScale(el ui.Element, pressedScale float32) *ui.Animated {
+	x := ui.NewAnimated(1, Press)
+	el.OnPress(func(down bool) {
+		if down {
+			x.Animate(pressedScale, Press)
+		} else {
+			x.Animate(1, PressBack)
+		}
+	})
+	return x
 }
 
-// BusyIndicator shows indeterminate work with a static ring under ReduceMotion.
+// BusyIndicator keeps the same accessibility node when motion preferences change.
 func BusyIndicator(c *ui.Context) ui.Element {
-	if !c.Preferences().ReduceMotion {
-		return ui.Spinner(c).Label("Loading").Busy(true)
-	}
-	return ui.Box(c).Shrink(0).Role(ui.RoleProgress).Range(0, 1, -1).Label("Loading").Busy(true).
-		Draw(func(p *ui.Painter, rect ui.Rect) {
-			size := min(rect.W, rect.H)
-			width := max(1, size*0.12)
-			diameter := max(0, size-2*width)
-			ring := ui.Rect{X: rect.X + (rect.W-diameter)/2, Y: rect.Y + (rect.H-diameter)/2, W: diameter, H: diameter}
-			p.Stroke(ring, p.Theme().TextMuted, diameter/2, width)
+	return ui.Box().Style(sty.Shrink(0)).Role(ui.RoleProgress).Range(0, 1, -1).Label("Loading").Busy(true).
+		Children(func() {
+			ui.Show(func() bool { return !c.Preferences().ReduceMotion }, func() {
+				ui.Spinner().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).AccessHidden(true)
+			}, func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					size := min(r.W, r.H)
+					width := max(1, size*.12)
+					d := max(0, size-2*width)
+					p.Border(ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}, p.Theme().TextMuted, width, d/2)
+				})
+			})
 		})
 }

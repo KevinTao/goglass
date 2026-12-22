@@ -12,13 +12,15 @@ package face
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/theme"
 )
 
 // FlatFill resolves the fill of a pane drawn without backdrop blur.
-func FlatFill(c *ui.Context, fill ui.Color) ui.Color {
+func FlatFill(c *ui.Context, fill sty.Color) sty.Color {
 	if !c.Preferences().ReduceTransparency {
 		return fill
 	}
@@ -38,22 +40,42 @@ func OpaqueSelection(p *ui.Painter, box ui.Rect, radii [4]float32) {
 }
 
 // ApplyPane draws a Solid Glass pane with the requested backdrop blur and fill.
-func ApplyPane(c *ui.Context, el ui.Element, blur float32, fill ui.Color) {
+func ApplyPane(c *ui.Context, el ui.Element, blur float32, fill sty.Color) {
 	if blur > 0 {
 		el.Material(Pane(blur, fill))
 	} else {
-		el.Background(FlatFill(c, fill))
+		el.Style(sty.Background(func() sty.Color { return FlatFill(c, fill) }))
 	}
 }
 
+// ApplyThemedPane draws a Solid Glass pane whose blur radius and fill resolve
+// dynamically from the active theme on each paint, so theme changes update in
+// place without rebuilding the element.
+func ApplyThemedPane(el ui.Element, spec func(theme.Theme) (blur float32, fill sty.Color)) {
+	el.Material(ThemedPane(spec))
+}
+
+// ApplyThemedPaneFrom draws a Solid Glass pane whose tokens come from read
+// (for example theme.Track(c)), keeping custom theme tokens intact while a
+// window is inactive.
+func ApplyThemedPaneFrom(el ui.Element, read func() theme.Theme, spec func(theme.Theme) (blur float32, fill sty.Color)) {
+	el.Material(themedPane{read: read, spec: spec})
+}
+
+// ThemedPane returns a Solid Glass pane material whose blur radius and fill
+// resolve dynamically from p.Theme() on each paint.
+func ThemedPane(spec func(theme.Theme) (blur float32, fill sty.Color)) ui.Material {
+	return themedPane{spec: spec}
+}
+
 // Pane returns a pane material for a positive backdrop blur radius.
-func Pane(blur float32, fill ui.Color) ui.Material {
+func Pane(blur float32, fill sty.Color) ui.Material {
 	return pane{blur: glass.Blur{Radius: blur}, fill: fill}
 }
 
 type pane struct {
 	blur glass.Blur
-	fill ui.Color
+	fill sty.Color
 }
 
 func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
@@ -61,12 +83,60 @@ func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 	p.FillRadii(r, radii, m.fill)
 }
 
-// FocusInset paints the keyboard focus ring inside a clipped control.
-func FocusInset(el ui.Element, color ui.Color, radius float32) {
-	if !el.FocusVisible() {
+type themedPane struct {
+	read func() theme.Theme
+	spec func(theme.Theme) (blur float32, fill sty.Color)
+}
+
+func (m themedPane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	var t theme.Theme
+	if m.read != nil {
+		t = ui.Untrack(m.read)
+	} else {
+		t = theme.FromUI(p.Theme())
+	}
+	blur, fill := m.spec(t)
+	if blur > 0 {
+		glass.Blur{Radius: blur}.PaintMaterial(p, r, radii)
+		p.FillRadii(r, radii, fill)
 		return
 	}
+	if p.Preferences().ReduceTransparency {
+		bg := p.Theme().Background
+		bg.A = 255
+		fill = fill.Over(bg)
+	}
+	p.FillRadii(r, radii, fill)
+}
+
+// FocusInsetFrom paints the keyboard focus ring inside a clipped control using
+// the active theme from read, so theme changes update in place.
+func FocusInsetFrom(el ui.Element, read func() theme.Theme, radius func(theme.Theme) float32) {
+	ui.Effect(func() { el.FocusVisible(); read(); el.Repaint() })
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !el.FocusVisible() {
+			return
+		}
+		t := ui.Untrack(read)
+		rad := t.ControlRadius
+		if radius != nil {
+			rad = radius(t)
+		}
+		const inset, width = 2, 2
+		if r.W > 2*inset && r.H > 2*inset {
+			box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
+			corner.Stroke(p, box, corner.Uniform(max(0, rad-inset)), width, t.FocusLine)
+		}
+	})
+}
+
+// FocusInset paints the keyboard focus ring inside a clipped control.
+func FocusInset(el ui.Element, color sty.Color, radius float32) {
+	ui.Effect(func() { el.FocusVisible(); el.Repaint() })
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !el.FocusVisible() {
+			return
+		}
 		const inset, width = 2, 2
 		if r.W > 2*inset && r.H > 2*inset {
 			box := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
@@ -81,7 +151,7 @@ func FocusInset(el ui.Element, color ui.Color, radius float32) {
 // without blur.
 type Line struct {
 	X, Y, Blur, Spread float32
-	C                  ui.Color
+	C                  sty.Color
 }
 
 // Draw paints fill, the inner lines and the border of a box r rounded by
@@ -90,13 +160,13 @@ type Line struct {
 // The lines along an edge taper toward their ends by ends, as light gathers
 // where a pane's rounded corners turn away from it; ends of 1 draws them flat,
 // as the stylesheet does.
-func Draw(p *ui.Painter, r ui.Rect, radius, border float32, fill, borderColor ui.Color, insets []Line, ends float32) {
+func Draw(p *ui.Painter, r ui.Rect, radius, border float32, fill, borderColor sty.Color, insets []Line, ends float32) {
 	DrawRadii(p, r, corner.Uniform(radius), border, fill, borderColor, insets, ends)
 }
 
 // DrawRadii paints fill, the inner lines and the border of a box r with four
 // independent continuous-corner radii (TL, TR, BR, BL).
-func DrawRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill, borderColor ui.Color, insets []Line, ends float32) {
+func DrawRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill, borderColor sty.Color, insets []Line, ends float32) {
 	inner := ui.Rect{
 		X: r.X + border, Y: r.Y + border,
 		W: max(r.W-2*border, 0), H: max(r.H-2*border, 0),
@@ -171,13 +241,13 @@ const span float32 = 0.7
 // stroke's width and edges to whole device pixels and never to nothing, while
 // a shadow's spread only moves the box it paints, so half a DIP of it rounds
 // away where a DIP is a pixel.
-func Ring(p *ui.Painter, r ui.Rect, radius, width float32, c ui.Color) {
+func Ring(p *ui.Painter, r ui.Rect, radius, width float32, c sty.Color) {
 	RingRadii(p, r, corner.Uniform(radius), width, c)
 }
 
 // RingRadii paints the hairline round the outside of r with four independent
 // continuous-corner radii (TL, TR, BR, BL).
-func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c ui.Color) {
+func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c sty.Color) {
 	if width <= 0 || c.A == 0 {
 		return
 	}
@@ -186,7 +256,7 @@ func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c ui.C
 	width = max(width, 1/p.Scale())
 	outer := ui.Rect{X: r.X - width, Y: r.Y - width, W: r.W + 2*width, H: r.H + 2*width}
 	if !corner.HasRadius(radii) {
-		p.Stroke(outer, c, 0, width)
+		p.Border(outer, c, width, 0)
 		return
 	}
 	var outerRadii [4]float32
@@ -196,4 +266,17 @@ func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c ui.C
 		}
 	}
 	corner.Stroke(p, outer, outerRadii, width, c)
+}
+
+// GlassValue returns a copy of the native glass configuration for comparison.
+func GlassValue(m ui.Material) (glass.Glass, bool) {
+	switch g := m.(type) {
+	case glass.Glass:
+		return g, true
+	case *glass.Glass:
+		if g != nil {
+			return *g, true
+		}
+	}
+	return glass.Glass{}, false
 }

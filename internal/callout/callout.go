@@ -16,6 +16,7 @@ import (
 	"math"
 	"time"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -268,11 +269,14 @@ type Motion struct {
 	ArrowScale   float32
 }
 
-// Animate advances the dual-channel liquid-popover spring for open/close.
-func Animate(host ui.Element, keyPrefix string, open bool, openDur, closeDur time.Duration, bounce float64) (Motion, bool) {
-	travelKey := keyPrefix + ":travel"
-	sizeKey := keyPrefix + ":size"
+// Animation owns both springs for the lifetime of a callout.
+type Animation struct {
+	open         *ui.Signal[bool]
+	travel, size *ui.Animated
+}
 
+func Animate(visible *ui.Signal[bool], openDur, closeDur time.Duration, bounce float64) *Animation {
+	a := &Animation{visible, ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{})}
 	if openDur <= 0 {
 		openDur = DefaultOpenDuration
 	}
@@ -280,24 +284,35 @@ func Animate(host ui.Element, keyPrefix string, open bool, openDur, closeDur tim
 		closeDur = DefaultCloseDuration
 	}
 
-	travelAnim := ui.Animation{Spring: ui.SpringOptions{Duration: closeDur}}
-	sizeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: max(1, closeDur-closeDur/4)}}
-	if open {
-		travelAnim.Spring = ui.SpringOptions{Duration: openDur, Bounce: bounce}
-		sizeAnim.Spring = ui.SpringOptions{Duration: openDur, Bounce: bounce * 0.65}
+	ui.Watch(visible.Get, func(open, _ bool) {
+		travelAnim := ui.Animation{Spring: ui.SpringOptions{Duration: closeDur}}
+		sizeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: max(1, closeDur-closeDur/4)}}
+		if open {
+			travelAnim.Spring = ui.SpringOptions{Duration: openDur, Bounce: bounce}
+			sizeAnim.Spring = ui.SpringOptions{Duration: openDur, Bounce: bounce * 0.65}
+		}
+
+		target := motion.Bool(open)
+		a.travel.Animate(target, travelAnim)
+		a.size.Animate(target, sizeAnim)
+	})
+	return a
+}
+func (a *Animation) Visible() bool {
+	return a.open.Get() || a.travel.Get() > .008 || a.size.Get() > .008
+}
+func (a *Animation) Progress() float32 {
+	if a == nil {
+		return 0
 	}
-
-	target := motion.Bool(open)
-	travel := host.AnimateTo(travelKey, target, travelAnim)
-	size := host.AnimateTo(sizeKey, target, sizeAnim)
-
+	return a.travel.Get()
+}
+func (a *Animation) Motion() Motion {
+	travel, size := a.travel.Get(), a.size.Get()
 	bloom := smoothstep(0.06, 1.0, size)
 	contentAlpha := smoothstep(0.58, 0.96, bloom)
 	shadowAlpha := smoothstep(0.50, 1.0, size)
 	arrowScale := smoothstep(0.22, 0.85, size)
-
-	animating := !host.Settled(travelKey) || host.Arrived(travelKey) ||
-		!host.Settled(sizeKey) || host.Arrived(sizeKey)
 
 	return Motion{
 		Travel:       travel,
@@ -306,7 +321,7 @@ func Animate(host ui.Element, keyPrefix string, open bool, openDur, closeDur tim
 		ContentAlpha: contentAlpha,
 		ShadowAlpha:  shadowAlpha,
 		ArrowScale:   arrowScale,
-	}, animating
+	}
 }
 
 // Frame is the animated geometry for the current frame.
@@ -404,7 +419,7 @@ type SurfaceOptions struct {
 	Skin         Skin
 	CustomMat    liquid.Material
 	HasCustomMat bool
-	Tint         ui.Color
+	Tint         sty.Color
 	SoftwareLens bool
 	ShadowAlpha  float32
 	Opacity      float32
@@ -447,7 +462,7 @@ func Paint(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts SurfaceOption
 	paintSoftware(p, t, side, fr, opts, alpha)
 }
 
-func paintOpaque(p *ui.Painter, t theme.Theme, side Side, fr Frame, tint ui.Color, alpha float32) {
+func paintOpaque(p *ui.Painter, t theme.Theme, side Side, fr Frame, tint sty.Color, alpha float32) {
 	bg := t.Background
 	bg.A = 255
 	c := t.Popover.Over(bg)
@@ -467,19 +482,19 @@ func paintOpaque(p *ui.Painter, t theme.Theme, side Side, fr Frame, tint ui.Colo
 func paintSoftware(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts SurfaceOptions, alpha float32) {
 	path := Path(fr.Body, fr.Radius, side, fr.TipPos, fr.ArrowW, fr.ArrowH)
 
-	var fill ui.Color
+	var fill sty.Color
 	switch opts.Skin {
 	case SkinLiquid:
 		if t.Dark {
-			fill = ui.Oklch(0.24, 0.004, 260).Alpha(0.76)
+			fill = sty.Oklch(0.24, 0.004, 260).Alpha(0.76)
 		} else {
-			fill = ui.Oklch(0.985, 0.002, 265).Alpha(0.80)
+			fill = sty.Oklch(0.985, 0.002, 265).Alpha(0.80)
 		}
 	case SkinLens, SkinCustom:
 		if t.Dark {
-			fill = ui.Oklch(0.22, 0.004, 260).Alpha(0.78)
+			fill = sty.Oklch(0.22, 0.004, 260).Alpha(0.78)
 		} else {
-			fill = ui.Oklch(0.985, 0.002, 265).Alpha(0.84)
+			fill = sty.Oklch(0.985, 0.002, 265).Alpha(0.84)
 		}
 	default: // SkinSolid
 		fill = t.Popover
@@ -503,9 +518,9 @@ func paintSoftware(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surfa
 	borderCol := t.PopoverEdge
 	if opts.Skin == SkinLens || opts.Skin == SkinLiquid {
 		if t.Dark {
-			borderCol = ui.RGB(255, 255, 255).Alpha(0.22)
+			borderCol = sty.RGB(255, 255, 255).Alpha(0.22)
 		} else {
-			borderCol = ui.RGB(0, 0, 0).Alpha(0.14)
+			borderCol = sty.RGB(0, 0, 0).Alpha(0.14)
 		}
 	}
 	p.StrokePath(path, borderW, borderCol.Alpha(alpha))
@@ -613,4 +628,40 @@ func clamp(v, lo, hi float32) float32 {
 // Abs returns the absolute value of v.
 func Abs(v float32) float32 {
 	return float32(math.Abs(float64(v)))
+}
+
+// Bind keeps placement, hit testing, and the material synchronized with the
+// measured content. The tree stays mounted while the springs retract.
+func (a *Animation) Bind(c *ui.Context, t theme.Theme, panel, canvas ui.Element, anchor func() ui.Rect, side Side, align Align, gap, arrowW, arrowH, radius float32, opts SurfaceOptions) {
+	type pose struct {
+		placement Placement
+		frame     Frame
+		motion    Motion
+	}
+	state := ui.NewMemo(func() pose {
+		win, box := c.Size().Get(), panel.Size().Get()
+		p := ResolvePlacement(anchor(), box.Width, box.Height, win.Width, win.Height, side, SideTop, align, gap, arrowW, arrowH, radius, DefaultWindowMargin)
+		m := a.Motion()
+		return pose{p, MorphFrame(p, radius, m), m}
+	})
+	panel.Style(sty.Dynamic(func() sty.Attr {
+		v := state.Get()
+		box, fr := v.placement.Body, v.frame
+		dx := (fr.Body.X + fr.Body.W/2) - (box.X + box.W/2)
+		dy := (fr.Body.Y + fr.Body.H/2) - (box.Y + box.H/2)
+		insetX, insetY := max(0, (box.W-fr.Body.W)/2), max(0, (box.H-fr.Body.H)/2)
+		base := sty.Of(sty.Left(box.X), sty.Top(box.Y), sty.Translate(dx, dy), sty.Opacity(v.motion.ContentAlpha))
+		if fr.Body == box {
+			return base
+		}
+		return sty.Of(base, sty.ClipInset(sty.Inset{Top: insetY, Right: insetX, Bottom: insetY, Left: insetX, Radius: fr.Radius}))
+	}))
+	inert := func() bool { return !a.open.Get() || state.Get().motion.ContentAlpha < .45 }
+	panel.IgnoreInput(inert).AccessHidden(inert)
+	ui.Effect(func() { state.Get(); canvas.Repaint() })
+	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+		v := state.Get()
+		opts.ShadowAlpha = v.motion.ShadowAlpha
+		Paint(p, t, v.placement.Side, v.frame, opts)
+	})
 }

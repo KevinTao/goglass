@@ -81,7 +81,7 @@ func TestLocalGeometry(t *testing.T) {
 			if drop.W >= a.W {
 				t.Fatalf("missing contraction: %+v", drop)
 			}
-			if a.W == a.H && (!a.Contains(drop.X+drop.W/2, drop.Y+drop.H/2) || drop.H > 2*drop.W) {
+			if a.W == a.H && (!a.Contains(ui.Point{X: drop.X + drop.W/2, Y: drop.Y + drop.H/2}) || drop.H > 2*drop.W) {
 				t.Errorf("icon detached: %+v", drop)
 			}
 		}

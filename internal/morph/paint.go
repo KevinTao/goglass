@@ -2,6 +2,7 @@ package morph
 
 import (
 	"github.com/egoist/mygo/plugins/glass"
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
@@ -42,7 +43,7 @@ func NewSurface(skin Skin, t theme.Theme) Surface {
 
 // FromTrigger keeps the face color through contraction. Only expansion
 // changes it to the menu tint, on either track and during reversals.
-func (s Surface) FromTrigger(f Frame, tint ui.Color) Surface {
+func (s Surface) FromTrigger(f Frame, tint sty.Color) Surface {
 	if tint.A > 0 && f.Growth < 1 {
 		dest := s.Material.Tint
 		if dest.A == 0 {
@@ -56,7 +57,7 @@ func (s Surface) FromTrigger(f Frame, tint ui.Color) Surface {
 // SurfaceOpacity accounts for the original button under the moving face.
 // Solve alpha-over for the missing coverage so the backdrop cannot flash
 // through two fading layers. Glass applies at most 88% of its tint.
-func (f Frame) SurfaceOpacity(tint ui.Color) float32 {
+func (f Frame) SurfaceOpacity(tint sty.Color) float32 {
 	a := min(.88, float32(tint.A)/255)
 	return (1 - f.Source) / (1 - a*f.Source)
 }
@@ -97,7 +98,7 @@ func (f Frame) Paint(p *ui.Painter, t theme.Theme, surface Surface, blur float32
 		if p.Preferences().ReduceTransparency {
 			fill = fill.Over(p.Theme().Background)
 		}
-		face.Draw(p, f.Bounds, f.Radius, 0, fill, ui.Color{}, []face.Line{
+		face.Draw(p, f.Bounds, f.Radius, 0, fill, sty.Color{}, []face.Line{
 			{Y: t.Hairline, C: t.Rim}, {Y: -t.Hairline, C: t.PopoverUnder},
 		}, 1)
 		face.Ring(p, f.Bounds, f.Radius, t.Hairline, t.PopoverEdge)

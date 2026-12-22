@@ -3,6 +3,7 @@ package light
 import (
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -172,7 +173,7 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	tint := spec.Color
 	if tint.A == 0 {
 		// Neutral frosted glass white by default when no tint is supplied.
-		tint = ui.RGB(244, 248, 255)
+		tint = sty.RGB(244, 248, 255)
 	}
 	sec := spec.Secondary
 	hasSec := float32(0)
@@ -198,7 +199,7 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	if spec.AdaptiveRim {
 		adaptiveVal = 1
 	}
-	toVec3 := func(c ui.Color) [3]float32 {
+	toVec3 := func(c sty.Color) [3]float32 {
 		return [3]float32{
 			float32(c.R) / 255.0,
 			float32(c.G) / 255.0,
@@ -375,7 +376,7 @@ func drawRectEdgeShader(p *ui.Painter, r ui.Rect, radii [4]float32, w, mode, pha
 	if spec.Dark {
 		darkVal = 1
 	}
-	toVec3 := func(c ui.Color) [3]float32 {
+	toVec3 := func(c sty.Color) [3]float32 {
 		return [3]float32{
 			float32(c.R) / 255.0,
 			float32(c.G) / 255.0,

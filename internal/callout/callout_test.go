@@ -3,6 +3,7 @@ package callout_test
 import (
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/callout"
@@ -65,9 +66,9 @@ func TestPaintAllSidesSoftwareAndShader(t *testing.T) {
 		for _, softLens := range []bool{false, true} {
 			s := side
 			sl := softLens
-			tt := ui.NewTester(func(c *ui.Context) {
-				th := theme.Resolve(c)
-				ui.Box(c).Fill().Background(ui.RGB(40, 60, 80)).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+				th := theme.Resolve(ui.Current())
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(40, 60, 80))).Draw(func(p *ui.Painter, _ ui.Rect) {
 					body := ui.Rect{X: 80, Y: 80, W: 200, H: 120}
 					tip := float32(130)
 					if s == callout.SideLeft || s == callout.SideRight {

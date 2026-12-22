@@ -14,12 +14,16 @@ import (
 func TestLoadingControlsReduceMotion(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		role ui.Role
-		view func(*ui.Context)
+		role ui.AccessRole
+		view func()
 	}{
-		{"Saving", ui.RoleButton, func(c *ui.Context) { button.New(c, "Saving", button.Loading(true)) }},
-		{"Pending", ui.RoleRadio, func(c *ui.Context) {
-			segmented.New(c, 0, segmented.Labels("Current", "Pending"), segmented.Pending(1))
+		{"Saving", ui.RoleButton, func() {
+
+			button.New("Saving", button.Loading(true))
+		}},
+		{"Pending", ui.RoleRadio, func() {
+
+			segmented.New(ui.NewSignal(0), segmented.Labels("Current", "Pending"), segmented.Pending(1))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

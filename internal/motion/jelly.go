@@ -67,36 +67,34 @@ func Soft(v, limit float32) float32 {
 	return sign * limit * (1 - 1/(v*0.55/limit+1))
 }
 
-// PressBloom animates a pressed indicator's or knob's bloom factor in
-// [-0.25, 1.15] (0 at rest, 1 when bloomed), using Bloom on press and
-// BloomBack on release.
-func PressBloom(el ui.Element, key string, active bool) float32 {
-	if !el.Valid() {
-		return 0
-	}
-	target := float32(0)
-	anim := BloomBack
-	if active {
-		target = 1
-		anim = Bloom
-	}
-	v := el.AnimateTo(key, target, anim)
-	return min(max(v, -0.25), 1.15)
+// PressBloom follows a press on the moving indicator. Stop the forward
+// velocity on release so it can shrink immediately, even during ease-in.
+func PressBloom(active func() bool) *ui.Animated {
+	x := ui.NewAnimated(0, Bloom)
+	ui.Watch(active, func(down, _ bool) {
+		if down {
+			x.Animate(1, Bloom)
+		} else {
+			if x.Velocity() > 0 {
+				x.Stop()
+			}
+			x.Animate(0, BloomBack)
+		}
+	})
+	return x
 }
 
-// BarScale animates a navigation bar's lift scale toward pressedScale while
-// active and springs it back to 1 on release using BarLift / BarLiftBack.
-func BarScale(el ui.Element, key string, active bool, pressedScale float32) float32 {
-	if !el.Valid() {
-		return 1
-	}
-	target := float32(1)
-	anim := BarLiftBack
-	if active {
-		target = pressedScale
-		anim = BarLift
-	}
-	return el.AnimateTo(key, target, anim)
+// BarScale applies the navigation bar's lift and release springs.
+func BarScale(active func() bool, pressedScale float32) *ui.Animated {
+	x := ui.NewAnimated(1, BarLift)
+	ui.Watch(active, func(down, _ bool) {
+		if down {
+			x.Animate(pressedScale, BarLift)
+		} else {
+			x.Animate(1, BarLiftBack)
+		}
+	})
+	return x
 }
 
 // DeformSpec configures velocity-driven soft-body stretch and lean for sliding

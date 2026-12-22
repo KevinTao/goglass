@@ -5,6 +5,7 @@ import (
 	"image"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/liquid"
@@ -26,9 +27,10 @@ func TestMorphRimContinuityAtSeparation(t *testing.T) {
 						ExcludeAnchor: true,
 						Dispersion:    0.18,
 					}
-					tt := ui.NewTesterWith(func(c *ui.Context) {
-						ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-							p.Fill(r, ui.RGB(20, 20, 24), 0)
+					tt := ui.NewTesterWith(func() {
+
+						ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+							p.Fill(r, sty.RGB(20, 20, 24), 0)
 							m.Paint(p)
 						})
 					}, 220, 180, ui.TesterOptions{Dark: dark})
@@ -68,7 +70,7 @@ func renderMorph(t *testing.T, merge, anchorAlpha float32, softwareLens bool) *i
 	return renderMorphFrame(t, liquid.Morph{
 		Material: liquid.Material{
 			Style:        liquid.Regular,
-			Tint:         ui.RGBA(40, 120, 255, 180),
+			Tint:         sty.RGBA(40, 120, 255, 180),
 			Refraction:   30,
 			Bezel:        16,
 			Specular:     true,
@@ -85,9 +87,10 @@ func renderMorph(t *testing.T, merge, anchorAlpha float32, softwareLens bool) *i
 
 func renderMorphFrame(t *testing.T, m liquid.Morph) *image.RGBA {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, ui.RGB(20, 20, 24), 0)
+	tt := ui.NewTester(func() {
+
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, sty.RGB(20, 20, 24), 0)
 			m.Paint(p)
 		})
 	}, 220, 180)
@@ -114,7 +117,7 @@ func TestMorphRootMatchesFacingEdge(t *testing.T) {
 			m := liquid.Morph{
 				Material: liquid.Material{
 					Style:        liquid.Regular,
-					Tint:         ui.RGBA(40, 120, 255, 220),
+					Tint:         sty.RGBA(40, 120, 255, 220),
 					SoftwareLens: tc.lens,
 				},
 				From:          ui.Rect{X: 32, Y: 20, W: 136, H: 34},
@@ -183,7 +186,7 @@ func TestMorphNeckNarrowsAndRecoilsBetweenParallelEdges(t *testing.T) {
 			m := liquid.Morph{
 				Material: liquid.Material{
 					Style:        liquid.Regular,
-					Tint:         ui.RGBA(40, 120, 255, 220),
+					Tint:         sty.RGBA(40, 120, 255, 220),
 					SoftwareLens: tc.softwareLens,
 				},
 				From:          ui.Rect{X: 24, Y: 18, W: 152, H: 34},
@@ -293,7 +296,7 @@ func TestMorphSoftwarePath(t *testing.T) {
 // a software painter (SoftwareLens remains false).
 func TestMorphGroupBlendUsesFacingWidth(t *testing.T) {
 	m := liquid.Morph{
-		Material:      liquid.Material{Style: liquid.Regular, Tint: ui.RGBA(40, 120, 255, 220)},
+		Material:      liquid.Material{Style: liquid.Regular, Tint: sty.RGBA(40, 120, 255, 220)},
 		From:          ui.Rect{X: 24, Y: 18, W: 152, H: 34},
 		FromRadii:     [4]float32{12, 12, 12, 12},
 		To:            ui.Rect{X: 14, Y: 74, W: 180, H: 70},

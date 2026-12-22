@@ -7,6 +7,7 @@ package lifted
 import (
 	"math"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/liquid"
@@ -24,7 +25,7 @@ type Geometry struct {
 // centre of its local box.
 type Placement struct {
 	// Transform maps host-local coordinates to the window.
-	Transform        ui.Transform
+	Transform        ui.Matrix
 	CenterX, CenterY float32
 	// The affine these were built from: (x, y) ↦ (A·x + C·y + X, B·x + D·y + Y).
 	A, B, C, D, X, Y float32
@@ -96,7 +97,7 @@ type OverlaySpec struct {
 	Lean    float32
 	Pane    ui.Material
 	Shadow  bool
-	Shade   ui.Color
+	Shade   sty.Color
 	// ShadowY, ShadowBlur and ShadowAlpha override values derived from Bloom
 	// when they are nonzero.
 	ShadowY     float32
@@ -109,7 +110,15 @@ type OverlaySpec struct {
 // samples the foreground content cleanly. The lens geometry is resolved and
 // mapped to the window at paint time so it stays aligned with its host while
 // ancestors scroll or animate their transforms.
-func PaintOverlay(c *ui.Context, spec OverlaySpec) {
+func PaintOverlay(spec OverlaySpec) {
+	ui.Overlay(func() { overlayCanvas().Draw(func(p *ui.Painter, _ ui.Rect) { Paint(p, spec) }) })
+}
+
+func overlayCanvas() ui.Element {
+	return ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(sty.Fill), sty.Height(sty.Fill)).PassThrough(true)
+}
+
+func Paint(p *ui.Painter, spec OverlaySpec) {
 	bloom := min(max(spec.Bloom, 0), 1)
 	_, isLiquid := spec.Pane.(liquid.Material)
 	lm := liquid.LiftedLens(spec.Pane, bloom)
@@ -126,35 +135,31 @@ func PaintOverlay(c *ui.Context, spec OverlaySpec) {
 		shadowAlpha = 0.32 * bloom
 	}
 
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
-			if !isLiquid && !p.Accelerated() {
-				return
-			}
-			if spec.Resolve == nil {
-				return
-			}
-			geo, ok := spec.Resolve()
-			if !ok || geo.Box.W <= 0 || geo.Box.H <= 0 {
-				return
-			}
-			place, ok := PlacementOf(geo.Host, geo.Box)
-			if !ok {
-				return
-			}
-			shadowRadius := max(geo.Radii[0], geo.Radii[1], geo.Radii[2], geo.Radii[3])
-			paint := func() {
-				if spec.Shadow {
-					p.Shadow(geo.Box, shadowRadius, 0, shadowY, shadowBlur, -2, spec.Shade.Alpha(shadowAlpha))
-				}
-				lm.PaintMaterial(p, geo.Box, geo.Radii)
-			}
-			draw := func() { p.Transform(place.Transform, 0, 0, paint) }
-			if spec.Lean != 0 {
-				p.Transform(ui.Skewing(spec.Lean, 0), place.CenterX, place.CenterY, draw)
-			} else {
-				draw()
-			}
-		})
-	})
+	if !isLiquid && !p.Accelerated() {
+		return
+	}
+	if spec.Resolve == nil {
+		return
+	}
+	geo, ok := spec.Resolve()
+	if !ok || geo.Box.W <= 0 || geo.Box.H <= 0 {
+		return
+	}
+	place, ok := PlacementOf(geo.Host, geo.Box)
+	if !ok {
+		return
+	}
+	shadowRadius := max(geo.Radii[0], geo.Radii[1], geo.Radii[2], geo.Radii[3])
+	paint := func() {
+		if spec.Shadow {
+			p.Shadow(geo.Box, shadowRadius, 0, shadowY, shadowBlur, -2, spec.Shade.Alpha(shadowAlpha))
+		}
+		lm.PaintMaterial(p, geo.Box, geo.Radii)
+	}
+	draw := func() { p.Transform(place.Transform.Around(0, 0), paint) }
+	if spec.Lean != 0 {
+		p.Transform(ui.Skewing(spec.Lean, 0).Around(place.CenterX, place.CenterY), draw)
+	} else {
+		draw()
+	}
 }
