@@ -23,6 +23,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -424,7 +425,7 @@ func New(opts ...Option) Card {
 			p.Fill(r, t.Hover.Alpha(.5*hover), rad)
 		}
 		if drawEdge {
-			drawFinish(p, r, t, rad, !cfg.lightSet, lightPtr())
+			face.PanelEdge(p, r, corner.Uniform(rad), t, !cfg.lightSet, lightPtr())
 		}
 		gs, gx, gy := glowAt()
 		if gs <= .004 {
@@ -529,20 +530,8 @@ func Pane(t theme.Theme) ui.Material {
 // ThemedEdge when the element should follow theme changes in place.
 func Edge(t theme.Theme, radius float32) func(p *ui.Painter, r ui.Rect) {
 	return func(p *ui.Painter, r ui.Rect) {
-		drawFinish(p, r, t, radius, true, light.PointerState{})
+		face.PanelEdge(p, r, corner.Uniform(radius), t, true, light.PointerState{})
 	}
-}
-
-func drawFinish(p *ui.Painter, r ui.Rect, t theme.Theme, radius float32, reflect bool, pointer light.PointerState) {
-	edge, ends := t.Edge, float32(1)
-	if reflect {
-		edge, ends = face.SolidRim(p, r, radius, t, pointer, edge)
-	}
-	face.Draw(p, r, radius, 0, sty.Color{}, sty.Color{}, []face.Line{
-		{Y: t.Hairline, C: t.Rim},
-		{Spread: t.Hairline, C: t.Inner},
-	}, ends)
-	face.Ring(p, r, radius, t.Hairline, edge)
 }
 
 type glowBoxer interface {

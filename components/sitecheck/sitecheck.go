@@ -144,9 +144,9 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 		}
 		tint := accent.Alpha(0.08)
 		face.Draw(p, r, t.ControlRadius, t.Hairline, fill, sty.Transparent, nil, 1)
-		face.Draw(p, r, t.ControlRadius, t.Hairline, tint, t.Edge, []face.Line{
+		face.Control(p, r, t.ControlRadius, t.Hairline, tint, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.ControlRim},
-		}, 1)
+		}, t)
 	}
 
 	switch cfg.skin {

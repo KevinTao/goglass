@@ -1407,11 +1407,7 @@ func (b *Sidebar) paintOverhangOverlay(p *ui.Painter, rail ui.Element, t theme.T
 func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted, overhangOverlay bool) {
 	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		trayR := corner.Uniform(m.radius)
-		face.DrawRadii(p, r, trayR, 0, sty.Color{}, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-			{Spread: t.Hairline, C: t.Inner},
-		}, 1)
-		face.RingRadii(p, r, trayR, t.Hairline, t.Edge)
+		face.TrayEdge(p, r, trayR, t)
 	}
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
@@ -1475,26 +1471,7 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 				pillFill = sty.Oklch(1, 0, 0).Alpha(0.14)
 				pillRim = t.Rim
 			}
-			face.DrawRadii(p, box, radii, t.Hairline, pillFill.Alpha(fillAlpha), t.Edge,
-				[]face.Line{{Y: t.Hairline, C: pillRim}}, 1)
-			if g > 0.01 {
-				topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
-				if t.Dark {
-					topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
-				}
-				corner.Clip(p, box, radii, func() {
-					p.FillGradient(box, ui.LinearGradient{
-						Angle: 180,
-						Stops: []ui.GradientStop{
-							{Color: sty.RGB(255, 255, 255).Alpha(topSheen * g), At: 0},
-							{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * g), At: 0.36},
-							{Color: sty.Transparent, At: 0.62},
-							{Color: sty.RGB(255, 255, 255).Alpha(botBounce * g), At: 1},
-						},
-					}, 0)
-				})
-				corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*g))
-			}
+			face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, g)
 		default:
 			if opaqueSelection {
 				face.OpaqueSelection(p, box, radii)
@@ -1526,7 +1503,11 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 				},
 			}, 0)
 		})
-		corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), rim.Alpha(a))
+		// Preserve the light rail's selection contrast. On dark Solid
+		// glass the contact edge must stay visible around the highlight.
+		if activeSkin != skinSolid || !t.Dark {
+			corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), rim.Alpha(a))
+		}
 	}
 }
 

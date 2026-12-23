@@ -231,6 +231,16 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	})
 }
 
+// KageSharpRim gives rectangular panes and arrow contours the same
+// one-pixel coverage and upper-left reflection with a weaker return.
+const KageSharpRim = `
+func sharpRim(t, width float, n, light vec2) vec2 {
+	band := clamp(0.5+(width-t)*pixelScale(), 0, 1)
+	facing := max(dot(n, light), -0.72*dot(n, light))
+	return vec2(band, 0.30+0.70*facing+0.55*n.y*n.y)
+}
+`
+
 // specularGlassShader renders restrained glassmorphism edge specular & inward
 // frosted diffusion strictly inside a continuous-corner squircle.
 var specularGlassShader = shader.MustCompile(`package main
@@ -250,7 +260,7 @@ var Dark float
 var AdaptiveRim float
 var Pointer vec3
 var SharpRim bool
-` + corner.KageShapeField + kageSchlick + `
+` + corner.KageShapeField + kageSchlick + KageSharpRim + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
@@ -308,8 +318,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	if SharpRim {
 		// Cover the hairline with a single pixel of antialiasing. The
 		// horizontal shoulders catch more light, without widening the rim.
-		rimBand = clamp(0.5+(RimWidth-t)*pixelScale(), 0, 1)
-		rimFacing += 0.55*n.y*n.y
+		sharp := sharpRim(t, RimWidth, n, l1)
+		rimBand = sharp.x
+		rimFacing = sharp.y
 	} else if !RimOnly {
 		proj1 := smoothstep(-0.35, 1.0, dot(pNorm, l1))
 		proj2 := smoothstep(-0.35, 1.0, dot(pNorm, l2))

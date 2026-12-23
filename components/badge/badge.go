@@ -325,7 +325,7 @@ func New[V ui.StringValue](caption V, opts ...Option) Badge {
 		if rim.A > 0 {
 			insets = []face.Line{{Y: t.Hairline, C: rim}}
 		}
-		face.Draw(p, r, radiusFor(t), t.Hairline, fill, border, insets, 1)
+		face.Control(p, r, radiusFor(t), t.Hairline, fill, border, insets, t)
 	})
 
 	el.Children(func() {

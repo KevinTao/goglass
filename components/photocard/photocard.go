@@ -26,7 +26,7 @@
 //     corner badge overlays, paired with adaptive Fresnel edge lighting.
 //   - Solid: scroll-safe darkroom micro-glass with zero backdrop-filter on the
 //     card body (restrained smoked tint, 1px top specular hairline, outer
-//     hairline border), reserving backdrop blur strictly for corner badges.
+//     hairline border) and zero-blur corner badges.
 //
 // In all skins the photo viewport itself stays untouched (zero scale, zero
 // filter, zero blur) so sharpness and framing inspection remain 100% accurate.
@@ -42,6 +42,7 @@ import (
 
 	"github.com/kevintao/goglass/components/badge"
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/motion"
@@ -883,11 +884,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 					},
 				}, outerRadius)
 			}
-			if rim.A > 0 && r.W > outerRadius*1.5 {
-				insetX := outerRadius * 0.65
-				p.Fill(ui.Rect{X: r.X + insetX, Y: r.Y + t.Hairline, W: r.W - 2*insetX, H: t.Hairline}, rim, 0)
-			}
-			p.Border(r, edge, t.Hairline, outerRadius)
+			face.FlatEdge(p, r, outerRadius, t, rim, edge)
 		}
 
 		// Pointer-following micro-glow on frame & bottom .photo-info strip.
@@ -906,7 +903,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 	//   - LightAuto (default):
 	//       * Lens skin renders its restrained Fresnel + SpecularTint lighting
 	//         natively inside liquid.Material when selected.
-	//       * Solid / Liquid skins fall back to a tight 2 DIP Specular rim when
+	//       * Solid uses a tinted hairline and Liquid a 2 DIP Specular rim when
 	//         selected so all skins share the same restrained selected-only look.
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		th := p.Theme()
@@ -1097,9 +1094,8 @@ func paintPerimeterLight(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme
 		return
 	}
 
-	// LightAuto fallback for Solid / Liquid skins: tight 2 DIP Fresnel Specular
-	// rim shown ONLY when selected. (Lens skin renders this natively via
-	// liquid.Material's Fresnel + SpecularTint + AdaptiveRim shader.)
+	// Automatic selection stays on the existing contour. Solid photo
+	// grids must not allocate a backdrop pass for each selected frame.
 	if sel <= 0.01 || ui.Untrack(cfg.resolveSkin) == skinLens {
 		return
 	}
@@ -1107,6 +1103,10 @@ func paintPerimeterLight(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme
 	intensity := float32(0.78) * sel
 	if cfg.lightIntensity > 0 {
 		intensity = cfg.lightIntensity * sel
+	}
+	if ui.Untrack(cfg.resolveSkin) == skinSolid && cfg.lightAngle == 0 && cfg.lightSpread == 0 {
+		p.Border(r, selColor.Alpha(min(intensity, 1)), max(t.Hairline, 1/p.Scale()), radius)
+		return
 	}
 	angle := cfg.lightAngle
 	if angle == 0 {
@@ -1258,7 +1258,7 @@ func buildSolidTextBadge(readTheme func() theme.Theme, m metrics, label func() s
 		t := ui.Untrack(readTheme)
 		rad := r.H / 2
 		p.Fill(r, fill, rad)
-		p.Border(r, border, t.Hairline, rad)
+		face.FlatEdge(p, r, rad, t, border, border)
 	})
 	el.Children(func() {
 		ui.Text(label).Style(sty.FontSize(font), sty.FontWeight(500), sty.TextColor(textCol), sty.SingleLine(true))
@@ -1286,7 +1286,7 @@ func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, icon *ui.SVG, 
 		}
 		rad := r.H / 2
 		p.Fill(r, fill, rad)
-		p.Border(r, border, t.Hairline, rad)
+		face.FlatEdge(p, r, rad, t, border, border)
 	})
 	el.Children(func() {
 		ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.TextColor(iconCol), sty.Shrink(0))

@@ -267,7 +267,7 @@ func New[V ui.StringValue](title V, opts ...Option) Alert {
 			bg.A = 255
 			fill = fill.Over(bg)
 		}
-		face.Draw(p, r, t.Radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+		face.Control(p, r, t.Radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, t)
 	})
 
 	el.Children(func() {

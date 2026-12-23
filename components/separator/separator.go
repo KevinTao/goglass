@@ -10,6 +10,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
@@ -179,16 +180,16 @@ type config struct {
 	animated        bool
 }
 
-func (cfg config) lineColors(t theme.Theme) (sty.Color, sty.Color) {
+func (cfg config) lineColors(t theme.Theme) (sty.Color, sty.Color, float32) {
 	if cfg.skin != nil {
 		switch cfg.skin() {
 		case theme.SkinLiquid:
-			return t.Border.Alpha(.72), t.Rim.Alpha(.78)
+			return t.Border.Alpha(.72), t.Rim.Alpha(.78), 1
 		case theme.SkinLens:
-			return t.Edge, t.Rim
+			return t.Edge, t.Rim, 1
 		}
 	}
-	return t.Border, t.Rim.Alpha(.5)
+	return t.Border, t.Rim.Alpha(.5), face.ControlEnds
 }
 
 // Separator is a built separator element.
@@ -231,12 +232,13 @@ func New(opts ...Option) Separator {
 		}
 		ptr := light.Track(el, mode == light.Pointer)
 		var edge, rim sty.Color
-		ui.Effect(func() { edge, rim = cfg.lineColors(readTheme()); el.Repaint() })
+		var ends float32
+		ui.Effect(func() { edge, rim, ends = cfg.lineColors(readTheme()); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			w := max(t.Hairline, 1/p.Scale())
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, edge, 0)
-			p.Fill(ui.Rect{X: r.X + w, Y: r.Y, W: w, H: r.H}, rim, 0)
+			face.Glint(p, ui.Rect{X: r.X + w, Y: r.Y, W: w, H: r.H}, 0, rim, ends)
 			if mode != light.None {
 				x := r.X + w*0.5
 				light.DrawLine(p, x, r.Y, x, r.Y+r.H, light.Spec{
@@ -305,12 +307,13 @@ func drawLine(readTheme func() theme.Theme, cfg config, mode light.Mode, lightCo
 	el := ui.Box().Style(sty.Height(func() float32 { return 2 * readTheme().Hairline }), sty.Shrink(0))
 	ptr := light.Track(el, mode == light.Pointer)
 	var edge, rim sty.Color
-	ui.Effect(func() { edge, rim = cfg.lineColors(readTheme()); el.Repaint() })
+	var ends float32
+	ui.Effect(func() { edge, rim, ends = cfg.lineColors(readTheme()); el.Repaint() })
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		h := max(t.Hairline, 1/p.Scale())
 		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}, edge, 0)
-		p.Fill(ui.Rect{X: r.X, Y: r.Y + h, W: r.W, H: h}, rim, 0)
+		face.Glint(p, ui.Rect{X: r.X, Y: r.Y + h, W: r.W, H: h}, 0, rim, ends)
 		if mode != light.None {
 			y := r.Y + h*0.5
 			light.DrawLine(p, r.X, y, r.X+r.W, y, light.Spec{

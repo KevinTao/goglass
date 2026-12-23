@@ -95,3 +95,32 @@ func TestPaintAllSidesSoftwareAndShader(t *testing.T) {
 		}
 	}
 }
+
+func TestSolidArrowJoinsBody(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		for _, shader := range []bool{false, true} {
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(180, 180, 180))).Draw(func(p *ui.Painter, _ ui.Rect) {
+					callout.Paint(p, theme.Dark(), callout.SideBottom, callout.Frame{
+						Body: ui.Rect{X: 12, Y: 24, W: 96, H: 44}, Radius: 10, TipPos: 60, ArrowW: 24, ArrowH: 10, OuterAlpha: 1,
+					}, callout.SurfaceOptions{Skin: callout.SkinSolid, SoftwareLens: shader})
+				})
+			}, 120, 80)
+			tt.SetScale(float32(scale))
+			tt.Frame()
+			img := tt.Image()
+			at := func(y int) int { return int(img.RGBAAt(60*scale, y).R) }
+			body := at(40 * scale)
+			if at(11*scale) != 180 || body >= 160 {
+				t.Errorf("%dx shader=%v: background %d, body %d", scale, shader, at(11*scale), body)
+			}
+			for y := 21 * scale; y <= 27*scale; y++ {
+				if d := at(y) - body; d > 3 || d < -3 {
+					t.Errorf("%dx shader=%v: seam at y=%d, arrow=%d body=%d", scale, shader, y, at(y), body)
+					break
+				}
+			}
+			tt.Close()
+		}
+	}
+}

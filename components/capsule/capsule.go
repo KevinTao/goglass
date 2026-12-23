@@ -598,10 +598,10 @@ func drawCapsule(
 	radii := corner.Capsule(r.W, r.H)
 	reduceTransparency := p.Preferences().ReduceTransparency
 	if !hasMaterial || reduceTransparency {
-		face.DrawRadii(p, r, radii, t.Hairline, t.Muted, t.Edge, []face.Line{
+		face.ControlRadii(p, r, radii, t.Hairline, t.Muted, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.WellShade},
 			{Y: -t.Hairline, C: t.WellRim},
-		}, 1)
+		}, t)
 	}
 	if level > 0 {
 		// Leave a hairline of the well visible between the wave and the shell.

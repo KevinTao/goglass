@@ -198,9 +198,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 				return
 			}
 			t := ui.Untrack(readTheme)
-			face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-			}, 1)
+			face.FrameEdge(p, r, radiusFor(t), t)
 		})
 	}
 

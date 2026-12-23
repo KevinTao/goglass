@@ -712,6 +712,17 @@ func (b *Button) build(m metrics) {
 	follow.Apply(b.c, el, el, opts)
 }
 
+func (b *Button) drawSolid(p *ui.Painter, r ui.Rect, t theme.Theme, radius float32, s style, fill, edge sty.Color) {
+	if b.cfg.edgeEnds == face.ControlEnds && b.cfg.edge > 0 {
+		face.Control(p, r, radius, s.border, fill, edge, s.insets, t)
+		face.ControlRing(p, r, radius, t, s.ring)
+		return
+	}
+	// Keep explicit edge profiles, including a completely flat face.
+	face.Draw(p, r, radius, s.border, fill, edge, s.insets, b.cfg.edgeEnds)
+	face.Ring(p, r, radius, t.Hairline, s.ring)
+}
+
 func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
@@ -793,8 +804,7 @@ func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool]
 				color = color.Over(bg)
 			}
 		}
-		face.Draw(p, r, rad, s.border, color, border.Peek(), s.insets, b.cfg.edgeEnds)
-		face.Ring(p, r, rad, t.Hairline, s.ring)
+		b.drawSolid(p, r, t, rad, s, color, border.Peek())
 		if getGlow != nil {
 			gs, gx, gy := getGlow()
 			inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
@@ -1051,8 +1061,7 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 				bg.A = 255
 				color = color.Over(bg)
 			}
-			face.Draw(p, r, rad, s.border, color, border.Peek(), s.insets, b.cfg.edgeEnds)
-			face.Ring(p, r, rad, t.Hairline, s.ring)
+			b.drawSolid(p, r, t, rad, s, color, border.Peek())
 			if getGlow != nil {
 				gs, gx, gy := getGlow()
 				inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}

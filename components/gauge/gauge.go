@@ -1861,10 +1861,10 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 			{Y: t.Hairline, C: t.Rim.Alpha(0.6)},
 		}, 1)
 	default:
-		face.Draw(p, box, g.hubR, t.Hairline, t.Popover.Alpha(0.97), t.Edge, []face.Line{
+		face.Control(p, box, g.hubR, t.Hairline, t.Popover.Alpha(0.97), t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(0.75)},
 			{Y: -t.Hairline, C: t.Shade.Alpha(0.18)},
-		}, 1)
+		}, t)
 	}
 	dot := max(2.4, g.hubR*0.3)
 	p.Fill(ui.Rect{X: cx - dot, Y: cy - dot, W: 2 * dot, H: 2 * dot}, tint.Alpha(0.92), dot)

@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/light"
 	"github.com/kevintao/goglass/internal/optics"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -36,7 +37,7 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 	}
 	if opts.Skin == SkinSolid {
 		blur = t.Blur
-		refraction = 4
+		refraction = 0
 		bezel = min(8, max(2, 0.14*shortSide))
 	} else if opts.Skin == SkinLiquid {
 		blur = 18
@@ -100,7 +101,7 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 	fresnel := min(max(mat.Fresnel, 0), 1)
 	dispersion := min(max(mat.Dispersion, 0), 1)
 	if opts.Skin == SkinSolid {
-		fresnel = 0.25
+		fresnel = 0
 		dispersion = 0
 	}
 
@@ -167,6 +168,8 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 			"Light":         []float32{lx, ly},
 			"Tint":          tint,
 			"SolidFill":     solidFill,
+			"Solid":         opts.Skin == SkinSolid,
+			"Hairline":      max(t.Hairline, 1/p.Scale()),
 			"MasterAlpha":   alpha,
 			"HighContrast":  boolFloat(p.Preferences().HighContrast),
 			"Outline":       p.Theme().Text,
@@ -256,10 +259,12 @@ var Shade float
 var Light vec2
 var Tint vec4
 var SolidFill vec4
+var Solid bool
+var Hairline float
 var MasterAlpha float
 var HighContrast float
 var Outline vec4
-` + corner.KageShapeField + optics.KageToneFuncs + `
+` + corner.KageShapeField + light.KageSharpRim + optics.KageToneFuncs + `
 
 func sdTriangleIsosceles(p vec2, q vec2) float {
 	px := abs(p.x)
@@ -392,7 +397,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	px := t * pixelScale()
-	if Rim > 0 {
+	if Solid {
+		// The signed distance includes the arrow, so there is no seam
+		// where it meets the straight edge.
+		sharp := sharpRim(t, Hairline, n, Light)
+		lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+		bright := smoothstep(0.62, 0.96, lum)
+		c = mix(c, vec3(1), sharp.x*sharp.y*Rim*0.42*(1.0-0.44*bright))
+		c *= 1.0-sharp.x*bright*Shade*0.18
+	} else if Rim > 0 {
 		f1 := max(dot(n, Light), 0)
 		f2 := max(dot(n, -Light), 0)
 		facing := max(f1, f2*0.62)

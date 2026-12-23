@@ -735,11 +735,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 					if cfg.skin == skinSolid && mergeK <= 0.5 && !p.Preferences().ReduceTransparency {
 						faceAlpha := smoothstep(0.45, 1, bloom)
 						if faceAlpha > 0.01 {
-							face.Draw(p, curRect, curR, 0, sty.Color{}, sty.Color{}, []face.Line{
-								{Y: t.Hairline, C: t.Rim.Alpha(faceAlpha)},
-								{Y: -t.Hairline, C: t.PopoverUnder.Alpha(faceAlpha)},
-							}, 1)
-							face.Ring(p, curRect, curR, t.Hairline, t.PopoverEdge.Alpha(faceAlpha))
+							face.PopoverEdgeAlpha(p, curRect, curR, t, t.PopoverEdge, faceAlpha)
 						}
 					}
 				})

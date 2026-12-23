@@ -541,7 +541,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
+			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -581,7 +581,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				fill = fill.Over(bg)
 			}
 			gs, gx, gy := light()
-			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
+			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -885,8 +885,8 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 				}
 				return
 			}
-			face.DrawRadii(p, box, radii, 0, fade(t.State, show), sty.Transparent,
-				[]face.Line{{Y: t.Hairline, C: fade(t.StateRim, show)}}, 1)
+			face.ControlRadii(p, box, radii, 0, fade(t.State, show), sty.Transparent,
+				[]face.Line{{Y: t.Hairline, C: fade(t.StateRim, show)}}, t)
 			face.RingRadii(p, box, radii, t.Hairline, fade(t.StateEdge, show))
 		})
 	})

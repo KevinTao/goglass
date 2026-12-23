@@ -388,9 +388,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 			return
 		}
 		t := ui.Untrack(readTheme)
-		face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-		}, 1)
+		face.FrameEdge(p, r, radiusFor(t), t)
 	})
 
 	data := ui.NewSignalFunc(rows, func(a, b []Row) bool { return false })
@@ -1319,7 +1317,7 @@ func drawCheckbox(readTheme func() theme.Theme, checked, indeterminate, disabled
 		fillMix := fill.Peek()
 		bg := t.Control.MixOklab(t.Progress, fillMix)
 		border := t.Border.MixOklab(t.Progress, fillMix)
-		face.Draw(p, r, 4.5, t.Hairline, bg, border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+		face.Control(p, r, 4.5, t.Hairline, bg, border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 		if partial() && !checked() {
 			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + r.H/2 - 0.9, W: r.W - 8, H: 1.8}, t.PrimaryText, 1)
 		} else if checked() {
@@ -1370,6 +1368,11 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 	if p.Preferences().ReduceTransparency {
 		face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.24*bloom), t.Progress.Alpha(0.65*bloom),
 			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(bloom)}}, 1)
+		return
+	}
+	if ui.Untrack(cfg.resolveSkin) == skinSolid {
+		face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
+			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)
 		return
 	}
 	corner.Fill(p, box, radii, t.Control.Alpha(0.16*bloom))

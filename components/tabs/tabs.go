@@ -980,22 +980,12 @@ func (b *Tabs) drawTrayLines(p *ui.Painter, r ui.Rect, t theme.Theme, barR [4]fl
 		return
 	}
 	corner.Clip(p, r, barR, func() {
+		h := max(t.Hairline, 1/p.Scale())
 		switch b.cfg.side {
 		case Top:
-			h := t.Hairline
-			if s := p.Scale(); s > 0 {
-				h = max(h, 1/s)
-			}
-			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, t.WellRim, 0)
+			face.Glint(p, ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, 0, t.WellRim, face.ControlEnds)
 		case Bottom:
-			p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 3}, ui.LinearGradient{
-				Angle: 180, // down from the lip
-				Stops: []ui.GradientStop{
-					{Color: t.WellShade, At: 0},
-					{Color: t.WellShade.Alpha(float32(t.WellShade.A) / 255 * 0.35), At: 0.5},
-					{Color: sty.Transparent, At: 1},
-				},
-			}, 0)
+			face.Glint(p, ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}, 0, t.WellShade, face.ControlEnds)
 		}
 	})
 }
@@ -1026,11 +1016,7 @@ func paneRadii(box, bar ui.Rect, m metrics, s *state, side Side, capsule bool, s
 func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted bool) {
 	barR := barRadii(b.cfg.side, m.radius)
 	if ui.Untrack(b.cfg.resolveSkin) == skinSolid && b.cfg.side == Floating {
-		face.DrawRadii(p, r, barR, 0, sty.Color{}, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-			{Spread: t.Hairline, C: t.Inner},
-		}, 1)
-		face.RingRadii(p, r, barR, t.Hairline, t.Edge)
+		face.TrayEdge(p, r, barR, t)
 	}
 	if !s.ready || s.w <= 0 || s.h <= 0 {
 		return
@@ -1068,25 +1054,7 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 					pillFill = sty.Oklch(1, 0, 0).Alpha(0.14)
 					pillRim = t.Rim
 				}
-				face.DrawRadii(p, box, radii, t.Hairline, pillFill.Alpha(fillAlpha), t.Edge, []face.Line{{Y: t.Hairline, C: pillRim}}, 1)
-				if bloom > 0.01 {
-					topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
-					if t.Dark {
-						topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
-					}
-					corner.Clip(p, box, radii, func() {
-						p.FillGradient(box, ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * bloom), At: 0},
-								{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * bloom), At: 0.36},
-								{Color: sty.Transparent, At: 0.62},
-								{Color: sty.RGB(255, 255, 255).Alpha(botBounce * bloom), At: 1},
-							},
-						}, 0)
-					})
-					corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*bloom))
-				}
+				face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, bloom)
 			default:
 				if opaqueSelection {
 					face.OpaqueSelection(p, box, radii)

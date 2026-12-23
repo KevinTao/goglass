@@ -461,10 +461,10 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		edge := t.Edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(s.onMix, 0, 1))
 		topLine := t.WellShade.MixOklab(t.PrimaryRim, clamp(s.onMix, 0, 1))
 		botLine := t.WellRim.MixOklab(t.PrimaryUnder, clamp(s.onMix, 0, 1))
-		face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{
+		face.Control(p, r, radius, t.Hairline, fill, edge, []face.Line{
 			{Y: t.Hairline, C: topLine},
 			{Y: -t.Hairline, C: botLine},
-		}, 1)
+		}, t)
 	}
 
 	if s.glow > 0.004 {
@@ -496,8 +496,8 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	if knobMat != nil {
 		knobMat.PaintMaterial(p, knobBox, knobRadii)
 	} else {
-		face.Draw(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(0.35+0.65*clamp(s.opaque, 0, 1)),
-			t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+		face.Control(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(0.35+0.65*clamp(s.opaque, 0, 1)),
+			t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 	}
 
 	if s.focus <= 0.01 {

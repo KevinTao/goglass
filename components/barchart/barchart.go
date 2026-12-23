@@ -1782,14 +1782,14 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 				To:    botCol,
 			}, 0)
 		})
-		face.DrawRadii(p, b.rect, b.radii, border, sty.Color{}, hairline, []face.Line{
+		face.ControlRadii(p, b.rect, b.radii, border, sty.Color{}, hairline, []face.Line{
 			{Y: t.Hairline, C: t.PrimaryRim},
 			{Y: -t.Hairline, C: t.PrimaryUnder},
-		}, 1)
+		}, t)
 		return
 	}
-	face.DrawRadii(p, b.rect, b.radii, border, col.Alpha(alpha), hairline, []face.Line{
+	face.ControlRadii(p, b.rect, b.radii, border, col.Alpha(alpha), hairline, []face.Line{
 		{Y: t.Hairline, C: t.PrimaryRim},
 		{Y: -t.Hairline, C: t.PrimaryUnder},
-	}, 1)
+	}, t)
 }

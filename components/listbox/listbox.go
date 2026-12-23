@@ -1052,9 +1052,7 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 			return
 		}
 		t := ui.Untrack(readTheme)
-		face.Draw(p, r, radius(t), t.Hairline, sty.Transparent, t.Border, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-		}, 1)
+		face.FrameEdge(p, r, radius(t), t)
 	})
 }
 
@@ -1096,9 +1094,7 @@ func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() the
 			return
 		}
 		t := ui.Untrack(readTheme)
-		face.Draw(p, r, radius(t), t.Hairline, sty.Transparent, t.Border, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-		}, 1)
+		face.FrameEdge(p, r, radius(t), t)
 	})
 }
 
@@ -1123,7 +1119,7 @@ func drawCellSurface(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme, ac
 		if !reduceTrans {
 			rim = []face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(selAmt)}}
 		}
-		face.Draw(p, r, radius, max(t.Hairline, 1), fill, borderC, rim, 1)
+		face.Control(p, r, radius, max(t.Hairline, 1), fill, borderC, rim, t)
 		return
 	}
 

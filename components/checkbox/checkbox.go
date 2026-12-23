@@ -361,7 +361,7 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 					edge = edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(fillMix, 0, 1))
 				}
 				top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
-				face.Draw(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, 1)
+				face.Control(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)
 			} else if invalid {
 				p.Border(r, t.Destructive, t.Hairline, m.radius)
 			}

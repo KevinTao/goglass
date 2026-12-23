@@ -455,10 +455,10 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
 		}, 1)
 	default:
-		face.Draw(p, box, tipRad, t.Hairline, t.Popover.Alpha(alpha), t.PopoverEdge.Alpha(alpha), []face.Line{
+		face.Control(p, box, tipRad, t.Hairline, t.Popover.Alpha(alpha), t.PopoverEdge.Alpha(alpha), []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
 			{Y: -t.Hairline, C: t.PopoverUnder.Alpha(alpha)},
-		}, 1)
+		}, t)
 	}
 
 	cy := box.Y + padY

@@ -190,8 +190,8 @@ func New(w, h float32, opts ...Option) Skeleton {
 		rad := min(radiusFor(t), min(r.W, r.H)/2)
 		if !hasMat || p.Preferences().ReduceTransparency {
 			fill := t.Secondary
-			face.Draw(p, r, rad, t.Hairline, fill, t.Edge.Alpha(0.5),
-				[]face.Line{{Y: t.Hairline, C: t.WellShade.Alpha(0.5)}}, 1)
+			face.Control(p, r, rad, t.Hairline, fill, t.Edge.Alpha(0.5),
+				[]face.Line{{Y: t.Hairline, C: t.WellShade.Alpha(0.5)}}, t)
 		}
 		if cfg.animated && !p.Preferences().ReduceMotion {
 			p.RepaintNext()

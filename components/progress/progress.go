@@ -371,10 +371,10 @@ func draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, tint sty.Color, tr
 	// clear glass would fall back to the page's own color and the track
 	// would disappear.
 	if !trackPainted || p.Preferences().ReduceTransparency {
-		face.Draw(p, r, min(m.radius, min(r.W, r.H)/2), t.Hairline, t.Muted, t.Edge, []face.Line{
+		face.Control(p, r, min(m.radius, min(r.W, r.H)/2), t.Hairline, t.Muted, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.WellShade},
 			{Y: -t.Hairline, C: t.WellRim},
-		}, 1)
+		}, t)
 	}
 	inner := ui.Rect{
 		X: r.X + m.inset, Y: r.Y + m.inset,
@@ -434,8 +434,8 @@ func paintFill(p *ui.Painter, box ui.Rect, t theme.Theme, tint sty.Color, fill u
 	if box.W <= 2*border {
 		border = 0
 	}
-	face.Draw(p, box, radius, border, tint.Alpha(t.PrimarySolid), hairline, []face.Line{
+	face.Control(p, box, radius, border, tint.Alpha(t.PrimarySolid), hairline, []face.Line{
 		{Y: t.Hairline, C: t.PrimaryRim},
 		{Y: -t.Hairline, C: t.PrimaryUnder},
-	}, 1)
+	}, t)
 }

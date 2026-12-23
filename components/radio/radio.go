@@ -365,7 +365,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 						fill := offFill.MixOklab(onFill, clamp(mix, 0, 1))
 						edge := t.FieldEdge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(mix, 0, 1))
 						top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(mix, 0, 1))
-						face.Draw(p, r, rad, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, 1)
+						face.Control(p, r, rad, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)
 					}
 					if dotScale > 0.05 {
 						d := m.dot * dotScale

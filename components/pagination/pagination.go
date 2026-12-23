@@ -509,9 +509,9 @@ func drawSlider(
 		pillRadius := pillRadiusFor(t)
 		activeSkin := ui.Untrack(cfg.resolveSkin)
 		if activeSkin == skinSolid {
-			face.Draw(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
+			face.Control(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
-			}, face.ControlEnds)
+			}, t)
 		}
 
 		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.bloom <= 0.04) {
@@ -530,28 +530,7 @@ func drawSlider(
 						p.Shadow(box, rad, 0, 2+4*b, 6+10*b, -1, t.Shade.Alpha(0.28*b))
 					}
 					fillAlpha := 1 - 0.52*b
-					face.DrawRadii(p, box, radii, t.Hairline,
-						t.Control.Alpha(fillAlpha),
-						t.Edge,
-						[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
-					if b > 0.01 {
-						topSheen, botBounce, rimAlpha := float32(0.32), float32(0.14), float32(0.72)
-						if t.Dark {
-							topSheen, botBounce, rimAlpha = 0.22, 0.10, 0.48
-						}
-						corner.Clip(p, box, radii, func() {
-							p.FillGradient(box, ui.LinearGradient{
-								Angle: 180,
-								Stops: []ui.GradientStop{
-									{Color: sty.RGB(255, 255, 255).Alpha(topSheen * b), At: 0},
-									{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24 * b), At: 0.36},
-									{Color: sty.Transparent, At: 0.62},
-									{Color: sty.RGB(255, 255, 255).Alpha(botBounce * b), At: 1},
-								},
-							}, 0)
-						})
-						corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*b))
-					}
+					face.LiftedControl(p, box, radii, t, t.Control.Alpha(fillAlpha), t.Edge, t.ControlRim, b)
 				} else if restPaneMat := restPane(); restPaneMat != nil {
 					restPaneMat.PaintMaterial(p, box, radii)
 				}

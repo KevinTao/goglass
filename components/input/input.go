@@ -472,7 +472,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Draw(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
+		face.Control(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
 		drawGlow(p, t, rad, r, inside(t, r))
 	})
 	invalid := func() float32 {

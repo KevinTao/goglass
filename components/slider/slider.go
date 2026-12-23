@@ -478,11 +478,20 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 
 				ui.Box().Style(sty.Position(sty.Absolute), sty.Left(cx), sty.Top(-26), sty.TranslatePercent(-50, 0), sty.Padding(2, 7), sty.Radius(6), sty.Dynamic(func() sty.Attr {
 					t := readTheme()
-					return sty.Of(sty.Background(t.Popover), sty.BorderWidth(t.Hairline), sty.BorderColor(t.PopoverEdge), sty.Shadow(sty.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: -4, Color: t.Shade}))
+					edge := t.PopoverEdge
+					if b.cfg.resolveSkin() == skinSolid {
+						edge = sty.Transparent
+					}
+					return sty.Of(sty.Background(t.Popover), sty.BorderWidth(t.Hairline), sty.BorderColor(edge), sty.Shadow(sty.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: -4, Color: t.Shade}))
 				}), sty.Opacity(tip.Get)).IgnoreInput(true).AccessHidden(true).
-					Children(func() {
-						ui.Text(text).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
-					})
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+							t := ui.Untrack(readTheme)
+							face.FlatEdge(p, r, 6, t, t.Rim, t.PopoverEdge)
+						}
+					}).Children(func() {
+					ui.Text(text).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+				})
 			})
 		})
 	}
@@ -533,10 +542,10 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		track.PaintMaterial(p, trackBox, [4]float32{radius, radius, radius, radius})
 	}
 	if track == nil || p.Preferences().ReduceTransparency {
-		face.Draw(p, trackBox, radius, t.Hairline, t.Muted, t.Edge, []face.Line{
+		face.Control(p, trackBox, radius, t.Hairline, t.Muted, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.WellShade},
 			{Y: -t.Hairline, C: t.WellRim},
-		}, 1)
+		}, t)
 	}
 
 	// The fill reaches the middle of the knob, and moves with it, so that a
@@ -560,10 +569,10 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 			if fillBox.W <= 2*border {
 				border = 0
 			}
-			face.Draw(p, fillBox, fillRadius, border, tint.Alpha(t.PrimarySolid), edge, []face.Line{
+			face.Control(p, fillBox, fillRadius, border, tint.Alpha(t.PrimarySolid), edge, []face.Line{
 				{Y: t.Hairline, C: t.PrimaryRim},
 				{Y: -t.Hairline, C: t.PrimaryUnder},
-			}, 1)
+			}, t)
 		})
 	}
 
@@ -630,23 +639,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 			switch effectiveKnobSkin(ui.Untrack(b.cfg.resolveSkin), knob) {
 			case skinSolid:
 				solidFill := knobInk(t, tint).Alpha(0.16 + 0.84*clamp(s.opaque, 0, 1))
-				face.Draw(p, box, knobRadius, t.Hairline, solidFill, t.Edge, []face.Line{
-					{Y: t.Hairline, C: t.ControlRim},
-				}, 1)
-				topSheen, botBounce, rimAlpha := float32(0.32)*lift, float32(0.14)*lift, float32(0.72)*lift
-				if t.Dark {
-					topSheen, botBounce, rimAlpha = 0.22*lift, 0.10*lift, 0.48*lift
-				}
-				p.FillGradient(box, ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: sty.RGB(255, 255, 255).Alpha(topSheen), At: 0},
-						{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.24), At: 0.36},
-						{Color: sty.Transparent, At: 0.62},
-						{Color: sty.RGB(255, 255, 255).Alpha(botBounce), At: 1},
-					},
-				}, knobRadius)
-				p.Border(box, t.Rim.Alpha(rimAlpha), max(t.Hairline, 1/p.Scale()), knobRadius)
+				face.LiftedControl(p, box, radii, t, solidFill, t.Edge, t.ControlRim, lift)
 				return
 
 			case skinLiquid:
@@ -700,9 +693,9 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 			knob.PaintMaterial(p, box, radii)
 			return
 		}
-		face.Draw(p, box, knobRadius, t.Hairline, s.fill, t.Edge, []face.Line{
+		face.Control(p, box, knobRadius, t.Hairline, s.fill, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.ControlRim},
-		}, 1)
+		}, t)
 	}
 	lean := clamp(-s.lead*1.5, -18, 18)
 	if lean != 0 {

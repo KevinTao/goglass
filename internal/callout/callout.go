@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -452,7 +453,7 @@ func Paint(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts SurfaceOption
 	// rounded-rect + smooth pointer triangle with our unified Kage liquid-glass
 	// SDF shader so backdrop blur, edge refraction, and specular rim flow
 	// seamlessly across the triangle with zero mask-atlas overhead.
-	if p.Accelerated() || opts.SoftwareLens {
+	if (p.Accelerated() || opts.SoftwareLens) && (opts.Skin != SkinSolid || face.SolidRimEnabled(t, p.Preferences())) {
 		if paintShader(p, t, side, fr, opts, alpha) {
 			return
 		}
@@ -503,6 +504,10 @@ func paintSoftware(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surfa
 		fill = fill.MixOklab(opts.Tint, float32(opts.Tint.A)/255*0.32)
 	}
 	p.FillPath(path, fill.Alpha(alpha))
+	if opts.Skin == SkinSolid {
+		face.PathEdge(p, path, t, t.PopoverEdge, alpha)
+		return
+	}
 
 	// Specular top rim clipped to the unified callout contour.
 	p.ClipPath(path, func() {

@@ -252,7 +252,7 @@ func New(items []Item, opts ...Option) Breadcrumb {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Draw(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, face.ControlEnds)
+			face.Control(p, r, radius, t.Hairline, fill, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 		})
 	}
 

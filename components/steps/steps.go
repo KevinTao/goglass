@@ -494,12 +494,16 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 		// Paint horizontal connectors behind the step circles.
 		nodeBox := m.circle + 2*m.ringPad
 		circleCenterY := m.ringPad + m.circle/2
-		ui.Effect(func() { readTheme(); progress.Get(); current.Get(); header.Repaint() })
+		ui.Effect(func() { readTheme(); cfg.resolveSkin(); progress.Get(); current.Get(); header.Repaint() })
 		header.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			accent := accentFor(t)
 			cur, animProg := current.Peek(), progress.Peek()
 			headerRect = r
+			ends := float32(1)
+			if ui.Untrack(cfg.resolveSkin) == skinSolid {
+				ends = face.ControlEnds
+			}
 			if n < 2 || r.W <= 0 {
 				return
 			}
@@ -539,7 +543,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 				if !reduceTrans {
 					// Subtle lower rim highlight for glass groove depth.
 					rimRect := ui.Rect{X: x1 + 1, Y: trackRect.Y + trackRect.H, W: max(segW-2, 0), H: t.Hairline}
-					p.Fill(rimRect, t.WellRim.Alpha(0.6), 0)
+					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.6), ends)
 				}
 
 				// Animated completed fill.
@@ -598,7 +602,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 						W: max(fillW-2, 0),
 						H: t.Hairline,
 					}
-					p.Fill(specRect, sty.RGB(255, 255, 255).Alpha(0.38), 0)
+					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.38), ends)
 				}
 			}
 		})
@@ -641,7 +645,15 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 						if canClick {
 							light = glow.Track(node)
 						}
-						ui.Effect(func() { readTheme(); cfg.resolveSkin(); status.Get(); activeAmount.Get(); completeAmount.Get(); hovAmt.Get(); node.Repaint() })
+						ui.Effect(func() {
+							readTheme()
+							cfg.resolveSkin()
+							status.Get()
+							activeAmount.Get()
+							completeAmount.Get()
+							hovAmt.Get()
+							node.Repaint()
+						})
 						innerRadius := m.circle / 2
 						node.Draw(func(p *ui.Painter, r ui.Rect) {
 							t := ui.Untrack(readTheme)
@@ -950,7 +962,13 @@ func paintStepNode(
 				},
 			}, radius)
 		}
-		// Subtle specular glass rim on core circle.
+		// Keep the active node's rim on the same contour as its peers.
+		if sk == skinSolid && !reduceTrans {
+			face.Control(p, circle, radius, hl, sty.Transparent, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
+				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.58)},
+			}, t)
+			break
+		}
 		var coreRim ui.Path
 		coreRim.Circle(cx, cy, radius-0.5)
 		p.StrokePathConicGradient(&coreRim, max(hl, 0.9), ui.ConicGradient{
@@ -981,9 +999,9 @@ func paintStepNode(
 					{Color: fillBot, At: 1},
 				},
 			}, radius)
-			face.Draw(p, circle, radius, hl, sty.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
+			face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
 				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.40)},
-			}, 1)
+			}, t)
 		} else {
 			p.Border(circle, sty.RGB(255, 255, 255).Alpha(0.32), hl, radius)
 		}
@@ -999,9 +1017,9 @@ func paintStepNode(
 				fill = errColor.Alpha(0.92)
 			}
 			p.Fill(circle, fill, radius)
-			face.Draw(p, circle, radius, hl, sty.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
+			face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
 				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.35)},
-			}, 1)
+			}, t)
 		}
 		if hov > 0.01 {
 			p.Fill(circle, sty.RGB(255, 255, 255).Alpha(0.14*hov), radius)
@@ -1020,10 +1038,10 @@ func paintStepNode(
 				fill = fill.MixOklab(t.Foreground, 0.05*hov)
 			}
 			p.Fill(circle, fill, radius)
-			face.Draw(p, circle, radius, max(hl, 1), sty.Color{}, t.Edge, []face.Line{
+			face.Control(p, circle, radius, max(hl, 1), sty.Color{}, t.Edge, []face.Line{
 				{Y: hl, C: t.Rim},
 				{Spread: hl, C: t.Inner},
-			}, 1)
+			}, t)
 		} else {
 			if hov > 0.01 {
 				p.Fill(circle, t.Hover.Alpha(hov), radius)
@@ -1164,20 +1182,11 @@ func buildCalloutCard(
 
 			p.FillPath(bubble, fill)
 
-			// Inner top specular rim clipped to the bubble path.
-			if !reduceTrans {
-				p.ClipPath(bubble, func() {
-					rimBand := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: t.Hairline * 2}
-					p.Fill(rimBand, t.Rim.Alpha(0.75), 0)
-				})
-			}
-
-			// Single continuous hairline border around card + caret (zero seam).
-			borderColor := t.Edge
 			if reduceTrans {
-				borderColor = t.Border
+				p.StrokePath(bubble, t.Hairline, t.Border)
+			} else {
+				face.PathEdge(p, bubble, t, t.Edge, 1)
 			}
-			p.StrokePath(bubble, t.Hairline, borderColor)
 		})
 
 		cardEl.Children(bodyFn)

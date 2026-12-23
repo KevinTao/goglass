@@ -1062,7 +1062,7 @@ func drawNodeCapsule(
 		}
 
 		if !hasGlass || rt {
-			face.Draw(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+			face.Control(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, t)
 		} else {
 			// Subtle accent/status outline over Liquid/Lens glass.
 			if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
@@ -1293,7 +1293,7 @@ func drawCollapseCapsule(
 			border = border.MixOklab(accent, hov*0.4)
 		}
 		if !hasGlass || rt {
-			face.Draw(p, r, rad, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, 1)
+			face.Control(p, r, rad, t.Hairline, fill, border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 		}
 		if gs > 0.004 {
 			glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
@@ -1349,7 +1349,7 @@ func drawEdge(
 		box = ui.Box().Style(sty.Width(w), sty.Height(h), sty.Shrink(0), sty.ZIndex(0))
 	}
 
-	ui.Effect(func() { readTheme(); box.Repaint() })
+	ui.Effect(func() { readTheme(); cfg.resolveSkin(); box.Repaint() })
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
@@ -1360,6 +1360,10 @@ func drawEdge(
 		reduceMotion := p.Preferences().ReduceMotion
 		reduceTrans := p.Preferences().ReduceTransparency
 		trackW := m.lineW
+		ends := float32(1)
+		if ui.Untrack(cfg.resolveSkin) == skinSolid {
+			ends = face.ControlEnds
+		}
 		trackRad := trackW / 2
 
 		// Compute status-aware fill alpha and breathing wave.
@@ -1416,7 +1420,7 @@ func drawEdge(
 				p.Fill(trackRect, grooveColor, trackRad)
 				if !reduceTrans {
 					rimRect := ui.Rect{X: trackRect.X + trackRect.W, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
-					p.Fill(rimRect, t.WellRim.Alpha(0.55), 0)
+					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), ends)
 				}
 				if st != StatusIdle {
 					// Soft ambient luminous glow behind the glass tube.
@@ -1449,7 +1453,7 @@ func drawEdge(
 				// Crisp specular glass edge highlight along the tube.
 				if !reduceTrans {
 					specRect := ui.Rect{X: trackRect.X + 0.5, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
-					p.Fill(specRect, sty.RGB(255, 255, 255).Alpha(0.42), 0)
+					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), ends)
 				}
 			}
 
@@ -1518,7 +1522,7 @@ func drawEdge(
 			p.Fill(trackRect, grooveColor, trackRad)
 			if !reduceTrans {
 				rimRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + trackRect.H, W: max(segLen-2, 0), H: t.Hairline}
-				p.Fill(rimRect, t.WellRim.Alpha(0.55), 0)
+				face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), ends)
 			}
 			if st != StatusIdle {
 				// Soft ambient luminous glow behind the glass tube.
@@ -1551,7 +1555,7 @@ func drawEdge(
 			// Crisp specular top glass highlight along the tube.
 			if !reduceTrans {
 				specRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + 0.5, W: max(segLen-2, 0), H: t.Hairline}
-				p.Fill(specRect, sty.RGB(255, 255, 255).Alpha(0.42), 0)
+				face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), ends)
 			}
 		}
 

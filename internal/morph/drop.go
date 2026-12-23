@@ -220,9 +220,15 @@ func (f DropFrame) paintJoined(p *ui.Painter, cx, top float32, s DropSurface) {
 	p.ClipPath(path, func() {
 		box := path.Bounds()
 		s.pane(p, box, 0)
-		p.StrokePath(path, 2*s.t.Hairline, s.t.Rim)
+		if !s.solid {
+			p.StrokePath(path, 2*s.t.Hairline, s.t.Rim)
+		}
 	})
-	p.StrokePath(path, s.t.Hairline, s.t.Edge)
+	if s.solid {
+		face.PathEdge(p, path, s.t, s.t.Edge, 1)
+	} else {
+		p.StrokePath(path, s.t.Hairline, s.t.Edge)
+	}
 }
 
 // Trace a single silhouette while attached. Both tangents at the waist

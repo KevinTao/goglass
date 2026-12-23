@@ -243,13 +243,17 @@ func New[V ui.StringValue](name V, opts ...Option) Avatar {
 
 	if cfg.image != nil {
 		img := cfg.image
-		ui.Effect(func() { readTheme(); el.Repaint() })
+		ui.Effect(func() { readTheme(); cfg.resolveSkin(); el.Repaint() })
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			p.Clip(r, radius, func() {
 				p.Image(img, r, ui.Cover)
 			})
-			p.Border(r, t.Edge, t.Hairline, radius)
+			if ui.Untrack(cfg.resolveSkin) == skinSolid {
+				face.Control(p, r, radius, t.Hairline, sty.Transparent, t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
+			} else {
+				p.Border(r, t.Edge, t.Hairline, radius)
+			}
 		})
 	} else {
 		ui.Effect(func() {
@@ -274,7 +278,7 @@ func New[V ui.StringValue](name V, opts ...Option) Avatar {
 				edge = theme.Mix(cfg.tint, t.Border, 45)
 				rim = theme.Solid(cfg.tint, 35)
 			}
-			face.Draw(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, 1)
+			face.Control(p, r, radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: rim}}, t)
 		})
 	}
 

@@ -1221,7 +1221,10 @@ func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
 	case activeSkin == skinLens:
 		pill.Material(liquid.Material{Style: liquid.Regular, Tint: t.Popover, Specular: true, Refraction: 12, Bezel: 6})
 	default:
-		pill.Style(sty.Background(face.FlatFill(c, t.Popover)), sty.BorderWidth(t.Hairline), sty.BorderColor(t.PopoverEdge))
+		pill.Style(sty.Background(face.FlatFill(c, t.Popover)), sty.BorderWidth(t.Hairline), sty.BorderColor(sty.Transparent))
+		pill.Draw(func(p *ui.Painter, r ui.Rect) {
+			face.Control(p, r, 8, t.Hairline, sty.Transparent, t.PopoverEdge, []face.Line{{Y: t.Hairline, C: t.Rim}}, t)
+		})
 	}
 	pill.Style(sty.Dynamic(func() sty.Attr {
 		bounds := size.Get()
@@ -1512,7 +1515,9 @@ func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color) {
 			}
 		}
 	}
-	p.Fill(box, color, radius)
+	// A tick is a single line. Retain its ink and the stronger center
+	// of the shared glint without an outline around each mark.
+	face.Glint(p, box, radius, color, 0.90)
 }
 
 // input takes the keys and the wheel that choose a day.

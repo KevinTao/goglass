@@ -167,15 +167,7 @@ func Draw(p *ui.Painter, r ui.Rect, radius, border float32, fill, borderColor st
 // DrawRadii paints fill, the inner lines and the border of a box r with four
 // independent continuous-corner radii (TL, TR, BR, BL).
 func DrawRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill, borderColor sty.Color, insets []Line, ends float32) {
-	inner := ui.Rect{
-		X: r.X + border, Y: r.Y + border,
-		W: max(r.W-2*border, 0), H: max(r.H-2*border, 0),
-	}
-	var innerRadii [4]float32
-	for i := range radii {
-		innerRadii[i] = max(radii[i]-border, 0)
-	}
-
+	inner, innerRadii := insetBox(r, radii, border)
 	if fill.A > 0 {
 		corner.Fill(p, inner, innerRadii, fill)
 	}
@@ -187,6 +179,18 @@ func DrawRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill,
 	if border > 0 && borderColor.A > 0 {
 		corner.Stroke(p, r, radii, border, borderColor)
 	}
+}
+
+func insetBox(r ui.Rect, radii [4]float32, border float32) (ui.Rect, [4]float32) {
+	inner := ui.Rect{
+		X: r.X + border, Y: r.Y + border,
+		W: max(r.W-2*border, 0), H: max(r.H-2*border, 0),
+	}
+	var innerRadii [4]float32
+	for i := range radii {
+		innerRadii[i] = max(radii[i]-border, 0)
+	}
+	return inner, innerRadii
 }
 
 // line paints one inner shadow, clipped to the continuous-corner rounded shape
@@ -205,28 +209,44 @@ func line(p *ui.Painter, r ui.Rect, radii [4]float32, l Line, ends float32) {
 	if h < 0 {
 		h = -h
 	}
+	if ends < 1 {
+		h = min(r.H, max(h, 1/p.Scale()))
+	}
 	band := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}
 	if l.Y < 0 {
 		band.Y = r.Y + r.H - h
 	}
 	corner.Clip(p, r, radii, func() {
-		if ends >= 1 {
-			p.Fill(band, l.C, 0)
-			return
-		}
-		dim := l.C.Alpha(ends)
-		outer := (1 - span) / 2
-		p.FillGradient(band, ui.LinearGradient{
-			Angle: 90, // across the edge, left to right
-			Stops: []ui.GradientStop{
-				{Color: dim, At: 0},
-				{Color: dim, At: outer},
-				{Color: l.C, At: outer + span/2},
-				{Color: dim, At: 1 - outer},
-				{Color: dim, At: 1},
-			},
-		}, 0)
+		Glint(p, band, 0, l.C, ends)
 	})
+}
+
+// Glint tapers a single bright stroke along its long axis. It also works
+// for separators and ticks too thin to contain a second contour.
+func Glint(p *ui.Painter, band ui.Rect, radius float32, color sty.Color, ends float32) {
+	angle := float32(90)
+	if band.H > band.W {
+		angle = 180
+	}
+	if p.Preferences().HighContrast || p.Preferences().ReduceTransparency {
+		ends = 1
+	}
+	if ends >= 1 {
+		p.Fill(band, color, radius)
+		return
+	}
+	dim := color.Alpha(ends)
+	outer := (1 - span) / 2
+	p.FillGradient(band, ui.LinearGradient{
+		Angle: angle,
+		Stops: []ui.GradientStop{
+			{Color: dim, At: 0},
+			{Color: dim, At: outer},
+			{Color: color, At: outer + span/2},
+			{Color: dim, At: 1 - outer},
+			{Color: dim, At: 1},
+		},
+	}, radius)
 }
 
 // span is the share of an edge the light's falloff climbs across, centered: the

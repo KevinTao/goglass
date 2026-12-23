@@ -98,10 +98,8 @@ func (f Frame) Paint(p *ui.Painter, t theme.Theme, surface Surface, blur float32
 		if p.Preferences().ReduceTransparency {
 			fill = fill.Over(p.Theme().Background)
 		}
-		face.Draw(p, f.Bounds, f.Radius, 0, fill, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim}, {Y: -t.Hairline, C: t.PopoverUnder},
-		}, 1)
-		face.Ring(p, f.Bounds, f.Radius, t.Hairline, t.PopoverEdge)
+		corner.Fill(p, f.Bounds, radii, fill)
+		face.PopoverEdge(p, f.Bounds, f.Radius, t, t.PopoverEdge)
 	case Liquid:
 		glass.Glass{Style: glass.Clear, Tint: mat.Tint}.PaintMaterial(p, f.Bounds, radii)
 	default:

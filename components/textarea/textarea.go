@@ -339,7 +339,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Draw(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
+		face.Control(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
 		drawGlow(p, t, r, inside(t, r))
 	})
 	invalid := func() float32 {

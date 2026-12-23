@@ -371,7 +371,7 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Draw(p, r, rad, t.Hairline, fill, t.Border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, face.ControlEnds)
+			face.Control(p, r, rad, t.Hairline, fill, t.Border, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, r, rad, r.X+gx, r.Y+gy, gs, t.Dark)
 			}
