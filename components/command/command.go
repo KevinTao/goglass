@@ -253,11 +253,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			}
 			t := ui.Untrack(readTheme)
 			rad := t.Radius * 1.4
-			face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-				{Y: -t.Hairline, C: t.PopoverUnder},
-			}, 1)
-			face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
+			face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 		})
 
 		pop := motion.Enter(panel, motion.Pop)

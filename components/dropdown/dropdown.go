@@ -541,7 +541,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -581,7 +581,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				fill = fill.Over(bg)
 			}
 			gs, gx, gy := light()
-			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, 1)
+			face.Draw(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, face.ControlEnds)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -713,11 +713,7 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 		}
 		t := ui.Untrack(readTheme)
 		rm := resolvedMetrics(t)
-		face.Draw(p, r, rm.panelRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-			{Y: -t.Hairline, C: t.PopoverUnder},
-		}, 1)
-		face.Ring(p, r, rm.panelRadius, t.Hairline, t.PopoverEdge)
+		face.PopoverEdge(p, r, rm.panelRadius, t, t.PopoverEdge)
 	})
 
 	// The pane unfolds from the trigger as it opens, rather than appearing

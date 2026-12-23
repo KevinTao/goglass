@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/bubble"
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/dropdown"
 	"github.com/kevintao/goglass/components/gauge"
 	"github.com/kevintao/goglass/components/menu"
@@ -30,6 +32,10 @@ func TestSkinSwitchMatchesFreshMount(t *testing.T) {
 		build func(skinSignal)
 		click string
 	}{
+		{"card", func(s skinSignal) {
+			card.New(card.Title("Review"), card.Skin(s)).Style(sty.Width(180))
+		}, ""},
+		{"button", func(s skinSignal) { button.New("Save", button.Skin(s)) }, ""},
 		{"gauge", func(s skinSignal) {
 			gauge.New(ui.NewSignal(43.), 0, 100, gauge.Frameless(true), gauge.Animated(false), gauge.Skin(s))
 		}, ""},

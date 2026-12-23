@@ -1,6 +1,8 @@
 package card_test
 
 import (
+	"bytes"
+	"image"
 	"math"
 	"testing"
 	"time"
@@ -498,6 +500,83 @@ func TestInteractiveCard(t *testing.T) {
 	}
 	if clicks != 1 {
 		t.Errorf("interactive card OnClick ran %d times; want 1", clicks)
+	}
+}
+
+func TestSolidReflection(t *testing.T) {
+	render := func(scale int, tokens theme.Theme, prefs ui.Preferences, opts ...card.Option) *image.RGBA {
+		tt := ui.NewTester(func() {
+			ui.Themed(tokens.UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(tokens.Background), sty.Padding(12)).Children(func() {
+				card.New(opts...).Style(sty.Width(160), sty.Height(80))
+			})
+		}, 184, 104)
+		defer tt.Close()
+		tt.SetScale(float32(scale))
+		tt.SetPreferences(prefs)
+		tt.Frame()
+		return tt.Image()
+	}
+
+	dark := theme.Dark()
+	for _, scale := range []int{1, 2} {
+		lit := render(scale, dark, ui.Preferences{})
+		flat := render(scale, dark, ui.Preferences{}, card.LightNone)
+		gain := func(x int) int {
+			return int(lit.RGBAAt(x, 52*scale).R) - int(flat.RGBAAt(x, 52*scale).R)
+		}
+		// On both scales only the first interior pixel catches light.
+		// Immediately outside it the old white ring becomes a dark seam.
+		left, right := 12*scale, 172*scale-1
+		if gain(left) <= gain(right) || gain(left) < 3 || gain(left-1) >= 0 {
+			t.Errorf("%dx reflection gain left=%d right=%d seam=%d", scale, gain(left), gain(right), gain(left-1))
+		}
+		for x := range lit.Bounds().Dx() {
+			if (x < left-1 || x > right+1 || (x > left && x < right)) && gain(x) != 0 {
+				t.Fatalf("%dx reflection spread to pixel %d with gain %d", scale, x, gain(x))
+			}
+		}
+	}
+	flatTheme := dark
+	flatTheme.Blur = 0
+	for _, tc := range []struct {
+		name   string
+		tokens theme.Theme
+		prefs  ui.Preferences
+	}{
+		{"high contrast", dark, ui.Preferences{HighContrast: true}},
+		{"reduced transparency", dark, ui.Preferences{ReduceTransparency: true}},
+		{"zero blur", flatTheme, ui.Preferences{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := render(1, tc.tokens, tc.prefs)
+			want := render(1, tc.tokens, tc.prefs, card.Light(card.LightNone))
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Error("expected just the Solid hairlines")
+			}
+		})
+	}
+}
+
+func TestInteractiveReflectionFollowsPointer(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12), sty.Background(theme.Dark().Background)).Children(func() {
+			card.New(card.Interactive(true)).Style(sty.Width(200), sty.Height(80))
+		})
+	}, 224, 104)
+	defer tt.Close()
+	tt.SetScale(1)
+	hover := func(x float32) *image.RGBA {
+		tt.MoveTo(ui.Point{X: x, Y: 15})
+		tt.Advance(250 * time.Millisecond)
+		return tt.Image()
+	}
+	left, right := hover(50), hover(174)
+	if left.RGBAAt(50, 12).R <= right.RGBAAt(50, 12).R || right.RGBAAt(174, 12).R <= left.RGBAAt(174, 12).R {
+		t.Error("the reflection did not follow the pointer along the top edge")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !bytes.Equal(hover(50).Pix, hover(174).Pix) {
+		t.Error("the reflection should stay still with reduced motion")
 	}
 }
 

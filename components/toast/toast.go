@@ -441,11 +441,7 @@ func buildBanner(readTheme func() theme.Theme, title func() string, cfg config) 
 		if cfg.pill {
 			drawRadius = min(r.W, r.H) / 2
 		}
-		face.Draw(p, r, drawRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-			{Y: -t.Hairline, C: t.PopoverUnder},
-		}, 1)
-		face.Ring(p, r, drawRadius, t.Hairline, edge)
+		face.PopoverEdge(p, r, drawRadius, t, edge)
 	})
 
 	el.Children(func() {

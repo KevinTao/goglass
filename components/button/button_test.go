@@ -326,7 +326,7 @@ func TestEdgeQuietsTheLines(t *testing.T) {
 	}
 }
 
-// The default rim is flat. An explicit taper dims its ends.
+// The default rim tapers to 55% at the ends. EdgeEnds(1) restores a flat rim.
 func TestEdgeEnds(t *testing.T) {
 	rim := func(opts ...button.Option) (ends, middle uint8) {
 		view := func() {
@@ -351,8 +351,12 @@ func TestEdgeEnds(t *testing.T) {
 	}
 
 	ends, middle := rim()
+	explicitEnd, explicitMiddle := rim(button.EdgeEnds(0.55))
 	flatEnd, flatMiddle := rim(button.EdgeEnds(1))
-	if ends != middle || ends != flatEnd || middle != flatMiddle {
+	if ends != explicitEnd || middle != explicitMiddle {
+		t.Errorf("default rim (%d, %d), explicit 55%% rim (%d, %d)", ends, middle, explicitEnd, explicitMiddle)
+	}
+	if ends >= middle || flatEnd != flatMiddle || !near(middle, float64(flatMiddle)) {
 		t.Errorf("default rim (%d, %d), explicit flat rim (%d, %d)", ends, middle, flatEnd, flatMiddle)
 	}
 	if want := 0.30*255 + 0.70*(0.07*255+0.93*(0.878*22+0.122*200)); !near(middle, want) {
@@ -360,7 +364,7 @@ func TestEdgeEnds(t *testing.T) {
 	}
 	tapered, center := rim(button.EdgeEnds(0.45))
 	if tapered >= ends || !near(center, float64(middle)) {
-		t.Errorf("tapered rim (%d, %d), flat rim (%d, %d)", tapered, center, ends, middle)
+		t.Errorf("45%% rim (%d, %d), default rim (%d, %d)", tapered, center, ends, middle)
 	}
 }
 

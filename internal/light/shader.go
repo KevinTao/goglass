@@ -189,6 +189,9 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	}
 	intensity := clampF32(spec.resolvedIntensity(), 0, 2.5)
 	spread := spec.resolvedSpread(18)
+	if !spec.SharpRim {
+		w = max(1, w)
+	}
 
 	fitted := corner.FitRadii(r.W, r.H, radii)
 	darkVal := float32(0)
@@ -211,7 +214,8 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 		Uniforms: map[string]any{
 			"Radii":        fitted,
 			"Smoothing":    float32(corner.DefaultSmoothing),
-			"RimWidth":     max(1.0, w),
+			"RimWidth":     w,
+			"SharpRim":     spec.SharpRim,
 			"Spread":       max(2.0, spread),
 			"Intensity":    intensity,
 			"LightAngle":   angleDeg * float32(math.Pi) / 180.0,
@@ -222,6 +226,7 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 			"HasSecondary": hasSec,
 			"Dark":         darkVal,
 			"AdaptiveRim":  adaptiveVal,
+			"Pointer":      [3]float32{spec.Pointer.X, spec.Pointer.Y, spec.Pointer.Strength},
 		},
 	})
 }
@@ -243,6 +248,8 @@ var SecondaryCol vec3
 var HasSecondary float
 var Dark float
 var AdaptiveRim float
+var Pointer vec3
+var SharpRim bool
 ` + corner.KageShapeField + kageSchlick + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
@@ -251,6 +258,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	halfBox := max(center, vec2(1))
 	p := pos - center
 
+	// Skip the flat interior of a sharp rim before evaluating the squircle.
+	// Beyond the corner centers the nearest edge is always straight.
+	if SharpRim {
+		r := max(max(Radii.x, Radii.y), max(Radii.z, Radii.w))
+		inset := halfBox-abs(p)
+		if min(inset.x, inset.y) >= max(r, RimWidth+0.5/pixelScale()) {
+			return vec4(0)
+		}
+	}
 	field := shapeField(p, halfBox, Radii, Smoothing, 17.0)
 	d := field.z
 	n := field.xy
@@ -261,6 +277,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	t := max(-d, 0)
+	if SharpRim && t >= RimWidth+0.5/pixelScale() {
+		return vec4(0)
+	}
 	if RimOnly && t >= RimWidth+0.75 {
 		return vec4(0)
 	}
@@ -271,26 +290,37 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	f1 := max(dot(n, l1), 0)
 	f2 := max(dot(n, l2), 0)
 
-	proj1 := smoothstep(-0.35, 1.0, dot(pNorm, l1))
-	proj2 := smoothstep(-0.35, 1.0, dot(pNorm, l2))
-
 	tintMix := smoothstep(-0.65, 0.65, dot(pNorm, l2))
 	localTint := mix(PrimaryCol, SecondaryCol, tintMix)
 
-	sp := max(Spread, 2.0)
-	edgeDiffuse := exp(-t / sp)
-	bounceScale := mix(0.62, 0.92, HasSecondary)
-	dirWeight := clamp(0.24+0.76*max(f1*0.85+proj1*0.35, (f2*0.65+proj2*0.28)*bounceScale), 0, 1.15)
-
 	themeScale := mix(0.68, 1.0, Dark)
 	strength := clamp(Intensity, 0, 2.5) * themeScale
+	// Brighten only the existing reflection near an interactive card's
+	// pointer. No second light pass or animation clock is needed.
+	if Pointer.z > 0.0 && !RimOnly {
+		proximity := 1.0-smoothstep(0.0, 64.0, length(pos-Pointer.xy))
+		strength *= 1.0+0.6*Pointer.z*proximity
+	}
 
-	diffA := edgeDiffuse * dirWeight * 0.34 * strength
-	wideFactor := smoothstep(14.0, 44.0, sp)
-	wideVeil := exp(-t/max(sp*1.85, 8.0)) * max(proj1, proj2*mix(0.45, 0.85, HasSecondary)) * 0.16 * wideFactor * strength
-
+	var diffA, wideVeil float
 	rimBand := smoothstep(RimWidth+0.75, 0.0, t)
 	rimFacing := 0.30 + 0.70*max(f1, f2*0.72)
+	if SharpRim {
+		// Cover the hairline with a single pixel of antialiasing. The
+		// horizontal shoulders catch more light, without widening the rim.
+		rimBand = clamp(0.5+(RimWidth-t)*pixelScale(), 0, 1)
+		rimFacing += 0.55*n.y*n.y
+	} else if !RimOnly {
+		proj1 := smoothstep(-0.35, 1.0, dot(pNorm, l1))
+		proj2 := smoothstep(-0.35, 1.0, dot(pNorm, l2))
+		sp := max(Spread, 2.0)
+		edgeDiffuse := exp(-t / sp)
+		bounceScale := mix(0.62, 0.92, HasSecondary)
+		dirWeight := clamp(0.24+0.76*max(f1*0.85+proj1*0.35, (f2*0.65+proj2*0.28)*bounceScale), 0, 1.15)
+		diffA = edgeDiffuse * dirWeight * 0.34 * strength
+		wideFactor := smoothstep(14.0, 44.0, sp)
+		wideVeil = exp(-t/max(sp*1.85, 8.0)) * max(proj1, proj2*mix(0.45, 0.85, HasSecondary)) * 0.16 * wideFactor * strength
+	}
 	// The bevel turns from the screen normal toward the outer rim.
 	u := clamp(1.0-t/(RimWidth+0.75), 0.0, 1.0)
 	z := 1.0-u*u
@@ -302,8 +332,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	rimA := clamp(rimBand*(rimFacing*0.2772+reflected)*min(strength, 1.35), 0, 1)
 	rimCol := mix(localTint, vec3(1.0), 0.25+0.45*reflectance)
 	if RimOnly {
-		diffA = 0.0
-		wideVeil = 0.0
 		rimA = max(rimA, rimBand*0.42*min(strength, 1.35))
 	}
 

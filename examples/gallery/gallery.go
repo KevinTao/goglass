@@ -3184,9 +3184,9 @@ func (app *demo) variants(c *ui.Context) {
 }
 
 func (app *demo) finish(c *ui.Context) {
-	section(c, app.note(), "Edge light", "Edge sets the strength of the rim. EdgeEnds can taper it toward the corners.", func() {
+	section(c, app.note(), "Edge light", "Solid rims taper to 55% at the ends. EdgeEnds(1) keeps the rim uniform.", func() {
 		ui.Row().Style(sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-			app.button(c, "Tapered", button.Primary, button.MD, button.EdgeEnds(0.45))
+			app.button(c, "Uniform", button.Primary, button.MD, button.EdgeEnds(1))
 			app.button(c, "100", button.Primary, button.MD)
 			app.button(c, "75", button.Primary, button.MD, button.Edge(0.75))
 			app.button(c, "40", button.Primary, button.MD, button.Edge(0.4))

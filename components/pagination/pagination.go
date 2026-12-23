@@ -511,7 +511,7 @@ func drawSlider(
 		if activeSkin == skinSolid {
 			face.Draw(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
 				{Y: t.Hairline, C: t.Rim},
-			}, 1)
+			}, face.ControlEnds)
 		}
 
 		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.bloom <= 0.04) {

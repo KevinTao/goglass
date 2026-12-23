@@ -132,7 +132,8 @@ func LiquidWith(m ui.Material) Option {
 }
 
 // Interactive makes the card clickable and keyboard-focusable with a pointer
-// cursor, subtle hover tint, and focus ring.
+// cursor, subtle hover tint, and focus ring. The default Solid reflection
+// follows the pointer unless motion or edge animation is disabled.
 func Interactive(interactive bool) Option {
 	return optionFunc(func(c *config) { c.interactive = interactive })
 }
@@ -152,7 +153,8 @@ func OnClick(fn func()) Option {
 type LightEffect uint8
 
 const (
-	// LightNone keeps only the standard glass rim and hairline (default).
+	// LightNone keeps just the crisp rim and hairline, disabling the directional
+	// reflection that blurred Solid cards use by default.
 	LightNone LightEffect = iota
 	// LightGlow paints a soft luminous edge with Gaussian bloom.
 	LightGlow
@@ -167,7 +169,7 @@ const (
 	LightSpecular
 )
 
-func (e LightEffect) apply(c *config) { c.lightEffect = e }
+func (e LightEffect) apply(c *config) { c.lightEffect, c.lightSet = e, true }
 
 // String names the card's edge light effect.
 func (e LightEffect) String() string {
@@ -191,9 +193,9 @@ func lightModeFor(e LightEffect) light.Mode {
 	}
 }
 
-// Light selects an edge lighting effect for the card's perimeter.
+// Light replaces the default Solid reflection with the selected effect.
 func Light(effect LightEffect) Option {
-	return optionFunc(func(c *config) { c.lightEffect = effect })
+	return effect
 }
 
 // LightColor overrides the edge light tint (zero value uses theme Progress).
@@ -238,8 +240,8 @@ func LightSpread(dips float32) Option {
 	return optionFunc(func(c *config) { c.lightSpread = dips })
 }
 
-// Animated enables or disables continuous edge-light animation such as Sweep
-// (default true; always respects Reduce Motion).
+// Animated controls continuous edge lighting such as Sweep and pointer
+// movement of the default Solid reflection. It defaults to true.
 func Animated(animated bool) Option {
 	return optionFunc(func(c *config) { c.animated = animated })
 }
@@ -278,6 +280,7 @@ type config struct {
 	skinFunc        func() theme.Skin
 	liquidWith      ui.Material
 	lightEffect     LightEffect
+	lightSet        bool
 	lightColor      sty.Color
 	lightSecondary  sty.Color
 	lightIntensity  float32
@@ -395,6 +398,25 @@ func New(opts ...Option) Card {
 		}, a)
 		ui.Effect(func() { hover, focus = h.Get(), f.Get(); el.Repaint() })
 	}
+	lightMode := lightModeFor(cfg.lightEffect)
+	lightPtr := func() light.PointerState { return light.PointerState{} }
+	if cfg.interactive && (!cfg.lightSet && cfg.animated || lightMode == light.Pointer) {
+		// Share the card's hover fade. OnHover supports only one listener.
+		var pos light.PointerState
+		el.OnPointerMove(func(x, y float32) {
+			if lightMode != light.Pointer {
+				prefs := c.Preferences()
+				if !drawEdge || prefs.ReduceMotion || !face.SolidRimEnabled(ui.Untrack(readTheme), prefs) {
+					return
+				}
+			}
+			pos.X, pos.Y = x, y
+			el.Repaint()
+		})
+		lightPtr = func() light.PointerState { pos.Strength = hover; return pos }
+	} else if lightMode == light.Pointer {
+		lightPtr = light.Track(el, true)
+	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		rad := t.Radius * 1.4
@@ -402,7 +424,7 @@ func New(opts ...Option) Card {
 			p.Fill(r, t.Hover.Alpha(.5*hover), rad)
 		}
 		if drawEdge {
-			Edge(t, rad)(p, r)
+			drawFinish(p, r, t, rad, !cfg.lightSet, lightPtr())
 		}
 		gs, gx, gy := glowAt()
 		if gs <= .004 {
@@ -415,18 +437,6 @@ func New(opts ...Option) Card {
 		glow.Draw(p, box, glowRad, r.X+gx, r.Y+gy, gs, t.Dark)
 	})
 
-	lightMode := lightModeFor(cfg.lightEffect)
-	lightPtr := func() light.PointerState { return light.PointerState{} }
-	if lightMode == light.Pointer {
-		if cfg.interactive {
-			// Use the same hover animation as the face: OnHover has one listener.
-			var pos light.PointerState
-			el.OnPointerMove(func(x, y float32) { pos.X, pos.Y = x, y; el.Repaint() })
-			lightPtr = func() light.PointerState { pos.Strength = hover; return pos }
-		} else {
-			lightPtr = light.Track(el, true)
-		}
-	}
 	if lightMode != light.None || cfg.interactive {
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			th := p.Theme()
@@ -519,12 +529,20 @@ func Pane(t theme.Theme) ui.Material {
 // ThemedEdge when the element should follow theme changes in place.
 func Edge(t theme.Theme, radius float32) func(p *ui.Painter, r ui.Rect) {
 	return func(p *ui.Painter, r ui.Rect) {
-		face.Draw(p, r, radius, 0, sty.Color{}, sty.Color{}, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-			{Spread: t.Hairline, C: t.Inner},
-		}, 1)
-		face.Ring(p, r, radius, t.Hairline, t.Edge)
+		drawFinish(p, r, t, radius, true, light.PointerState{})
 	}
+}
+
+func drawFinish(p *ui.Painter, r ui.Rect, t theme.Theme, radius float32, reflect bool, pointer light.PointerState) {
+	edge, ends := t.Edge, float32(1)
+	if reflect {
+		edge, ends = face.SolidRim(p, r, radius, t, pointer, edge)
+	}
+	face.Draw(p, r, radius, 0, sty.Color{}, sty.Color{}, []face.Line{
+		{Y: t.Hairline, C: t.Rim},
+		{Spread: t.Hairline, C: t.Inner},
+	}, ends)
+	face.Ring(p, r, radius, t.Hairline, edge)
 }
 
 type glowBoxer interface {

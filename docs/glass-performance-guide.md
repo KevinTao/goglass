@@ -28,7 +28,7 @@ Materials and configurations are ranked from lowest to highest GPU cost:
 | Tier | Material / Setup | GPU Cost Characteristics | Recommended Use |
 | --- | --- | --- | --- |
 | **Tier 0 (Lowest)** | Plain GPU primitives / `Blur = 0, ControlBlur = 0` / `photocard.Solid(true)` | **Zero backdrop-sampling passes**; pure rounded fills and strokes, 120 fps scroll-safe | Long list rows, table cells, photo grid cards, dense badges, low-power / high-density mode |
-| **Tier 1 (Low–Medium)** | **Solid** (default) | Lightweight `glass.Blur` + top rim highlight + outer hairline; highest contrast | Static content cards (`card`), form fields, dashboard frames, dialog/drawer bodies |
+| **Tier 1 (Low–Medium)** | **Solid** (default) | `glass.Blur` and fine edges. Blurred cards and standard overlays add a backdrop read for adaptive reflections. Use `card.LightNone` to skip this pass on a card. | Static content cards (`card`), form fields, dashboard frames, dialog/drawer bodies |
 | **Tier 2 (Medium)** | **Liquid** (`mygo/plugins/glass`) | Real-time frosted backdrop blur + adaptive luminance + subtle press scale | Floating navigation (`sidebar`, `tabs`, `segmented`), toolbars, popovers & menus |
 | **Tier 3 (High)** | **Lens** (`goglass/liquid`) | 5-band chromatic edge refraction + continuous squircle bezel + specular rim + spring press physics | Top-level floating chrome, primary CTAs, focused `popup` morph transitions, hero controls |
 | **Tier 4 (Very High)** | Multiple overlapping `Lens` + continuous `LightSweep` / `LightPointer` | Multiple offscreen captures + per-frame full-region repaints; risks GPU bandwidth saturation | **Avoid running concurrently in production views** |

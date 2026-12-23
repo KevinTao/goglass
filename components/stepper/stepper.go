@@ -257,7 +257,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		t := ui.Untrack(readTheme)
 		face.Draw(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
 			{Y: t.Hairline, C: t.Rim},
-		}, 1)
+		}, face.ControlEnds)
 	})
 
 	control := func(label string, icon *ui.SVG, delta float32, leftBorder, rightBorder bool, disabled func() bool) {

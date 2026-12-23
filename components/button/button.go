@@ -229,9 +229,8 @@ func Edge(strength float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edge = max(strength, 0) })
 }
 
-// EdgeEnds sets how much light an edge keeps toward its ends. The default, 1,
-// draws the stylesheet's uniform line. A value of 0.45 keeps 45% at the ends,
-// and 0 fades the line out there.
+// EdgeEnds sets how much light a Solid edge keeps toward its ends.
+// The default is 0.55. Use 1 for a uniform line or 0 to fade it out.
 func EdgeEnds(brightness float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
 }
@@ -519,7 +518,7 @@ func New[V ui.StringValue](label V, opts ...Option) Button {
 
 	cfg := config{
 		variant: Primary, size: MD, label: values.String(label), disabled: values.Bool(false), loading: values.Bool(false),
-		edge: 1, edgeEnds: 1, pressScale: 1,
+		edge: 1, edgeEnds: face.ControlEnds, pressScale: 1,
 	}
 	for _, o := range opts {
 		if o != nil {
