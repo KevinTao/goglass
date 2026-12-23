@@ -20,6 +20,7 @@
 package listbox
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -80,9 +81,12 @@ type Item struct {
 	MetaColor sty.Color           // optional color for Meta; zero uses theme MutedText
 	Leading   func()              // optional custom leading content (overrides Icon and Badge)
 	Trailing  func()              // optional custom trailing content rendered after Meta (e.g. badge, dot, action button)
-	Render         func(selected bool)        // optional custom cell body renderer (keeps grid, highlight, press physics, and keyboard nav)
-	RenderReactive func(selected func() bool) // optional fine-grained cell body renderer that avoids remounting when selection toggles
-	Tooltip        string                     // optional hover tooltip
+	Render    func(selected bool) // optional custom cell body renderer (keeps grid, highlight, press physics, and keyboard nav)
+	// RenderReactive binds selection without rebuilding the cell. With a stable
+	// nonempty ID, an unchanged visible cell can also survive Items updates.
+	// Bind changing data inside the renderer, or change ID to replace the renderer.
+	RenderReactive func(selected func() bool)
+	Tooltip        string // optional hover tooltip
 	Disabled       bool
 }
 
@@ -331,9 +335,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -548,21 +549,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		applyFrame(c, root, cfg, readTheme, outerRadiusFor)
 	}
 
-	initialItems := items
+	st := &listboxState{scroll: cfg.scroll, items: ui.NewSignalFunc(items, func(a, b []Item) bool { return false })}
 	if cfg.items != nil {
-		initialItems = ui.Untrack(cfg.items)
-	}
-	st := &listboxState{scroll: cfg.scroll, items: ui.NewSignalFunc(initialItems, func(a, b []Item) bool { return false })}
-	if cfg.items != nil {
-		first := true
-		ui.Effect(func() {
-			next := cfg.items()
-			if first {
-				first = false
-				return
-			}
-			st.items.Set(next)
-		})
+		ui.WatchFunc(cfg.items, func(next, _ []Item) { st.items.Set(next) }, nil)
 	}
 	if st.scroll == nil {
 		st.scroll = ui.NewScrollState()
@@ -586,36 +575,48 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		return mh
 	}
 
-	buildListBody := func() {
-		m := baseMetrics
-		m.rowH = rowHFunc()
+	// Data and geometry have separate lifetimes. A height change only moves
+	// spacers and resizes cells, and a data update only reconciles visible slots.
+	type section struct {
+		title      string
+		start, end int
+	}
+	type listView struct {
+		items      []Item
+		indexes    []int
+		sections   []section
+		hasHeaders bool
+	}
+	view := ui.NewMemo(func() *listView {
+		items := st.items.Get()
+		query := strings.ToLower(strings.TrimSpace(cfg.filter()))
+		v := &listView{items: items, indexes: make([]int, 0, len(items))}
+		for i, item := range items {
+			if query != "" && !itemMatches(item, query) {
+				continue
+			}
+			n := len(v.sections)
+			if n == 0 || v.sections[n-1].title != item.Section {
+				v.sections = append(v.sections, section{title: item.Section, start: len(v.indexes)})
+			}
+			v.hasHeaders = v.hasHeaders || item.Section != ""
+			v.indexes = append(v.indexes, i)
+			v.sections[len(v.sections)-1].end = len(v.indexes)
+		}
+		return v
+	})
+	ui.Effect(func() {
 		items := st.items.Get()
 		pruneSeenIDs(st, items)
 		if len(items) == 0 {
 			st.scroll.ScrollTo(0, 0)
 		}
-		cols := columns.Get()
-		st.cols = cols
-		query := strings.ToLower(strings.TrimSpace(cfg.filter()))
-		visibleCount := len(items)
-		var filtered []int
-		if query != "" {
-			filtered = make([]int, 0, len(items))
-			for i := range items {
-				if itemMatches(items[i], query) {
-					filtered = append(filtered, i)
-				}
-			}
-			visibleCount = len(filtered)
-		}
-		originalIndex := func(visibleIndex int) int {
-			if filtered != nil {
-				return filtered[visibleIndex]
-			}
-			return visibleIndex
-		}
-
+	})
+	ui.Effect(func() { st.cols = columns.Get() })
+	buildListBody := func() {
+		m := baseMetrics
 		selectIndex := func(orig int) {
+			items := st.items.Peek()
 			if orig < 0 || orig >= len(items) || items[orig].Disabled {
 				return
 			}
@@ -630,10 +631,8 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			}
 		}
 
-		reduceMotion := c.Preferences().ReduceMotion || !cfg.animated
-
 		buildCell := func(vi, orig int) {
-			item := items[orig]
+			item := st.items.Peek()[orig]
 			isSelected := func() bool { return selected != nil && selected.Get() == orig }
 			cellPadX := m.padX
 			if !cfg.highlight && (item.Render != nil || item.RenderReactive != nil) {
@@ -642,7 +641,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 
 			cell := ui.ButtonBase().
 				FocusRing(false).
-				DimDisabled(false).Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(m.rowH), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
+				DimDisabled(false).Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(rowHFunc), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
 				Role(ui.RoleOption).
 				Label(item.Label).
 				Checked(isSelected).
@@ -711,275 +710,298 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 					return
 				}
 
-					if cfg.checkmark {
-						drawCheckSlot(m.checkSize, sel, readTheme, accentFor)
-					}
+				if cfg.checkmark {
+					drawCheckSlot(m.checkSize, sel, readTheme, accentFor)
+				}
 
-					if item.Leading != nil {
-						ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
-							item.Leading()
-						})
-					} else if item.Icon != nil {
-						if item.RawIcon {
-							ui.Image(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0)).Role(ui.RoleNone)
-						} else {
-							ic := func() sty.Color {
-								if item.IconColor.A != 0 {
-									return item.IconColor
-								}
-								t := readTheme()
-								if isSelected() {
-									return accentFor(t)
-								}
-								return t.Foreground.Alpha(.85)
-							}
-							ui.Icon(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.TextColor(ic), sty.Shrink(0))
-						}
-					} else if item.Badge != "" {
-						ui.Text(item.Badge).Style(sty.FontSize(m.badgeSize), sty.Shrink(0)).Role(ui.RoleNone)
-					}
-
-					labelWeight := func() sty.Weight {
-						if isSelected() {
-							return 600
-						}
-						return 400
-					}
-					labelColor := func() sty.Color {
-						t := readTheme()
-						if isSelected() || item.Disabled {
-							return t.Foreground
-						}
-						return t.Foreground.Alpha(.92)
-					}
-					ui.Text(item.Label).Style(sty.FontSize(m.fontSize), sty.FontWeight(labelWeight), sty.TextColor(labelColor), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
-
-					if item.Meta != "" {
-						mc := func() sty.Color {
-							if item.MetaColor.A != 0 {
-								return item.MetaColor
+				if item.Leading != nil {
+					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
+						item.Leading()
+					})
+				} else if item.Icon != nil {
+					if item.RawIcon {
+						ui.Image(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0)).Role(ui.RoleNone)
+					} else {
+						ic := func() sty.Color {
+							if item.IconColor.A != 0 {
+								return item.IconColor
 							}
 							t := readTheme()
 							if isSelected() {
-								return accentFor(t).MixOklab(t.Foreground, .35)
+								return accentFor(t)
 							}
-							return t.MutedText
+							return t.Foreground.Alpha(.85)
 						}
-						ui.Text(item.Meta).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(mc), sty.SingleLine(true), sty.Shrink(0))
+						ui.Icon(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.TextColor(ic), sty.Shrink(0))
 					}
-
-					if item.Trailing != nil {
-						ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
-							item.Trailing()
-						})
-					}
-				})
-
-				if !item.Disabled && !reduceMotion {
-					follow.Apply(c, cell, cell, follow.Options{})
+				} else if item.Badge != "" {
+					ui.Text(item.Badge).Style(sty.FontSize(m.badgeSize), sty.Shrink(0)).Role(ui.RoleNone)
 				}
 
-				// Click and 2D keyboard arrow navigation.
-				if !item.Disabled {
-					cell.OnClick(func() { selectIndex(orig) })
-					move := func(step int) func() {
-						return func() {
-							if next, ok := navTarget(step, vi, visibleCount, originalIndex, items); ok {
-								selectIndex(next)
-							}
+				labelWeight := func() sty.Weight {
+					if isSelected() {
+						return 600
+					}
+					return 400
+				}
+				labelColor := func() sty.Color {
+					t := readTheme()
+					if isSelected() || item.Disabled {
+						return t.Foreground
+					}
+					return t.Foreground.Alpha(.92)
+				}
+				ui.Text(item.Label).Style(sty.FontSize(m.fontSize), sty.FontWeight(labelWeight), sty.TextColor(labelColor), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
+
+				if item.Meta != "" {
+					mc := func() sty.Color {
+						if item.MetaColor.A != 0 {
+							return item.MetaColor
 						}
-					}
-					cell.OnShortcut(0, ui.KeyRight, move(1)).OnShortcut(0, ui.KeyLeft, move(-1)).OnShortcut(0, ui.KeyUp, move(-cols)).OnShortcut(0, ui.KeyDown, move(cols))
-				}
-			}
-			if visibleCount == 0 {
-				ui.Row().Style(sty.Width(sty.Fill), sty.Padding(24, m.padX), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() { ui.Text(cfg.emptyText).Style(sty.FontSize(m.fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText })) })
-				return
-			}
-
-			rowStride := m.rowH + m.rowGap
-
-			// Detect whether any visible item defines a Section header.
-			hasSections := false
-			for vi := 0; vi < visibleCount; vi++ {
-				if items[originalIndex(vi)].Section != "" {
-					hasSections = true
-					break
-				}
-			}
-
-			buildSections := func() {
-				secHeaderH := cfg.getSectionHeaderH()
-				const secHeaderGap float32 = 8
-				const secGap float32 = 14
-
-				type itemSection struct {
-					title        string
-					visStart     int
-					origIdxs     []int
-					rows         int
-					headerBlockH float32
-					bodyH        float32
-					y0           float32
-					height       float32
-				}
-
-				var sections []itemSection
-				for vi := 0; vi < visibleCount; vi++ {
-					orig := originalIndex(vi)
-					title := items[orig].Section
-					if len(sections) == 0 || sections[len(sections)-1].title != title {
-						sections = append(sections, itemSection{
-							title:    title,
-							visStart: vi,
-						})
-					}
-					sec := &sections[len(sections)-1]
-					sec.origIdxs = append(sec.origIdxs, orig)
-				}
-
-				var curY float32
-				for i := range sections {
-					sec := &sections[i]
-					sec.rows = (len(sec.origIdxs) + cols - 1) / cols
-					if sec.title != "" {
-						sec.headerBlockH = secHeaderH + secHeaderGap
-					}
-					if sec.rows > 0 {
-						sec.bodyH = float32(sec.rows)*rowStride - m.rowGap
-					}
-					sec.height = sec.headerBlockH + sec.bodyH
-					sec.y0 = curY
-					curY += sec.height
-					if i < len(sections)-1 {
-						curY += secGap
-					}
-				}
-
-				hdrRadiusFor := func(t theme.Theme) float32 {
-					if cfg.pill {
-						return secHeaderH / 2
-					}
-					return min(itemRadiusFor(t), 8)
-				}
-				hdrPadX := float32(10)
-				if cfg.pill {
-					hdrPadX = 14
-				}
-				for secIdx, sec := range sections {
-					secCol := ui.Column().Style(sty.Width(sty.Fill))
-					if secIdx < len(sections)-1 {
-						secCol.Style(sty.Margin(0, 0, secGap, 0))
-					}
-
-					secCol.Children(func() {
-						if sec.title != "" {
-							hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(secHeaderH), sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0)).
-								Role(ui.RoleHeading).
-								Label(sec.title)
-							if cfg.stickyHeaders {
-								hdr.Style(sty.Position(sty.Sticky), sty.Top(cfg.getSectionHeaderOffset), sty.ZIndex(4))
-							} else {
-								hdr.Style(sty.ZIndex(2))
-							}
-							if cfg.sectionHeader != nil {
-								hdr.Children(func() {
-									cfg.sectionHeader(sec.title, len(sec.origIdxs))
-								})
-							} else {
-								applyHeaderSurface(c, hdr, cfg, readTheme, hdrRadiusFor)
-								hdr.Children(func() {
-									ui.Text(sec.title).Style(sty.FontSize(m.fontSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
-									ui.Text(strconv.Itoa(len(sec.origIdxs))).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Shrink(0))
-								})
-							}
+						t := readTheme()
+						if isSelected() {
+							return accentFor(t).MixOklab(t.Foreground, .35)
 						}
+						return t.MutedText
+					}
+					ui.Text(item.Meta).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(mc), sty.SingleLine(true), sty.Shrink(0))
+				}
 
-						if sec.rows == 0 {
-							return
-						}
-
-						// Retain rows in the overlap of adjacent virtual windows. Only the
-						// spacers and the newly visible rows change during scrolling.
-						type window struct{ start, end int }
-						visible := ui.NewMemo(func() window {
-							if cfg.getMaxHeight() <= 0 {
-								return window{0, sec.rows}
-							}
-							viewH := viewHFunc()
-							top := st.scroll.Y() - sec.y0 - sec.headerBlockH
-							if hasSections {
-								top -= cfg.getSectionHeaderOffset()
-							}
-							extra := float32(overscanForRow(rowStride)) * rowStride
-							if top+viewH+extra < 0 {
-								return window{}
-							}
-							if top > sec.bodyH+extra {
-								return window{sec.rows, sec.rows}
-							}
-							start, end := visibleRowWindow(top, viewH, rowStride, sec.rows)
-							return window{start, end}
-						})
-						ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
-							n := visible.Get().start
-							if n == sec.rows {
-								return sec.bodyH
-							}
-							return float32(n) * rowStride
-						})).Role(ui.RoleNone)
-						rows := func() []int {
-							w := visible.Get()
-							indexes := make([]int, w.end-w.start)
-							for i := range indexes {
-								indexes[i] = i + w.start
-							}
-							return indexes
-						}
-						ui.For(rows, func(index int) int { return index }, func(rowIdx int) {
-							rowStart := rowIdx * cols
-							rowEnd := min(rowStart+cols, len(sec.origIdxs))
-							rowEl := ui.Row().Style(sty.Width(sty.Fill), sty.Gap(m.colGap), sty.Align(sty.Center))
-							if rowIdx < sec.rows-1 {
-								rowEl.Style(sty.MarginBottom(m.rowGap))
-							}
-							rowEl.Children(func() {
-								for colIdx := range cols {
-									li := rowStart + colIdx
-									if li >= rowEnd {
-										ui.Box().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(m.rowH)).Role(ui.RoleNone)
-										continue
-									}
-									buildCell(sec.visStart+li, sec.origIdxs[li])
-								}
-							})
-						})
-						ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
-							return max(0, float32(sec.rows-visible.Get().end)*rowStride-m.rowGap)
-						})).Role(ui.RoleNone)
+				if item.Trailing != nil {
+					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
+						item.Trailing()
 					})
 				}
+			})
+
+			if !item.Disabled && cfg.animated {
+				follow.Apply(c, cell, cell, follow.Options{})
 			}
-			content := ui.Column().Style(sty.Width(sty.Fill))
-			if hasSections {
-				content.Style(sty.Dynamic(func() sty.Attr {
-					if cfg.getMaxHeight() > 0 {
-						if off := cfg.getSectionHeaderOffset(); off > 0 {
-							return sty.Padding(off, 0)
+
+			// Click and 2D keyboard arrow navigation.
+			if !item.Disabled {
+				cell.OnClick(func() { selectIndex(orig) })
+				move := func(step int) func() {
+					return func() {
+						v := view.Peek()
+						if next, ok := navTarget(step, vi, len(v.indexes), func(i int) int { return v.indexes[i] }, v.items); ok {
+							selectIndex(next)
 						}
 					}
-					return sty.Padding(0)
-				}))
+				}
+				cols := columns.Peek()
+				cell.OnShortcut(0, ui.KeyRight, move(1)).OnShortcut(0, ui.KeyLeft, move(-1)).OnShortcut(0, ui.KeyUp, move(-cols)).OnShortcut(0, ui.KeyDown, move(cols))
 			}
-			content.Children(buildSections)
+		}
+		ui.Show(func() bool { return len(view.Get().indexes) == 0 }, func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Padding(24, m.padX), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				ui.Text(cfg.emptyText).Style(sty.FontSize(m.fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			})
+		})
+		const secHeaderGap float32 = 8
+		const secGap float32 = 14
+		type geometry struct {
+			rows               int
+			bodyH, top, stride float32
+		}
+		layout := ui.NewMemoFunc(func() []geometry {
+			v, cols := view.Get(), columns.Get()
+			stride := rowHFunc() + m.rowGap
+			result := make([]geometry, len(v.sections))
+			var y float32
+			for i, sec := range v.sections {
+				n := (sec.end - sec.start + cols - 1) / cols
+				if sec.title != "" {
+					y += cfg.getSectionHeaderH() + secHeaderGap
+				}
+				h := float32(n)*stride - m.rowGap
+				result[i] = geometry{n, h, y, stride}
+				y += h + secGap
+			}
+			return result
+		}, slices.Equal[[]geometry])
+		buildSections := func() {
+			hdrRadiusFor := func(t theme.Theme) float32 {
+				if cfg.pill {
+					return cfg.getSectionHeaderH() / 2
+				}
+				return min(itemRadiusFor(t), 8)
+			}
+			hdrPadX := float32(10)
+			if cfg.pill {
+				hdrPadX = 14
+			}
+			type sectionKey struct {
+				index int
+				title string
+			}
+			keys := func() []sectionKey {
+				sections := view.Get().sections
+				keys := make([]sectionKey, len(sections))
+				for i, sec := range sections {
+					keys[i] = sectionKey{i, sec.title}
+				}
+				return keys
+			}
+			ui.For(keys, func(k sectionKey) int { return k.index }, func(key sectionKey) {
+				current := func() section {
+					sections := view.Get().sections
+					if key.index >= len(sections) {
+						return section{}
+					}
+					return sections[key.index]
+				}
+				size := func() geometry {
+					sizes := layout.Get()
+					if key.index >= len(sizes) {
+						return geometry{}
+					}
+					return sizes[key.index]
+				}
+				count := func() int { sec := current(); return sec.end - sec.start }
+				secCol := ui.Column().Style(sty.Width(sty.Fill), sty.MarginBottom(func() float32 {
+					if key.index+1 < len(view.Get().sections) {
+						return secGap
+					}
+					return 0
+				}))
+				secCol.Children(func() {
+					if key.title != "" {
+						hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(cfg.getSectionHeaderH), sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0)).
+							Role(ui.RoleHeading).
+							Label(key.title)
+						if cfg.stickyHeaders {
+							hdr.Style(sty.Position(sty.Sticky), sty.Top(cfg.getSectionHeaderOffset), sty.ZIndex(4))
+						} else {
+							hdr.Style(sty.ZIndex(2))
+						}
+						if cfg.sectionHeader != nil {
+							hdr.Children(func() {
+								ui.DynamicOn(count, func(n int) { cfg.sectionHeader(key.title, n) })
+							})
+						} else {
+							applyHeaderSurface(c, hdr, cfg, readTheme, hdrRadiusFor)
+							hdr.Children(func() {
+								ui.Text(key.title).Style(sty.FontSize(m.fontSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
+								ui.Text(func() string { return strconv.Itoa(count()) }).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Shrink(0))
+							})
+						}
+					}
+
+					// Retain rows in the overlap of adjacent virtual windows. Only the
+					// spacers and the newly visible rows change during scrolling.
+					type window struct{ start, end int }
+					visible := ui.NewMemo(func() window {
+						sec := size()
+						rowStride := sec.stride
+						if sec.rows == 0 {
+							return window{}
+						}
+						if cfg.getMaxHeight() <= 0 {
+							return window{0, sec.rows}
+						}
+						viewH := viewHFunc()
+						top := st.scroll.Y() - sec.top
+						if view.Get().hasHeaders {
+							top -= cfg.getSectionHeaderOffset()
+						}
+						extra := float32(overscanForRow(rowStride)) * rowStride
+						if top+viewH+extra < 0 {
+							return window{}
+						}
+						if top > sec.bodyH+extra {
+							return window{sec.rows, sec.rows}
+						}
+						start, end := visibleRowWindow(top, viewH, rowStride, sec.rows)
+						return window{start, end}
+					})
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
+						sec := size()
+						n := visible.Get().start
+						if n == sec.rows {
+							return sec.bodyH
+						}
+						return float32(n) * sec.stride
+					})).Role(ui.RoleNone)
+					rows := func() []int {
+						w := visible.Get()
+						indexes := make([]int, w.end-w.start)
+						for i := range indexes {
+							indexes[i] = i + w.start
+						}
+						return indexes
+					}
+					ui.For(rows, func(index int) int { return index }, func(rowIdx int) {
+						rowEl := ui.Row().Style(sty.Width(sty.Fill), sty.Gap(m.colGap), sty.Align(sty.Center), sty.MarginBottom(func() float32 {
+							if rowIdx < size().rows-1 {
+								return m.rowGap
+							}
+							return 0
+						}))
+						rowEl.Children(func() {
+							// RenderReactive owns its bindings for the lifetime of the
+							// keyed cell. Legacy callbacks must see each replacement.
+							type slot struct {
+								col, cols, vi, orig int
+								item                Item
+								reactive            bool
+							}
+							slots := func() []slot {
+								v, sec, cols := view.Get(), current(), columns.Get()
+								start := sec.start + rowIdx*cols
+								if start >= sec.end {
+									return nil
+								}
+								cells := make([]slot, cols)
+								for col := range cols {
+									vi := start + col
+									cells[col] = slot{col: col, cols: cols, vi: vi, orig: -1}
+									if vi >= sec.end {
+										continue
+									}
+									orig := v.indexes[vi]
+									item := v.items[orig]
+									if item.ID != "" && item.RenderReactive != nil {
+										cells[col].reactive = true
+										item.RenderReactive = nil
+									}
+									cells[col].orig, cells[col].item = orig, item
+								}
+								return cells
+							}
+							ui.For(slots, func(cell slot) int { return cell.col }, func(cell slot) {
+								if cell.orig < 0 {
+									ui.Box().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(rowHFunc)).Role(ui.RoleNone)
+									return
+								}
+								buildCell(cell.vi, cell.orig)
+							})
+						})
+					})
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
+						sec := size()
+						return max(0, float32(sec.rows-visible.Get().end)*sec.stride-m.rowGap)
+					})).Role(ui.RoleNone)
+				})
+			})
+		}
+		content := ui.Column().Style(sty.Width(sty.Fill), sty.Dynamic(func() sty.Attr {
+			if view.Get().hasHeaders && cfg.getMaxHeight() > 0 {
+				if off := cfg.getSectionHeaderOffset(); off > 0 {
+					return sty.Padding(off, 0)
+				}
+			}
+			return sty.Padding(0)
+		}))
+		content.Children(buildSections)
 	}
 	root.Children(func() {
 		ui.Show(func() bool { return cfg.getMaxHeight() > 0 }, func() {
 			ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(viewHFunc)).ScrollbarAxes(false, true).TrackScroll(st.scroll).Children(func() {
-				ui.Dynamic(buildListBody)
+				buildListBody()
 			})
 		}, func() {
-			ui.Dynamic(buildListBody)
+			buildListBody()
 		})
 	})
 	return Listbox{Element: root, state: st}

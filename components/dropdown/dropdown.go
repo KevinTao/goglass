@@ -274,9 +274,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -406,6 +403,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 
 	readTheme := theme.Track(c)
 	opened := ui.NewSignal(false)
+	ui.Watch(func() bool { return cfg.isDisabled() && opened.Get() }, func(close, _ bool) {
+		if close {
+			opened.Set(false)
+		}
+	})
 	parts := ui.SelectBaseOpen(selected, opened)
 	el := parts.Trigger
 	if !el.Valid() {
@@ -439,7 +441,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 		padL = m.padXIcon
 	}
 
-	triggerMat, popupMat, optionMat := materials(ui.Untrack(readTheme), cfg)
+	triggerMat := ui.Untrack(func() ui.Material { trig, _, _ := materials(readTheme(), cfg); return trig })
 	el.Style(sty.Shrink(0), sty.Height(m.height), sty.Padding(0, m.padX, 0, padL), sty.Radius(func() float32 { return resolvedMetrics(readTheme()).radius }), sty.Gap(m.gap), sty.Justify(sty.Start), sty.Align(sty.Center)).
 		FocusRing(false).
 		DimDisabled(false).Style(sty.Cursor(sty.CursorPointer))
@@ -563,7 +565,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			}
 		})
 		// Reserve the hairline in layout. The face paints it around the fill.
-		el.Style(sty.Dynamic(func() sty.Attr { return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent)) }))
+		el.Style(sty.Dynamic(func() sty.Attr {
+			return sty.Of(sty.BorderWidth(readTheme().Hairline), sty.BorderColor(sty.Transparent))
+		}))
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			rm := resolvedMetrics(t)
@@ -597,14 +601,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 	}
 
 	triggerContent(readTheme, m, el, selected, items, cfg, icons, parts.Open, a)
-	parts.Popup(func(panel ui.Element) { popup(c, readTheme, resolvedMetrics, m, cfg, panel, parts, items, selected, icons, popupMat, optionMat) })
-	if !ui.Untrack(cfg.isDisabled) {
-		follow.Apply(c, el, hit, follow.Options{
-			Max:        1.2,
-			Deform:     0.035,
-			NoGrowFunc: interactiveTrig.Peek,
-		})
-	}
+	parts.Popup(func(panel ui.Element) {
+		popup(c, readTheme, resolvedMetrics, m, cfg, panel, parts, items, selected, icons)
+	})
+	follow.Apply(c, el, hit, follow.Options{
+		Max:        1.2,
+		Deform:     0.035,
+		NoGrowFunc: interactiveTrig.Peek,
+	})
 
 	if cfg.onChange != nil {
 		el.OnChange(func() { cfg.onChange(selected.Peek()) })
@@ -683,7 +687,7 @@ func triggerContent(readTheme func() theme.Theme, m metrics, el ui.Element, sele
 
 // popup builds the panel of options: the thickest pane, with the options lying
 // on it in a scroll container, and the highlighted one wearing the one state.
-func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, cfg config, panel ui.Element, parts *ui.SelectParts[int], items []Item, selected *ui.Signal[int], icons bool, popupMat, optionMat ui.Material) {
+func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, cfg config, panel ui.Element, parts *ui.SelectParts[int], items []Item, selected *ui.Signal[int], icons bool) {
 	panel.Style(sty.Padding(m.panelPadding), sty.Gap(m.panelGap), sty.Radius(func() float32 { return resolvedMetrics(readTheme()).panelRadius })).FocusRing(false)
 	// The thickest pane stands further off the page than a card: its shade is
 	// wide and soft, and its lift short and close.
@@ -691,46 +695,30 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
 	}))
-	hasPopMat := ui.NewSignal(popupMat != nil)
-	if cfg.skin == skinCustom {
-		ui.Watch(readTheme, func(t, _ theme.Theme) {
-			_, pop, _ := materials(t, cfg)
-			if pop != nil {
-				panel.Material(pop)
-			} else {
-				face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-			}
-			hasPopMat.Set(pop != nil)
-			panel.Repaint()
-		})
-		panel.Draw(func(p *ui.Painter, r ui.Rect) {
-			if hasPopMat.Peek() {
-				return
-			}
-			t := ui.Untrack(readTheme)
-			rm := resolvedMetrics(t)
-			face.Draw(p, r, rm.panelRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-				{Y: -t.Hairline, C: t.PopoverUnder},
-			}, 1)
-			face.Ring(p, r, rm.panelRadius, t.Hairline, t.PopoverEdge)
-		})
-	} else if popupMat != nil {
-		// A glass popup paints its own rim and tone; the panel is the material.
-		panel.Material(popupMat)
-	} else {
-		face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-		ui.Effect(func() { readTheme(); panel.Repaint() })
-		panel.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			rm := resolvedMetrics(t)
-			face.Draw(p, r, rm.panelRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-				{Y: -t.Hairline, C: t.PopoverUnder},
-			}, 1)
-			face.Ring(p, r, rm.panelRadius, t.Hairline, t.PopoverEdge)
-		})
-	}
+	var hasPopMat bool
+	ui.Effect(func() {
+		t := readTheme()
+		_, pop, _ := materials(t, cfg)
+		if pop != nil {
+			panel.Material(pop)
+		} else {
+			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+		}
+		hasPopMat = pop != nil
+		panel.Repaint()
+	})
+	panel.Draw(func(p *ui.Painter, r ui.Rect) {
+		if hasPopMat {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		rm := resolvedMetrics(t)
+		face.Draw(p, r, rm.panelRadius, 0, sty.Color{}, sty.Color{}, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+			{Y: -t.Hairline, C: t.PopoverUnder},
+		}, 1)
+		face.Ring(p, r, rm.panelRadius, t.Hairline, t.PopoverEdge)
+	})
 
 	// The pane unfolds from the trigger as it opens, rather than appearing
 	// whole: it starts a little smaller and higher, and eases out to its box.
@@ -796,6 +784,9 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 					}
 				}
 				row := option(readTheme, resolvedMetrics, m, parts, i, item, selected, icons)
+				if !item.Disabled {
+					row.Disabled(cfg.isDisabled)
+				}
 				rows = append(rows, row)
 			}
 			if len(rows) == 0 && query != "" {
@@ -803,11 +794,11 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 					ui.Text("No matches").Style(sty.FontSize(m.font), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
 				})
 			}
-			paintPane(readTheme, resolvedMetrics, m, cfg, panel, scroll, offset, rows, optionMat)
+			paintPane(readTheme, resolvedMetrics, m, cfg, panel, scroll, offset, rows)
 		})
 	})
 }
-func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, cfg config, panel, scroll ui.Element, offset *ui.ScrollState, rows []ui.Element, optionMat ui.Material) {
+func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metrics, m metrics, cfg config, panel, scroll ui.Element, offset *ui.ScrollState, rows []ui.Element) {
 	x, y, w, h, alpha := ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, ui.Animation{}), ui.NewAnimated(0, showAnimation)
 	started := false
 	ui.Effect(func() {
@@ -840,8 +831,9 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 		}
 		alpha.Set(0)
 	})
+	var optionMat ui.Material
+	ui.Effect(func() { _, _, optionMat = materials(readTheme(), cfg); scroll.Repaint() })
 	ui.Effect(func() {
-		readTheme()
 		x.Get()
 		y.Get()
 		w.Get()
@@ -878,9 +870,6 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 		// sight does not paint its state over the pane's edge.
 		p.Clip(r, 0, func() {
 			optMat := optionMat
-			if cfg.skin == skinCustom {
-				_, _, optMat = materials(t, cfg)
-			}
 			if optMat != nil {
 				if show > 0.05 {
 					k := 0.92 + 0.08*clamp(show, 0, 1)

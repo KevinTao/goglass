@@ -957,7 +957,7 @@ func drawPie(
 		}
 
 		// Skin-matched sector fill & specular rim
-		switch cfg.skin {
+		switch ui.Untrack(cfg.resolveSkin) {
 		case chart.SkinLens:
 			p.FillPathGradient(sector, ui.LinearGradient{
 				Angle: 145,

@@ -94,13 +94,7 @@ func (f *deploymentFilter) apply() bool {
 func (app *demo) deploymentFilterDialog(c *ui.Context, trigger ui.Element, b *dataBrowserDemo) {
 	f := &b.dates
 	var fields form.Form
-	face := datepicker.Solid(true)
-	switch app.skin.Peek() {
-	case skinLiquid:
-		face = datepicker.Liquid(true)
-	case skinLens:
-		face = datepicker.Lens(true)
-	}
+	face := datepicker.Skin(app.themeSkin)
 	pickerOptions := []datepicker.Option{face, datepicker.Location(f.applied.Peek().start.Location()),
 		datepicker.Min(sampleDay(time.February, 1)), datepicker.Max(sampleDay(time.March, 31))}
 	dialog.New(f.open, append(app.dialogOptions(),

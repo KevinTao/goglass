@@ -172,9 +172,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -511,7 +508,8 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		X: r.X - off - width, Y: r.Y - off - width,
 		W: r.W + 2*(off+width), H: r.H + 2*(off+width),
 	}
-	solid := sw.cfg.skin == skinSolid || (sw.cfg.skin == skinCustom && trackMat == nil && knobMat == nil)
+	sk := ui.Untrack(sw.cfg.resolveSkin)
+	solid := sk == skinSolid || (sk == skinCustom && trackMat == nil && knobMat == nil)
 	if solid {
 		p.Border(ring, t.FocusLine.Alpha(s.focus), width, radius+off+width)
 		p.Border(ui.Rect{X: r.X - off, Y: r.Y - off, W: r.W + 2*off, H: r.H + 2*off}, t.Background.Alpha(s.focus), off, radius+off)

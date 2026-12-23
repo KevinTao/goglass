@@ -153,9 +153,6 @@ type config struct {
 }
 
 func (c config) resolveSkin() skin {
-	if c.skin == skinCustom {
-		return skinCustom
-	}
 	if c.skinFunc != nil {
 		switch c.skinFunc() {
 		case theme.SkinLiquid:
@@ -366,9 +363,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 		p.Border(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, d, t.ControlRadius+d)
 	})
 
-	if !ui.Untrack(cfg.isDisabled) {
-		follow.Apply(c, el, field, follow.Options{Max: 1.0, Deform: 0.025})
-	}
+	follow.Apply(c, el, field, follow.Options{Max: 1.0, Deform: 0.025})
 
 	return TextArea{Element: el, field: field}
 }

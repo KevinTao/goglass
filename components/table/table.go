@@ -274,9 +274,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -396,21 +393,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 		}, 1)
 	})
 
-	initialRows := rows
+	data := ui.NewSignalFunc(rows, func(a, b []Row) bool { return false })
 	if cfg.rows != nil {
-		initialRows = ui.Untrack(cfg.rows)
-	}
-	data := ui.NewSignalFunc(initialRows, func(a, b []Row) bool { return false })
-	if cfg.rows != nil {
-		first := true
-		ui.Effect(func() {
-			next := cfg.rows()
-			if first {
-				first = false
-				return
-			}
-			data.Set(next)
-		})
+		ui.WatchFunc(cfg.rows, func(next, _ []Row) { data.Set(next) }, nil)
 	}
 	hasMaxHeight := ui.NewMemo(func() bool { return cfg.getMaxHeight() > 0 })
 	st := &tableState{scroll: ui.NewScrollState(), widths: make([]*ui.Signal[float32], len(columns))}
@@ -424,33 +409,39 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 		cfg.sortAsc = ui.NewSignal(true)
 	}
 	if cfg.checked != nil {
-		ui.Effect(func() {
-			count := len(data.Get())
-			if current := cfg.checked.Get(); len(current) < count {
+		ui.Watch(func() [2]int { return [2]int{len(data.Get()), len(cfg.checked.Get())} }, func(lengths, _ [2]int) {
+			count := lengths[0]
+			if current := cfg.checked.Peek(); len(current) < count {
 				cfg.checked.Set(append(slices.Clone(current), make([]bool, count-len(current))...))
 			}
 		})
 	}
-	el.Children(func() {
-		ui.Dynamic(func() {
-			rows := data.Get()
-			rowH := rowH
-			query := strings.ToLower(strings.TrimSpace(cfg.filter()))
-			visible := make([]int, 0, len(rows))
-			hasExpand := false
-			for ri, row := range rows {
-				if row.Expand != nil {
-					hasExpand = true
-				}
-				if query == "" || rowMatches(row, query) {
-					visible = append(visible, ri)
-				}
+	// Keep the viewport and its selection springs alive across filtering, row
+	// replacement and height changes. Only switching scroll mode changes the shell.
+	type rowView struct {
+		rows      []Row
+		visible   []int
+		hasExpand bool
+	}
+	view := ui.NewMemo(func() *rowView {
+		rows := data.Get()
+		query := strings.ToLower(strings.TrimSpace(cfg.filter()))
+		visible := make([]int, 0, len(rows))
+		hasExpand := false
+		for ri, row := range rows {
+			if row.Expand != nil {
+				hasExpand = true
 			}
+			if query == "" || rowMatches(row, query) {
+				visible = append(visible, ri)
+			}
+		}
 
-			// Mark-and-sweep prune expanded map so removed rows never leak memory.
-			pruneExpanded(st, rows)
-
-			// Normalize checked slice if bound.
+		return &rowView{rows, visible, hasExpand}
+	})
+	ui.Effect(func() { pruneExpanded(st, data.Get()) })
+	el.Children(func() {
+		ui.DynamicOn(hasMaxHeight.Get, func(scrollable bool) {
 			hasCheck := cfg.checked != nil
 			selected := func() int {
 				if cfg.selected == nil {
@@ -460,13 +451,17 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 			}
 			reorderEnabled := cfg.reorderable || cfg.onReorder != nil
 			selectable := cfg.selected != nil || cfg.onSelect != nil
-			fixedH := cfg.getFixedRowHeight()
-			virtual := hasMaxHeight.Get() && fixedH > 0 &&
-				!math.IsInf(float64(fixedH), 0) && !hasExpand && !reorderEnabled
-			if virtual {
-				rowH = fixedH
-				el.RowCount(len(visible) + 1)
+			virtual := ui.NewMemo(func() bool {
+				fixedH := cfg.getFixedRowHeight()
+				return scrollable && fixedH > 0 && !math.IsInf(float64(fixedH), 0) && !view.Get().hasExpand && !reorderEnabled
+			})
+			height := func() float32 {
+				if virtual.Get() {
+					return cfg.getFixedRowHeight()
+				}
+				return rowH
 			}
+			ui.Effect(func() { el.RowCount(len(view.Get().visible) + 1) })
 			selectRow := func(ri int) {
 				if cfg.selected == nil || cfg.selected.Peek() != ri {
 					if cfg.selected != nil {
@@ -482,10 +477,19 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 			var rowRects []ui.Rect
 			built := map[int]ui.Element{}
 			drag := ui.NewSignal(dragState{})
+			if reorderEnabled {
+				ui.Watch(view.Get, func(_, _ *rowView) {
+					if drag.Peek().active {
+						drag.Set(dragState{})
+					}
+				})
+			}
 			bloom := ui.AnimateTo(func() float32 { return motion.Bool(drag.Get().active && !c.Preferences().ReduceMotion) }, bloomSpring)
 			hoverRow := ui.NewSignal(-1)
 			pendingFocus := -1
 			reorder := func(from, to int) {
+				v := view.Peek()
+				visible, rows := v.visible, v.rows
 				if from < 0 || to < 0 || from >= len(visible) || to >= len(visible) || from == to {
 					return
 				}
@@ -500,9 +504,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 				el.SetChanged()
 			}
 			header := ui.Row().Style(sty.Width(sty.Fill), sty.Height(headH), sty.Align(sty.Center)).Role(ui.RoleRow)
-			if virtual {
-				header.RowIndex(1)
-			}
+			header.RowIndex(1)
 			header.Style(sty.Dynamic(func() sty.Attr {
 				t := readTheme()
 				return sty.Of(sty.Background(t.Muted.Alpha(0.55)), sty.BorderWidth(0, 0, t.Hairline, 0), sty.BorderColor(t.Border))
@@ -512,30 +514,31 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 				}
 				if hasCheck {
 					ui.Row().Style(sty.Width(checkColW), sty.Height(sty.Fill), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-						enabled := 0
-						for _, ri := range visible {
-							if !rows[ri].Disabled {
-								enabled++
-							}
-						}
-						count := ui.NewMemo(func() int {
-							n := 0
-							values := cfg.checked.Get()
-							for _, ri := range visible {
-								if !rows[ri].Disabled && ri < len(values) && values[ri] {
-									n++
+						type totals struct{ enabled, checked int }
+						count := ui.NewMemo(func() totals {
+							v, values := view.Get(), cfg.checked.Get()
+							var n totals
+							for _, ri := range v.visible {
+								if v.rows[ri].Disabled {
+									continue
+								}
+								n.enabled++
+								if ri < len(values) && values[ri] {
+									n.checked++
 								}
 							}
 							return n
 						})
-						all := func() bool { return enabled > 0 && count.Get() == enabled }
-						partial := func() bool { return count.Get() > 0 && count.Get() < enabled }
-						cb := drawCheckbox(readTheme, all, partial, enabled == 0, "Select all rows")
+						all := func() bool { n := count.Get(); return n.enabled > 0 && n.checked == n.enabled }
+						partial := func() bool { n := count.Get(); return n.checked > 0 && n.checked < n.enabled }
+						disabled := func() bool { return count.Get().enabled == 0 }
+						cb := drawCheckbox(readTheme, all, partial, disabled, "Select all rows")
 						cb.OnClick(func() {
 							next := !all()
+							v := view.Peek()
 							values := slices.Clone(cfg.checked.Peek())
-							for _, ri := range visible {
-								if !rows[ri].Disabled {
+							for _, ri := range v.visible {
+								if !v.rows[ri].Disabled {
 									values[ri] = next
 								}
 							}
@@ -547,9 +550,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 						})
 					})
 				}
-				if hasExpand {
+				ui.Show(func() bool { return view.Get().hasExpand }, func() {
 					ui.Box().Style(sty.Width(expandColW), sty.Height(sty.Fill), sty.Shrink(0))
-				}
+				})
 				for ci, col := range columns {
 					activeSort := func() bool { return col.Sortable && ci == cfg.sortCol.Get() }
 					var cell ui.Element
@@ -655,44 +658,52 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 				}
 			})
 			buildBody := func() {
-				if len(visible) == 0 {
+				ui.Show(func() bool { return len(view.Get().visible) == 0 }, func() {
 					ui.Row().Style(sty.Width(sty.Fill), sty.Padding(28, padX), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 						ui.Text(cfg.emptyText).Style(sty.FontSize(fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					})
-					return
-				}
+				})
 
 				type window struct{ start, end int }
 				shown := ui.NewMemo(func() window {
-					if !virtual {
-						return window{0, len(visible)}
+					n := len(view.Get().visible)
+					if !virtual.Get() {
+						return window{0, n}
 					}
-					mh := cfg.getMaxHeight()
-					y := min(st.scroll.Y(), max(0, float32(len(visible))*rowH-mh))
-					start, end := fixedRowWindow(y, mh, rowH, len(visible))
+					mh, h := cfg.getMaxHeight(), height()
+					y := min(st.scroll.Y(), max(0, float32(n)*h-mh))
+					start, end := fixedRowWindow(y, mh, h, n)
 					return window{start, end}
 				})
-				if virtual {
-					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 { return float32(shown.Get().start) * rowH }), sty.Shrink(0)).AccessHidden(true)
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 { return float32(shown.Get().start) * height() }), sty.Shrink(0)).AccessHidden(true)
+				// Snapshot only the visible rows. Copy Cells so SetRows after an
+				// in-place edit is compared against the previously rendered text.
+				type slot struct {
+					vi, ri             int
+					row                Row
+					virtual, hasExpand bool
 				}
-				indexes := func() []int {
-					w := shown.Get()
-					v := make([]int, w.end-w.start)
-					for i := range v {
-						v[i] = w.start + i
+				slots := func() []slot {
+					v, w := view.Get(), shown.Get()
+					out := make([]slot, 0, w.end-w.start)
+					for vi := w.start; vi < w.end; vi++ {
+						ri := v.visible[vi]
+						row := v.rows[ri]
+						row.Cells = slices.Clone(row.Cells)
+						out = append(out, slot{vi, ri, row, virtual.Get(), v.hasExpand})
 					}
-					return v
+					return out
 				}
-				ui.For(indexes, func(vi int) int { return vi }, func(vi int) {
-					ri := visible[vi]
-					row := rows[ri]
+				ui.For(slots, func(s slot) int { return s.ri }, func(s slot) {
+					vi, ri, row := s.vi, s.ri, s.row
+					virtual, hasExpand := s.virtual, s.hasExpand
 					rowKey := rowStateKey(row, ri)
 					isSelected := func() bool { return selected() == ri }
 					isDragging := func() bool { d := drag.Get(); return d.active && d.from == vi }
 					open := ui.NewSignal(row.Expand != nil && st.expanded[rowKey])
 					rowWrap := ui.Column().Style(sty.Width(sty.Fill)).Key(rowKey)
 					if virtual {
-						rowWrap.Style(sty.Height(rowH), sty.Shrink(0))
+						rowWrap.Style(sty.Height(height), sty.Shrink(0))
 					}
 					if reorderEnabled {
 						shift := ui.NewAnimated(0, reorderSpring)
@@ -734,16 +745,20 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 						} else {
 							rowEl = ui.Row()
 						}
-						rowEl.Role(ui.RoleRow).Style(sty.Width(sty.Fill), sty.MinHeight(rowH), sty.Align(sty.Center), sty.Justify(sty.Start))
+						rowEl.Role(ui.RoleRow).RowIndex(vi+2).Style(sty.Width(sty.Fill), sty.MinHeight(height), sty.Align(sty.Center), sty.Justify(sty.Start))
 						if virtual {
-							rowEl.Style(sty.Height(rowH), sty.Overflow(sty.Clip)).RowIndex(vi + 2)
+							rowEl.Style(sty.Height(height), sty.Overflow(sty.Clip))
 							if pendingFocus == ri {
 								rowEl.Focus(ui.FocusOptions{PreventScroll: true})
 								pendingFocus = -1
 							}
 						}
 						built[ri] = rowEl
-						ui.OnCleanup(func() { delete(built, ri) })
+						ui.OnCleanup(func() {
+							if built[ri] == rowEl {
+								delete(built, ri)
+							}
+						})
 						if vi > 0 {
 							rowEl.Style(sty.Dynamic(func() sty.Attr {
 								t := readTheme()
@@ -835,6 +850,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 								})
 								var startY float32
 								var held bool
+								var source *rowView
 								grip.OnPointer(func(ev ui.PointerEvent) {
 									switch ev.Kind {
 									case ui.PointerPress:
@@ -843,6 +859,8 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 										}
 										startY = ev.Window.Y
 										held = true
+										source = view.Peek()
+										visible := source.visible
 										bounds := bodyContent.LayoutBounds()
 										rowRects = make([]ui.Rect, len(visible))
 										for j, index := range visible {
@@ -858,6 +876,12 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 										if !held {
 											return
 										}
+										if source != view.Peek() {
+											held = false
+											drag.Set(dragState{})
+											return
+										}
+										visible, rows := source.visible, source.rows
 										dy := ev.Window.Y - startY
 										if abs32(dy) > 4 || drag.Peek().active {
 											_, y, _ := bodyContent.WindowToLocal(ev.Window.X, ev.Window.Y)
@@ -890,7 +914,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 									rowLabel = row.Cells[0]
 								}
 								ui.Row().Style(sty.Width(checkColW), sty.Height(sty.Fill), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-									cb := drawCheckbox(readTheme, rowChecked, nil, row.Disabled, "Select "+rowLabel)
+									cb := drawCheckbox(readTheme, rowChecked, nil, func() bool { return row.Disabled }, "Select "+rowLabel)
 									cb.OnClick(func() {
 										values := slices.Clone(cfg.checked.Peek())
 										next := !values[ri]
@@ -981,6 +1005,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 							if virtual {
 								move := func(step int) func() {
 									return func() {
+										v := view.Peek()
+										visible, rows := v.visible, v.rows
+										rowH := ui.Untrack(height)
 										for i := vi + step; i >= 0 && i < len(visible); i += step {
 											next := visible[i]
 											if rows[next].Disabled {
@@ -1043,11 +1070,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 						}
 					})
 				})
-				if virtual {
-					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 { return float32(len(visible)-shown.Get().end) * rowH }), sty.Shrink(0)).AccessHidden(true)
-				}
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 { return float32(len(view.Get().visible)-shown.Get().end) * height() }), sty.Shrink(0)).AccessHidden(true)
 			}
-			if hasMaxHeight.Get() {
+			if scrollable {
 				bodyEl = ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(cfg.getMaxHeight))
 				bodyEl.TrackScroll(st.scroll)
 				bodyEl.Children(func() {
@@ -1065,14 +1090,22 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 				started := false
 				ui.Effect(func() {
 					size.Get()
+					view.Get()
 					ri := selected()
 					var targetY, targetH float32
 					if !drag.Get().active && ri >= 0 {
-						if virtual {
-							if vi := slices.Index(visible, ri); vi >= 0 {
+						if virtual.Get() {
+							rowH := height()
+							if vi := slices.Index(view.Get().visible, ri); vi >= 0 {
 								targetY, targetH = float32(vi)*rowH, rowH
 							}
 						} else if row := built[ri]; row.Valid() {
+							// Replacing the selected row may leave the body's size
+							// unchanged. Keep the current spring until layout reports
+							// the new row's bounds.
+							if row.Size().Get().Height == 0 {
+								return
+							}
 							r := row.LayoutBounds()
 							targetY, targetH = r.Y-bodyContent.LayoutBounds().Y, r.H
 						}
@@ -1097,6 +1130,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					y.Get()
 					h.Get()
 					alpha.Get()
+					data.Get()
 					selected()
 					hoverRow.Get()
 					drag.Get()
@@ -1109,6 +1143,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					if selAmt <= .004 || selH <= 0 {
 						return
 					}
+					rows := data.Peek()
 					curSel := selected()
 					selHovered := curSel >= 0 && hoverRow.Peek() == curSel && !drag.Peek().active
 					specTint := t.Progress
@@ -1266,15 +1301,16 @@ func pruneExpanded(st *tableState, rows []Row) {
 	}
 }
 
-func drawCheckbox(readTheme func() theme.Theme, checked, indeterminate func() bool, disabled bool, label string) ui.Element {
+func drawCheckbox(readTheme func() theme.Theme, checked, indeterminate, disabled func() bool, label string) ui.Element {
 	cb := ui.ButtonBase().Style(sty.Width(16), sty.Height(16), sty.Radius(4.5), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).
 		FocusRing(false).Role(ui.RoleCheckBox).Label(label).Checked(checked)
-	if disabled {
-		cb.Disabled(true).Style(sty.Opacity(0.45))
-	} else {
-		cb.Style(sty.Cursor(sty.CursorPointer))
-		face.FocusInsetFrom(cb, readTheme, func(theme.Theme) float32 { return 4.5 })
-	}
+	cb.Disabled(disabled).DimDisabled(false).Style(sty.Dynamic(func() sty.Attr {
+		if disabled() {
+			return sty.Opacity(0.45)
+		}
+		return sty.Cursor(sty.CursorPointer)
+	}))
+	face.FocusInsetFrom(cb, readTheme, func(theme.Theme) float32 { return 4.5 })
 	partial := func() bool { return indeterminate != nil && indeterminate() }
 	fill := ui.AnimateTo(func() float32 { return motion.Bool(checked() || partial()) }, motion.Color)
 	ui.Effect(func() { readTheme(); fill.Get(); checked(); partial(); cb.Repaint() })
@@ -1325,7 +1361,7 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 	lm := liquid.LiftedLens(materialFor(cfg), bloom)
 
 	p.Shadow(box, rad, 0, 8*bloom, 24*bloom, -4, t.Shade.Alpha(0.36*bloom))
-	if cfg.skin != skinSolid && p.Accelerated() {
+	if ui.Untrack(cfg.resolveSkin) != skinSolid && p.Accelerated() {
 		lm.PaintMaterial(p, box, radii)
 		return
 	}

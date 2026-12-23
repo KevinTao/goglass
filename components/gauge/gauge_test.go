@@ -1,6 +1,7 @@
 package gauge_test
 
 import (
+	"bytes"
 	"image"
 	"math"
 	"testing"
@@ -747,5 +748,28 @@ func TestGaugeLightEffects(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
 			tt.Frame()
 		})
+	}
+}
+
+func TestCaptionAloneRepaintsGauge(t *testing.T) {
+	render := func(init, target string) []byte {
+		caption := ui.NewSignal(init)
+		tt := ui.NewTester(func() {
+			gauge.New(ui.NewSignal(43.0), 0, 100, gauge.Frameless(true), gauge.Animated(false), gauge.Caption(caption))
+		}, 420, 360)
+		defer tt.Close()
+		tt.Advance(time.Second)
+		caption.Set(target)
+		tt.Frame()
+		return bytes.Clone(tt.Image().Pix)
+	}
+	a := render("BEFORE", "BEFORE")
+	b := render("BEFORE", "AFTER")
+	c := render("AFTER", "AFTER")
+	if bytes.Equal(a, c) {
+		t.Fatal("test cannot distinguish initial captions")
+	}
+	if !bytes.Equal(b, c) {
+		t.Errorf("updated caption differs from fresh AFTER, identical to BEFORE=%v", bytes.Equal(a, b))
 	}
 }

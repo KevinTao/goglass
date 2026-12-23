@@ -406,7 +406,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		selected = ui.NewSignal(-1)
 	}
 	readTheme := theme.Track(c)
-	m := metricsFor(cfg.size, ui.Untrack(readTheme), cfg.isCapsule())
+	m := metricsFor(cfg.size, ui.Untrack(readTheme), ui.Untrack(cfg.isCapsule))
 
 	list := ui.Row().Style(sty.Shrink(0), sty.Height(m.bar), sty.Padding(m.pad), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).radius }), sty.Align(sty.Center)).
 		FocusGroup(ui.Horizontal).
@@ -485,16 +485,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		list.Repaint()
 	})
 
-	s.disabled = make([]bool, len(items))
-	disabledFns := make([]func() bool, len(items))
+	s.disabled = make([]func() bool, len(items))
 	for i, item := range items {
 		itDis := itemDisabled(item)
-		disabledFns[i] = func() bool { return cfg.isDisabled() || itDis() }
-		s.disabled[i] = ui.Untrack(disabledFns[i])
+		s.disabled[i] = func() bool { return cfg.isDisabled() || itDis() }
 	}
 
 	choose := func(chosen int) {
-		if chosen < 0 || chosen >= len(items) || ui.Untrack(disabledFns[chosen]) {
+		if chosen < 0 || chosen >= len(items) || ui.Untrack(s.disabled[chosen]) {
 			return
 		}
 		if preview := pending(); preview == chosen || (preview < 0 && chosen == selected.Peek()) {
@@ -511,7 +509,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		for i, item := range items {
 			labelFn := itemLabel(item)
 			badgeFn := itemBadge(item)
-			disFn := disabledFns[i]
+			disFn := s.disabled[i]
 			seg := ui.ButtonBase().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
 				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			seg.Role(ui.RoleRadio).Checked(func() bool { return i == selected.Get() })
@@ -581,7 +579,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 	for i, seg := range elems {
 		hover := ui.NewSignal(false)
 		seg.OnHover(hover.Set)
-		disFn := disabledFns[i]
+		disFn := s.disabled[i]
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
 			if selected.Get() == i || i == pending() || hover.Get() && !disFn() {
@@ -769,7 +767,7 @@ type state struct {
 	x, y     float32
 	w, h     float32
 	rects    []ui.Rect
-	disabled []bool
+	disabled []func() bool
 
 	focus    float32
 	focusIdx int
@@ -1131,11 +1129,11 @@ func localBounds(e, of ui.Element) (ui.Rect, bool) {
 	return ui.Rect{X: b.X - o.X, Y: b.Y - o.Y, W: b.W, H: b.H}, true
 }
 
-func nearest(rects []ui.Rect, disabled []bool, x float32) (int, bool) {
+func nearest(rects []ui.Rect, disabled []func() bool, x float32) (int, bool) {
 	best, found := -1, false
 	distance := float32(0)
 	for i, r := range rects {
-		if r.W <= 0 || i < len(disabled) && disabled[i] {
+		if r.W <= 0 || i < len(disabled) && ui.Untrack(disabled[i]) {
 			continue
 		}
 		d := abs(r.X + r.W/2 - x)

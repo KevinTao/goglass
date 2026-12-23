@@ -291,9 +291,6 @@ type config struct {
 }
 
 func (c config) resolveSkin() skin {
-	if c.skin == skinCustom {
-		return skinCustom
-	}
 	if c.skinFunc != nil {
 		switch c.skinFunc() {
 		case theme.SkinLiquid:

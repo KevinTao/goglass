@@ -176,9 +176,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -343,7 +340,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 					circle.Material(mat)
 					circle.Repaint()
 				})
-				ui.Effect(func() { readTheme(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); circle.Repaint() })
+				ui.Effect(func() {
+					readTheme()
+					hover.Get()
+					mixAnim.Get()
+					mark.Get()
+					ring.Get()
+					circle.Repaint()
+				})
 				circle.Draw(func(p *ui.Painter, r ui.Rect) {
 					t := ui.Untrack(readTheme)
 					tint := tintFor(t)

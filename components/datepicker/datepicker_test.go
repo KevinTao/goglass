@@ -108,3 +108,29 @@ func TestDatePickerBoundsUseConfiguredLocation(t *testing.T) {
 		t.Fatalf("selected %v, want %v", value.Peek(), want)
 	}
 }
+
+func TestDisableOpenPickerBlocksCommit(t *testing.T) {
+	start := time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC)
+	value := ui.NewSignal(start)
+	off := ui.NewSignal(false)
+	tt := ui.NewTesterWith(func() { datepicker.New(value, datepicker.Name("Date"), datepicker.Disabled(off)) }, 410, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	defer tt.Close()
+	tt.SetLocale("en-US")
+	if err := tt.Click("Date"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Next month"); !ok {
+		t.Fatal("calendar not open")
+	}
+	off.Set(true)
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyEnter)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Next month"); ok {
+		t.Fatal("calendar still open")
+	}
+	if value.Peek() != start {
+		t.Fatalf("disabled picker changed date to %v", value.Peek())
+	}
+}

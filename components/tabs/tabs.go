@@ -300,9 +300,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinSolid:
@@ -473,7 +470,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	if !parts.List.Valid() {
 		return Tabs{Element: parts.List, selected: selected}
 	}
-	m := metricsFor(cfg.size, ui.Untrack(readTheme), cfg.isCapsule(), cfg.stacked)
+	m := metricsFor(cfg.size, ui.Untrack(readTheme), ui.Untrack(cfg.isCapsule), cfg.stacked)
 	// Clip keeps the tabs inside the tray. The pane is not a child: it is
 	// painted in the list's draw callback, before that clip, and may stand
 	// past the tray's edge.
@@ -545,11 +542,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 
 	s := &state{motion: lifted.NewPane(), press: -1, scale: 1, focusIdx: -1}
 	s.side = cfg.side
-	s.disabled = make([]bool, len(items))
-	disabledFns := make([]func() bool, len(items))
+	s.disabled = make([]func() bool, len(items))
 	for i, item := range items {
-		disabledFns[i] = itemDisabled(item)
-		s.disabled[i] = ui.Untrack(disabledFns[i])
+		s.disabled[i] = itemDisabled(item)
 	}
 
 	var elems []ui.Element
@@ -557,7 +552,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		for i, item := range items {
 			labelFn := itemLabel(item)
 			badgeFn := itemBadge(item)
-			disFn := disabledFns[i]
+			disFn := s.disabled[i]
 			tab := parts.Tab().Style(sty.Height(m.tab), sty.Padding(0, m.padX), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule(), cfg.stacked).tabRadius }), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.gap)).
 				FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 			if cfg.equal {
@@ -622,7 +617,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	for i, tab := range elems {
 		hover := ui.NewSignal(false)
 		tab.OnHover(hover.Set)
-		disFn := disabledFns[i]
+		disFn := s.disabled[i]
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
 			if selected.Get() == i || hover.Get() && !disFn() {
@@ -763,8 +758,8 @@ type state struct {
 	started  bool // the pane has taken its first target
 	x, y     float32
 	w, h     float32
-	rects    []ui.Rect // the tabs' boxes, in the list's coordinates
-	disabled []bool    // which tabs take neither the pointer nor the keys
+	rects    []ui.Rect     // the tabs' boxes, in the list's coordinates
+	disabled []func() bool // which tabs take neither the pointer nor the keys
 
 	side Side // the border the bar is docked to, Floating for none
 
@@ -1167,11 +1162,11 @@ func localBounds(e, of ui.Element) (ui.Rect, bool) {
 // nearest returns the tab whose middle is nearest x, which is where a pane
 // dragged to x belongs. A disabled tab is not in the way, as the reference's
 // drags pass it by.
-func nearest(rects []ui.Rect, disabled []bool, x float32) (int, bool) {
+func nearest(rects []ui.Rect, disabled []func() bool, x float32) (int, bool) {
 	best, found := -1, false
 	distance := float32(0)
 	for i, r := range rects {
-		if r.W <= 0 || i < len(disabled) && disabled[i] {
+		if r.W <= 0 || i < len(disabled) && ui.Untrack(disabled[i]) {
 			continue
 		}
 		d := abs(r.X + r.W/2 - x)

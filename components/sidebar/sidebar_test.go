@@ -679,16 +679,30 @@ func TestDragChoosesTheNearestItem(t *testing.T) {
 // TestDragSkipsDisabledItems checks that a pane dragged over a disabled item
 // settles on the enabled one it came from.
 func TestDragSkipsDisabledItems(t *testing.T) {
+	t.Run("static", func(t *testing.T) { checkDragDisabled(t, sidebar.Item{Label: "Settings", Disabled: true}, nil) })
+	t.Run("after mount", func(t *testing.T) {
+		disabled := ui.NewSignal(false)
+		checkDragDisabled(t, sidebar.Item{Label: "Settings", DisabledFunc: disabled.Get}, disabled)
+	})
+}
+func checkDragDisabled(t *testing.T, item sidebar.Item, disabled *ui.Signal[bool]) {
+	t.Helper()
 	selected := ui.NewSignal(0)
 	view := func() {
 		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
 			sidebar.New(selected, []sidebar.Item{
 				{Label: "Overview"},
-				{Label: "Settings", Disabled: true},
+				item,
 			})
 		})
 	}
 	tt := ui.NewTester(view, 300, 220)
+	defer tt.Close()
+	tt.Frame()
+	if disabled != nil {
+		disabled.Set(true)
+		tt.Frame()
+	}
 	from, ok := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	if !ok {
 		t.Fatal("no Overview item")

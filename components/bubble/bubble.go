@@ -242,41 +242,52 @@ func Bounce(b float64) Option {
 	})
 }
 
-// Solid draws the bubble with Solid Glass's smoky popover finish.
-func Solid(solid bool) Option {
+// Skin changes the bubble surface without restarting the opening spring.
+// SkinDefault restores the default Lens surface.
+func Skin[V theme.SkinValue](skin V) Option {
+	read := values.Skin(skin)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = callout.SkinSolid
-		}
+		cfg.skin = read
+		cfg.hasCustomMat = false
 	})
 }
 
-// Liquid draws the bubble with clear refracting frosted glass.
-func Liquid(liq bool) Option {
-	return optionFunc(func(cfg *config) {
-		if liq {
-			cfg.skin = callout.SkinLiquid
-		} else {
-			cfg.skin = callout.SkinSolid
-		}
-	})
+// Solid switches between Solid and the default Lens surface.
+func Solid[V ui.BoolValue](solid V) Option {
+	return Skin(values.BoolSkin(solid, theme.SkinSolid, theme.SkinDefault))
 }
 
-// Lens draws the bubble with goglass's full Liquid Glass optics (default).
-func Lens(lens bool) Option {
-	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = callout.SkinLens
-		} else {
-			cfg.skin = callout.SkinSolid
+// Liquid switches between Liquid and Solid.
+func Liquid[V ui.BoolValue](enabled V) Option {
+	return Skin(values.BoolSkin(enabled, theme.SkinLiquid, theme.SkinSolid))
+}
+
+// Lens switches between Lens and Solid.
+func Lens[V ui.BoolValue](enabled V) Option {
+	return Skin(values.BoolSkin(enabled, theme.SkinLens, theme.SkinSolid))
+}
+
+func (cfg config) surface() callout.SurfaceOptions {
+	surface := callout.SurfaceOptions{Skin: callout.SkinLens, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
+	if cfg.hasCustomMat {
+		surface.Skin = callout.SkinCustom
+		surface.HasCustomMat = true
+		surface.CustomMat = cfg.customMat
+	} else if cfg.skin != nil {
+		switch cfg.skin() {
+		case theme.SkinSolid:
+			surface.Skin = callout.SkinSolid
+		case theme.SkinLiquid:
+			surface.Skin = callout.SkinLiquid
 		}
-	})
+	}
+	return surface
 }
 
 // LiquidWith draws the bubble with a caller-provided liquid.Material.
 func LiquidWith(m liquid.Material) Option {
 	return optionFunc(func(cfg *config) {
-		cfg.skin = callout.SkinCustom
+		cfg.skin = nil
 		cfg.customMat = m
 		cfg.hasCustomMat = true
 	})
@@ -311,7 +322,7 @@ type config struct {
 	openDuration     time.Duration
 	closeDuration    time.Duration
 	bounce           float64
-	skin             callout.Skin
+	skin             func() theme.Skin
 	customMat        liquid.Material
 	hasCustomMat     bool
 	softwareLens     bool
@@ -342,7 +353,6 @@ func defaultConfig() config {
 		openDuration:     callout.DefaultOpenDuration,
 		closeDuration:    callout.DefaultCloseDuration,
 		bounce:           callout.DefaultBounce,
-		skin:             callout.SkinLens,
 		name:             func() string { return "Bubble dialog" },
 	}
 }
@@ -436,9 +446,7 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 
 			out.Element = panel
 			ui.OnCleanup(func() { out.Element = ui.Element{} })
-			surface := callout.SurfaceOptions{Skin: cfg.skin, CustomMat: cfg.customMat, HasCustomMat: cfg.hasCustomMat, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
-			t0 := ui.Untrack(readTheme)
-			anim.Bind(c, t0, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor(t0), surface)
+			anim.Bind(c, readTheme, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, cfg.surface)
 			panel.Children(func() {
 				if cfg.title != nil || cfg.description != nil || cfg.closable {
 					ui.Show(func() bool {

@@ -1210,9 +1210,6 @@ func photoMatColor(t theme.Theme) sty.Color {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinSolid:
@@ -1369,7 +1366,7 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 		return max(selection(), hover()*.92)
 	}
 	var shell ui.Element
-	if change != nil && !ui.Untrack(cfg.disabled) {
+	if change != nil {
 		shell = ui.ButtonBase().Style(sty.Cursor(sty.CursorPointer)).FocusRing(false).
 			Disabled(cfg.disabled).
 			Label(func() string {
@@ -1425,19 +1422,19 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 			icon = circleIcon
 			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
 		}
-		if ui.Untrack(cfg.resolveSkin) == skinSolid {
+		ui.Show(func() bool { return cfg.resolveSkin() == skinSolid }, func() {
 			buildSolidIconBadge(readTheme, m, icon, tintFor)
-			return
-		}
-		opts := []badge.Option{m.badgeSize, badge.Pill(true), badgeSkinOption(cfg), badge.Leading(icon)}
-		if enabled {
-			if !favorite && cfg.tint.A == 0 {
-				opts = append(opts, badge.Primary)
-			} else {
-				opts = append(opts, badge.Tint(tintFor(ui.Untrack(readTheme))))
+		}, func() {
+			opts := []badge.Option{m.badgeSize, badge.Pill(true), badgeSkinOption(cfg), badge.Leading(icon)}
+			if enabled {
+				if !favorite && cfg.tint.A == 0 {
+					opts = append(opts, badge.Primary)
+				} else {
+					opts = append(opts, badge.Tint(tintFor(ui.Untrack(readTheme))))
+				}
 			}
-		}
-		badge.New("", opts...).Style(sty.Padding(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn))
+			badge.New("", opts...).Style(sty.Padding(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn))
+		})
 	}
 	shell.Children(func() { ui.Show(active, func() { render(true) }, func() { render(false) }) })
 }

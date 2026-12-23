@@ -246,9 +246,6 @@ type config struct {
 }
 
 func (c config) resolveSkin() skin {
-	if c.skin == skinCustom {
-		return skinCustom
-	}
 	if c.skinFunc != nil {
 		switch c.skinFunc() {
 		case theme.SkinLiquid:
@@ -501,9 +498,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 	// A field follows the pointer a little while it is pressed and dragged;
 	// the movement is kept small so that selecting text still reads as
 	// selecting text.
-	if !ui.Untrack(cfg.isDisabled) {
-		follow.Apply(c, el, field, follow.Options{Max: 1.2, Deform: 0.035})
-	}
+	follow.Apply(c, el, field, follow.Options{Max: 1.2, Deform: 0.035})
 
 	return Input{Element: el, field: ed}
 }

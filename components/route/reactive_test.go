@@ -40,3 +40,24 @@ func TestRouteReactiveSelectionAndBadgePreserveCapsule(t *testing.T) {
 		t.Fatalf("route root rebuilt on reactive updates: got %v want %v", built.Element.ID(), rootID)
 	}
 }
+
+func TestDisabledFuncOverridesStaticDisabled(t *testing.T) {
+	off := ui.NewSignal(true)
+	called := false
+	tt := ui.NewTester(func() {
+		route.New([]route.Node{
+			{Title: "Origin", Kind: route.KindOrigin, Disabled: true, DisabledFunc: off.Get},
+			{Title: "Exit", Kind: route.KindTerminal},
+		}, route.OnSelect(func(index int) { called = index == 0 }))
+	}, 520, 120)
+	defer tt.Close()
+	tt.Frame()
+	off.Set(false)
+	tt.Frame()
+	if err := tt.Click("Origin"); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Error("Origin cannot be activated after enable")
+	}
+}

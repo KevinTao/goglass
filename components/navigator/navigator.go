@@ -453,7 +453,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 					hoverAnim := ui.AnimateTo(func() float32 { return boolFloat(over.Get() && closed() && item.Body != nil) }, hoverFade)
 					focusAnim := ui.AnimateTo(func() float32 { return boolFloat(tab.FocusVisible()) }, focusFade)
 					ui.Effect(func() { readTheme(); hoverAnim.Get(); focusAnim.Get(); pane.Repaint() })
-					solid := cfg.skin == skinSolid
+
 					pane.Draw(func(p *ui.Painter, r ui.Rect) {
 						t := ui.Untrack(readTheme)
 						radius := t.Radius
@@ -462,7 +462,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 						if hover > 0.004 {
 							p.Fill(r, t.Hover.Alpha(0.6*hover), radius)
 						}
-						if solid {
+						if ui.Untrack(cfg.resolveSkin) == skinSolid {
 							card.Edge(t, radius)(p, r)
 						}
 						if focus > 0.004 {

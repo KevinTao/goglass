@@ -223,9 +223,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -630,7 +627,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		//   - Lens: full convex magnifying optical lens with crisp chromatic
 		//     dispersion, strong diagonal Fresnel catch-light, and caustic sheen.
 		if lift > 0.01 && !p.Preferences().ReduceTransparency {
-			switch effectiveKnobSkin(b.cfg.skin, knob) {
+			switch effectiveKnobSkin(ui.Untrack(b.cfg.resolveSkin), knob) {
 			case skinSolid:
 				solidFill := knobInk(t, tint).Alpha(0.16 + 0.84*clamp(s.opaque, 0, 1))
 				face.Draw(p, box, knobRadius, t.Hairline, solidFill, t.Edge, []face.Line{
@@ -724,8 +721,9 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		X: box.X - off - width, Y: box.Y - off - width,
 		W: box.W + 2*(off+width), H: box.H + 2*(off+width),
 	}
-	solid := b.cfg.skin == skinSolid ||
-		(b.cfg.skin == skinCustom && track == nil && fill == nil && knob == nil)
+	sk := ui.Untrack(b.cfg.resolveSkin)
+	solid := sk == skinSolid ||
+		(sk == skinCustom && track == nil && fill == nil && knob == nil)
 	if solid {
 		p.Border(ring, t.FocusLine.Alpha(s.focus), width, knobRadius+off+width)
 		p.Border(ui.Rect{X: box.X - off, Y: box.Y - off, W: box.W + 2*off, H: box.H + 2*off}, t.Background.Alpha(s.focus), off, knobRadius+off)

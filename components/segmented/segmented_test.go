@@ -373,3 +373,33 @@ func TestSelectionRequestNotifiesNativeChangeWithoutMutating(t *testing.T) {
 		t.Fatalf("requests=%d selection=%d, want one request and unchanged selection", requested, selected.Peek())
 	}
 }
+
+func TestDragAfterReenable(t *testing.T) {
+	off := ui.NewSignal(true)
+	sel := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		segmented.New(sel, segmented.Labels("A", "B"), segmented.Disabled(off), segmented.OnSelect(sel.Set))
+	}, 400, 200)
+	defer tt.Close()
+	tt.Frame()
+	off.Set(false)
+	tt.Frame()
+	a, ok := tt.Find("A")
+	if !ok {
+		t.Fatal("A not found")
+	}
+	b, ok := tt.Find("B")
+	if !ok {
+		t.Fatal("B not found")
+	}
+	end := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	tt.Press(ui.Point{X: a.X + a.W/2, Y: a.Y + a.H/2}, 0)
+	tt.Frame()
+	tt.MoveTo(end)
+	tt.Frame()
+	tt.Release(end)
+	tt.Frame()
+	if sel.Peek() != 1 {
+		t.Errorf("dragging to B after enable left selected at %d", sel.Peek())
+	}
+}

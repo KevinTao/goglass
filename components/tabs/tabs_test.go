@@ -595,16 +595,30 @@ func TestDragChoosesTheNearestTab(t *testing.T) {
 // TestDragSkipsDisabledTabs checks that a pane dragged over a disabled tab
 // settles on the enabled one it came from.
 func TestDragSkipsDisabledTabs(t *testing.T) {
+	t.Run("static", func(t *testing.T) { checkDragDisabled(t, tabs.Item{Label: "Settings", Disabled: true}, nil) })
+	t.Run("after mount", func(t *testing.T) {
+		disabled := ui.NewSignal(false)
+		checkDragDisabled(t, tabs.Item{Label: "Settings", DisabledFunc: disabled.Get}, disabled)
+	})
+}
+func checkDragDisabled(t *testing.T, item tabs.Item, disabled *ui.Signal[bool]) {
+	t.Helper()
 	selected := ui.NewSignal(0)
 	view := func() {
 		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(20)).Children(func() {
 			tabs.New(selected, []tabs.Item{
 				{Label: "Overview"},
-				{Label: "Settings", Disabled: true},
+				item,
 			})
 		})
 	}
 	tt := ui.NewTester(view, 420, 100)
+	defer tt.Close()
+	tt.Frame()
+	if disabled != nil {
+		disabled.Set(true)
+		tt.Frame()
+	}
 	from, ok := tt.AccessByRole(ui.RoleTab, "Overview")
 	if !ok {
 		t.Fatal("no Overview tab")

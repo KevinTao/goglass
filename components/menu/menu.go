@@ -183,9 +183,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -248,6 +245,11 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	if openPtr == nil {
 		openPtr = ui.NewSignal(false)
 	}
+	ui.Watch(func() bool { return cfg.isDisabled() && openPtr.Get() }, func(close, _ bool) {
+		if close {
+			openPtr.Set(false)
+		}
+	})
 	parts := ui.MenuBase(openPtr)
 	el := parts.Trigger
 	if !el.Valid() {
@@ -265,7 +267,7 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 		mt.radius = mt.height / 2
 		mt.padX += 4
 	}
-	trigMat, popMat := materials(ui.Untrack(readTheme), cfg)
+	trigMat := ui.Untrack(func() ui.Material { trig, _ := materials(readTheme(), cfg); return trig })
 
 	el.Style(sty.Shrink(0), sty.Height(mt.height), sty.Padding(0, mt.padX), sty.Gap(mt.gap), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Align(sty.Center), sty.Justify(sty.Center)).
 		FocusRing(false).
@@ -395,15 +397,13 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	})
 
 	parts.Popup(func(panel ui.Element) {
-		buildPopup(readTheme, mt, cfg, panel, parts, items, popMat)
+		buildPopup(readTheme, mt, cfg, panel, parts, items)
 	})
 
-	if !ui.Untrack(cfg.isDisabled) {
-		follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
-	}
+	follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
 	return Menu{Element: el, open: openPtr}
 }
-func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.Element, parts *ui.MenuParts, items []Item, popMat ui.Material) {
+func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.Element, parts *ui.MenuParts, items []Item) {
 	itemRadiusFor := func(t theme.Theme) float32 {
 		if cfg.pill {
 			return mt.itemH / 2
@@ -420,45 +420,30 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
 	}))
-	hasPopMat := ui.NewSignal(popMat != nil)
-	if cfg.skin == skinCustom {
-		ui.Watch(readTheme, func(t, _ theme.Theme) {
-			_, pop := materials(t, cfg)
-			if pop != nil {
-				panel.Material(pop)
-			} else {
-				face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-			}
-			hasPopMat.Set(pop != nil)
-			panel.Repaint()
-		})
-		panel.Draw(func(p *ui.Painter, r ui.Rect) {
-			if hasPopMat.Peek() {
-				return
-			}
-			t := ui.Untrack(readTheme)
-			rad := panelRadiusFor(t)
-			face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-				{Y: -t.Hairline, C: t.PopoverUnder},
-			}, 1)
-			face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
-		})
-	} else if popMat != nil {
-		panel.Material(popMat)
-	} else {
-		face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
-		ui.Effect(func() { readTheme(); panel.Repaint() })
-		panel.Draw(func(p *ui.Painter, r ui.Rect) {
-			t := ui.Untrack(readTheme)
-			rad := panelRadiusFor(t)
-			face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-				{Y: -t.Hairline, C: t.PopoverUnder},
-			}, 1)
-			face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
-		})
-	}
+	var hasPopMat bool
+	ui.Effect(func() {
+		t := readTheme()
+		_, pop := materials(t, cfg)
+		if pop != nil {
+			panel.Material(pop)
+		} else {
+			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+		}
+		hasPopMat = pop != nil
+		panel.Repaint()
+	})
+	panel.Draw(func(p *ui.Painter, r ui.Rect) {
+		if hasPopMat {
+			return
+		}
+		t := ui.Untrack(readTheme)
+		rad := panelRadiusFor(t)
+		face.Draw(p, r, rad, 0, sty.Color{}, sty.Color{}, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+			{Y: -t.Hairline, C: t.PopoverUnder},
+		}, 1)
+		face.Ring(p, r, rad, t.Hairline, t.PopoverEdge)
+	})
 
 	enter := motion.Enter(panel, motion.Pop)
 	panel.Style(sty.Dynamic(func() sty.Attr {
@@ -500,6 +485,8 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		}
 		if item.Disabled {
 			row.Disabled(true).DimDisabled(false).Style(sty.Opacity(0.5))
+		} else {
+			row.Disabled(cfg.isDisabled)
 		}
 
 		hi := ui.AnimateTo(func() float32 { return motion.Bool(row.Focused() && !item.Disabled) }, motion.Color)
@@ -546,7 +533,11 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		})
 
 		if item.OnSelect != nil {
-			row.OnClick(item.OnSelect)
+			row.OnClick(func() {
+				if !ui.Untrack(cfg.isDisabled) {
+					item.OnSelect()
+				}
+			})
 		}
 	}
 }

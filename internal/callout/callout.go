@@ -632,13 +632,14 @@ func Abs(v float32) float32 {
 
 // Bind keeps placement, hit testing, and the material synchronized with the
 // measured content. The tree stays mounted while the springs retract.
-func (a *Animation) Bind(c *ui.Context, t theme.Theme, panel, canvas ui.Element, anchor func() ui.Rect, side Side, align Align, gap, arrowW, arrowH, radius float32, opts SurfaceOptions) {
+func (a *Animation) Bind(c *ui.Context, readTheme func() theme.Theme, panel, canvas ui.Element, anchor func() ui.Rect, side Side, align Align, gap, arrowW, arrowH float32, radiusFor func(theme.Theme) float32, surface func() SurfaceOptions) {
 	type pose struct {
 		placement Placement
 		frame     Frame
 		motion    Motion
 	}
 	state := ui.NewMemo(func() pose {
+		radius := radiusFor(readTheme())
 		win, box := c.Size().Get(), panel.Size().Get()
 		p := ResolvePlacement(anchor(), box.Width, box.Height, win.Width, win.Height, side, SideTop, align, gap, arrowW, arrowH, radius, DefaultWindowMargin)
 		m := a.Motion()
@@ -658,10 +659,12 @@ func (a *Animation) Bind(c *ui.Context, t theme.Theme, panel, canvas ui.Element,
 	}))
 	inert := func() bool { return !a.open.Get() || state.Get().motion.ContentAlpha < .45 }
 	panel.IgnoreInput(inert).AccessHidden(inert)
+	var opts SurfaceOptions
+	ui.Effect(func() { readTheme(); opts = surface(); canvas.Repaint() })
 	ui.Effect(func() { state.Get(); canvas.Repaint() })
 	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 		v := state.Get()
 		opts.ShadowAlpha = v.motion.ShadowAlpha
-		Paint(p, t, v.placement.Side, v.frame, opts)
+		Paint(p, ui.Untrack(readTheme), v.placement.Side, v.frame, opts)
 	})
 }

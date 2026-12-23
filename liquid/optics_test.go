@@ -74,3 +74,15 @@ func TestResolveOpticsBaseline(t *testing.T) {
 		t.Fatalf("joined vs split base optics diverged: joined=%+v split=%+v", mJoined, mSplit)
 	}
 }
+
+func TestMagnificationRespectsExplicitOptics(t *testing.T) {
+	m := liquid.Material{Magnify: 1.05, Bezel: 2, Refraction: 3}
+	o := m.ResolveOptics(150, 100, false)
+	if o.Bezel != 2 || o.Refraction != 3 {
+		t.Errorf("explicit Bezel=2, Refraction=3 became %v and %v", o.Bezel, o.Refraction)
+	}
+	m.Bezel, m.Refraction = 50, 50
+	if capped := m.ResolveOptics(150, 100, false); capped.Bezel != 18 || capped.Refraction != 22 {
+		t.Fatalf("magnification exceeded short-side caps: %+v", capped)
+	}
+}

@@ -89,13 +89,18 @@ func TestCornerRadiusFollowsTheme(t *testing.T) {
 }
 
 func TestDisabledControlBlurThemeSwitch(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkDisabledControlBlur(t, Disabled(true)) })
+	t.Run("dynamic", func(t *testing.T) { checkDisabledControlBlur(t, Disabled(true), Skin(ui.NewSignal(theme.SkinSolid))) })
+}
+
+func checkDisabledControlBlur(t *testing.T, opts ...Option) {
 	a, b := theme.Dark(), theme.Dark()
 	b.Primary = sty.RGB(200, 0, 255)
 	b.ControlBlur = 0
 	local := ui.NewSignal(a.UI())
 	tt := ui.NewTesterWith(func() {
 		ui.Themed(local).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12)).Children(func() {
-			btn := New("A", Primary, Disabled(true))
+			btn := New("A", append([]Option{Primary}, opts...)...)
 			btn.Style(sty.Width(140))
 		})
 	}, 200, 80, ui.TesterOptions{ReduceMotion: true})

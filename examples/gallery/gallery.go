@@ -617,7 +617,7 @@ func (app *demo) themeSkin() theme.Skin {
 
 func pageRebuildsOnSkin(page int) bool {
 	switch page {
-	case pagePopup, pageBubble, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting, pagePhotoCard:
+	case pagePopup, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting:
 		return true
 	}
 	return false
@@ -2185,7 +2185,7 @@ func (app *demo) sliders(c *ui.Context) {
 			disabled := append(app.sliderOptions(), slider.Disabled(true))
 			app.sliderSample(c, "Disabled", app.sliderStates[0], 180, disabled)
 			tinted := append(app.sliderOptions(), slider.Tint(galleryDanger))
-			if app.skin.Peek() == skinLens {
+			if app.softwareLens && app.skin.Peek() == skinLens {
 				tinted = []slider.Option{slider.LiquidWith(app.sliderLensFaceTinted(galleryDanger)), slider.Tint(galleryDanger)}
 			}
 			app.sliderSample(c, "Tinted", app.sliderStates[2], 180, tinted)
@@ -3086,14 +3086,14 @@ func (app *demo) separators(c *ui.Context) {
 			card.Content(func() {
 				ui.Column().Style(sty.Gap(12)).Children(func() {
 					ui.Text("Account settings").Style(sty.FontSize(13.5), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
-					separator.New()
+					separator.New(separator.Skin(app.themeSkin))
 					ui.Text("Notifications & security").Style(sty.FontSize(13), sty.TextColor(sty.Palette.TextMuted))
-					separator.New(separator.Label("OR"))
+					separator.New(separator.Skin(app.themeSkin), separator.Label("OR"))
 					ui.Row().Style(sty.Gap(10), sty.Align(sty.Center)).Children(func() {
 						ui.Text("Docs").Style(sty.FontSize(13), sty.TextColor(sty.Palette.Text))
-						separator.New(separator.Vertical(true), separator.Length(16))
+						separator.New(separator.Skin(app.themeSkin), separator.Vertical(true), separator.Length(16))
 						ui.Text("Changelog").Style(sty.FontSize(13), sty.TextColor(sty.Palette.Text))
-						separator.New(separator.Vertical(true), separator.Length(16))
+						separator.New(separator.Skin(app.themeSkin), separator.Vertical(true), separator.Length(16))
 						ui.Text("License").Style(sty.FontSize(13), sty.TextColor(sty.Palette.Text))
 					})
 				})
@@ -3827,7 +3827,7 @@ func (app *demo) drawers(c *ui.Context) {
 			stepper.New(app.stepperOpacity, 0, 1, stepper.Step(0.1), stepper.Format(func(v float64) string {
 				return fmt.Sprintf("%.0f%%", v*100)
 			}), app.stepperFace())
-			separator.New()
+			separator.New(separator.Skin(app.themeSkin))
 			ui.Text("Notes").Style(sty.FontSize(12.5), sty.FontWeight(600), sty.TextColor(sty.Palette.TextMuted))
 			textarea.New(app.promptText, textarea.Rows(3)).Style(sty.Width(sty.Fill))
 		}),

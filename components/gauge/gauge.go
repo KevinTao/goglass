@@ -498,9 +498,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() chart.Skin {
-	if cfg.skin == chart.SkinCustom {
-		return chart.SkinCustom
-	}
 	if cfg.skinFunc != nil {
 		return chart.SkinFromTheme(cfg.skinFunc())
 	}
@@ -957,6 +954,10 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		ui.Effect(func() {
 			readTheme()
 			c.Preferences()
+			cfg.resolveSkin()
+			cfg.getCaption()
+			cfg.getUnit()
+			cfg.getLabel()
 			needle.Get()
 			entry.Get()
 			focus.Get()
@@ -976,7 +977,9 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 				bg.A = 255
 				flatCard = flatCard.Over(bg)
 			}
-			drawGauge(p, r, t, flatCard, cfg, dialFor(r.W, r.H, cfg.small),
+			paintCfg := cfg
+			paintCfg.skin = ui.Untrack(cfg.resolveSkin)
+			drawGauge(p, r, t, flatCard, paintCfg, dialFor(r.W, r.H, cfg.small),
 				needle.Peek(), entry.Peek(), focus.Peek(), feedback.sample(), lightPtr,
 				clampValue(value.Peek(), lo, hi), tintFor(t), fmtVal, fromZone, showProgress)
 		})

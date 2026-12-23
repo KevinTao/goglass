@@ -56,3 +56,23 @@ func TestReactiveStrongLoadingLabelAndSkinInPlace(t *testing.T) {
 		t.Fatalf("expected Save restored in place")
 	}
 }
+
+func TestLastSkinOptionWins(t *testing.T) {
+	cfg := config{}
+	custom := LiquidWith(func(theme.Theme, Variant, bool) ui.Material { return nil })
+	custom.apply(&cfg)
+	Solid(true).apply(&cfg)
+	if cfg.resolveSkin() != skinSolid {
+		t.Fatal("Solid(true) did not override LiquidWith")
+	}
+	skin := ui.NewSignal(theme.SkinLens)
+	Skin(skin).apply(&cfg)
+	if cfg.resolveSkin() != skinLens {
+		t.Fatal("reactive skin did not take effect")
+	}
+	custom.apply(&cfg)
+	skin.Set(theme.SkinLiquid)
+	if cfg.resolveSkin() != skinCustom {
+		t.Fatal("LiquidWith did not override reactive skin")
+	}
+}

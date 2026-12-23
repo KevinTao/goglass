@@ -57,14 +57,69 @@ func TestReactiveMaxHeightRowsAndSkinPreserveTableNode(t *testing.T) {
 		t.Fatalf("table root element was rebuilt on MaxHeight/Skin update")
 	}
 
-	rowsSig.Set(makeRows(35))
+	next := makeRows(35)
+	next[1].Cells[0] = "Updated"
+	rowsSig.Set(next)
 	fixedH.Set(42)
 	tt.Frame()
 
 	if tbl.Element != rootBefore {
 		t.Fatalf("table root element was rebuilt on Rows/FixedRowHeight update")
 	}
-	if !tt.HasText("Row 0") {
-		t.Fatalf("expected updated rows rendered")
+	if !tt.HasText("Updated") || tt.HasText("Row 1") {
+		t.Fatal("row text did not update")
+	}
+	next[1].Cells[0] = "Edited"
+	rowsSig.Set(next)
+	tt.Frame()
+	if !tt.HasText("Edited") || tt.HasText("Updated") {
+		t.Fatal("in-place edit not rendered")
+	}
+	tt.Scroll(ui.Point{X: 120, Y: 140}, 0, 420)
+	tt.Frame()
+	before, ok := tt.Find("Row 12")
+	if !ok || tt.HasText("Row 0") {
+		t.Fatal("did not reach the expected virtual window")
+	}
+	rowsSig.Set(append(next, Row{ID: "tail", Cells: []string{"Tail", "OK"}}))
+	tt.Frame()
+	if after, ok := tt.Find("Row 12"); !ok || after.Y != before.Y {
+		t.Fatalf("row moved on append: before=%v after=%v", before, after)
+	}
+}
+
+func TestViewportRetainsFocusedCellOnResizeAndAppend(t *testing.T) {
+	h, maxH := ui.NewSignal(float32(36)), ui.NewSignal(float32(120))
+	rows := ui.NewSignalFunc([]Row{{ID: "A", Cells: []string{"A"}}}, func(a, b []Row) bool { return false })
+	mounts := 0
+	tt := ui.NewTester(func() {
+		cols := []Column{{Title: "ID"}, {Title: "Action", Render: func(i int) {
+			if i == 0 {
+				mounts++
+				ui.ButtonBase().Label("Edit").Children(func() { ui.Text("Edit") })
+			}
+		}}}
+		New(cols, nil, Rows(rows), FixedRowHeight(h), MaxHeight(maxH))
+	}, 480, 300)
+	defer tt.Close()
+	if err := tt.Focus("Edit"); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		tt.Frame()
+		if mounts != 1 || !tt.Focused("Edit") {
+			t.Fatalf("mounts=%d, focused=%t", mounts, tt.Focused("Edit"))
+		}
+	}
+	check()
+	maxH.Set(160)
+	check()
+	h.Set(44)
+	check()
+	rows.Set(append(rows.Peek(), Row{ID: "B", Cells: []string{"B"}}))
+	check()
+	if !tt.HasText("B") {
+		t.Fatal("appended row missing")
 	}
 }

@@ -123,3 +123,41 @@ func TestRenderReactiveAvoidsRemountOnSelectionToggle(t *testing.T) {
 		t.Fatalf("RenderReactive remounted on selection change: mounts=%d", mounts)
 	}
 }
+
+func TestItemsRetainReactiveCellOnResizeAndAppend(t *testing.T) {
+	for _, cols := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d columns", cols), func(t *testing.T) {
+			mounts := 0
+			first := Item{ID: "A", Label: "A", Section: "Group", RenderReactive: func(func() bool) {
+				mounts++
+				ui.Text("Edit")
+			}}
+			items := ui.NewSignalFunc([]Item{first}, func(a, b []Item) bool { return false })
+			h, maxH := ui.NewSignal(float32(36)), ui.NewSignal(float32(120))
+			tt := ui.NewTester(func() {
+				New(nil, nil, Columns(cols), Items(items), RowHeight(h), MaxHeight(maxH))
+			}, 480, 300)
+			defer tt.Close()
+			tt.Frame()
+			maxH.Set(160)
+			tt.Frame()
+			h.Set(44)
+			tt.Frame()
+			items.Set([]Item{first, {ID: "B", Label: "B", Section: "Group"}})
+			tt.Frame()
+			if mounts != 1 || !tt.HasText("Edit") || !tt.HasText("B") {
+				t.Fatalf("appending B mounted A %d times, B visible=%t", mounts, tt.HasText("B"))
+			}
+			items.Set([]Item{first, {ID: "B", Label: "Updated", Section: "Group"}})
+			tt.Frame()
+			if mounts != 1 || !tt.HasText("Updated") || tt.HasText("B") {
+				t.Fatal("editing B should update only B")
+			}
+			items.Set(nil)
+			tt.Frame()
+			if tt.HasText("Edit") || tt.HasText("Updated") {
+				t.Fatal("old section remained after clearing Items")
+			}
+		})
+	}
+}

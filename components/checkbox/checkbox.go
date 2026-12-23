@@ -182,9 +182,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -333,7 +330,15 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 			box.Material(mat)
 			box.Repaint()
 		})
-		ui.Effect(func() { readTheme(); cfg.isInvalid(); hover.Get(); mixAnim.Get(); mark.Get(); ring.Get(); box.Repaint() })
+		ui.Effect(func() {
+			readTheme()
+			cfg.isInvalid()
+			hover.Get()
+			mixAnim.Get()
+			mark.Get()
+			ring.Get()
+			box.Repaint()
+		})
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			tint := tintFor(t)

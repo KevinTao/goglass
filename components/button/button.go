@@ -390,9 +390,6 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
-	if cfg.skin == skinCustom {
-		return skinCustom
-	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -705,7 +702,7 @@ func (b *Button) build(m metrics) {
 	}
 	opts := follow.Options{}
 	if b.cfg.skinFunc != nil {
-		opts.NoGrow = b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
+		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
 	} else if b.cfg.skin == skinSolid {
 		b.paintSolid(readTheme, hover, focused, a, getGlow, &opts)
 		opts.NoGrow = b.cfg.pressScale < 1
@@ -778,12 +775,7 @@ func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool]
 		fill.Get()
 		border.Get()
 		press.Get()
-		el.Repaint()
-		if !b.surface.custom.Peek() && b.surface.restore == nil && b.contentRow.Valid() {
-			// Invalidate the group via the private row, leaving the caller's
-			// material and drawing callbacks on the button untouched.
-			b.contentRow.Draw(nil)
-		}
+		b.repaintSurface()
 	})
 	b.surface.draw = func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -902,7 +894,16 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 	return isInteractiveMaterial(b.surface.restore)
 }
 
-func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) bool {
+func (b *Button) repaintSurface() {
+	b.Repaint()
+	if !b.surface.custom.Peek() && b.surface.restore == nil && b.contentRow.Valid() {
+		// Invalidate the group via the private row, leaving the caller's
+		// material and drawing callbacks on the button untouched.
+		b.contentRow.Draw(nil)
+	}
+}
+
+func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -1033,7 +1034,7 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 		border.Get()
 		press.Get()
 		b.cfg.resolveSkin()
-		el.Repaint()
+		b.repaintSurface()
 	})
 	b.surface.draw = func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -1073,10 +1074,9 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 		}
 	}
 	el.Draw(b.surface.draw)
-	if b.cfg.pressScale < 1 {
-		return true
+	opts.NoGrowFunc = func() bool {
+		return b.cfg.pressScale < 1 || isInteractiveMaterial(b.surface.restore)
 	}
-	return isInteractiveMaterial(b.surface.restore)
 }
 
 func isInteractiveMaterial(m ui.Material) bool {

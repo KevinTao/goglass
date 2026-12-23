@@ -134,6 +134,11 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		return picker
 	}
 	open := ui.NewSignal(false)
+	ui.Watch(func() bool { return isDisabled() && open.Get() }, func(close, _ bool) {
+		if close {
+			open.Set(false)
+		}
+	})
 	trigger.OnClick(func() {
 		if ui.Untrack(isDisabled) {
 			return
@@ -148,7 +153,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		selected := civilDay(day.Peek(), location)
 		buildCalendar(c, selected, limits, location, func(next time.Time) {
 			value, ok := localDay(next, location)
-			if !open.Peek() || !ok || !limits.contains(next) {
+			if !open.Peek() || ui.Untrack(isDisabled) || !ok || !limits.contains(next) {
 				return
 			}
 			open.Set(false)

@@ -236,14 +236,7 @@ func newListboxPhotoSamples(lightPhoto, darkPhoto *ui.Bitmap) []photoCardSample 
 }
 
 func (app *demo) photoCardFace() photocard.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return photocard.Liquid(true)
-	case skinLens:
-		return photocard.Lens(true)
-	default:
-		return photocard.Solid(true)
-	}
+	return photocard.Skin(app.themeSkin)
 }
 
 func (app *demo) photoCardsPage(c *ui.Context) {

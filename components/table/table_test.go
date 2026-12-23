@@ -142,6 +142,11 @@ func TestTableSelectedRowVisibility(t *testing.T) {
 }
 
 func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
+	t.Run("selection", func(t *testing.T) { checkTableSlide(t, false) })
+	t.Run("append during slide", func(t *testing.T) { checkTableSlide(t, true) })
+}
+
+func checkTableSlide(t *testing.T, appendRow bool) {
 	cols := []table.Column{{Title: "Name"}, {Title: "Status", Width: 100}}
 	rows := []table.Row{
 		{Cells: []string{"row-0", "OK"}},
@@ -149,11 +154,13 @@ func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
 		{Cells: []string{"row-2", "OK"}},
 	}
 	sel := ui.NewSignal(0)
+	var tbl table.Table
 	tt := ui.NewTester(func() {
 		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
-			table.New(cols, rows, table.Selected(sel))
+			tbl = table.New(cols, rows, table.Selected(sel))
 		})
 	}, 420, 260)
+	defer tt.Close()
 	// Settle initial highlight on row 0.
 	tt.Advance(300 * time.Millisecond)
 
@@ -174,10 +181,21 @@ func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
 	if err := tt.Click("row-2"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(60 * time.Millisecond)
-	midDiff := colorDiff(cell1.Bounds.Y + cell1.Bounds.H/2)
+	if appendRow {
+		tt.Advance(25 * time.Millisecond)
+		tbl.SetRows(append(rows, table.Row{Cells: []string{"row-3", "OK"}}))
+		tt.Advance(25 * time.Millisecond)
+	} else {
+		tt.Advance(60 * time.Millisecond)
+	}
+	// The extra frame for SetRows can shift the spring by a few pixels.
+	// Sample the middle half of the row, away from the separators.
+	midDiff := 0
+	for i := 1; i <= 3; i++ {
+		midDiff = max(midDiff, colorDiff(cell1.Bounds.Y+float32(i)*cell1.Bounds.H/4))
+	}
 	if midDiff < 20 {
-		t.Fatalf("expected sliding highlight to pass through row-1 at 60ms (diff=%d)", midDiff)
+		t.Fatalf("expected sliding highlight to pass through row-1 mid-slide (diff=%d)", midDiff)
 	}
 
 	// After settling, row 2 should be highlighted and row 1 back to baseline.
@@ -187,6 +205,14 @@ func TestTableSelectedRowSlidesSmoothly(t *testing.T) {
 	}
 	if d := colorDiff(cell1.Bounds.Y + cell1.Bounds.H/2); d > 5 {
 		t.Fatalf("expected row-1 to return to baseline after slide settled (diff=%d)", d)
+	}
+	if appendRow {
+		rows[2].Cells[1] = "Updated"
+		tbl.SetRows(append(rows, table.Row{Cells: []string{"row-3", "OK"}}))
+		tt.Advance(450 * time.Millisecond)
+		if d := colorDiff(cell2.Bounds.Y + cell2.Bounds.H/2); d < 25 {
+			t.Fatalf("editing a selected row lost its highlight (diff=%d)", d)
+		}
 	}
 }
 

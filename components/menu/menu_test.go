@@ -131,3 +131,36 @@ func TestTriggerReleasesPointer(t *testing.T) {
 		t.Fatal("Escape did not dismiss the menu")
 	}
 }
+
+func TestDisableOpenMenuBlocksSelection(t *testing.T) {
+	off := ui.NewSignal(false)
+	open := ui.NewSignal(false)
+	called := false
+	tt := ui.NewTester(func() {
+		menu.New("Actions", []menu.Item{{Label: "Copy", OnSelect: func() { called = true }}}, menu.Disabled(off), menu.Open(open))
+	}, 360, 260)
+	defer tt.Close()
+	if err := tt.Click("Actions"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !tt.HasText("Copy") {
+		t.Fatal("not open")
+	}
+	off.Set(true)
+	tt.Frame()
+	if open.Peek() {
+		t.Fatal("open signal still set")
+	}
+	// Click during the exit transition if the item is still present.
+	if tt.HasText("Copy") {
+		_ = tt.Click("Copy")
+	}
+	tt.Advance(time.Second)
+	if tt.HasText("Copy") {
+		t.Fatal("disabled menu still open")
+	}
+	if called {
+		t.Fatal("disabled menu allowed Copy")
+	}
+}

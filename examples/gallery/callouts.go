@@ -47,15 +47,7 @@ func (app *demo) contextMenuOptions() []contextmenu.Option {
 }
 
 func (app *demo) bubbleOptions() []bubble.Option {
-	var opts []bubble.Option
-	switch app.skin.Peek() {
-	case skinSolid:
-		opts = append(opts, bubble.Solid(true))
-	case skinLiquid:
-		opts = append(opts, bubble.Liquid(true))
-	default:
-		opts = append(opts, bubble.Lens(true))
-	}
+	opts := []bubble.Option{bubble.Skin(app.themeSkin)}
 	if app.softwareLens {
 		opts = append(opts, bubble.SoftwareLens(true))
 	}

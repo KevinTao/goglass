@@ -329,7 +329,9 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 			var pageNums []int
 			for _, pNum := range items.Get() {
 				if pNum < 0 {
-					ui.Row().Style(sty.Width(btnW*.8), sty.Height(btnH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() { ui.Text("…").Style(sty.FontSize(fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText })) })
+					ui.Row().Style(sty.Width(btnW*.8), sty.Height(btnH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+						ui.Text("…").Style(sty.FontSize(fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					})
 					continue
 				}
 				label := strconv.Itoa(pNum)
@@ -367,7 +369,7 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 		})
 		arrow("Next page", nextIcon, 1, func() bool { return page.Get() >= total() })
 	})
-	drawSlider(el, readTheme, cfg, barRadiusFor, itemRadiusFor, s, barMat == nil, restPaneMat)
+	drawSlider(el, readTheme, cfg, barRadiusFor, itemRadiusFor, s, func() ui.Material { return restPaneMat })
 	return Pagination{Element: el}
 }
 
@@ -497,8 +499,7 @@ func drawSlider(
 	cfg config,
 	barRadiusFor, pillRadiusFor func(theme.Theme) float32,
 	s *sliderState,
-	drawSolidBar bool,
-	restPaneMat ui.Material,
+	restPane func() ui.Material,
 ) {
 	ui.Effect(func() { readTheme(); bar.Repaint() })
 	// Pass 1 (under page numbers): bar border/rim + at-rest glass slider + pointer glow.
@@ -551,7 +552,7 @@ func drawSlider(
 						})
 						corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), t.Rim.Alpha(rimAlpha*b))
 					}
-				} else if restPaneMat != nil {
+				} else if restPaneMat := restPane(); restPaneMat != nil {
 					restPaneMat.PaintMaterial(p, box, radii)
 				}
 			}
@@ -602,7 +603,7 @@ func drawSlider(
 			default:
 				// High-transparency refracting lens so page numbers underneath
 				// stay sharp and legible while pressed or dragged.
-				liquid.LiftedLens(restPaneMat, b).PaintMaterial(p, box, radii)
+				liquid.LiftedLens(restPane(), b).PaintMaterial(p, box, radii)
 			}
 			// Crisp specular edge rim so the magnified transparent lens reads clearly
 			// even over uniform backdrops.
@@ -710,10 +711,10 @@ func materialsFor(s skin, custom ui.Material) (bar, restPane ui.Material) {
 		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
 	case skinLens:
 		return liquid.Material{
-				Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
-			}, liquid.Material{
-				Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
-			}
+			Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
+		}, liquid.Material{
+			Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
+		}
 	case skinCustom:
 		return custom, glass.Glass{Style: glass.Regular}
 	}

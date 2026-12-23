@@ -771,3 +771,23 @@ func TestPill(t *testing.T) {
 		}
 	}
 }
+
+func TestDisableOpenDropdownBlocksSelection(t *testing.T) {
+	value := ui.NewSignal(0)
+	off := ui.NewSignal(false)
+	tt := ui.NewTester(view(value, dropdown.Disabled(off)), 300, 240)
+	defer tt.Close()
+	open(t, tt)
+	off.Set(true)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Large"); ok {
+		choose(t, tt, "Large")
+	}
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleListItem, "Large"); ok {
+		t.Fatal("disabled dropdown still open")
+	}
+	if value.Peek() != 0 {
+		t.Fatalf("disabled dropdown changed to %d", value.Peek())
+	}
+}

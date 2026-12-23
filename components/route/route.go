@@ -934,14 +934,15 @@ func drawNodeCapsule(
 	vertical bool,
 	stretch bool,
 ) {
-	clickable := cfg.onSelect != nil && !nd.Disabled
+	canEnable := nd.DisabledFunc != nil || !nd.Disabled
+	clickable := cfg.onSelect != nil && canEnable
 	isSelected := func() bool { return cfg.selected != nil && cfg.selected.Get() == idx }
 	isTerminal := nd.Kind == KindTerminal
 	key := nodeKey(nd, idx)
 
 	var box ui.Element
 	if clickable {
-		box = ui.ButtonBase().Style(sty.Align(sty.Center), sty.Cursor(sty.CursorPointer)).
+		box = ui.ButtonBase().Disabled(nd.isDisabled).Style(sty.Align(sty.Center), sty.Cursor(sty.CursorPointer)).
 			FocusRing(false).
 			Label(func() string { return nodeAccessLabel(nd) })
 	} else {
@@ -1148,7 +1149,7 @@ func drawNodeCapsule(
 	})
 
 	// Signature goglass press-grow & pointer-follow drag deformation (like button).
-	if !nd.Disabled {
+	if canEnable {
 		follow.Apply(c, box, box, follow.Options{})
 	}
 

@@ -72,12 +72,10 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		restRefractReason = "short-side cap (28%)"
 	}
 
-	if m.lift > 0 || m.Magnify > 1.001 {
+	if m.lift > 0 {
 		res.Lifted = true
 		lift := m.lift
-		if lift <= 0 {
-			lift = 1
-		}
+
 		liftedBezel := max(1, 0.16*shortSide)
 		bezelReason := "lifted default (16% short side)"
 		if cap := max(1, 0.18*shortSide); liftedBezel > cap {
@@ -97,6 +95,23 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		res.BezelLimit = bezelReason
 		res.Refraction = restRefract + (liftedRefract-restRefract)*lift
 		res.RefractionLimit = refractReason
+	} else if m.Magnify > 1.001 {
+		// Magnification alone is not a lift animation. Keep explicit optics.
+		res.Lifted = true
+		res.Bezel, res.BezelLimit = m.Bezel, "requested"
+		res.Refraction, res.RefractionLimit = m.Refraction, "requested"
+		if res.Bezel <= 0 {
+			res.Bezel, res.BezelLimit = max(1, 0.16*shortSide), "lifted default (16% short side)"
+		}
+		if res.Refraction <= 0 {
+			res.Refraction, res.RefractionLimit = max(1, 0.19*shortSide), "lifted default (19% short side)"
+		}
+		if cap := max(1, 0.18*shortSide); res.Bezel > cap {
+			res.Bezel, res.BezelLimit = cap, "lifted cap (18% short side)"
+		}
+		if cap := max(1, 0.22*shortSide); res.Refraction > cap {
+			res.Refraction, res.RefractionLimit = cap, "lifted cap (22% short side)"
+		}
 	} else {
 		res.Bezel, res.BezelLimit = restBezel, restBezelReason
 		res.Refraction, res.RefractionLimit = restRefract, restRefractReason

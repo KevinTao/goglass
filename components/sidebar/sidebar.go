@@ -648,7 +648,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 						for _, n := range ns {
 							rows = append(rows, n)
 							s.all = append(s.all, n.all)
-							s.disabled = append(s.disabled, ui.Untrack(itemDisabled(n.item)))
+							s.disabled = append(s.disabled, itemDisabled(n.item))
 							elems = append(elems, itemElement(readTheme, resolvedMetrics, m, n, selected, icons, collapsed, a, angles[n]))
 							if n.open.Get() {
 								walk(n.children)
@@ -1147,10 +1147,10 @@ type state struct {
 	started   bool // the pane has taken its first target
 	x, y      float32
 	w, h      float32
-	rects     []ui.Rect // the items' boxes, in the rail's coordinates
-	all       []int     // each visible row's index among all items
-	disabled  []bool    // which rows take neither the pointer nor the keys
-	chosenRow int       // the visible row of the item chosen, -1 for none
+	rects     []ui.Rect     // the items' boxes, in the rail's coordinates
+	all       []int         // each visible row's index among all items
+	disabled  []func() bool // which rows take neither the pointer nor the keys
+	chosenRow int           // the visible row of the item chosen, -1 for none
 
 	focus    float32 // the focus mark's eased strength
 	focusIdx int     // the item with the keyboard focus, -1 for none
@@ -1239,7 +1239,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	if i < 0 || i >= len(rects) {
 		i = 0
 	}
-	if s.press >= 0 && !s.dragging && s.press < len(rects) && (s.press >= len(s.disabled) || !s.disabled[s.press]) {
+	if s.press >= 0 && !s.dragging && s.press < len(rects) && (s.press >= len(s.disabled) || !ui.Untrack(s.disabled[s.press])) {
 		if !s.started {
 			s.motion.Jump(rects[i])
 			s.x, s.y, s.w, s.h = s.motion.Bounds()
@@ -1543,11 +1543,11 @@ func localBounds(e, of ui.Element) (ui.Rect, bool) {
 // nearest returns the item whose middle is nearest y, which is where a pane
 // dragged to y belongs. A disabled item is not in the way, as the reference's
 // drags pass it by.
-func nearest(rects []ui.Rect, disabled []bool, y float32) (int, bool) {
+func nearest(rects []ui.Rect, disabled []func() bool, y float32) (int, bool) {
 	best, found := -1, false
 	distance := float32(0)
 	for i, r := range rects {
-		if r.H <= 0 || i < len(disabled) && disabled[i] {
+		if r.H <= 0 || i < len(disabled) && ui.Untrack(disabled[i]) {
 			continue
 		}
 		d := abs(r.Y + r.H/2 - y)

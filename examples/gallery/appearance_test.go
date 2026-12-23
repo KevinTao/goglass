@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/png"
@@ -37,6 +38,10 @@ func TestAppearanceKeepsSearchFocus(t *testing.T) {
 			t.Fatalf("want dark=%t, backdrop pixel %v", dark, pixel)
 		}
 	}
+	check(false)
+	app.skin.Set(skinLens)
+	check(false)
+	app.skin.Set(skinSolid)
 	check(false)
 	tt.SetDark(true)
 	check(true)
@@ -197,5 +202,49 @@ func TestGalleryThemeSwitchMatrix(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Start on Lens so a static custom slider or date picker cannot pass by
+// coincidentally matching the Solid default.
+func TestGalleryLiveSkinSwitch(t *testing.T) {
+	for _, sample := range []string{"Tinted", "Start date"} {
+		t.Run(sample, func(t *testing.T) {
+			render := func(initial, target int) []byte {
+				t.Helper()
+				app := newDemo()
+				app.skin.Set(initial)
+				tt := ui.NewTesterWith(func() {
+					ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16), sty.Gap(16)).Children(func() {
+						c := ui.Current()
+						if sample == "Tinted" {
+							app.sliders(c)
+						} else {
+							app.deploymentFilterDialog(c, ui.ButtonBase(), &app.dataBrowser)
+						}
+					})
+				}, 900, 780, ui.TesterOptions{ReduceMotion: true})
+				defer tt.Close()
+				tt.SetScale(1)
+				tt.Frame()
+				if sample == "Start date" {
+					app.dataBrowser.dates.begin()
+				}
+				tt.Advance(time.Second)
+				app.skin.Set(target)
+				tt.Advance(time.Second)
+				if _, ok := tt.Find(sample); !ok {
+					t.Fatalf("%q not visible", sample)
+				}
+				return bytes.Clone(tt.Image().Pix)
+			}
+			want := render(skinSolid, skinSolid)
+			if bytes.Equal(want, render(skinLens, skinLens)) {
+				t.Fatal("skin has no visible effect")
+			}
+			if !bytes.Equal(want, render(skinLens, skinSolid)) {
+				t.Fatal("live switch differs from fresh Solid mount")
+			}
+		})
 	}
 }

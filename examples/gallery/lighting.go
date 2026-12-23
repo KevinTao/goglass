@@ -111,7 +111,7 @@ func (app *demo) lightingPage(c *ui.Context) {
 							card.LightIntensity(float32(st.intensity.Get())),
 							card.Content(func() {
 								ui.Column().Style(sty.Gap(10)).Children(func() {
-									separator.New(separator.LightSpecular,
+									separator.New(separator.Skin(app.themeSkin), separator.LightSpecular,
 										separatorIncidence,
 										separator.LightColor(preset.primary),
 										separator.LightSecondary(preset.secondary),
@@ -323,19 +323,19 @@ func (app *demo) lightingPage(c *ui.Context) {
 				card.LightSpread(16),
 				card.Content(func() {
 					ui.Column().Style(sty.Gap(14)).Children(func() {
-						separator.New(separator.Label("Glow"), separator.LightGlow, separator.LightColor(sty.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
-						separator.New(separator.Label("Sweep"), separator.LightSweep, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
-						separator.New(separator.Label("Pointer"), separator.LightPointer, separator.LightColor(sty.Oklch(0.74, 0.16, 265)))
-						separator.New(separator.Label("Iridescent"), separator.LightIridescent)
-						separator.New(separator.Label("Specular · Glacier"), separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 225)), separator.LightAngle(-135), separator.LightSpread(8), separatorIncidence)
-						separator.New(separator.Label("Specular · Amber"), separator.LightSpecular, separator.LightColor(sty.Oklch(0.78, 0.14, 75)), separator.LightAngle(-45), separator.LightSpread(14), separatorIncidence)
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Glow"), separator.LightGlow, separator.LightColor(sty.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Sweep"), separator.LightSweep, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Pointer"), separator.LightPointer, separator.LightColor(sty.Oklch(0.74, 0.16, 265)))
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Iridescent"), separator.LightIridescent)
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Specular · Glacier"), separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 225)), separator.LightAngle(-135), separator.LightSpread(8), separatorIncidence)
+						separator.New(separator.Skin(app.themeSkin), separator.Label("Specular · Amber"), separator.LightSpecular, separator.LightColor(sty.Oklch(0.78, 0.14, 75)), separator.LightAngle(-45), separator.LightSpread(14), separatorIncidence)
 						ui.Row().Style(sty.Gap(12), sty.Align(sty.Center)).Children(func() {
 							ui.Text("Vertical").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
-							separator.New(separator.Vertical(true), separator.Length(18), separator.LightGlow, separator.LightColor(sty.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
+							separator.New(separator.Skin(app.themeSkin), separator.Vertical(true), separator.Length(18), separator.LightGlow, separator.LightColor(sty.Oklch(0.70, 0.17, 235)), separator.LightBloomWidth(glowHalo))
 							ui.Text("Sweep").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
-							separator.New(separator.Vertical(true), separator.Length(18), separator.LightSweep, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
+							separator.New(separator.Skin(app.themeSkin), separator.Vertical(true), separator.Length(18), separator.LightSweep, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(sweepHalo))
 							ui.Text("Specular").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
-							separator.New(separator.Vertical(true), separator.Length(18), separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 225)), separatorIncidence)
+							separator.New(separator.Skin(app.themeSkin), separator.Vertical(true), separator.Length(18), separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 225)), separatorIncidence)
 						})
 					})
 				}),
@@ -415,7 +415,7 @@ func (app *demo) lightingPage(c *ui.Context) {
 					}),
 					card.Content(func() {
 						ui.Column().Style(sty.Gap(10)).Children(func() {
-							separator.New(separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 215)), separator.LightSpread(10), separatorIncidence)
+							separator.New(separator.Skin(app.themeSkin), separator.LightSpecular, separator.LightColor(sty.Oklch(0.76, 0.14, 215)), separator.LightSpread(10), separatorIncidence)
 							ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Align(sty.Center)).Children(func() {
 								ui.Text("Rollout").Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted))
 								ui.Text("78%").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
@@ -440,7 +440,7 @@ func (app *demo) lightingPage(c *ui.Context) {
 					card.LightColor(sty.Oklch(0.72, 0.17, 195)),
 					card.Content(func() {
 						ui.Column().Style(sty.Gap(10), sty.Align(sty.Center)).Children(func() {
-							separator.New(separator.LightGlow, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(glowHalo))
+							separator.New(separator.Skin(app.themeSkin), separator.LightGlow, separator.LightColor(sty.Oklch(0.72, 0.17, 195)), separator.LightBloomWidth(glowHalo))
 							gauge.New(ui.NewSignal(loadVal), 0, 100,
 								gauge.Arc,
 								gauge.Label("CPU"),
@@ -467,7 +467,7 @@ func (app *demo) lightingPage(c *ui.Context) {
 								avatar.New("Ada", avatar.SM)
 								ui.Text("Workspace · Design").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
 							})
-							separator.New(separator.LightPointer, separator.LightColor(sty.Oklch(0.74, 0.16, 265)))
+							separator.New(separator.Skin(app.themeSkin), separator.LightPointer, separator.LightColor(sty.Oklch(0.74, 0.16, 265)))
 							app.field(c, app.email, input.Placeholder("teammate@acme.dev"), input.Name("Invite email"))
 						})
 					}),

@@ -490,3 +490,24 @@ func TestDarkImageFollowsLocalTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestFavoriteAfterReenable(t *testing.T) {
+	called := false
+	off := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		photocard.New(nil, photocard.Interactive(true), photocard.Favorite(true), photocard.OnFavorite(func(next bool) { called = !next }), photocard.Disabled(off)).Style(sty.Width(220))
+	}, 300, 300)
+	defer tt.Close()
+	tt.Frame()
+	off.Set(false)
+	tt.Advance(time.Second)
+	node, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite photo")
+	if !ok {
+		t.Fatal("missing Unfavorite photo button after enable")
+	}
+	r := node.Bounds
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	if !called {
+		t.Fatal("favorite action was not restored")
+	}
+}
