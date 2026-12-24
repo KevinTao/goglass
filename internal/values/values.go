@@ -6,6 +6,7 @@ package values
 import (
 	"reflect"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/theme"
@@ -25,6 +26,12 @@ type Float32Value interface {
 	~float32 | ~float64 | ~int |
 		func() float32 | *ui.Signal[float32] | *ui.Memo[float32] | *ui.Async[float32] |
 		func() float64 | *ui.Signal[float64] | *ui.Memo[float64] | *ui.Async[float64]
+}
+
+// EdgesValue is what an edges/insets property takes: a style.Edges value,
+// a getter function, or a Signal, Memo, or Async of style.Edges.
+type EdgesValue interface {
+	sty.Edges | func() sty.Edges | *ui.Signal[sty.Edges] | *ui.Memo[sty.Edges] | *ui.Async[sty.Edges]
 }
 
 // Bool returns a getter that tracks v in a reactive scope.
@@ -146,6 +153,20 @@ func BoolSkin[V ui.BoolValue](v V, onTrue, onFalse theme.Skin) func() theme.Skin
 			return onTrue
 		}
 		return onFalse
+	}
+}
+
+// Edges returns a getter that tracks an EdgesValue in a reactive scope.
+func Edges[V EdgesValue](v V) func() sty.Edges {
+	switch x := any(v).(type) {
+	case sty.Edges:
+		return constant(x)
+	case ui.Reader[sty.Edges]:
+		return x.Get
+	case func() sty.Edges:
+		return x
+	default:
+		return constant(sty.Edges{})
 	}
 }
 

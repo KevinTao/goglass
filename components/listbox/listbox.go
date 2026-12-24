@@ -146,6 +146,45 @@ func Scroll(s *ui.ScrollState) Option {
 	return optionFunc(func(cfg *config) { cfg.scroll = s })
 }
 
+// Scrollbars shows or hides the vertical scroll bar and its pointer target
+// when MaxHeight > 0 (true by default). When hidden, the scroll wheel,
+// ScrollState.ScrollTo, keyboard navigation, and assistive technology still
+// scroll the list. Supports static bool or reactive ui.BoolValue; updating it
+// applies in place without rebuilding the ScrollView or losing scroll position.
+func Scrollbars[V ui.BoolValue](visible V) Option {
+	read := values.Bool(visible)
+	return optionFunc(func(cfg *config) { cfg.scrollbars = read })
+}
+
+// ScrollbarOffset insets the vertical scroll bar in DIPs from both the top and
+// bottom edges of the scroll viewport (matching SectionHeaderOffset). For
+// independent per-edge offsets (Top, Right, Bottom, Left), use ScrollbarInsets.
+// Supports static or reactive values.Float32Value; updating it applies in place
+// without rebuilding the ScrollView or losing scroll position.
+func ScrollbarOffset[V values.Float32Value](dips V) Option {
+	read := values.Float32(dips)
+	return optionFunc(func(cfg *config) {
+		cfg.scrollbarInsets = func() sty.Edges {
+			d := read()
+			if d < 0 {
+				d = 0
+			}
+			return sty.Edges{Top: d, Bottom: d}
+		}
+	})
+}
+
+// ScrollbarInsets moves the scroll bar in from the edges of the scroll viewport
+// (Top below top, Bottom above bottom, Right in from right, Left in from left),
+// keeping it clear of floating headers, toolbars, or rounded corners. Supports
+// static sty.Edges (such as sty.Pad(64, 4, 16, 0)) or reactive
+// values.EdgesValue; updating it applies in place without rebuilding the
+// ScrollView or losing scroll position.
+func ScrollbarInsets[V values.EdgesValue](in V) Option {
+	read := values.Edges(in)
+	return optionFunc(func(cfg *config) { cfg.scrollbarInsets = read })
+}
+
 // Filter hides items whose Label, Meta, or Badge does not contain query
 // (case-insensitive). Selection and OnSelect indices continue to refer to the
 // item's original index in items.
@@ -315,6 +354,8 @@ type config struct {
 	maxHeight           func() float32
 	items               func() []Item
 	scroll              *ui.ScrollState
+	scrollbars          func() bool
+	scrollbarInsets     func() sty.Edges
 	filter              func() string
 	emptyText           func() string
 	checkmark           bool
@@ -997,7 +1038,18 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 	}
 	root.Children(func() {
 		ui.Show(func() bool { return cfg.getMaxHeight() > 0 }, func() {
-			ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(viewHFunc)).ScrollbarAxes(false, true).TrackScroll(st.scroll).Children(func() {
+			sv := ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(viewHFunc)).ScrollbarAxes(false, true).TrackScroll(st.scroll)
+			if cfg.scrollbars != nil {
+				ui.Effect(func() {
+					sv.Scrollbars(cfg.scrollbars())
+				})
+			}
+			if cfg.scrollbarInsets != nil {
+				ui.Effect(func() {
+					sv.ScrollbarInsets(cfg.scrollbarInsets())
+				})
+			}
+			sv.Children(func() {
 				buildListBody()
 			})
 		}, func() {

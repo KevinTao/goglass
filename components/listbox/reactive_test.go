@@ -161,3 +161,99 @@ func TestItemsRetainReactiveCellOnResizeAndAppend(t *testing.T) {
 		})
 	}
 }
+
+func TestScrollbarVisibilityAndOffsetsPreserveScrollAndNodes(t *testing.T) {
+	items := make([]Item, 30)
+	for i := range items {
+		items[i] = Item{
+			ID:    fmt.Sprintf("row-%d", i),
+			Label: fmt.Sprintf("Row %d", i),
+		}
+	}
+
+	t.Run("reactive Scrollbars and ScrollbarOffset", func(t *testing.T) {
+		selected := ui.NewSignal(0)
+		showBars := ui.NewSignal(true)
+		barOffset := ui.NewSignal(float32(12))
+		scroll := ui.NewScrollState()
+
+		var lb Listbox
+		tt := ui.NewTester(func() {
+			lb = New(selected, items,
+				MaxHeight(180),
+				Scroll(scroll),
+				Scrollbars(showBars),
+				ScrollbarOffset(barOffset),
+			)
+		}, 400, 260)
+		defer tt.Close()
+
+		tt.Frame()
+		rootBefore := lb.Element
+
+		scroll.ScrollTo(0, 120)
+		tt.Frame()
+		if scroll.Y() < 100 {
+			t.Fatalf("expected scroll position >= 100, got %v", scroll.Y())
+		}
+
+		// Hide scrollbar and adjust offset in place without rebuilding.
+		showBars.Set(false)
+		barOffset.Set(36)
+		tt.Frame()
+
+		if lb.Element != rootBefore {
+			t.Fatalf("listbox root element was rebuilt on Scrollbars/ScrollbarOffset update")
+		}
+		if scroll.Y() < 100 {
+			t.Fatalf("scroll position lost after Scrollbars/ScrollbarOffset update: got %v", scroll.Y())
+		}
+
+		// Scrolling programmatically still works while scrollbars are hidden.
+		scroll.ScrollTo(0, 200)
+		tt.Frame()
+		if scroll.Y() < 180 {
+			t.Fatalf("expected scroll position >= 180 while scrollbars hidden, got %v", scroll.Y())
+		}
+
+		// Show scrollbar again and clamp negative offset safely.
+		showBars.Set(true)
+		barOffset.Set(-10)
+		tt.Frame()
+		if lb.Element != rootBefore || scroll.Y() < 180 {
+			t.Fatalf("state lost when restoring scrollbars: sameRoot=%v scrollY=%v", lb.Element == rootBefore, scroll.Y())
+		}
+	})
+
+	t.Run("static and reactive ScrollbarInsets", func(t *testing.T) {
+		insets := ui.NewSignal(sty.Edges{Top: 48, Right: 4, Bottom: 16})
+		scroll := ui.NewScrollState()
+
+		var lb Listbox
+		tt := ui.NewTester(func() {
+			lb = New(nil, items,
+				MaxHeight(180),
+				Scroll(scroll),
+				Scrollbars(false),
+				ScrollbarInsets(insets),
+			)
+		}, 400, 260)
+		defer tt.Close()
+
+		tt.Frame()
+		rootBefore := lb.Element
+
+		scroll.ScrollTo(0, 90)
+		tt.Frame()
+
+		insets.Set(sty.Pad(64, 6, 20, 0))
+		tt.Frame()
+
+		if lb.Element != rootBefore {
+			t.Fatalf("listbox root element was rebuilt on ScrollbarInsets update")
+		}
+		if scroll.Y() < 80 {
+			t.Fatalf("scroll position lost after ScrollbarInsets update: got %v", scroll.Y())
+		}
+	})
+}

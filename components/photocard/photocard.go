@@ -864,7 +864,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		t := ui.Untrack(readTheme)
 		hov, sel := hover(), selection()
 		reduceTrans := p.Preferences().ReduceTransparency
-		fill, rim, edge := frameColors(p, t, hov, sel, reduceTrans)
+		fill, _, _ := frameColors(p, t, hov, sel, reduceTrans)
 		if ui.Untrack(cfg.resolveSkin) == skinSolid {
 			p.Fill(r, fill, outerRadius)
 			if !reduceTrans {
@@ -880,7 +880,11 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 					},
 				}, outerRadius)
 			}
-			face.FlatEdge(p, r, outerRadius, t, rim, edge)
+			var lightPtr light.PointerState
+			if cfg.hoverGlow && hov > 0.004 {
+				lightPtr = light.PointerState{X: ptr.X, Y: ptr.Y, Strength: hov}
+			}
+			face.PanelEdge(p, r, outerRadii, t, cfg.lightEffect == LightAuto, lightPtr)
 		}
 
 		// Pointer-following micro-glow on frame & bottom .photo-info strip.

@@ -131,13 +131,10 @@ func ControlRingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme,
 func FlatEdge(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme, rim, edge sty.Color) {
 	w := hairline(p, t.Hairline)
 	if canReflect(p, t) {
-		edge = contactEdge(t, edge)
-		inset := max(w, min(radius, min(r.W, r.H)/2)*.75)
+		inset := max(w, min(radius, min(r.W, r.H)/2))
 		if rim.A > 0 && r.W > 2*inset && r.H >= 3*w {
 			band := ui.Rect{X: r.X + inset, Y: r.Y + w, W: r.W - 2*inset, H: 1 / p.Scale()}
-			p.Fill(band, rim, 0)
-			band.Y = r.Y + r.H - w - band.H
-			p.Fill(band, rim.Alpha(.95), 0)
+			Glint(p, band, 0, rim.Alpha(.45), 0)
 		}
 	}
 	p.Border(r, edge, w, radius)
