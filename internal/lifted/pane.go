@@ -15,6 +15,7 @@ type Pane struct {
 	X, Y, W, H *ui.Animated
 	Focus      *ui.Animated
 	Held       int
+	pressed    bool // pointer down since the last frame, even if already released
 	Canceled   bool
 	Point      ui.Point
 	overlay    ui.Element
@@ -57,6 +58,7 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 			return false
 		}
 		more := update(frame.Now)
+		p.pressed = false
 		host.Repaint()
 		if p.overlay.Valid() {
 			p.overlay.Repaint()
@@ -71,6 +73,7 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 					return
 				}
 				p.Held = i
+				p.pressed = true
 				p.Canceled = false
 			case ui.PointerCancel, ui.PointerRelease:
 				if p.Held != i {
@@ -108,14 +111,24 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 // Feedback drives the bar lift, delayed selection bloom and press light.
 type Feedback struct {
 	Lift, Bloom, Glow *ui.Animated
-	X, Y              float32
+	// Glass and Light are optical weights. Only geometry uses the springs,
+	// whose positive second lobe would otherwise bring the overlay back.
+	Glass, Light *ui.Animated
+	X, Y         float32
 }
 
 func NewFeedback() *Feedback {
-	return &Feedback{Lift: ui.NewAnimated(1, motion.BarLift), Bloom: ui.NewAnimated(0, motion.Bloom), Glow: ui.NewAnimated(0, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})}
+	return &Feedback{
+		Lift:  ui.NewAnimated(1, motion.BarLift),
+		Bloom: ui.NewAnimated(0, motion.Bloom),
+		Glass: ui.NewAnimated(0, motion.Bloom),
+		Light: ui.NewAnimated(0, motion.Color),
+		Glow:  ui.NewAnimated(0, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}),
+	}
 }
 
 func (f *Feedback) Update(p *Pane, host ui.Element, elems []ui.Element, lift, bloom bool, scale float32) {
+	f.Light.Set(motion.Bool(lift))
 	if lift {
 		f.Lift.Animate(scale, motion.BarLift)
 	} else {
@@ -123,11 +136,13 @@ func (f *Feedback) Update(p *Pane, host ui.Element, elems []ui.Element, lift, bl
 	}
 	if bloom {
 		f.Bloom.Animate(1, motion.Bloom)
+		f.Glass.Animate(1, motion.Bloom)
 	} else {
 		if f.Bloom.Velocity() > 0 && f.Bloom.Target() == 1 {
 			f.Bloom.Stop()
 		}
 		f.Bloom.Animate(0, motion.BloomBack)
+		f.Glass.Animate(0, motion.Timed(motion.Bloom.Duration, ui.EaseOut))
 	}
 	if p.Held >= 0 && p.Held < len(elems) {
 		wx, wy := elems[p.Held].LocalToWindow(p.Point.X, p.Point.Y)
@@ -137,5 +152,5 @@ func (f *Feedback) Update(p *Pane, host ui.Element, elems []ui.Element, lift, bl
 }
 
 func (f *Feedback) Moving() bool {
-	return !f.Lift.Settled() || !f.Bloom.Settled() || !f.Glow.Settled()
+	return !f.Lift.Settled() || !f.Bloom.Settled() || !f.Glow.Settled() || !f.Glass.Settled() || !f.Light.Settled()
 }

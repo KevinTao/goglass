@@ -11,7 +11,6 @@ package command
 import (
 	"strings"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -290,6 +289,15 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			}
 		}
 
+		keycap := func(label string, size float32, weight int) {
+			key := ui.Row().Style(sty.Padding(2, 6), sty.Shrink(0))
+			face.ApplyMutedControl(key, readTheme, func() bool { return cfg.resolveSkin() == skinSolid },
+				func(t theme.Theme) (float32, sty.Color) { return 5, t.ControlRim.Alpha(.65) })
+			key.Children(func() {
+				ui.Text(label).Style(sty.FontSize(size), sty.FontWeight(weight), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			})
+		}
+
 		panel.Children(func() {
 			// Search header
 
@@ -328,12 +336,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 					return true
 				})
 				// Subtle ESC keycap hint
-				ui.Row().Style(sty.Padding(2, 6), sty.Radius(5), sty.Shrink(0), sty.Dynamic(func() sty.Attr {
-					t := readTheme()
-					return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border))
-				})).Children(func() {
-					ui.Text("ESC").Style(sty.FontSize(10.5), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-				})
+				keycap("ESC", 10.5, 600)
 			})
 
 			ui.Dynamic(func() {
@@ -362,8 +365,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 							active := func() bool { return current.Get() == fi }
 							row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.MinHeight(36), sty.Padding(6, 10), sty.Gap(10), sty.Align(sty.Center)).
 								FocusRing(false).DimDisabled(false).Label(it.Label)
-							row.Style(sty.Dynamic(func() sty.Attr {
-								t := readTheme()
+							radiiFor := func(t theme.Theme) [4]float32 {
 								pb := panel.LayoutBounds()
 								panelRadii := corner.Uniform(t.Radius * 1.4)
 								ownRadii := corner.Uniform(t.ControlRadius)
@@ -372,7 +374,11 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									inner := ui.Rect{X: rb.X - pb.X, Y: rb.Y - pb.Y, W: rb.W, H: rb.H}
 									rowRadii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
 								}
-								return sty.Radius(rowRadii[0], rowRadii[1:]...)
+								return rowRadii
+							}
+							row.Style(sty.Dynamic(func() sty.Attr {
+								radii := radiiFor(readTheme())
+								return sty.Radius(radii[0], radii[1:]...)
 							}))
 							if it.Disabled {
 								row.Disabled(true).Style(sty.Opacity(0.45))
@@ -384,7 +390,22 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									}
 								})
 								hi := ui.AnimateTo(func() float32 { return motion.Bool(active()) }, motion.Color)
-								row.Style(sty.Background(func() sty.Color { return readTheme().Accent.Alpha(.16 * hi.Get()) })).OnClick(func() { activate(origIdx) })
+								row.Style(sty.Background(func() sty.Color {
+									if cfg.resolveSkin() == skinSolid {
+										return sty.Transparent
+									}
+									return readTheme().Accent.Alpha(.16 * hi.Get())
+								})).OnClick(func() { activate(origIdx) })
+								ui.Effect(func() { readTheme(); cfg.resolveSkin(); hi.Get(); row.Repaint() })
+								row.Draw(func(p *ui.Painter, r ui.Rect) {
+									a := motion.Clamp01(hi.Peek())
+									if a <= .004 || ui.Untrack(cfg.resolveSkin) != skinSolid {
+										return
+									}
+									t := ui.Untrack(readTheme)
+									face.ControlRadii(p, r, radiiFor(t), t.Hairline, t.Accent.Alpha(.16*a), t.StateEdge.Alpha(a),
+										[]face.Line{{Y: t.Hairline, C: t.StateRim.Alpha(a)}}, t)
+								})
 							}
 							row.Children(func() {
 								if it.Leading != nil {
@@ -404,12 +425,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									}
 								})
 								if it.Shortcut != "" {
-									ui.Row().Style(sty.Padding(2, 6), sty.Radius(5), sty.Shrink(0), sty.Dynamic(func() sty.Attr {
-										t := readTheme()
-										return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border))
-									})).Children(func() {
-										ui.Text(it.Shortcut).Style(sty.FontSize(11), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-									})
+									keycap(it.Shortcut, 11, 500)
 								}
 							})
 
@@ -464,7 +480,7 @@ func stepEnabled(items []Item, filtered []int, cur, dir int) int {
 func materialFor(cfg config, sk skin) ui.Material {
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:

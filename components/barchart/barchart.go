@@ -16,11 +16,11 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -1740,10 +1740,7 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 	if cfg.glassBars && !p.Preferences().ReduceTransparency {
 		switch ui.Untrack(cfg.resolveSkin) {
 		case chart.SkinLiquid:
-			glass.Glass{Tint: col.Alpha(alpha * 0.85)}.PaintMaterial(p, b.rect, b.radii)
-			face.DrawRadii(p, b.rect, b.radii, t.Hairline, sty.Color{}, col.Alpha(0.45), []face.Line{
-				{Y: t.Hairline, C: t.PrimaryRim.Alpha(0.65)},
-			}, 1)
+			face.Liquid{Tint: col.Alpha(alpha * 0.85)}.PaintMaterial(p, b.rect, b.radii)
 			return
 		case chart.SkinLens:
 			refrac := min(float32(18), min(b.rect.W, b.rect.H)*0.5)
@@ -1775,13 +1772,18 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 		if !b.positive {
 			topCol, botCol = botCol, topCol
 		}
-		p.Clip(b.rect, max(b.radii[0], max(b.radii[1], max(b.radii[2], b.radii[3]))), func() {
+		paint := func() {
 			p.FillGradient(b.rect, ui.LinearGradient{
 				Angle: angle,
 				From:  topCol,
 				To:    botCol,
 			}, 0)
-		})
+		}
+		if ui.Untrack(cfg.resolveSkin) == chart.SkinSolid {
+			corner.Clip(p, b.rect, b.radii, paint)
+		} else {
+			p.Clip(b.rect, max(b.radii[0], b.radii[1], b.radii[2], b.radii[3]), paint)
+		}
 		face.ControlRadii(p, b.rect, b.radii, border, sty.Color{}, hairline, []face.Line{
 			{Y: t.Hairline, C: t.PrimaryRim},
 			{Y: -t.Hairline, C: t.PrimaryUnder},

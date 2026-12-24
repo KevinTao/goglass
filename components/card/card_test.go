@@ -524,11 +524,16 @@ func TestSolidReflection(t *testing.T) {
 		gain := func(x int) int {
 			return int(lit.RGBAAt(x, 52*scale).R) - int(flat.RGBAAt(x, 52*scale).R)
 		}
-		// On both scales only the first interior pixel catches light.
-		// Immediately outside it the old white ring becomes a dark seam.
+		// Both vertical walls lose the flat white outline. The top and
+		// bottom catch light without adding a halo outside the seam.
 		left, right := 12*scale, 172*scale-1
-		if gain(left) <= gain(right) || gain(left) < 3 || gain(left-1) >= 0 {
+		if gain(left) != gain(right) || gain(left) >= 0 || gain(left-1) >= 0 {
 			t.Errorf("%dx reflection gain left=%d right=%d seam=%d", scale, gain(left), gain(right), gain(left-1))
+		}
+		center := func(y int) int { return int(lit.RGBAAt(92*scale, y).R) }
+		top, bottom := 12*scale, 92*scale-1
+		if a, b := center(top), center(bottom); a < b-3 || b < a-3 || a <= center(top+1) || b <= center(bottom-1) || center(top+1) <= center(top+4*scale) {
+			t.Errorf("%dx vertical profile %d %d ... %d %d", scale, a, center(top+1), center(bottom-1), b)
 		}
 		for x := range lit.Bounds().Dx() {
 			if (x < left-1 || x > right+1 || (x > left && x < right)) && gain(x) != 0 {

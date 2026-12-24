@@ -4,7 +4,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
@@ -153,7 +152,7 @@ func NewDropSurface(c *ui.Context, t theme.Theme, skin Skin, lens liquid.Materia
 	}
 	switch skin {
 	case Liquid:
-		s.material = glass.Glass{}
+		s.material = face.Liquid{}
 	case Solid:
 		s.material = card.Pane(t)
 	default:
@@ -220,15 +219,8 @@ func (f DropFrame) paintJoined(p *ui.Painter, cx, top float32, s DropSurface) {
 	p.ClipPath(path, func() {
 		box := path.Bounds()
 		s.pane(p, box, 0)
-		if !s.solid {
-			p.StrokePath(path, 2*s.t.Hairline, s.t.Rim)
-		}
 	})
-	if s.solid {
-		face.PathEdge(p, path, s.t, s.t.Edge, 1)
-	} else {
-		p.StrokePath(path, s.t.Hairline, s.t.Edge)
-	}
+	face.PathEdge(p, path, s.t, s.t.Edge, 1)
 }
 
 // Trace a single silhouette while attached. Both tangents at the waist

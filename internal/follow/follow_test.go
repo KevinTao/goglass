@@ -150,3 +150,18 @@ func TestDeformAnchorsAtFarthestEdge(t *testing.T) {
 	}
 	tt.Release(ui.Point{X: cx - 80, Y: cy})
 }
+
+func TestStrainOnlyAddsSpeedOnOutwardPull(t *testing.T) {
+	for _, x := range []float32{-.5, .5} {
+		rest := strain(x, 0, 1, .1)
+		if strain(x, -20*x, 1, .1) != rest || strain(x, 20*x, 1, .1) <= rest {
+			t.Errorf("velocity kick should act only away from the center at %g", x)
+		}
+	}
+	_, a, _ := parameters(Options{}, 72)
+	_, b, _ := parameters(Options{}, 73)
+	_, wide, _ := parameters(Options{}, 900)
+	if abs(a-b) > .002 || wide*900 > 12.01 {
+		t.Fatalf("deformation steps at 72 DIPs or stretches a wide panel too far: %g %g %g", a, b, wide)
+	}
+}

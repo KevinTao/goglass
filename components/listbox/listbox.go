@@ -1017,7 +1017,7 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		if !reduceTrans {
 			switch cfg.resolveSkin() {
 			case skinLiquid:
-				mat = glass.Glass{Style: glass.Clear}
+				mat = face.Liquid{Style: glass.Clear}
 			case skinLens:
 				mat = liquid.Material{
 					Style:       liquid.Clear,
@@ -1066,7 +1066,7 @@ func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() the
 		if !reduceTrans {
 			switch cfg.resolveSkin() {
 			case skinLiquid:
-				mat = glass.Glass{Style: glass.Clear}
+				mat = face.Liquid{Style: glass.Clear}
 			case skinLens:
 				mat = liquid.Material{
 					Style:      liquid.Clear,

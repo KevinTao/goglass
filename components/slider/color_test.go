@@ -3,9 +3,9 @@ package slider
 import (
 	"testing"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 
+	finish "github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -37,7 +37,7 @@ func TestKnobTakesTheFillTint(t *testing.T) {
 					_, _, knob := materials(tk, config{skin: face.skin}, metricsFor(MD), tint.c)
 					var got sty.Color
 					switch m := knob.(type) {
-					case glass.Glass:
+					case finish.Liquid:
 						got = m.Tint
 					case liquid.Material:
 						got = m.Tint

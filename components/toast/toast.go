@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -545,7 +544,7 @@ func materialFor(cfg config, sk skin, accent sty.Color) ui.Material {
 	}
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{Tint: tint}
+		return face.Liquid{Tint: tint}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Tint: tint, Refraction: 32, Bezel: 16, Specular: true}.Enhanced()
 	case skinCustom:

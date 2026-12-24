@@ -694,7 +694,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 				panel.Style(sty.Opacity(contentAlpha)).IgnoreInput(inert).AccessHidden(inert)
 
 				// Paint the liquid-separated glass surface on the canvas behind panel.
-				canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
+				canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
 					anchorRect := rectOf(anchor.Element)
 					targetRect := panel.LayoutBounds()
 					if targetRect.W <= 0 || targetRect.H <= 0 {
@@ -709,12 +709,28 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 
 					// The shadow follows the glass itself and arrives after pinch-off.
 					if shadow := smoothstep(0.80, 1, channels.size); shadow > 0 {
-						p.Shadow(curRect, curR, 0, 22*shadow, 54*shadow, -16*shadow, t.Shade.Alpha(shadow))
-						p.Shadow(curRect, curR, 0, 6*shadow, 16*shadow, -6*shadow, t.Lift.Alpha(shadow))
+						drawShadow := func() {
+							p.Shadow(curRect, curR, 0, 22*shadow, 54*shadow, -16*shadow, t.Shade.Alpha(shadow))
+							p.Shadow(curRect, curR, 0, 6*shadow, 16*shadow, -6*shadow, t.Lift.Alpha(shadow))
+						}
+						// Excluding the trigger must also keep the popup's shadow
+						// off its newly restored lower highlight.
+						if cfg.excludeAnchor && anchorRect.W > 0 && anchorRect.H > 0 {
+							cutout := corner.Path(anchorRect, corner.Uniform(fromRadius), corner.DefaultSmoothing)
+							corner.Trace(cutout, bounds, [4]float32{}, 0)
+							p.ClipPath(cutout.FillRule(ui.EvenOdd), drawShadow)
+						} else {
+							drawShadow()
+						}
 					}
 
+					// Once separated the Solid finish supplies the whole rim.
+					pane := mat
+					if cfg.skin == skinSolid && mergeK <= .5 {
+						pane.Specular = false
+					}
 					liquid.Morph{
-						Material:      mat,
+						Material:      pane,
 						From:          anchorRect,
 						FromRadii:     corner.Uniform(fromRadius),
 						FromEllipse:   circularAnchor,

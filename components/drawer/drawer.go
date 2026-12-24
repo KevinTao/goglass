@@ -18,7 +18,6 @@ package drawer
 import (
 	"strconv"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -358,7 +357,7 @@ func New(open *ui.Signal[bool], opts ...Option) *Drawer {
 func materialFor(cfg config, sk skin) ui.Material {
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:

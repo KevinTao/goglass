@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -367,7 +366,7 @@ func formatValue(v, step float64, custom func(float64) string) string {
 func materialFor(cfg config) ui.Material {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true}.Enhanced()
 	case skinCustom:

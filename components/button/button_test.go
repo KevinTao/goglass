@@ -326,7 +326,7 @@ func TestEdgeQuietsTheLines(t *testing.T) {
 	}
 }
 
-// The default rim tapers to 55% at the ends. EdgeEnds(1) restores a flat rim.
+// Straight sections are evenly lit. Explicit taper profiles remain available.
 func TestEdgeEnds(t *testing.T) {
 	rim := func(opts ...button.Option) (ends, middle uint8) {
 		view := func() {
@@ -353,17 +353,17 @@ func TestEdgeEnds(t *testing.T) {
 	ends, middle := rim()
 	explicitEnd, explicitMiddle := rim(button.EdgeEnds(0.55))
 	flatEnd, flatMiddle := rim(button.EdgeEnds(1))
-	if ends != explicitEnd || middle != explicitMiddle {
-		t.Errorf("default rim (%d, %d), explicit 55%% rim (%d, %d)", ends, middle, explicitEnd, explicitMiddle)
-	}
-	if ends >= middle || flatEnd != flatMiddle || !near(middle, float64(flatMiddle)) {
+	if ends != middle || flatEnd != flatMiddle || !near(middle, float64(flatMiddle)) {
 		t.Errorf("default rim (%d, %d), explicit flat rim (%d, %d)", ends, middle, flatEnd, flatMiddle)
+	}
+	if explicitEnd >= ends || !near(explicitMiddle, float64(middle)) {
+		t.Errorf("explicit 55%% taper (%d,%d), default (%d,%d)", explicitEnd, explicitMiddle, ends, middle)
 	}
 	if want := 0.30*255 + 0.70*(0.07*255+0.93*(0.878*22+0.122*200)); !near(middle, want) {
 		t.Errorf("center of rim = %d; want %.0f", middle, want)
 	}
 	tapered, center := rim(button.EdgeEnds(0.45))
-	if tapered >= ends || !near(center, float64(middle)) {
+	if tapered >= explicitEnd || !near(center, float64(middle)) {
 		t.Errorf("45%% rim (%d, %d), default rim (%d, %d)", tapered, center, ends, middle)
 	}
 }
@@ -1014,15 +1014,15 @@ func TestHairlinesAreOnePixel(t *testing.T) {
 		r, _, _ := pixel(tt.Image(), x, int(b.Y*2)+row)
 		return int(r)
 	}
-	border, rim, fill := at(0), at(1), at(2)
+	border, rim, shoulder, fill := at(0), at(1), at(2), at(10)
 	if border >= 190 {
 		t.Errorf("the border reads %d over a page of 200; want the hairline, darker", border)
 	}
 	if rim <= 240 {
 		t.Errorf("the line of light reads %d; want a full hairline of it", rim)
 	}
-	if fill > 235 {
-		t.Errorf("the row under the light reads %d; want the bare fill, one pixel of light", fill)
+	if shoulder >= rim || shoulder <= fill || fill > 235 {
+		t.Errorf("expected a single crest with an inward falloff, got %d %d %d", rim, shoulder, fill)
 	}
 }
 
@@ -1163,5 +1163,53 @@ func TestScopedLightThemeInDarkWindow(t *testing.T) {
 	}
 	if minLum > 90 {
 		t.Fatalf("solid outline button text inside ui.Themed(Light) turned light in dark window: minR=%d, want <= 90", minLum)
+	}
+}
+
+// The same dark, idle Glass button should have two crisp highlights,
+// a weaker inner shoulder and no white side rail on any built-in skin.
+func TestGlassPillRimAcrossSkins(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		option button.Option
+	}{
+		{"Solid", button.Solid(true)}, {"Liquid", button.Liquid(true)}, {"Lens", button.Lens(true)},
+		{"LensShader", button.LiquidWith(func(theme.Theme, button.Variant, bool) ui.Material {
+			return liquid.Material{Style: liquid.Clear, Refraction: 20, Bezel: 16, Specular: true, SoftwareLens: true}
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func() {
+				ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(0, 0, 0)), sty.Padding(8)).Children(func() {
+					button.New("", button.Glass, button.MD, button.Pill(true), tc.option).Style(sty.Width(118))
+				})
+			}, 134, 48)
+			defer tt.Close()
+			tt.SetScale(3)
+			tt.Frame()
+			im := tt.Image()
+			at := func(x, y int) int { return int(im.RGBAAt(x, y).R) }
+			const x, top, bottom = 67 * 3, 8 * 3, 40*3 - 1
+			body := at(x, 72)
+			if a, b := at(x, top), at(x, bottom); a < 75 || a > 100 || b < a-6 || b > a+6 {
+				t.Fatalf("unbalanced or overexposed rim: top=%d bottom=%d", a, b)
+			}
+			for _, dir := range []int{1, -1} {
+				y := top
+				if dir < 0 {
+					y = bottom
+				}
+				crest, inner, tail := at(x, y), at(x, y+dir), at(x, y+2*dir)
+				if at(x, y-dir) != 0 || inner >= crest || inner <= tail || tail <= body || at(x, y+14*dir) > body+5 {
+					t.Errorf("unexpected edge profile: outside=%d crest=%d shoulder=%d tail=%d body=%d", at(x, y-dir), crest, inner, tail, body)
+				}
+				if delta := at(x-60, y) - crest; delta > 3 || delta < -3 {
+					t.Errorf("straight section changes by %d", delta)
+				}
+			}
+			if at(24, 72) > body+6 || at(377, 72) > body+6 {
+				t.Error("unexpected bright sidewall")
+			}
+		})
 	}
 }

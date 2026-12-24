@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/optics"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -16,37 +17,75 @@ func Control(p *ui.Painter, r ui.Rect, radius, border float32, fill, edge sty.Co
 
 // ControlRadii preserves the independent corners of docked or moving controls.
 func ControlRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill, edge sty.Color, insets []Line, t theme.Theme) {
+	// A half-DIP theme hairline straddles two pixels at 3x. Align
+	// the fill and the stroke before either path computes its inset.
+	if border == t.Hairline && min(r.W, r.H) > 2/p.Scale() {
+		border = hairline(p, border)
+	}
 	if len(insets) == 0 || insets[0].C.A == 0 || !canReflect(p, t) {
 		DrawRadii(p, r, radii, border, fill, edge, insets, 1)
 		return
 	}
-	// Keep the outline and reflection on adjacent device pixels, including
-	// on 1x displays. Very narrow fills may have no room for an outline.
-	w := max(t.Hairline, 1/p.Scale())
-	if border > 0 && min(r.W, r.H) > 2*w {
-		border = max(border, w)
-	}
+	w := 1 / p.Scale()
 	inner, curves := insetBox(r, radii, border)
-	if min(inner.W, inner.H) <= 2*w {
-		DrawRadii(p, r, radii, border, fill, edge, insets, ControlEnds)
+	if min(inner.W, inner.H) <= 2*w || insets[0].Y <= 0 || insets[0].Blur > 0 {
+		DrawRadii(p, r, radii, border, fill, edge, insets, 1)
 		return
 	}
-	DrawRadii(p, r, radii, border, fill, contactEdge(t, edge), insets, ControlEnds)
-
-	// Carry the top highlight around curved sides. The existing top and
-	// bottom lines keep their center brightness. Recessed wells supply
-	// their shade as the first line, reversing the relief naturally.
-	rim := insets[0].C
-	// Saturated progress fills may use a fully opaque top line. Limit
-	// the side reflection so it cannot turn into a second data mark.
-	strength := min(float32(.9), 44/float32(rim.A))
-	if min(inner.W, inner.H) < 6 {
-		strength *= .3
+	top := insets[0].C
+	rest := insets[1:]
+	bottom := top.Alpha(.95)
+	if len(rest) > 0 && rest[0].Y < 0 {
+		// Preserve intentionally reversed relief on wells and colored fills.
+		bottom = rest[0].C
+		rest = rest[1:]
+	} else if t.Dark && top.R == 255 && top.G == 255 && top.B == 255 {
+		// Cap opaque status colors so they cannot wash out the mark.
+		top = top.Alpha(1.55)
+		top.A = min(top.A, 66)
+		bottom = top.Alpha(.95)
 	}
-	box, radii := insetBox(inner, curves, w/2)
-	path := corner.Path(box, radii, corner.DefaultSmoothing)
-	path.Join(ui.RoundJoin)
-	p.StrokePathConicGradient(path, w, RimGradient(rim.Alpha(strength)))
+	DrawRadii(p, r, radii, border, fill, contactEdge(t, edge), rest, 1)
+	optics.PaintRim(p, inner, curves, corner.DefaultSmoothing, top, bottom, false)
+}
+
+// ControlEdge finishes a gradient or animated fill without covering its content.
+// In accessibility modes the contact line alone defines the silhouette.
+func ControlEdge(p *ui.Painter, box ui.Rect, radius float32, t theme.Theme, edge, rim sty.Color) {
+	var insets []Line
+	if canReflect(p, t) {
+		insets = []Line{{Y: t.Hairline, C: rim}}
+	}
+	Control(p, box, radius, t.Hairline, sty.Transparent, edge, insets, t)
+}
+
+// ApplyMutedControl gives small inset surfaces the same layout across skins.
+// Solid draws its own contact line in place of the style border.
+func ApplyMutedControl(el ui.Element, read func() theme.Theme, solid func() bool, spec func(theme.Theme) (float32, sty.Color)) {
+	el.Style(sty.Dynamic(func() sty.Attr {
+		t := read()
+		radius, _ := spec(t)
+		edge := t.Border
+		if solid() {
+			edge = sty.Transparent
+		}
+		return sty.Of(sty.Radius(radius), sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(edge))
+	}))
+	el.Draw(func(p *ui.Painter, box ui.Rect) {
+		if ui.Untrack(solid) {
+			t := ui.Untrack(read)
+			radius, rim := spec(t)
+			ControlEdge(p, box, radius, t, t.Border, rim)
+		}
+	})
+}
+
+// FieldRim keeps input surfaces subordinate to the enclosing panel.
+func FieldRim(t theme.Theme) sty.Color {
+	if t.Dark {
+		return t.FieldRim.Alpha(.35)
+	}
+	return t.FieldRim
 }
 
 func canReflect(p *ui.Painter, t theme.Theme) bool {
@@ -54,32 +93,20 @@ func canReflect(p *ui.Painter, t theme.Theme) bool {
 	return t.Hairline > 0 && t.Rim.A > 0 && !prefs.HighContrast && !prefs.ReduceTransparency
 }
 
-// RimGradient is the vector equivalent of a light at -135 degrees in
-// screen coordinates. Conic gradients measure clockwise from the top.
-// The weaker return at the lower right keeps both shoulders visible.
-func RimGradient(c sty.Color) ui.ConicGradient {
-	return ui.ConicGradient{
-		Angle: 315,
-		Stops: []ui.GradientStop{
-			{At: 0, Color: c},
-			{At: .10, Color: c.Alpha(0)},
-			{At: .25, Color: c.Alpha(0)},
-			{At: .46, Color: c.Alpha(.62)},
-			{At: .56, Color: c.Alpha(.35)},
-			{At: .625, Color: c.Alpha(.25)},
-			{At: .75, Color: c.Alpha(0)},
-			{At: 1, Color: c},
-		},
-	}
-}
-
 // PathEdge keeps a single, continuous rim around a non-rectangular Solid
 // surface such as an arrow or a joined popup. Use the same path as the fill.
 func PathEdge(p *ui.Painter, path *ui.Path, t theme.Theme, edge sty.Color, alpha float32) {
-	w := max(t.Hairline, 1/p.Scale())
+	w := hairline(p, t.Hairline)
 	if canReflect(p, t) {
 		p.ClipPath(path, func() {
-			p.StrokePathConicGradient(path, 2*w, RimGradient(t.Rim.Alpha(alpha)))
+			rim := t.Rim.Alpha(alpha)
+			if t.Dark {
+				rim = rim.Alpha(1.55)
+			}
+			p.StrokePathGradient(path, 2/p.Scale(), optics.VerticalRim(rim, rim.Alpha(.95), .28))
+			if min(path.Bounds().W, path.Bounds().H) > 12 {
+				p.StrokePathGradient(path, 4, optics.VerticalRim(rim.Alpha(.14), rim.Alpha(.13), .28))
+			}
 		})
 		edge = contactEdge(t, edge)
 	}
@@ -88,24 +115,40 @@ func PathEdge(p *ui.Painter, path *ui.Path, t theme.Theme, edge sty.Color, alpha
 
 // ControlRing paints a glass control whose outline sits outside the fill.
 func ControlRing(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme, edge sty.Color) {
+	ControlRingRadii(p, r, corner.Uniform(radius), t, edge)
+}
+
+// ControlRingRadii follows each corner of a moving or docked control.
+func ControlRingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme, edge sty.Color) {
 	if canReflect(p, t) {
 		edge = contactEdge(t, edge)
 	}
-	Ring(p, r, radius, t.Hairline, edge)
+	RingRadii(p, r, radii, hairline(p, t.Hairline), edge)
 }
 
 // FlatEdge uses only rounded primitives on dense photo grids. No clip mask,
 // shader or additional backdrop is needed for these small highlights.
 func FlatEdge(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme, rim, edge sty.Color) {
-	w := max(t.Hairline, 1/p.Scale())
+	w := hairline(p, t.Hairline)
 	if canReflect(p, t) {
 		edge = contactEdge(t, edge)
 		inset := max(w, min(radius, min(r.W, r.H)/2)*.75)
 		if rim.A > 0 && r.W > 2*inset && r.H >= 3*w {
-			Glint(p, ui.Rect{X: r.X + inset, Y: r.Y + w, W: r.W - 2*inset, H: w}, 0, rim, ControlEnds)
+			band := ui.Rect{X: r.X + inset, Y: r.Y + w, W: r.W - 2*inset, H: 1 / p.Scale()}
+			p.Fill(band, rim, 0)
+			band.Y = r.Y + r.H - w - band.H
+			p.Fill(band, rim.Alpha(.95), 0)
 		}
 	}
 	p.Border(r, edge, w, radius)
+}
+
+// SelectionColors returns the shared Solid navigation pill fill and reflection.
+func SelectionColors(t theme.Theme) (fill, rim sty.Color) {
+	if t.Dark {
+		return sty.Oklch(1, 0, 0).Alpha(0.14), t.Rim
+	}
+	return t.Control, t.ControlRim
 }
 
 // LiftedControl keeps the same contact edge when a thumb or a selection
@@ -115,7 +158,7 @@ func LiftedControl(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, 
 	if lift <= .01 || !canReflect(p, t) {
 		return
 	}
-	w := max(t.Hairline, 1/p.Scale())
+	w := hairline(p, t.Hairline)
 	inner, curves := insetBox(box, radii, w)
 	if min(inner.W, inner.H) <= 2*w {
 		return

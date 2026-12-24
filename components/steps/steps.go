@@ -500,10 +500,6 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 			accent := accentFor(t)
 			cur, animProg := current.Peek(), progress.Peek()
 			headerRect = r
-			ends := float32(1)
-			if ui.Untrack(cfg.resolveSkin) == skinSolid {
-				ends = face.ControlEnds
-			}
 			if n < 2 || r.W <= 0 {
 				return
 			}
@@ -543,7 +539,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 				if !reduceTrans {
 					// Subtle lower rim highlight for glass groove depth.
 					rimRect := ui.Rect{X: x1 + 1, Y: trackRect.Y + trackRect.H, W: max(segW-2, 0), H: t.Hairline}
-					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.6), ends)
+					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.6), 1)
 				}
 
 				// Animated completed fill.
@@ -602,7 +598,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 						W: max(fillW-2, 0),
 						H: t.Hairline,
 					}
-					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.38), ends)
+					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.38), 1)
 				}
 			}
 		})
@@ -963,10 +959,8 @@ func paintStepNode(
 			}, radius)
 		}
 		// Keep the active node's rim on the same contour as its peers.
-		if sk == skinSolid && !reduceTrans {
-			face.Control(p, circle, radius, hl, sty.Transparent, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
-				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.58)},
-			}, t)
+		if sk == skinSolid {
+			face.ControlEdge(p, circle, radius, t, theme.Mix(accent, t.PrimaryEdge, 50), t.Rim)
 			break
 		}
 		var coreRim ui.Path
@@ -1038,6 +1032,10 @@ func paintStepNode(
 				fill = fill.MixOklab(t.Foreground, 0.05*hov)
 			}
 			p.Fill(circle, fill, radius)
+			if sk == skinSolid {
+				face.ControlEdge(p, circle, radius, t, t.Edge, t.ControlRim)
+				break
+			}
 			face.Control(p, circle, radius, max(hl, 1), sty.Color{}, t.Edge, []face.Line{
 				{Y: hl, C: t.Rim},
 				{Spread: hl, C: t.Inner},
@@ -1072,11 +1070,11 @@ func nodeMaterial(cfg config, sk skin, t theme.Theme, st Status, accent sty.Colo
 	case skinLiquid:
 		switch st {
 		case StatusActive, StatusCompleted:
-			return glass.Glass{Tint: accent.Alpha(0.72)}
+			return face.Liquid{Tint: accent.Alpha(0.72)}
 		case StatusError:
-			return glass.Glass{Tint: t.Destructive.Alpha(0.72)}
+			return face.Liquid{Tint: t.Destructive.Alpha(0.72)}
 		default:
-			return glass.Glass{}
+			return face.Liquid{}
 		}
 	case skinLens:
 		switch st {
@@ -1129,7 +1127,7 @@ func buildCalloutCard(
 			t := readTheme()
 			switch cfg.resolveSkin() {
 			case skinLiquid:
-				cardEl.Material(glass.Glass{})
+				cardEl.Material(face.Liquid{})
 			case skinLens:
 				cardEl.Material(liquid.Material{Style: liquid.Regular, Refraction: 24, Bezel: 14, Specular: true})
 			case skinCustom:

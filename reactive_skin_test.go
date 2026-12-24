@@ -8,18 +8,24 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/badge"
 	"github.com/kevintao/goglass/components/bubble"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/checkbox"
 	"github.com/kevintao/goglass/components/dropdown"
 	"github.com/kevintao/goglass/components/gauge"
+	"github.com/kevintao/goglass/components/input"
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/pagination"
 	"github.com/kevintao/goglass/components/piechart"
+	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/separator"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/components/textarea"
+	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -36,6 +42,12 @@ func TestSkinSwitchMatchesFreshMount(t *testing.T) {
 			card.New(card.Title("Review"), card.Skin(s)).Style(sty.Width(180))
 		}, ""},
 		{"button", func(s skinSignal) { button.New("Save", button.Skin(s)) }, ""},
+		{"checkbox", func(s skinSignal) { checkbox.New(ui.NewSignal(true), checkbox.Skin(s)) }, ""},
+		{"toggle", func(s skinSignal) { toggle.New(ui.NewSignal(true), toggle.Skin(s)) }, ""},
+		{"progress", func(s skinSignal) { progress.New(.58, progress.Skin(s)) }, ""},
+		{"input", func(s skinSignal) { input.New(ui.NewSignal("Hello"), input.Skin(s)) }, ""},
+		{"textarea", func(s skinSignal) { textarea.New(ui.NewSignal("Preview"), textarea.Skin(s)) }, ""},
+		{"badge", func(s skinSignal) { badge.New("Ready", badge.Skin(s)) }, ""},
 		{"gauge", func(s skinSignal) {
 			gauge.New(ui.NewSignal(43.), 0, 100, gauge.Frameless(true), gauge.Animated(false), gauge.Skin(s))
 		}, ""},

@@ -19,7 +19,6 @@ package card
 import (
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -347,7 +346,7 @@ func New(opts ...Option) Card {
 		mat = nil
 		switch sk {
 		case skinLiquid:
-			mat = glass.Glass{}
+			mat = face.Liquid{}
 		case skinLens:
 			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 		case skinCustom:
@@ -357,7 +356,7 @@ func New(opts ...Option) Card {
 					mat = lens.WithInteraction()
 				}
 			} else {
-				mat = glass.Glass{}
+				mat = face.Liquid{}
 			}
 		}
 		if mat != nil {

@@ -143,7 +143,7 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 			fill = fill.Over(bg)
 		}
 		tint := accent.Alpha(0.08)
-		face.Draw(p, r, t.ControlRadius, t.Hairline, fill, sty.Transparent, nil, 1)
+		face.Control(p, r, t.ControlRadius, t.Hairline, fill, sty.Transparent, nil, t)
 		face.Control(p, r, t.ControlRadius, t.Hairline, tint, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.ControlRim},
 		}, t)
@@ -200,7 +200,7 @@ func (m themedSurfaceMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]
 		}.PaintMaterial(p, r, radii)
 		return
 	}
-	glass.Glass{Style: glass.Clear, Tint: tint}.PaintMaterial(p, r, radii)
+	face.Liquid{Style: glass.Clear, Tint: tint}.PaintMaterial(p, r, radii)
 }
 
 // Dot draws a decorative status indicator. Pair it with visible or accessible

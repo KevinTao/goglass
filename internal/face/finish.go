@@ -9,8 +9,13 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
-// ControlEnds is the fraction of the center brightness kept at either end.
-const ControlEnds float32 = 0.55
+// Keep explicit heavyweight outlines, snap standard hairlines to one pixel.
+func hairline(p *ui.Painter, w float32) float32 {
+	if w > 0 && w <= .5 {
+		return 1 / p.Scale()
+	}
+	return w
+}
 
 // SolidRimEnabled also lets interactive panes skip pointer-driven repaints.
 func SolidRimEnabled(t theme.Theme, prefs ui.Preferences) bool {
@@ -35,7 +40,7 @@ func PanelEdge(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme, reflec
 }
 
 // TrayEdge keeps scrolling navigation responsive on software renderers:
-// use a one-pixel vector reflection instead of interpreting a full-panel
+// use a vector reflection instead of interpreting a full-panel
 // backdrop shader on each frame of a moving selection.
 func TrayEdge(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme) {
 	if p.Accelerated() || !SolidRimEnabled(t, p.Preferences()) {
@@ -44,9 +49,8 @@ func TrayEdge(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme) {
 	}
 	ControlRadii(p, r, radii, 0, sty.Transparent, sty.Transparent, []Line{
 		{Y: t.Hairline, C: t.Rim},
-		{Spread: t.Hairline, C: t.Inner},
 	}, t)
-	RingRadii(p, r, radii, t.Hairline, contactEdge(t, t.Edge))
+	RingRadii(p, r, radii, hairline(p, t.Hairline), contactEdge(t, t.Edge))
 }
 
 // FrameEdge keeps both contours inside the clip of a scrolling frame.
@@ -55,7 +59,7 @@ func FrameEdge(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme) {
 		Control(p, r, radius, t.Hairline, sty.Transparent, t.Border, []Line{{Y: t.Hairline, C: t.Rim}}, t)
 		return
 	}
-	box, radii := insetBox(r, corner.Uniform(radius), max(t.Hairline, 1/p.Scale()))
+	box, radii := insetBox(r, corner.Uniform(radius), hairline(p, t.Hairline))
 	paneEdge(p, box, radii, t, true, light.PointerState{}, t.Border, Line{}, 1)
 }
 
@@ -73,25 +77,25 @@ func paneEdge(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme, reflect
 	if alpha <= 0 || r.W <= 0 || r.H <= 0 {
 		return
 	}
-	ends := float32(1)
 	prefs := p.Preferences()
 	if reflect && SolidRimEnabled(t, prefs) {
-		strength := float32(0.22)
+		strength := float32(.91)
 		if t.Dark {
-			strength, ends = 0.34, ControlEnds
+			strength = .27
 		}
 		if prefs.ReduceMotion {
 			pointer.Strength = 0
 		}
 		light.DrawRectRadii(p, r, radii, light.Spec{
-			Mode: light.Specular, Angle: -135, Width: t.Hairline, SharpRim: true, Intensity: strength * alpha,
+			Mode: light.Specular, Angle: -90, Width: 1 / p.Scale(), SharpRim: true, Intensity: strength * alpha,
 			Dark: t.Dark, AdaptiveRim: true, Pointer: pointer,
 		})
 		edge = contactEdge(t, edge)
+	} else {
+		inner.C = inner.C.Alpha(alpha)
+		DrawRadii(p, r, radii, 0, sty.Color{}, sty.Color{}, []Line{
+			{Y: t.Hairline, C: t.Rim.Alpha(alpha)}, inner,
+		}, 1)
 	}
-	inner.C = inner.C.Alpha(alpha)
-	DrawRadii(p, r, radii, 0, sty.Color{}, sty.Color{}, []Line{
-		{Y: t.Hairline, C: t.Rim.Alpha(alpha)}, inner,
-	}, ends)
-	RingRadii(p, r, radii, t.Hairline, edge.Alpha(alpha))
+	RingRadii(p, r, radii, hairline(p, t.Hairline), edge.Alpha(alpha))
 }

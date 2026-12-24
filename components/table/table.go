@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -1133,6 +1132,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					hoverRow.Get()
 					drag.Get()
 					bloom.Get()
+					cfg.resolveSkin()
 					bodyContent.Repaint()
 				})
 				bodyContent.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1156,20 +1156,6 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 						tintAlpha += 0.03
 					}
 					paneTint := specTint.Alpha(tintAlpha * selAmt)
-					selPane := liquid.Material{
-						Style:        liquid.Regular,
-						Tint:         paneTint,
-						Refraction:   44,
-						Bezel:        20,
-						BezelProfile: liquid.BezelCircle,
-						Specular:     true,
-						Dispersion:   0.55 * selAmt,
-						Fresnel:      0.72 * selAmt,
-						LightAngle:   -135,
-						SpecularTint: specTint.Alpha(selAmt),
-						AdaptiveRim:  true,
-					}.AsNested()
-
 					if r.W <= 0 || selH <= 0 {
 						return
 					}
@@ -1187,6 +1173,24 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					}
 
 					p.Shadow(band, 0, 0, 1, 3, 0, t.Shade.Alpha(0.22*selAmt))
+					if ui.Untrack(cfg.resolveSkin) == skinSolid {
+						face.Control(p, band, 0, t.Hairline, paneTint, specTint.Alpha(0.55*selAmt),
+							[]face.Line{{Y: t.Hairline, C: t.StateRim.Alpha(selAmt)}}, t)
+						return
+					}
+					selPane := liquid.Material{
+						Style:        liquid.Regular,
+						Tint:         paneTint,
+						Refraction:   44,
+						Bezel:        20,
+						BezelProfile: liquid.BezelCircle,
+						Specular:     true,
+						Dispersion:   0.55 * selAmt,
+						Fresnel:      0.72 * selAmt,
+						LightAngle:   -135,
+						SpecularTint: specTint.Alpha(selAmt),
+						AdaptiveRim:  true,
+					}.AsNested()
 					selPane.PaintMaterial(p, band, radii)
 					if p.Accelerated() {
 						return
@@ -1407,7 +1411,7 @@ func applyColumnLayout(el ui.Element, col Column, width *ui.Signal[float32]) {
 func materialFor(cfg config) ui.Material {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:

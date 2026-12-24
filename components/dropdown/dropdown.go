@@ -541,7 +541,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
+			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -581,7 +581,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				fill = fill.Over(bg)
 			}
 			gs, gx, gy := light()
-			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
+			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -730,14 +730,13 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 		if placeholder == "" {
 			placeholder = "Search…"
 		}
-		ui.Row().Style(sty.Height(m.itemHeight), sty.Padding(0, m.itemPadX), sty.Gap(m.itemGap), sty.Align(sty.Center), sty.Radius(func() float32 { return resolvedMetrics(readTheme()).itemRadius }), sty.Dynamic(func() sty.Attr {
-			t := readTheme()
-			return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border))
-		})).
-			Children(func() {
-				ui.Icon(searchIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-				ui.TextInputBase(search).Style(sty.Grow(1), sty.Height(sty.Fill), sty.Padding(2, 0), sty.Background(sty.Transparent), sty.BorderWidth(0), sty.BorderColor(sty.Transparent), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Placeholder(placeholder).Style(sty.PlaceholderColor(func() sty.Color { return readTheme().MutedText }), sty.CaretColor(func() sty.Color { return readTheme().Foreground }), sty.FontSize(m.font)).FocusRing(false).Label("Search options")
-			})
+		field := ui.Row().Style(sty.Height(m.itemHeight), sty.Padding(0, m.itemPadX), sty.Gap(m.itemGap), sty.Align(sty.Center))
+		face.ApplyMutedControl(field, readTheme, func() bool { return cfg.resolveSkin() == skinSolid },
+			func(t theme.Theme) (float32, sty.Color) { return resolvedMetrics(t).itemRadius, face.FieldRim(t) })
+		field.Children(func() {
+			ui.Icon(searchIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			ui.TextInputBase(search).Style(sty.Grow(1), sty.Height(sty.Fill), sty.Padding(2, 0), sty.Background(sty.Transparent), sty.BorderWidth(0), sty.BorderColor(sty.Transparent), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Placeholder(placeholder).Style(sty.PlaceholderColor(func() sty.Color { return readTheme().MutedText }), sty.CaretColor(func() sty.Color { return readTheme().Foreground }), sty.FontSize(m.font)).FocusRing(false).Label("Search options")
+		})
 	}
 
 	scroll := ui.ScrollView().Style(sty.MaxHeight(func() float32 {
@@ -887,7 +886,7 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 			}
 			face.ControlRadii(p, box, radii, 0, fade(t.State, show), sty.Transparent,
 				[]face.Line{{Y: t.Hairline, C: fade(t.StateRim, show)}}, t)
-			face.RingRadii(p, box, radii, t.Hairline, fade(t.StateEdge, show))
+			face.ControlRingRadii(p, box, radii, t, fade(t.StateEdge, show))
 		})
 	})
 }
@@ -966,7 +965,7 @@ func abs(v float32) float32 {
 func materials(t theme.Theme, cfg config) (trigger, popup, option ui.Material) {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Interactive: true}, glass.Glass{}, glass.Glass{Style: glass.Clear}
+		return face.Liquid{Interactive: true}, face.Liquid{}, face.Liquid{Style: glass.Clear}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Refraction: 14, Bezel: 10, Specular: true, Interactive: true,
@@ -984,11 +983,10 @@ func materials(t theme.Theme, cfg config) (trigger, popup, option ui.Material) {
 }
 
 func isInteractiveMaterial(m ui.Material) bool {
+	if g, ok := face.GlassValue(m); ok {
+		return g.Interactive
+	}
 	switch v := m.(type) {
-	case glass.Glass:
-		return v.Interactive
-	case *glass.Glass:
-		return v != nil && v.Interactive
 	case liquid.Material:
 		return v.Interactive
 	case *liquid.Material:

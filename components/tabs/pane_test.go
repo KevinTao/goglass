@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -31,11 +32,11 @@ func paneState(press int) (*state, ui.Rect) {
 // a frosted resting pane so the chosen tab stands out clearly at rest.
 func TestDefaultFaceIsGlass(t *testing.T) {
 	bar, pane := materials(theme.Theme{}, config{})
-	frost, ok := bar.(glass.Glass)
+	frost, ok := face.GlassValue(bar)
 	if !ok || frost.Style != glass.Regular {
 		t.Errorf("the default bar is %T %v; want glass.Glass Regular", bar, bar)
 	}
-	rest, ok := pane.(glass.Glass)
+	rest, ok := face.GlassValue(pane)
 	if !ok || rest.Style != glass.Regular {
 		t.Errorf("the default pane is %T %v; want glass.Glass Regular", pane, pane)
 	}

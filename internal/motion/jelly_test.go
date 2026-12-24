@@ -77,3 +77,15 @@ func TestVelocityDeformAndStretchSize(t *testing.T) {
 		t.Errorf("StretchSize height = %v; want compressed in (0, 40)", sh)
 	}
 }
+
+func TestVelocityShoulder(t *testing.T) {
+	for _, spec := range []DeformSpec{PaneDeform, KnobDeform, SwitchDeform, PaginationDeform} {
+		speed := spec.StretchMax / spec.StretchFactor
+		lo, _ := VelocityDeform(.5*speed, spec)
+		mid, _ := VelocityDeform(speed, spec)
+		hi, _ := VelocityDeform(2*speed, spec)
+		if !(lo < mid && mid < hi && hi == spec.StretchMax) {
+			t.Fatalf("stretch should still respond around the former hard cap: %g %g %g", lo, mid, hi)
+		}
+	}
+}

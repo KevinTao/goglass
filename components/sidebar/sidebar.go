@@ -577,7 +577,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 	jelly := ui.NewAnimated(0, motion.Jelly)
 	growing := func() bool { return s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 }
 	floating := func(p *ui.Painter) bool {
-		return growing() && !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil
+		return s.ready && s.w > 0 && s.h > 0 && s.glass > 0 && !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil
 	}
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -775,10 +775,10 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 					active := s.press >= 0
 					if c.Preferences().ReduceMotion {
 						// Less motion asks for still glass: the pane keeps its face and place.
-						s.grow, s.followY, s.jelly = 0, 0, 0
+						s.grow, s.glass, s.followY, s.jelly = 0, 0, 0, 0
 					} else {
 						feedback.Update(s.motion, rail, elems, false, active, 1)
-						s.grow = feedback.Bloom.Peek()
+						s.grow, s.glass = feedback.Bloom.Peek(), feedback.Glass.Peek()
 						pull := float32(0)
 						followAnim := motion.FollowBack
 						if s.press >= 0 && (s.pressedChosen || s.dragging) {
@@ -1118,7 +1118,7 @@ func edgeRow(rows []*node, disabled func(int) bool, last bool) int {
 func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material) {
 	switch s {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
+		return face.Liquid{Style: glass.Clear, Interactive: true}, face.Liquid{Style: glass.Regular}
 	case skinLens:
 		// A regular rail, and a frosted nested pane at rest so the chosen item
 		// contrasts clearly; on press it lifts into a crystal-clear LiftedLens.
@@ -1162,6 +1162,7 @@ type state struct {
 	pointerY      float32
 	grab          float32
 
+	glass                float32
 	grow, followY, jelly float32 // the pane's press growth, follow and deform
 	slideY, slideH       float32 // the target the current slide spring was built for
 	slide                ui.Animation
@@ -1332,7 +1333,7 @@ func (b *Sidebar) paintLiftedLens(p *ui.Painter, rail ui.Element, t theme.Theme,
 	if lb.W <= 0 || lb.H <= 0 {
 		return false
 	}
-	grow := clamp(s.grow, 0, 1)
+	grow := s.glass
 	lifted.Paint(p, lifted.OverlaySpec{
 		Resolve: func() (lifted.Geometry, bool) {
 			lb := rail.LayoutBounds()
@@ -1445,43 +1446,42 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	corner.Fill(p, box, corner.Uniform(m.itemRadius), t.Foreground.Alpha(0.08*s.focus))
 }
 
-func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, s *state, pane ui.Material, lifted bool) {
+func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, s *state, pane ui.Material, floating bool) {
 	radius := max(radii[0], radii[1], radii[2], radii[3])
 
 	// At rest the chosen item sits on a frosted contrast pane; pressed and
 	// enlarged it becomes highly transparent so underlying text stays clear.
-	_, isLiquid := pane.(liquid.Material)
 	activeSkin := ui.Untrack(b.cfg.resolveSkin)
 	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
-	if !(lifted && (isLiquid || p.Accelerated())) {
-		if s.grow > 0.01 {
+	weight := float32(0)
+	if floating {
+		weight = lifted.Weight(p, pane, s.glass)
+	}
+	if weight < 1 {
+		if weight == 0 && s.glass > 0.01 {
 			// Lifted off the tray, the pane gathers a deeper shadow under it.
-			p.Shadow(box, radius, 0, 2+4*s.grow, 6+10*s.grow, 0, t.Shade.Alpha(0.30*s.grow))
+			p.Shadow(box, radius, 0, 2+4*s.glass, 6+10*s.glass, 0, t.Shade.Alpha(0.30*s.glass))
 		}
 		switch {
 		case activeSkin == skinSolid:
 			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
-			g := clamp(s.grow, 0, 1)
+			g := s.glass
 			// Solid skin keeps its tactile frosted-glass character (no
 			// backdrop refraction shader): a semi-translucent lifted body,
 			// top dome highlight + bottom bounce light, and a crisp rim.
 			fillAlpha := 1 - 0.52*g
-			pillFill, pillRim := t.Control, t.ControlRim
-			if t.Dark {
-				pillFill = sty.Oklch(1, 0, 0).Alpha(0.14)
-				pillRim = t.Rim
-			}
+			pillFill, pillRim := face.SelectionColors(t)
 			face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, g)
 		default:
 			if opaqueSelection {
 				face.OpaqueSelection(p, box, radii)
 			} else if pane != nil {
-				pane.PaintMaterial(p, box, radii)
+				lifted.PaintBase(p, pane, box, radii, weight)
 			}
 		}
 	}
 
-	if a := clamp(1-s.grow, 0, 1); !opaqueSelection && a > 0.01 {
+	if a := 1 - s.glass; activeSkin != skinSolid && !opaqueSelection && a > 0.01 {
 		// At rest the pane is clear glass: a brighter wash over its face, a
 		// sheen from the top edge, and a rim of light all round it; held, the
 		// wash eases out as the stylesheet's pane takes over.
@@ -1503,11 +1503,7 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 				},
 			}, 0)
 		})
-		// Preserve the light rail's selection contrast. On dark Solid
-		// glass the contact edge must stay visible around the highlight.
-		if activeSkin != skinSolid || !t.Dark {
-			corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), rim.Alpha(a))
-		}
+		corner.Stroke(p, box, radii, max(t.Hairline, 1/p.Scale()), rim.Alpha(a))
 	}
 }
 

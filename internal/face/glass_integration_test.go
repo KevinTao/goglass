@@ -12,6 +12,9 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/checkbox"
 	"github.com/kevintao/goglass/components/radio"
+	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/lifted"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -63,6 +66,88 @@ func TestEquivalentGlassKeepsMotion(t *testing.T) {
 			}
 			if !bytes.Equal(render(false), render(true)) {
 				t.Fatal("unchanged glass jumped during a press")
+			}
+		})
+	}
+}
+
+// A contrasting stripe near the middle must not be mirrored at the lower
+// lip of a large Liquid pane. The band itself should remain visible.
+func TestLiquidPanelKeepsDistantColorsOutOfRim(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, sty.RGB(15, 15, 15), 0)
+			p.Fill(ui.Rect{X: 0, Y: 40, W: r.W, H: 30}, sty.RGB(60, 90, 175), 0)
+			face.Liquid{}.PaintMaterial(p, ui.Rect{X: 10, Y: 10, W: 160, H: 90}, [4]float32{20, 20, 20, 20})
+		})
+	}, 180, 110)
+	defer tt.Close()
+	tt.SetScale(2)
+	tt.Frame()
+	img := tt.Image()
+	inside, rim := img.RGBAAt(180, 110), img.RGBAAt(180, 196)
+	if int(inside.B)-int(inside.R) < 20 || int(rim.B)-int(rim.R) > 8 {
+		t.Errorf("panel stripe=%v lower rim=%v", inside, rim)
+	}
+}
+
+func TestLiquidLiftKeepsStyleAndTint(t *testing.T) {
+	tint := sty.RGB(120, 180, 255)
+	base := face.Liquid{Style: glass.Regular, Tint: tint}
+	m := liquid.LiftedLens(base, .6)
+	if !m.Nested || m.Style != liquid.Regular || m.Tint.R != tint.R || m.Tint.B != tint.B || m.Tint.A == 0 {
+		t.Errorf("lift lost base properties: %+v", m)
+	}
+}
+
+// Exercise both built-in base materials with the full lens shader, including
+// the pass over foreground ink. Even the very last nonzero weight should look
+// like rest, on both the label and the frosted background.
+func TestGlassHandoffConvergesToRest(t *testing.T) {
+	for name, base := range map[string]ui.Material{
+		"Liquid": face.Liquid{Style: glass.Regular},
+		"Lens":   liquid.Material{Style: liquid.Regular, Specular: true, Nested: true, SoftwareLens: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			strength := ui.NewSignal(float32(0))
+			tt := ui.NewTester(func() {
+				box := ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill))
+				ui.Effect(func() { strength.Get(); box.Repaint() })
+				box.Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, sty.RGB(20, 20, 20), 0)
+					p.Fill(ui.Rect{X: 8, Y: 0, W: 12, H: r.H}, sty.RGB(80, 140, 240), 0)
+					b := ui.Rect{X: 4, Y: 4, W: 52, H: 24}
+					radii := [4]float32{12, 12, 12, 12}
+					v := strength.Peek()
+					lifted.PaintBase(p, base, b, radii, v)
+					p.Fill(ui.Rect{X: 28, Y: 8, W: 4, H: 16}, sty.RGB(255, 255, 255), 0)
+					lm := liquid.LiftedLens(base, v)
+					lm.SoftwareLens = true
+					lm.PaintStrength(p, b, radii, v)
+				})
+			}, 60, 32)
+			defer tt.Close()
+			tt.Frame()
+			rest := tt.Image()
+			strength.Set(1)
+			tt.Frame()
+			if bytes.Equal(rest.Pix, tt.Image().Pix) {
+				t.Fatal("held glass did not change")
+			}
+			strength.Set(.001)
+			tt.Frame()
+			near := tt.Image()
+			sum := 0
+			for i, c := range rest.Pix {
+				sum += max(int(c), int(near.Pix[i])) - min(int(c), int(near.Pix[i]))
+			}
+			if sum > len(rest.Pix) {
+				t.Fatalf("near-rest mean channel delta %.2f", float64(sum)/float64(len(rest.Pix)))
+			}
+			strength.Set(0)
+			tt.Frame()
+			if !bytes.Equal(rest.Pix, tt.Image().Pix) {
+				t.Fatal("remaining lens after release")
 			}
 		})
 	}

@@ -298,10 +298,10 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 				if cfg.liquidWith != nil {
 					mat = cfg.liquidWith
 				} else {
-					mat = glass.Glass{}
+					mat = face.Liquid{}
 				}
 			default:
-				mat = glass.Glass{}
+				mat = face.Liquid{}
 			}
 			mat = liquid.PreserveInteraction(mat, prevMat)
 			prevMat = mat
@@ -339,7 +339,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Control(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
+		face.Control(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 		drawGlow(p, t, r, inside(t, r))
 	})
 	invalid := func() float32 {

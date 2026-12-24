@@ -1230,7 +1230,8 @@ func TestLiftedLensRefractsItemLabel(t *testing.T) {
 func TestPill(t *testing.T) {
 	// Compare the outer corner pixel of the active highlight pane between Pill(true)
 	// and default rounded-rect: a capsule cap leaves the outer corner on the tray,
-	// whereas a rounded-rect highlight still covers (x+3, y+3).
+	// whereas a rounded-rect highlight covers (x+4, y+4). At 1x the
+	// preceding pixel lies on the contact shadow, outside the fill.
 	cornerDiff := func(pill bool) (cornerR, centerR uint8) {
 		selected := ui.NewSignal(0)
 		tt := ui.NewTester(rail(selected, sidebar.LG, sidebar.Pill(pill)), 300, 220)
@@ -1241,7 +1242,7 @@ func TestPill(t *testing.T) {
 			t.Fatalf("pill=%v: no Overview item", pill)
 		}
 		img := tt.Image()
-		return img.RGBAAt(int(item.Bounds.X+3), int(item.Bounds.Y+3)).R,
+		return img.RGBAAt(int(item.Bounds.X+4), int(item.Bounds.Y+4)).R,
 			img.RGBAAt(int(item.Bounds.X+item.Bounds.W-12), int(item.Bounds.Y+item.Bounds.H/2)).R
 	}
 

@@ -11,7 +11,6 @@ package follow
 
 import (
 	"math"
-	"time"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -22,11 +21,10 @@ import (
 // Options tune the follow of one component.
 type Options struct {
 	// Max is the farthest, in DIPs, the component may move from its place. A
-	// zero picks a distance from its size: 0.8 to 2 DIPs for a control, at
-	// most 1.8 for a card.
+	// zero picks a distance from its size: 0.8 to 1.8 DIPs.
 	Max float32
 	// Deform is the most its width or height may stretch, as a fraction of
-	// it. A zero picks one from its size: 11% for a control, 7% for a pane.
+	// it. A zero picks one from its size: up to 11%, capped at 12 DIPs.
 	Deform float32
 	// NoGrow leaves the component's size to its own press feedback, for a
 	// control that shrinks as it is pressed.
@@ -45,11 +43,11 @@ type Options struct {
 // The springs of a follow: one while the pointer moves, one as it settles.
 var (
 	trackSpring = motion.Follow
-	backSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.38}}
+	backSpring  = motion.FollowBack
 	// growAnimation lifts the whole component, content included, under a
 	// press; growBackSpring lets it settle back with a slight bounce.
-	growAnimation  = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
-	growBackSpring = motion.BarLiftBack
+	growAnimation  = motion.Press
+	growBackSpring = motion.FollowBack
 )
 
 // Apply installs one gesture and one reactive pose on the target. The
@@ -89,6 +87,9 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			active = false
 			xAnim.Animate(0, backSpring)
 			yAnim.Animate(0, backSpring)
+			if lift.Velocity() > 0 {
+				lift.Stop()
+			}
 			lift.Animate(0, growBackSpring)
 		}
 	})
@@ -112,19 +113,10 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			return sty.Attr{}
 		}
 		limit, deform, _ := parameters(o, max(b.W, b.H))
-		vx, vy := xAnim.Velocity(), yAnim.Velocity()
-		sx, sy := float32(1), float32(1)
-		// Moving one way stretches that way and thins the other, as a soft body
-		// would: derive deformation directly from the coupled pull ratio x/limit,
-		// blending the velocity kick smoothly into the remaining headroom so it
-		// never slams into a hard cap.
-		ux, uy := min(abs(x)/limit, 1), min(abs(y)/limit, 1)
-		vux := motion.Soft(0.04*abs(vx)/limit, 1)
-		vuy := motion.Soft(0.04*abs(vy)/limit, 1)
-		ox := deform * (ux + (1-ux)*vux)
-		oy := deform * (uy + (1-uy)*vuy)
-		sx = (1 + ox) / float32(math.Sqrt(float64(1+oy)))
-		sy = (1 + oy) / float32(math.Sqrt(float64(1+ox)))
+		ox := strain(x, xAnim.Velocity(), limit, deform)
+		oy := strain(y, yAnim.Velocity(), limit, deform)
+		sx := (1 + ox) / float32(math.Sqrt(float64(1+oy)))
+		sy := (1 + oy) / float32(math.Sqrt(float64(1+ox)))
 
 		// Anchor the stretch at the farthest (opposite) edge from the drag
 		// direction so the pulled edge extends toward the pointer while the
@@ -134,30 +126,30 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		anchorX := (x / max(abs(x), eps)) * max(0, sx-1) * b.W * 0.5
 		anchorY := (y / max(abs(y), eps)) * max(0, sy-1) * b.H * 0.5
 
-		g := 1 + min(.045, max(.01, 4.4/(b.W+b.H)))*grow
+		g := 1 + min(.045, 4.4/(b.W+b.H))*grow
 		return sty.Of(sty.Translate(x+anchorX, y+anchorY+offset), sty.ScaleX(sx*g*scale), sty.ScaleY(sy*g*scale))
 	}))
+}
+
+// Only outward motion adds stretch. Using absolute velocity on the
+// return stroke makes a second bulge just as the user lets go.
+func strain(offset, velocity, limit, deform float32) float32 {
+	pull := min(abs(offset)/limit, 1)
+	outward := max(0, velocity*offset/max(abs(offset), .15*limit))
+	kick := motion.Soft(.04*outward/limit, 1)
+	return deform * (pull + (1-pull)*kick)
 }
 
 func parameters(o Options, size float32) (float32, float32, float32) {
 	limit := o.Max
 	if limit <= 0 {
-		if size <= 72 {
-			limit = min(2.0, 0.8+0.02*size)
-		} else {
-			limit = min(1.8, 0.6+0.006*size)
-		}
-	}
-	if limit <= 0 {
-		limit = 1.5
+		limit = min(1.8, .8+.02*size)
 	}
 	deform := o.Deform
 	if deform <= 0 {
-		if size <= 72 {
-			deform = 0.11
-		} else {
-			deform = 0.07
-		}
+		// Blend compact controls into panels without a step at 72 DIPs.
+		// A wide card should move only a few DIPs even on a long drag.
+		deform = min(.11-.04*motion.Clamp01((size-60)/40), 12/max(size, 1))
 	}
 
 	// Both displacement and soft-body deformation are driven by the same

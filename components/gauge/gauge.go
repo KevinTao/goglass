@@ -622,7 +622,7 @@ func glassy(cfg config) bool {
 func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
 	switch cfg.skin {
 	case chart.SkinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
+		return face.Liquid{Style: glass.Clear, Tint: t.Muted}
 	case chart.SkinLens:
 		return liquid.Material{
 			Style:        liquid.Regular,
@@ -640,7 +640,7 @@ func bandGlass(cfg config, t theme.Theme, g dial) ui.Material {
 func inkGlass(cfg config, g dial, tint sty.Color) ui.Material {
 	switch cfg.skin {
 	case chart.SkinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: tint}
+		return face.Liquid{Style: glass.Clear, Tint: tint}
 	case chart.SkinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: tint,
@@ -657,12 +657,12 @@ func inkGlass(cfg config, g dial, tint sty.Color) ui.Material {
 func needleGlass(cfg config, tint sty.Color) ui.Material {
 	switch cfg.skin {
 	case chart.SkinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: tint}
+		return face.Liquid{Style: glass.Clear, Tint: tint}
 	case chart.SkinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: tint,
 			Circular:   true,
-			Refraction: 6, Bezel: 3,
+			Refraction: 6, Bezel: 3, Specular: true,
 		}
 	}
 	return nil
@@ -1319,7 +1319,7 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard sty.Color, cfg config,
 				Specular:   true,
 			}.Enhanced().PaintMaterial(p, dialBox, dialRadii)
 		case chart.SkinLiquid:
-			glass.Glass{Style: glass.Clear, Tint: t.Card.Alpha(0.28)}.PaintMaterial(p, dialBox, dialRadii)
+			face.Liquid{Style: glass.Clear, Tint: t.Card.Alpha(0.28)}.PaintMaterial(p, dialBox, dialRadii)
 		case chart.SkinCustom:
 			if cfg.custom != nil {
 				cfg.custom.PaintMaterial(p, dialBox, dialRadii)
@@ -1365,12 +1365,16 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard sty.Color, cfg config,
 	}
 
 	// Outer machined glass rim and inner bezel framing ring around the tick band.
-	rimW := clamp(rad*0.013, 1, 1.8)
-	paintBand(p, dialBox, rad-rimW, rad, 0, 2*math.Pi, bandPaint{
-		angle: 145, midAt: 0.35, extraAt: 0.62,
-		start: sty.RGBA(230, 244, 255, 0.62), mid: sty.RGBA(220, 238, 255, 0.28),
-		extra: t.Edge.Alpha(0.34), end: sty.RGBA(226, 242, 255, 0.36),
-	})
+	if cfg.skin == chart.SkinSolid {
+		face.ControlEdge(p, dialBox, rad, t, t.Edge, t.Rim)
+	} else {
+		rimW := clamp(rad*0.013, 1, 1.8)
+		paintBand(p, dialBox, rad-rimW, rad, 0, 2*math.Pi, bandPaint{
+			angle: 145, midAt: 0.35, extraAt: 0.62,
+			start: sty.RGBA(230, 244, 255, 0.62), mid: sty.RGBA(220, 238, 255, 0.28),
+			extra: t.Edge.Alpha(0.34), end: sty.RGBA(226, 242, 255, 0.36),
+		})
+	}
 	innerBezelR := rad - clamp(rad*0.072, 4.5, 8.5)
 	if innerBezelR > 8 {
 		bezelLine := t.Edge.Alpha(0.32)
@@ -1532,7 +1536,11 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 				medRim = t.Edge.Alpha(0.28)
 			}
 			p.Fill(medBox, medFill, medR)
-			p.Border(medBox, medRim, max(0.7, t.Hairline), medR)
+			if cfg.skin == chart.SkinSolid {
+				face.ControlEdge(p, medBox, medR, t, t.Edge, t.ControlRim)
+			} else {
+				p.Border(medBox, medRim, max(0.7, t.Hairline), medR)
+			}
 		}
 
 		// Centered value (with optional small caption above it).
@@ -1655,8 +1663,14 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 	dialBox ui.Rect, dialRadii [4]float32,
 ) {
+	if cfg.skin == chart.SkinSolid {
+		// The clear cover sits above the scale. Leave the track lights visible.
+		face.Control(p, dialBox, g.radius, t.Hairline, t.Control.Alpha(0.08), t.Edge,
+			[]face.Line{{Y: t.Hairline, C: t.Rim}}, t)
+		return
+	}
 	if glassy(cfg) && !p.Preferences().ReduceTransparency {
-		var cover ui.Material = glass.Glass{Style: glass.Clear}
+		var cover ui.Material = face.Liquid{Style: glass.Clear}
 		if cfg.skin == chart.SkinLens {
 			cover = liquid.Material{
 				Style: liquid.Clear, Circular: true, Refraction: 30, Bezel: 20, Specular: true,
@@ -1664,8 +1678,7 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 		}
 		cover.PaintMaterial(p, dialBox, dialRadii)
 	} else {
-		// Solid's pane, and the one every face keeps when the desktop asks
-		// for opaque surfaces: a pane over the fills must not hide them.
+		// Keep the scale visible when the material cannot sample the backdrop.
 		h := t.Hairline
 		r := g.radius - h
 		box := ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}
@@ -1848,18 +1861,15 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 	p.Shadow(box, g.hubR, 0, 2, 6, -1, t.Shade.Alpha(0.35))
 	switch cfg.skin {
 	case chart.SkinLiquid:
-		glass.Glass{}.PaintMaterial(p, box, radii)
-		face.Draw(p, box, g.hubR, t.Hairline, sty.Transparent, t.Edge, []face.Line{
-			{Y: t.Hairline, C: t.Rim.Alpha(0.5)},
-		}, 1)
+		face.Liquid{}.PaintMaterial(p, box, radii)
 	case chart.SkinLens:
 		liquid.Material{
 			Style: liquid.Clear, Refraction: g.hubR * 0.6,
 			Bezel: g.hubR * 0.55, Specular: true,
 		}.PaintMaterial(p, box, radii)
-		face.Draw(p, box, g.hubR, t.Hairline, sty.Transparent, t.Edge, []face.Line{
-			{Y: t.Hairline, C: t.Rim.Alpha(0.6)},
-		}, 1)
+	case chart.SkinSolid:
+		face.Control(p, box, g.hubR, t.Hairline, t.Popover.Alpha(0.97), t.Edge,
+			[]face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
 	default:
 		face.Control(p, box, g.hubR, t.Hairline, t.Popover.Alpha(0.97), t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(0.75)},
@@ -1903,13 +1913,17 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 		}, radius)
 	}
 
-	p.Border(box, t.Edge.Alpha(0.42), max(0.8, t.Hairline), radius)
-	half := max(0.9, radius*0.022) * 0.5
-	paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
-		angle: 155, midAt: 0.48,
-		start: sty.RGBA(235, 246, 255, 0.62), mid: sty.RGBA(235, 246, 255, 0.24),
-		end: sty.RGBA(235, 246, 255, 0.09),
-	})
+	if cfg.skin == chart.SkinSolid {
+		face.ControlEdge(p, box, radius, t, t.Edge, t.ControlRim)
+	} else {
+		p.Border(box, t.Edge.Alpha(0.42), max(0.8, t.Hairline), radius)
+		half := max(0.9, radius*0.022) * 0.5
+		paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
+			angle: 155, midAt: 0.48,
+			start: sty.RGBA(235, 246, 255, 0.62), mid: sty.RGBA(235, 246, 255, 0.24),
+			end: sty.RGBA(235, 246, 255, 0.09),
+		})
+	}
 
 	secondary := theme.Mix(t.Foreground, t.MutedText, 25)
 	var lines []ui.Span

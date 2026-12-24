@@ -540,7 +540,7 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 func materials(t theme.Theme, cfg config) (trigger, popup ui.Material) {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Interactive: true}, glass.Glass{}
+		return face.Liquid{Interactive: true}, face.Liquid{}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Refraction: 24, Bezel: 14, Specular: true, Interactive: true,

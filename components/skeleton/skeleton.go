@@ -188,7 +188,10 @@ func New(w, h float32, opts ...Option) Skeleton {
 		sk := ui.Untrack(cfg.resolveSkin)
 		hasMat := sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil)
 		rad := min(radiusFor(t), min(r.W, r.H)/2)
-		if !hasMat || p.Preferences().ReduceTransparency {
+		reflect := sk == skinSolid && face.SolidRimEnabled(t, p.Preferences())
+		if reflect {
+			face.Control(p, r, rad, t.Hairline, t.Secondary, sty.Transparent, nil, t)
+		} else if !hasMat || p.Preferences().ReduceTransparency {
 			fill := t.Secondary
 			face.Control(p, r, rad, t.Hairline, fill, t.Edge.Alpha(0.5),
 				[]face.Line{{Y: t.Hairline, C: t.WellShade.Alpha(0.5)}}, t)
@@ -212,6 +215,10 @@ func New(w, h float32, opts ...Option) Skeleton {
 					},
 				}, 0)
 			})
+		}
+		// Keep the moving shimmer beneath the stationary reflection.
+		if reflect {
+			face.ControlEdge(p, r, rad, t, t.Edge.Alpha(0.5), t.ControlRim.Alpha(0.5))
 		}
 	})
 	return Skeleton{Element: el}
@@ -237,7 +244,7 @@ func Lines(n int, opts ...Option) ui.Element {
 func materialFor(t theme.Theme, cfg config, sk skin, h float32) ui.Material {
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
+		return face.Liquid{Style: glass.Clear, Tint: t.Muted}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: min(h*0.7, 16), Bezel: min(h*0.4, 10), Specular: true,

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/optics"
 )
 
 // drawRectIridescent paints the Kage-shader chromatic iridescent rim and soft
@@ -231,16 +232,6 @@ func drawRectSpecular(p *ui.Painter, r ui.Rect, radii [4]float32, w float32, spe
 	})
 }
 
-// KageSharpRim gives rectangular panes and arrow contours the same
-// one-pixel coverage and upper-left reflection with a weaker return.
-const KageSharpRim = `
-func sharpRim(t, width float, n, light vec2) vec2 {
-	band := clamp(0.5+(width-t)*pixelScale(), 0, 1)
-	facing := max(dot(n, light), -0.72*dot(n, light))
-	return vec2(band, 0.30+0.70*facing+0.55*n.y*n.y)
-}
-`
-
 // specularGlassShader renders restrained glassmorphism edge specular & inward
 // frosted diffusion strictly inside a continuous-corner squircle.
 var specularGlassShader = shader.MustCompile(`package main
@@ -260,7 +251,7 @@ var Dark float
 var AdaptiveRim float
 var Pointer vec3
 var SharpRim bool
-` + corner.KageShapeField + kageSchlick + KageSharpRim + `
+` + corner.KageShapeField + kageSchlick + optics.KageRim + `
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
@@ -273,7 +264,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	if SharpRim {
 		r := max(max(Radii.x, Radii.y), max(Radii.z, Radii.w))
 		inset := halfBox-abs(p)
-		if min(inset.x, inset.y) >= max(r, RimWidth+0.5/pixelScale()) {
+		if min(inset.x, inset.y) >= max(r, 4.0) {
 			return vec4(0)
 		}
 	}
@@ -287,7 +278,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	t := max(-d, 0)
-	if SharpRim && t >= RimWidth+0.5/pixelScale() {
+	if SharpRim && t >= 4.0 {
 		return vec4(0)
 	}
 	if RimOnly && t >= RimWidth+0.75 {
@@ -318,9 +309,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	if SharpRim {
 		// Cover the hairline with a single pixel of antialiasing. The
 		// horizontal shoulders catch more light, without widening the rim.
-		sharp := sharpRim(t, RimWidth, n, l1)
-		rimBand = sharp.x
-		rimFacing = sharp.y
+		rimBand = rimProfile(t*pixelScale())
+		rimFacing = rimOrientation(n, l1)
 	} else if !RimOnly {
 		proj1 := smoothstep(-0.35, 1.0, dot(pNorm, l1))
 		proj2 := smoothstep(-0.35, 1.0, dot(pNorm, l2))
@@ -342,6 +332,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	reflected := reflectance * smoothstep(0.0, 0.15, facing)
 	rimA := clamp(rimBand*(rimFacing*0.2772+reflected)*min(strength, 1.35), 0, 1)
 	rimCol := mix(localTint, vec3(1.0), 0.25+0.45*reflectance)
+	if SharpRim {
+		rimA = clamp(rimBand*rimFacing*strength,0,1)
+		rimCol = vec3(1)
+	}
 	if RimOnly {
 		rimA = max(rimA, rimBand*0.42*min(strength, 1.35))
 	}
@@ -356,6 +350,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		wideVeil *= brightFade
 		rimA *= brightFade
 		contactA = rimBand * smoothstep(0.68, 0.96, bgLum) * 0.28 * min(strength, 1.35)
+		if SharpRim {
+			contactA *= (1-rimFacing)*clamp(1.5-t*pixelScale(),0,1)*0.3
+			rimA = mix(rimA,rimBand*rimFacing*strength*(0.85+0.55*clamp(1.5-t*pixelScale(),0,1)),1-Dark)
+		}
 	}
 
 	// Compose premultiplied RGBA cleanly inside interiorMask.

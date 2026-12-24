@@ -230,7 +230,8 @@ func Edge(strength float32) Option {
 }
 
 // EdgeEnds sets how much light a Solid edge keeps toward its ends.
-// The default is 0.55. Use 1 for a uniform line or 0 to fade it out.
+// By default the light follows the contour. An explicit value selects
+// the linear profile, from faded ends (0) to a uniform line (1).
 func EdgeEnds(brightness float32) Option {
 	return optionFunc(func(cfg *config) { cfg.edgeEnds = min(max(brightness, 0), 1) })
 }
@@ -518,7 +519,7 @@ func New[V ui.StringValue](label V, opts ...Option) Button {
 
 	cfg := config{
 		variant: Primary, size: MD, label: values.String(label), disabled: values.Bool(false), loading: values.Bool(false),
-		edge: 1, edgeEnds: face.ControlEnds, pressScale: 1,
+		edge: 1, edgeEnds: -1, pressScale: 1,
 	}
 	for _, o := range opts {
 		if o != nil {
@@ -713,13 +714,13 @@ func (b *Button) build(m metrics) {
 }
 
 func (b *Button) drawSolid(p *ui.Painter, r ui.Rect, t theme.Theme, radius float32, s style, fill, edge sty.Color) {
-	if b.cfg.edgeEnds == face.ControlEnds && b.cfg.edge > 0 {
+	if b.cfg.edgeEnds < 0 && b.cfg.edge > 0 {
 		face.Control(p, r, radius, s.border, fill, edge, s.insets, t)
 		face.ControlRing(p, r, radius, t, s.ring)
 		return
 	}
 	// Keep explicit edge profiles, including a completely flat face.
-	face.Draw(p, r, radius, s.border, fill, edge, s.insets, b.cfg.edgeEnds)
+	face.Draw(p, r, radius, s.border, fill, edge, s.insets, max(0, b.cfg.edgeEnds))
 	face.Ring(p, r, radius, t.Hairline, s.ring)
 }
 
@@ -1088,11 +1089,10 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 }
 
 func isInteractiveMaterial(m ui.Material) bool {
+	if g, ok := face.GlassValue(m); ok {
+		return g.Interactive
+	}
 	switch v := m.(type) {
-	case glass.Glass:
-		return v.Interactive
-	case *glass.Glass:
-		return v != nil && v.Interactive
 	case liquidglass.Material:
 		return v.Interactive
 	case *liquidglass.Material:
@@ -1125,23 +1125,23 @@ func (b *Button) liquidLook(t theme.Theme, hovered bool) liquid {
 	shade := []line{{0, 1, 2, 0, t.Contact}}
 	switch b.cfg.variant {
 	case Primary:
-		look.material = &glass.Glass{Tint: t.Primary, Interactive: true}
+		look.material = face.Liquid{Tint: t.Primary, Interactive: true}
 		look.text = t.PrimaryText
 		look.shadows = []line{{0, 1, 2, 0, t.Contact}, {0, 8, 18, -9, t.Shade}}
 	case Outline:
-		look.material = &glass.Glass{Interactive: true}
+		look.material = face.Liquid{Interactive: true}
 		look.shadows = shade
 	case Secondary:
 		// A clearer pane tells a second action from the first.
-		look.material = &glass.Glass{Clarity: 0.5, Interactive: true}
+		look.material = face.Liquid{Clarity: 0.5, Interactive: true}
 		look.shadows = shade
 	case Destructive:
 		// A light tint: the ink of the failure color on it stays legible,
 		// where a deep tint would swallow it.
-		look.material = &glass.Glass{Tint: t.Destructive.Alpha(0.12), Interactive: true}
+		look.material = face.Liquid{Tint: t.Destructive.Alpha(0.12), Interactive: true}
 		look.text = t.Destructive
 	case Glass:
-		g := &glass.Glass{Style: glass.Clear, Interactive: true}
+		g := face.Liquid{Style: glass.Clear, Interactive: true}
 		if b.cfg.isStrong() {
 			g.Tint = theme.Solid(t.Foreground, 16)
 		}
@@ -1212,13 +1212,10 @@ func paneVariant(v Variant) bool {
 // transition fades its box-shadow: mygo's own ring comes and goes at once, so
 // the button draws one with the theme's width and offset.
 func (b *Button) materialTint(m ui.Material, t theme.Theme, hovered bool) sty.Color {
+	if g, ok := face.GlassValue(m); ok {
+		return g.Tint
+	}
 	switch mat := m.(type) {
-	case glass.Glass:
-		return mat.Tint
-	case *glass.Glass:
-		if mat != nil {
-			return mat.Tint
-		}
 	case liquidglass.Material:
 		return mat.Tint
 	case *liquidglass.Material:

@@ -330,10 +330,7 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 		outsideRect(&outsideNeck, bounds)
 		width, ink := 1/p.Scale(), p.Theme().Text.Alpha(0.16)
 		paneRim := func(box ui.Rect, radii [4]float32) {
-			strokeRadii(p, box, radii, ink, width, sm)
-			if m.Material.Specular {
-				lightLines(p, box, radii, sty.RGB(255, 255, 255).Alpha(0.45), width, sm)
-			}
+			m.Material.softwareRim(p, box, radii)
 		}
 		var root, outsideRoot ui.Path
 		if hasRoot {
@@ -379,11 +376,12 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 					var ellipse ui.Path
 					m.traceAnchor(&ellipse, sm)
 					p.ClipPath(&ellipse, func() {
-						p.StrokePath(&ellipse, width*2, ink)
-						if m.Material.Specular {
-							light := sty.RGB(255, 255, 255).Alpha(0.45)
-							p.Fill(ui.Rect{X: m.From.X, Y: m.From.Y, W: m.From.W, H: width}, light, 0)
-							p.Fill(ui.Rect{X: m.From.X, Y: m.From.Y + m.From.H - width, W: m.From.W, H: width}, light, 0)
+						p.StrokePath(&ellipse, 2*width, ink)
+						if m.Material.Specular && !p.Preferences().HighContrast {
+							rim, _ := m.Material.baseRim(p.Theme().Dark)
+							c := sty.RGB(255, 255, 255).Alpha(rim)
+							p.StrokePathGradient(&ellipse, 2*width, optics.VerticalRim(c, c, .5))
+							p.StrokePathGradient(&ellipse, 4*width, optics.VerticalRim(c.Alpha(.35), c.Alpha(.35), .5))
 						}
 					})
 				})

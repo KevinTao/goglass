@@ -9,7 +9,6 @@
 package accordion
 
 import (
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -248,14 +247,14 @@ func New(items []Item, opts ...Option) Accordion {
 		t := readTheme()
 		switch cfg.resolveSkin() {
 		case skinLiquid:
-			el.Material(glass.Glass{})
+			el.Material(face.Liquid{})
 		case skinLens:
 			el.Material(liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced())
 		case skinCustom:
 			if cfg.face != nil {
 				el.Material(cfg.face)
 			} else {
-				el.Material(glass.Glass{})
+				el.Material(face.Liquid{})
 			}
 		default:
 			el.Material(face.Pane(t.Blur, t.Card))

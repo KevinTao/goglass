@@ -12,7 +12,6 @@
 package popover
 
 import (
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -293,7 +292,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 func materialFor(cfg config) ui.Material {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:

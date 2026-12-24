@@ -118,9 +118,40 @@ func overlayCanvas() ui.Element {
 	return ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(sty.Fill), sty.Height(sty.Fill)).PassThrough(true)
 }
 
+// Weight returns the fraction drawn above the content. Both passes must
+// agree, including on software renderers that only draw the resting pane.
+func Weight(p *ui.Painter, pane ui.Material, glass float32) float32 {
+	if glass <= 0 || pane == nil || p.Preferences().ReduceTransparency {
+		return 0
+	}
+	if _, ok := pane.(liquid.Material); !ok && !p.Accelerated() {
+		return 0
+	}
+	return min(1, glass)
+}
+
+// PaintBase fades the glass under the labels as the clear lens above them
+// takes over. A software renderer without that overlay keeps the base intact.
+func PaintBase(p *ui.Painter, pane ui.Material, box ui.Rect, radii [4]float32, lift float32) {
+	if pane == nil || lift >= 1 {
+		return
+	}
+	if lift > 0 {
+		if m, ok := pane.(interface {
+			PaintStrength(*ui.Painter, ui.Rect, [4]float32, float32)
+		}); ok {
+			m.PaintStrength(p, box, radii, 1-lift)
+			return
+		}
+	}
+	pane.PaintMaterial(p, box, radii)
+}
+
 func Paint(p *ui.Painter, spec OverlaySpec) {
-	bloom := min(max(spec.Bloom, 0), 1)
-	_, isLiquid := spec.Pane.(liquid.Material)
+	bloom := Weight(p, spec.Pane, spec.Bloom)
+	if bloom <= 0 {
+		return
+	}
 	lm := liquid.LiftedLens(spec.Pane, bloom)
 	shadowY := spec.ShadowY
 	if shadowY == 0 {
@@ -135,9 +166,6 @@ func Paint(p *ui.Painter, spec OverlaySpec) {
 		shadowAlpha = 0.32 * bloom
 	}
 
-	if !isLiquid && !p.Accelerated() {
-		return
-	}
 	if spec.Resolve == nil {
 		return
 	}
@@ -154,7 +182,7 @@ func Paint(p *ui.Painter, spec OverlaySpec) {
 		if spec.Shadow {
 			p.Shadow(geo.Box, shadowRadius, 0, shadowY, shadowBlur, -2, spec.Shade.Alpha(shadowAlpha))
 		}
-		lm.PaintMaterial(p, geo.Box, geo.Radii)
+		lm.PaintStrength(p, geo.Box, geo.Radii, bloom)
 	}
 	draw := func() { p.Transform(place.Transform.Around(0, 0), paint) }
 	if spec.Lean != 0 {

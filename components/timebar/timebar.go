@@ -1217,7 +1217,7 @@ func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
 	case activeSkin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
 		pill.Material(b.cfg.face.Label)
 	case activeSkin == skinLiquid:
-		pill.Material(glass.Glass{Style: glass.Regular, Tint: t.Popover})
+		pill.Material(face.Liquid{Style: glass.Regular, Tint: t.Popover})
 	case activeSkin == skinLens:
 		pill.Material(liquid.Material{Style: liquid.Regular, Tint: t.Popover, Specular: true, Refraction: 12, Bezel: 6})
 	default:
@@ -1497,7 +1497,7 @@ func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color) {
 	radii := [4]float32{radius, radius, radius, radius}
 	switch f.skin {
 	case skinLiquid:
-		glass.Glass{Style: glass.Clear, Tint: color}.
+		face.Liquid{Style: glass.Clear, Tint: color}.
 			PaintMaterial(p, box, radii)
 		return
 	case skinLens:

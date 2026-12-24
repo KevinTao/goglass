@@ -1360,10 +1360,6 @@ func drawEdge(
 		reduceMotion := p.Preferences().ReduceMotion
 		reduceTrans := p.Preferences().ReduceTransparency
 		trackW := m.lineW
-		ends := float32(1)
-		if ui.Untrack(cfg.resolveSkin) == skinSolid {
-			ends = face.ControlEnds
-		}
 		trackRad := trackW / 2
 
 		// Compute status-aware fill alpha and breathing wave.
@@ -1420,7 +1416,7 @@ func drawEdge(
 				p.Fill(trackRect, grooveColor, trackRad)
 				if !reduceTrans {
 					rimRect := ui.Rect{X: trackRect.X + trackRect.W, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
-					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), ends)
+					face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), 1)
 				}
 				if st != StatusIdle {
 					// Soft ambient luminous glow behind the glass tube.
@@ -1453,7 +1449,7 @@ func drawEdge(
 				// Crisp specular glass edge highlight along the tube.
 				if !reduceTrans {
 					specRect := ui.Rect{X: trackRect.X + 0.5, Y: y0 + 1, W: t.Hairline, H: max(segLen-2, 0)}
-					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), ends)
+					face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), 1)
 				}
 			}
 
@@ -1522,7 +1518,7 @@ func drawEdge(
 			p.Fill(trackRect, grooveColor, trackRad)
 			if !reduceTrans {
 				rimRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + trackRect.H, W: max(segLen-2, 0), H: t.Hairline}
-				face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), ends)
+				face.Glint(p, rimRect, 0, t.WellRim.Alpha(0.55), 1)
 			}
 			if st != StatusIdle {
 				// Soft ambient luminous glow behind the glass tube.
@@ -1555,7 +1551,7 @@ func drawEdge(
 			// Crisp specular top glass highlight along the tube.
 			if !reduceTrans {
 				specRect := ui.Rect{X: x0 + 1, Y: trackRect.Y + 0.5, W: max(segLen-2, 0), H: t.Hairline}
-				face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), ends)
+				face.Glint(p, specRect, 0, sty.RGB(255, 255, 255).Alpha(0.42), 1)
 			}
 		}
 
@@ -1685,7 +1681,7 @@ func capsuleMaterial(cfg config, m metrics, t theme.Theme, accent sty.Color, isT
 	}
 	switch ui.Untrack(cfg.resolveSkin) {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: tint}
+		return face.Liquid{Style: glass.Clear, Tint: tint}
 	case skinLens:
 		return liquid.Material{
 			Style:      liquid.Clear,

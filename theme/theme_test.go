@@ -20,10 +20,10 @@ func TestAppearances(t *testing.T) {
 	if !(d.Background.R < d.Foreground.R) {
 		t.Errorf("dark page %v is not darker than its ink %v", d.Background, d.Foreground)
 	}
-	// Clear glass is 55% white in daylight and 7% in the dark; the ink is a
+	// Clear glass is 55% white in daylight and 10% in the dark; the ink is a
 	// solid pane at 88% and 86%.
-	if l.Control.A != 140 || d.Control.A != 18 {
-		t.Errorf("control alpha: light %d, dark %d; want 140 and 18", l.Control.A, d.Control.A)
+	if l.Control.A != 140 || d.Control.A != 26 {
+		t.Errorf("control alpha: light %d, dark %d; want 140 and 26", l.Control.A, d.Control.A)
 	}
 	if l.PrimarySolid != 0.88 || d.PrimarySolid != 0.86 {
 		t.Errorf("primary solid: %v, %v; want 0.88 and 0.86", l.PrimarySolid, d.PrimarySolid)

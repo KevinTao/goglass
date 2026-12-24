@@ -17,9 +17,8 @@
 // uses blur, tint and an outline to keep interactive frames inexpensive.
 // SoftwareLens enables the full lens for offline snapshots.
 //
-// Its light is the design system's, not the reference's diagonal specular: one
-// device pixel along the top and bottom edges, the sides left to the pane's
-// shade.
+// Its default rim has a sharp crest along the top and bottom, with a
+// faint inward reflection. The sides retain the pane's contact shade.
 //
 // The material is a prototype of the reference implementation's optics, not a
 // port of its WebGPU maps and SVG filters. Regular's second, wide fill blur is
@@ -59,6 +58,9 @@ func LiftedLens(base ui.Material, lift float32) Material {
 		lift = 1
 	}
 	var m Material
+	if g, ok := base.(interface{ NativeGlass() glass.Glass }); ok {
+		base = g.NativeGlass()
+	}
 	switch b := base.(type) {
 	case Material:
 		m = b
@@ -109,12 +111,12 @@ func LiftedLens(base ui.Material, lift float32) Material {
 }
 
 // Enhanced returns m with goglass's calibrated optical defaults enabled:
-// chromatic bezel dispersion (0.48) and smooth backdrop-luminance-adaptive rim
+// chromatic bezel dispersion (0.26) and smooth backdrop-luminance-adaptive rim
 // contrast, while keeping the outer 1-device-pixel specular rim razor-sharp.
 // Any field already set to a non-zero value on m is preserved.
 func (m Material) Enhanced() Material {
 	if m.Dispersion == 0 {
-		m.Dispersion = 0.48
+		m.Dispersion = 0.26
 	}
 	m.AdaptiveRim = true
 	return m
@@ -122,7 +124,7 @@ func (m Material) Enhanced() Material {
 
 // AsNested returns a copy of m marked as nested glass sitting inside a parent
 // glass container, tightening bezel/refraction, reducing double-blur, adding a
-// subtle surface lift, and boosting rim separation.
+// subtle surface lift, and softening the inner contour.
 func (m Material) AsNested() Material {
 	m.Nested = true
 	return m
@@ -190,24 +192,22 @@ type Material struct {
 	// tab or thumb lens does (e.g. 1.08 for an 8% magnification). Zero defaults
 	// to 1 (no magnification).
 	Magnify float32
-	// Specular lights the rim along the top and the bottom edges, fixed, as
-	// the design system's own panes are lit: one device pixel of light, the
-	// sides left to the pane's edge. It does not follow the pointer.
+	// Specular lights the top and bottom edges with a one-pixel crest
+	// and a short inward reflection. It does not follow the pointer.
 	Specular bool
 	// Dispersion controls chromatic edge aberration in the curved bezel in
-	// [0, 1]. Zero uses a calibrated optical default (0.40 for Clear, 0.32 for
+	// [0, 1]. Zero uses a calibrated optical default (0.22 for Clear, 0.18 for
 	// Regular) so refracting edges exhibit natural prism color fringing; a
 	// negative value explicitly disables chromatic dispersion.
 	Dispersion float32
 	// Fresnel adds smooth angle-dependent glass bevel reflectivity across the
-	// bezel in [0, 1] (0 keeps the classic 1px hairline specular). When
+	// bezel in [0, 1] (0 keeps just the shared rim profile). When
 	// positive, Specular wraps smoothly around corners with an inward frosted
 	// catch-light.
 	Fresnel float32
 	// LightAngle rotates the specular light direction in degrees (e.g. -135
-	// for upper-left, -45 for upper-right). Zero keeps the classic vertical
-	// top/bottom rim light when Fresnel is 0, or defaults to -135° upper-left
-	// when Fresnel > 0.
+	// for upper-left, -45 for upper-right). Zero lights both the top and
+	// bottom even when Fresnel is enabled.
 	LightAngle float32
 	// SpecularTint optionally tints the specular/Fresnel edge highlight. Zero
 	// alpha uses neutral white specular.
@@ -219,7 +219,7 @@ type Material struct {
 	// Nested marks glass sitting on top of another glass surface (such as an
 	// active pill inside a glass tab bar or a control inside a glass card).
 	// Nested panes tighten bezel and refraction, reduce double-blur, add a
-	// subtle surface lift, and sharpen rim contrast so inner controls separate
+	// subtle surface lift, and soften the rim so inner controls separate
 	// cleanly from their parent glass.
 	Nested bool
 	// Interactive grows the pane a little while it is pressed and lights its
@@ -239,6 +239,7 @@ type Material struct {
 
 	// hover, press and lift are the eased state of an interactive or raised pane.
 	hover, press, lift float32
+	fade               float32 // amount of this pass faded out during a glass handoff
 	interaction        *interaction
 }
 
@@ -363,6 +364,16 @@ func (m Material) pose(p *ui.Painter) Material {
 	return m
 }
 
+// PaintStrength draws a fraction of a pane during a transition between
+// glass below content and a lifted lens above it. The foreground stays sharp.
+func (m Material) PaintStrength(p *ui.Painter, box ui.Rect, radii [4]float32, strength float32) {
+	if strength <= 0 {
+		return
+	}
+	m.fade = 1 - min(1, strength)
+	m.PaintMaterial(p, box, radii)
+}
+
 // PaintMaterial paints the glass over box, rounded by radii.
 func (m Material) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	if box.W <= 0 || box.H <= 0 {
@@ -447,6 +458,7 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	values.Float(lensAdaptiveRim, boolFloat(opt.AdaptiveRim))
 	values.Float(lensNestedLift, opt.NestedLift)
 	values.Vec4(lensSpecTint, opt.specTint[0], opt.specTint[1], opt.specTint[2], opt.specTint[3])
+	values.Float(lensStrength, 1-m.fade)
 	values.Float(lensMagnify, opt.Magnify)
 	values.Vec4(lensRadii, fitted[0], fitted[1], fitted[2], fitted[3])
 	values.Float(lensSmoothing, opt.smoothing)
@@ -476,11 +488,8 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	sm := m.smoothing()
 	keep := max(1-m.lift, 0)
-	if m.Style == Regular && m.lift == 0 {
-		blur := float32(frostBlur)
-		if m.Nested {
-			blur *= 0.68
-		}
+	strength := 1 - m.fade
+	if blur := m.backdropBlur(); blur > 0 {
 		if corner.HasRadius(radii) && sm > 0 {
 			p.ClipPath(corner.Path(box, radii, sm), func() {
 				glass.Blur{Radius: blur}.PaintMaterial(p, box, [4]float32{})
@@ -494,6 +503,7 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		if p.Theme().Dark {
 			sheen = 0.14 * m.lift
 		}
+		sheen *= strength
 		drawSheen := func() {
 			p.FillGradient(box, ui.LinearGradient{
 				Angle: 180,
@@ -511,7 +521,7 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		}
 	}
 	if m.Nested && keep > 0.01 {
-		lift := sty.RGB(255, 255, 255).Alpha(0.06 * keep)
+		lift := sty.RGB(255, 255, 255).Alpha(0.06 * keep * strength)
 		if corner.HasRadius(radii) && sm > 0 {
 			p.FillPath(corner.Path(box, radii, sm), lift)
 		} else {
@@ -519,47 +529,42 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		}
 	}
 	if m.Tint.A != 0 {
-		tint := m.Tint.Alpha(0.88 + 0.1*m.hover)
+		tint := m.Tint.Alpha((0.88 + 0.1*m.hover) * strength)
 		if corner.HasRadius(radii) && sm > 0 {
 			p.FillPath(corner.Path(box, radii, sm), tint)
 		} else {
 			p.FillRadii(box, radii, tint)
 		}
 	}
-	// The pane's edge, and the light along its top and bottom, as the lens
-	// draws them: a device pixel each, the sides left to the edge.
-	edgeAlpha := float32(0.16)
-	if m.Nested {
-		edgeAlpha = 0.22
+	// Match the dark clear shader's shadow lift on black backgrounds.
+	if p.Theme().Dark && m.Style == Clear && m.Tint.A == 0 && keep > 0 && !p.Preferences().HighContrast {
+		lift := sty.RGB(255, 255, 255).Alpha(optics.ToneFor(true, true).ShadowLift * keep * strength)
+		p.FillPath(corner.Path(box, radii, sm), lift)
 	}
-	edge := p.Theme().Text.Alpha(edgeAlpha)
-	light := sty.Color{}
-	if m.Specular {
-		light = sty.RGB(255, 255, 255).Alpha(0.45 + 0.18*m.hover)
-	}
-	width := 1 / p.Scale()
-	if p.Preferences().HighContrast {
-		edge, light, width = p.Theme().Text, sty.Color{}, 2
-	}
-	strokeRadii(p, box, radii, edge, width, sm)
-	lightLines(p, box, radii, light, width, sm)
+	m.softwareRim(p, box, radii)
 }
 
-// lightLines lights the top and bottom edges of a pane, width DIPs thick,
-// within its rounded shape so that the light follows the corners.
-func lightLines(p *ui.Painter, box ui.Rect, radii [4]float32, c sty.Color, width, smoothing float32) {
-	if c.A == 0 || box.W <= 0 || box.H <= 0 {
+func (m Material) softwareRim(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	sm := m.smoothing()
+	if p.Preferences().HighContrast {
+		strokeRadii(p, box, radii, p.Theme().Text.Alpha(1-m.fade), 2, sm)
 		return
 	}
-	drawBands := func() {
-		p.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: width}, c, 0)
-		p.Fill(ui.Rect{X: box.X, Y: box.Y + box.H - width, W: box.W, H: width}, c, 0)
-	}
-	if corner.HasRadius(radii) && smoothing > 0 {
-		p.ClipPath(corner.Path(box, radii, smoothing), drawBands)
+	if !m.Specular {
 		return
 	}
-	p.Clip(box, radii[0], drawBands)
+	opt := m.ResolveOptics(box.W, box.H, p.Theme().Dark)
+	// Without per-pixel backdrop sampling, keep a faint contact line under
+	// the highlights so light controls retain their sides on pale surfaces.
+	if !p.Theme().Dark {
+		strokeRadii(p, box, radii, sty.RGB(0, 0, 0).Alpha(.4*opt.Shade*(1-m.fade)), 1/p.Scale(), sm)
+	}
+	light := sty.RGB(255, 255, 255)
+	if m.SpecularTint.A > 0 {
+		light = m.SpecularTint.Over(light)
+	}
+	light = light.Alpha(opt.Rim * (1 - m.fade))
+	optics.PaintRim(p, box, radii, sm, light, light, false)
 }
 
 // Fit adjacent corners to their shared side, keeping their proportions.
@@ -624,7 +629,7 @@ func (m Material) paintOpaque(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		p.FillRadii(box, radii, c)
 	}
 	if p.Preferences().HighContrast {
-		strokeRadii(p, box, radii, p.Theme().Text, 2, sm)
+		strokeRadii(p, box, radii, p.Theme().Text.Alpha(1-m.fade), 2, sm)
 	}
 }
 
@@ -640,18 +645,16 @@ func (m Material) baseRim(dark bool) (rim, shade float32) {
 	return optics.BaseRim(m.Specular, dark)
 }
 
-const kageBaseRim = `
+const kageBaseRim = optics.KageRim + `
 func baseRim(c, specCol vec3, n vec2, px, contactEdge float) vec3 {
-	if Rim <= 0 || px >= 1.5 {
+	if Rim <= 0 || px > 4*pixelScale() || HighContrast > 0 {
 		return c
 	}
-	band := smoothstep(1.5, 0.25, px)
-	facing := abs(dot(n, Light))
-	shadeWeight := ((1-facing)*Shade + contactEdge) * band
-	c = c * (1 - clamp(shadeWeight, 0, 0.48))
-	spec := pow(clamp((facing-0.12)/0.68, 0, 1), 1.3)
-	rimMix := clamp(spec*Rim*band*(1-contactEdge*0.9), 0, 1)
-	return mix(c, specCol, rimMix)
+	band := rimProfile(px)
+	facing := rimOrientation(n,Light)
+	shadeWeight := ((1-facing)*Shade + contactEdge) * clamp(1.5-px,0,1)
+	c = c * (1-clamp(shadeWeight,0,0.48))
+	return mix(c,specCol,clamp(facing*Rim*band*(1-contactEdge*0.9),0,1))
 }
 `
 
@@ -670,6 +673,7 @@ var Fresnel float
 var AdaptiveRim float
 var NestedLift float
 var SpecTint vec4
+var Strength float
 var Magnify float
 var Radii vec4
 var Smoothing float
@@ -804,41 +808,25 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		smoothLum := dot((rgb0+rgb1+rgb2)/3.0, vec3(0.2126, 0.7152, 0.0722))
 		contactEdge = smoothstep(0.76, 0.98, smoothLum) * 0.20
 	}
-	if Rim > 0 && Fresnel > 0.001 {
-		f1 := max(dot(n, Light), 0)
-		f2 := max(dot(n, -Light), 0)
-		facing := max(f1, f2*0.62)
-
-		// Tight, C2-smooth Fresnel bevel sheen hugging the inner rim without
-		// washing out the crisp 1px outer specular hairline.
-		if t < Bezel && px >= 1.5 {
-			fresnelCurve := pow(clamp(1-depth, 0, 1), 4.5)
-			bevelWeight := fresnelCurve * (0.12 + 0.88*facing) * Fresnel * Rim * 0.20
-			c = mix(c, specCol, clamp(bevelWeight, 0, 0.36))
-		}
-		// Razor-sharp 1-device-pixel specular rim.
-		if px < 1.5 {
-			band := smoothstep(1.5, 0.25, px)
-			shadeWeight := ((1-facing)*Shade*0.65 + contactEdge) * band
-			c = c * (1 - clamp(shadeWeight, 0, 0.48))
-			spec := pow(clamp((facing-0.08)/0.82, 0, 1), 1.2)
-			rimMix := clamp((0.20+0.80*spec)*Rim*band*(1-contactEdge*0.9), 0, 0.96)
-			c = mix(c, specCol, rimMix)
-		}
-	} else {
-		c = baseRim(c, specCol, n, px, contactEdge)
+	c = baseRim(c,specCol,n,px,contactEdge)
+	if Rim > 0 && Fresnel > 0.001 && t < Bezel && HighContrast == 0 {
+		// A lifted or explicitly beveled pane keeps its additional sheen.
+		facing := rimOrientation(n,Light)
+		bevel := pow(clamp(1-depth,0,1),4.5)*facing*Fresnel*Rim*0.15
+		c = mix(c,specCol,clamp(bevel,0,0.36))
 	}
 	result := vec4(c*sample.a, sample.a)
 	if HighContrast > 0 {
 		ring := clamp((2-t)*pixelScale()+0.5, 0, 1) * Outline.a
 		result = mix(result, vec4(Outline.rgb, 1), ring)
 	}
-	return result*alpha
+	return result*(alpha*Strength)
 }
 `)
 
 // Resolve the uniform handles once. Each pane sets its own Values before drawing.
 var (
+	lensStrength      = lensShader.Uniform("Strength")
 	lensBezel         = lensShader.Uniform("Bezel")
 	lensBezelMode     = lensShader.Uniform("BezelMode")
 	lensDepthInv      = lensShader.Uniform("DepthInv")

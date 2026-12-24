@@ -342,8 +342,8 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color) (track, fil
 	bezel := m.height * 0.45
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: t.Muted},
-			glass.Glass{Tint: tint}
+		return face.Liquid{Style: glass.Clear, Tint: t.Muted},
+			face.Liquid{Tint: tint}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: refraction, Bezel: bezel, BezelProfile: liquid.BezelConcave, Specular: true,

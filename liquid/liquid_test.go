@@ -212,9 +212,8 @@ func TestSpecularIsAHairlineTopAndBottom(t *testing.T) {
 			t.Errorf("%s: the light reads %d at the top and %d at the bottom over a pane of %d; want a lit hairline on both",
 				tt.name, top, bottom, mid)
 		}
-		if underTop > mid+5 || overBottom > mid+5 {
-			t.Errorf("%s: the rows beside the light read %d and %d over a pane of %d; want one device pixel of it",
-				tt.name, underTop, overBottom, mid)
+		if underTop >= top || overBottom >= bottom || underTop <= mid || overBottom <= mid || at(120, 49) != mid || at(120, 150) != mid {
+			t.Errorf("%s: expected a sharp crest fading inside 4 DIPs, got %d %d ... %d ... %d %d", tt.name, top, underTop, mid, overBottom, bottom)
 		}
 		if left > mid {
 			t.Errorf("%s: the side reads %d over a pane of %d; want the shade, not the light", tt.name, left, mid)
@@ -270,6 +269,21 @@ func renderMaterial(m liquid.Material, radii [4]float32, prefs ui.Preferences, b
 		})
 	}
 	return ui.NewTesterWith(view, 100, 100, ui.TesterOptions{Preferences: prefs}).Image()
+}
+
+func TestSoftwareRimLightContactStaysInside(t *testing.T) {
+	m := liquid.Material{Style: liquid.Clear, Specular: true}
+	img := renderMaterial(m, [4]float32{8, 8, 8, 8}, ui.Preferences{}, sty.RGB(255, 255, 255), ui.LightTheme())
+	for _, x := range []int{10, 89} {
+		if side := img.RGBAAt(x, 50).R; side >= 250 || side < 205 {
+			t.Errorf("expected faint contact at x=%d, got %d", x, side)
+		}
+	}
+	for _, x := range []int{9, 11, 88, 90} {
+		if v := img.RGBAAt(x, 50).R; v != 255 {
+			t.Errorf("contact spread beyond one pixel at x=%d, got %d", x, v)
+		}
+	}
 }
 
 func TestBackdropAlpha(t *testing.T) {

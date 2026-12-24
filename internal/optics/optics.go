@@ -29,7 +29,7 @@ func ToneFor(clear, dark bool) Tone {
 	}
 	t := Tone{Body: 0.68}
 	if dark {
-		t.ShadowLift, t.Rolloff = 0.15, 0.2
+		t.ShadowLift, t.Rolloff = 0.11, 0.2
 		t.TintWeight, t.TintSlope, t.TintIntercept = 0.14, 0.38, 0.2
 	} else {
 		t.ShadowLift = 0.18
@@ -45,7 +45,7 @@ func BaseRim(specular, dark bool) (rim, shade float32) {
 		return 0, 0
 	}
 	if dark {
-		return 0.36, 0.24
+		return 0.26, 0.16
 	}
 	return 0.55, 0.30
 }
@@ -53,7 +53,7 @@ func BaseRim(specular, dark bool) (rim, shade float32) {
 // ResolveDispersion resolves a requested Dispersion field into its effective
 // [0, 1] strength and a human-readable source/limit reason.
 //   - requested < 0: explicitly disabled (0)
-//   - requested == 0: calibrated default (0.40 for Clear, 0.32 for Regular)
+//   - requested == 0: calibrated default (0.22 for Clear, 0.18 for Regular)
 //   - requested > 1: clamped to 1
 func ResolveDispersion(requested float32, clear bool) (float32, string) {
 	switch {
@@ -61,9 +61,9 @@ func ResolveDispersion(requested float32, clear bool) (float32, string) {
 		return 0, "disabled (<0)"
 	case requested == 0:
 		if clear {
-			return 0.40, "default (clear)"
+			return 0.22, "default (clear)"
 		}
-		return 0.32, "default (regular)"
+		return 0.18, "default (regular)"
 	case requested > 1:
 		return 1, "clamped to 1.0"
 	default:
@@ -71,20 +71,14 @@ func ResolveDispersion(requested float32, clear bool) (float32, string) {
 	}
 }
 
-// ResolveLight returns the unit light vector (lx, ly) for the given LightAngle
-// in degrees and Fresnel strength. When angleDeg is zero, Fresnel==0 keeps the
-// classic vertical top/bottom rim light (0, -1), while Fresnel>0 defaults to
-// -135° upper-left.
-func ResolveLight(angleDeg, fresnel float32) (lx, ly float32) {
-	if angleDeg != 0 {
-		rad := float64(angleDeg) * math.Pi / 180
-		return float32(math.Cos(rad)), float32(math.Sin(rad))
+// ResolveLight defaults both plain and beveled panes to vertical light.
+// Explicit angles are measured clockwise from the right.
+func ResolveLight(angleDeg float32) (lx, ly float32) {
+	if angleDeg == 0 {
+		return 0, -1
 	}
-	if fresnel > 0 {
-		rad := -135.0 * math.Pi / 180
-		return float32(math.Cos(rad)), float32(math.Sin(rad))
-	}
-	return 0, -1
+	rad := float64(angleDeg) * math.Pi / 180
+	return float32(math.Cos(rad)), float32(math.Sin(rad))
 }
 
 // KageToneFuncs defines the shared regularTone and clearTone Kage helper

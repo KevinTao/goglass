@@ -189,7 +189,7 @@ func (cfg config) lineColors(t theme.Theme) (sty.Color, sty.Color, float32) {
 			return t.Edge, t.Rim, 1
 		}
 	}
-	return t.Border, t.Rim.Alpha(.5), face.ControlEnds
+	return t.Border, t.Rim.Alpha(.5), 1
 }
 
 // Separator is a built separator element.

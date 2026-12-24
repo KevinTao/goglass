@@ -16,8 +16,8 @@ func TestResolveOpticsBaseline(t *testing.T) {
 	if math.Abs(float64(def.Bezel-8.8)) > 0.01 || math.Abs(float64(def.Refraction-11.2)) > 0.01 {
 		t.Fatalf("40 DIP default bezel/refraction = (%v, %v); want (8.8, 11.2)", def.Bezel, def.Refraction)
 	}
-	if def.Dispersion != 0.32 || def.DispersionSource != "default (regular)" {
-		t.Fatalf("regular zero dispersion = (%v, %q); want (0.32, default (regular))", def.Dispersion, def.DispersionSource)
+	if def.Dispersion != 0.18 || def.DispersionSource != "default (regular)" {
+		t.Fatalf("regular zero dispersion = (%v, %q); want (0.18, default (regular))", def.Dispersion, def.DispersionSource)
 	}
 	if def.Rim != 0.55 || def.Shade != 0.30 || def.Blur <= 0 {
 		t.Fatalf("unexpected light regular rim/shade/blur: (%v, %v, %v)", def.Rim, def.Shade, def.Blur)
@@ -34,11 +34,11 @@ func TestResolveOpticsBaseline(t *testing.T) {
 
 	// Enhanced and AsNested derived materials.
 	enh := (liquid.Material{Style: liquid.Regular, Specular: true}).Enhanced().ResolveOptics(200, 120, true)
-	if enh.Dispersion != 0.48 || !enh.AdaptiveRim || enh.Rim != 0.36 {
+	if enh.Dispersion != 0.26 || !enh.AdaptiveRim || enh.Rim != 0.26 {
 		t.Fatalf("Enhanced dark resolved = %+v", enh)
 	}
 	nested := (liquid.Material{Style: liquid.Regular, Specular: true}).AsNested().ResolveOptics(200, 120, false)
-	if nested.NestedLift <= 0 || !nested.AdaptiveRim || nested.Blur >= def.Blur {
+	if nested.Rim >= def.Rim*.4 || nested.Rim <= 0 || nested.NestedLift <= 0 || !nested.AdaptiveRim || nested.Blur >= def.Blur {
 		t.Fatalf("Nested resolved = %+v", nested)
 	}
 

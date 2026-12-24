@@ -805,15 +805,11 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		hov, sel := hover(), selection()
 		switch sk {
 		case skinLiquid:
-			frameMat = glass.Glass{Style: glass.Clear, Tint: liquidFrameTint(t, hov, sel)}
+			frameMat = face.Liquid{Style: glass.Clear, Tint: liquidFrameTint(t, hov, sel)}
 		case skinLens:
 			opt := resolveOptics(cfg)
 			var fresnel float32
 			var specTint sty.Color
-			angle := cfg.lightAngle
-			if angle == 0 {
-				angle = -135
-			}
 			if cfg.lighting() && sel > 0.01 {
 				fresnel = opt.Fresnel * sel
 				specTint = selectedLightColor(t, cfg).Alpha(sel)
@@ -830,7 +826,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 				BezelProfile: opt.BezelProfile,
 				Dispersion:   opt.Dispersion,
 				Fresnel:      fresnel,
-				LightAngle:   angle,
+				LightAngle:   cfg.lightAngle,
 				SpecularTint: specTint,
 				Specular:     true,
 				AdaptiveRim:  true,
@@ -840,7 +836,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 			if cfg.liquidWith != nil {
 				frameMat = cfg.liquidWith
 			} else {
-				frameMat = glass.Glass{Style: glass.Clear}
+				frameMat = face.Liquid{Style: glass.Clear}
 			}
 		}
 		frameMat = liquid.PreserveInteraction(frameMat, prevFrameMat)
@@ -1110,7 +1106,7 @@ func paintPerimeterLight(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme
 	}
 	angle := cfg.lightAngle
 	if angle == 0 {
-		angle = -135
+		angle = -90
 	}
 	spread := cfg.lightSpread
 	if spread <= 0 {

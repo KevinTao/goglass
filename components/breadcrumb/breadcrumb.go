@@ -325,7 +325,7 @@ func New(items []Item, opts ...Option) Breadcrumb {
 func materialFor(cfg config, sk skin, m metrics) ui.Material {
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear}
+		return face.Liquid{Style: glass.Clear}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Refraction: m.height * 0.55, Bezel: m.height * 0.35, Specular: true,

@@ -360,7 +360,7 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 				} else {
 					edge = edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(fillMix, 0, 1))
 				}
-				top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
+				top := face.FieldRim(t).MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
 				face.Control(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)
 			} else if invalid {
 				p.Border(r, t.Destructive, t.Hairline, m.radius)
@@ -417,7 +417,7 @@ func boxMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, active bo
 	}
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: matTint, Interactive: true}
+		return face.Liquid{Style: glass.Clear, Tint: matTint, Interactive: true}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: matTint,

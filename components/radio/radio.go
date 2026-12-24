@@ -364,7 +364,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 						onFill := tint.Alpha(t.PrimarySolid)
 						fill := offFill.MixOklab(onFill, clamp(mix, 0, 1))
 						edge := t.FieldEdge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(mix, 0, 1))
-						top := t.FieldRim.MixOklab(t.PrimaryRim, clamp(mix, 0, 1))
+						top := face.FieldRim(t).MixOklab(t.PrimaryRim, clamp(mix, 0, 1))
 						face.Control(p, r, rad, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)
 					}
 					if dotScale > 0.05 {
@@ -422,7 +422,7 @@ func ringMaterial(t theme.Theme, cfg config, m metrics, tint sty.Color, chosen b
 	}
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: matTint, Interactive: true}
+		return face.Liquid{Style: glass.Clear, Tint: matTint, Interactive: true}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: matTint,

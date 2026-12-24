@@ -271,7 +271,7 @@ func makeDark() Theme {
 		WellShade: sty.Oklch(0, 0, 0).Alpha(0.38),
 		WellRim:   sty.Oklch(1, 0, 0).Alpha(0.09),
 
-		Control:    sty.Oklch(1, 0, 0).Alpha(0.07),
+		Control:    sty.Oklch(1, 0, 0).Alpha(0.10),
 		ControlRim: sty.Oklch(1, 0, 0).Alpha(0.11),
 		Hover:      sty.Oklch(1, 0, 0).Alpha(0.08),
 		HoverFaint: sty.Oklch(1, 0, 0).Alpha(0.04),

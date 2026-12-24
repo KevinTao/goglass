@@ -199,7 +199,7 @@ type sliderState struct {
 	slideSet       bool
 
 	bloom        float32
-	scale        float32
+	glass        float32
 	stretch      float32
 	lead         float32
 	glow         float32
@@ -260,7 +260,7 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 		return Pagination{Element: el}
 	}
 
-	s := &sliderState{motion: lifted.NewPane(), feedback: lifted.NewFeedback(), press: -1, scale: 1}
+	s := &sliderState{motion: lifted.NewPane(), feedback: lifted.NewFeedback(), press: -1}
 	el.Style(sty.Scale(s.feedback.Lift.Get))
 	curSkin := ui.Untrack(cfg.resolveSkin)
 	barMat, restPaneMat := materialsFor(curSkin, cfg.face)
@@ -329,7 +329,7 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 			var pageNums []int
 			for _, pNum := range items.Get() {
 				if pNum < 0 {
-					ui.Row().Style(sty.Width(btnW*.8), sty.Height(btnH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+					ui.Row().Cache().Style(sty.Width(btnW*.8), sty.Height(btnH), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 						ui.Text("…").Style(sty.FontSize(fontSize), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 					})
 					continue
@@ -346,7 +346,8 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 					return theme.Solid(t.Foreground, 65)
 				}, motion.Color)
 				btn.Style(sty.TextColor(color.Get))
-				btn.Children(func() {
+				// Keep the label and icons on one raster layer through the scale spring.
+				btn.Cache().Children(func() {
 					ui.Text(label).Style(sty.FontSize(fontSize), sty.FontWeight(func() sty.Weight {
 						if active() {
 							return 600
@@ -487,9 +488,9 @@ func updateSlider(
 		s.stretch, s.lead = motion.VelocityDeform(vel, motion.PaginationDeform)
 	}
 
-	active := s.press >= 0 || s.dragging
-	s.feedback.Update(s.motion, bar, elems, active && !c.Preferences().ReduceMotion, active, pressScale)
-	s.bloom, s.scale = s.feedback.Bloom.Peek(), s.feedback.Lift.Peek()
+	active := (s.press >= 0 || s.dragging) && !c.Preferences().ReduceMotion
+	s.feedback.Update(s.motion, bar, elems, active, active, pressScale)
+	s.bloom, s.glass = s.feedback.Bloom.Peek(), s.feedback.Glass.Peek()
 	s.glow, s.glowX, s.glowY = s.feedback.Glow.Peek(), s.feedback.X, s.feedback.Y
 }
 
@@ -509,16 +510,14 @@ func drawSlider(
 		pillRadius := pillRadiusFor(t)
 		activeSkin := ui.Untrack(cfg.resolveSkin)
 		if activeSkin == skinSolid {
-			face.Control(p, r, barRadius, t.Hairline, sty.Color{}, t.Border, []face.Line{
-				{Y: t.Hairline, C: t.Rim},
-			}, t)
+			face.TrayEdge(p, r, corner.Uniform(barRadius), t)
 		}
 
-		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.bloom <= 0.04) {
+		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.glass < 1 || p.Preferences().ReduceTransparency) {
 			box := sliderBox(r, s)
 			rad := sliderRadius(box, s, pillRadius, cfg.pill)
 			radii := corner.Uniform(rad)
-			b := motion.Clamp01(s.bloom)
+			b := s.glass
 
 			paintRest := func() {
 				if activeSkin == skinSolid {
@@ -530,9 +529,14 @@ func drawSlider(
 						p.Shadow(box, rad, 0, 2+4*b, 6+10*b, -1, t.Shade.Alpha(0.28*b))
 					}
 					fillAlpha := 1 - 0.52*b
-					face.LiftedControl(p, box, radii, t, t.Control.Alpha(fillAlpha), t.Edge, t.ControlRim, b)
+					fill, rim := face.SelectionColors(t)
+					face.LiftedControl(p, box, radii, t, fill.Alpha(fillAlpha), t.Edge, rim, b)
 				} else if restPaneMat := restPane(); restPaneMat != nil {
-					restPaneMat.PaintMaterial(p, box, radii)
+					if p.Preferences().ReduceTransparency {
+						face.OpaqueSelection(p, box, radii)
+					} else {
+						lifted.PaintBase(p, restPaneMat, box, radii, b)
+					}
 				}
 			}
 
@@ -554,7 +558,7 @@ func drawSlider(
 	// that magnifies and overflows the pagination bar.
 	bar.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		activeSkin := ui.Untrack(cfg.resolveSkin)
-		if activeSkin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.bloom <= 0.02 {
+		if activeSkin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.glass <= 0 {
 			return
 		}
 		t := ui.Untrack(readTheme)
@@ -563,7 +567,7 @@ func drawSlider(
 		rad := sliderRadius(box, s, pillRadius, cfg.pill)
 		radii := corner.Uniform(rad)
 
-		b := motion.Clamp01(s.bloom)
+		b := s.glass
 		paintLens := func() {
 			// Soft elevated drop shadow as the glass lens lifts off the bar.
 			p.Shadow(box, rad, 0, 4*b, 14*b, -2, t.Shade.Alpha(0.55*b))
@@ -578,11 +582,11 @@ func drawSlider(
 
 			switch activeSkin {
 			case skinLiquid:
-				glass.Glass{Style: glass.Clear}.PaintMaterial(p, box, radii)
+				face.Liquid{Style: glass.Clear}.PaintStrength(p, box, radii, b)
 			default:
 				// High-transparency refracting lens so page numbers underneath
 				// stay sharp and legible while pressed or dragged.
-				liquid.LiftedLens(restPane(), b).PaintMaterial(p, box, radii)
+				liquid.LiftedLens(restPane(), b).PaintStrength(p, box, radii, b)
 			}
 			// Crisp specular edge rim so the magnified transparent lens reads clearly
 			// even over uniform backdrops.
@@ -687,7 +691,7 @@ func pageItems(cur, total, siblings int) []int {
 func materialsFor(s skin, custom ui.Material) (bar, restPane ui.Material) {
 	switch s {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Interactive: true}, glass.Glass{Style: glass.Regular}
+		return face.Liquid{Style: glass.Clear, Interactive: true}, face.Liquid{Style: glass.Regular}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true, Interactive: true,
@@ -695,7 +699,7 @@ func materialsFor(s skin, custom ui.Material) (bar, restPane ui.Material) {
 			Style: liquid.Regular, Refraction: 20, Bezel: 12, Specular: true, Nested: true,
 		}
 	case skinCustom:
-		return custom, glass.Glass{Style: glass.Regular}
+		return custom, face.Liquid{Style: glass.Regular}
 	}
 	return nil, nil
 }

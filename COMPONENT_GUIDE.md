@@ -99,24 +99,21 @@ var Sizes = []Size{SM, MD, LG}
 - **错误（Error / Destructive）**：`t.Destructive`
 - **颜色混合**：状态过渡、悬停提亮、白光混合统一使用 `MixOklab(...)`，避免 RGB 线性混合发灰。
 
-### 3.3 玻璃边缘“四件套”
-Solid Glass 风格的辨识度来自边缘而非强透明：
-1. **顶边高光线**：`face.Line{Y: t.Hairline, C: t.ControlRim}`（或 `t.Rim`）
-2. **外围发丝边框**：`t.Hairline`（`0.5 DIP`，Retina 下为 1px）+ `t.Edge`
-3. **凹槽/导光管反光**：底色 + 下/侧边 `t.WellRim` 反光 + 顶部白色半透明高光（`steps` / `route` 连线均采用此方案）
-4. **外围焦点/选中环**：`face.Ring(p, r, rad, width, color)`
+### 3.3 玻璃边缘光效
 
-Solid 的主光从左上方入射。默认反光贴着轮廓内侧，在 1× 和 2× 下均为一个设备像素。深色主题用暗色外描边将高光与背景分开，保留焦点环和状态色。各类表面按形状和绘制成本选择共享方法。
+三种皮肤默认从上下两侧受光。直边亮度保持均匀，圆角逐渐变暗，垂直侧壁保留接触阴影。最亮的一条线约占一个设备像素，较弱的反光向内衰减，在 4 DIP 内消失。窄滑轨只保留细线，避免遮住进度。焦点环、状态色、显式材质和自定义光效独立控制。
+
+`internal/optics` 提供着色器函数 `rimProfile`、`rimOrientation` 和矢量绘制方法 `PaintRim`。新增组件应复用以下入口。使用玻璃材质后，避免再叠一层单独的上沿高光。
 
 | 表面 | 绘制方法 | 光效 |
 | --- | --- | --- |
-| 卡片、图表容器、常规浮层 | `card.Edge`、`face.PanelEdge`、`face.PopoverEdge` | 根据背景亮度调节反光。浅色和深色主题的强度分别为 0.22 和 0.34 |
+| 卡片、图表容器、常规浮层 | `card.Edge`、`face.PanelEdge`、`face.PopoverEdge` | 根据背景亮度调节反光和接触阴影 |
 | 导航托盘、列表和表格外框 | `face.TrayEdge`、`face.FrameEdge` | GPU 上随背景调节，软件绘制时使用矢量描边。滚动框的描边收在裁剪区域内 |
-| 按钮、输入框、状态标记、滑轨、选中项 | `face.Control`、`face.ControlRadii`、`face.LiftedControl` | 复用首条内线的颜色，亮度向两端衰减至 55%。凹槽使用上暗下亮的顺序，按下或拖动时光泽留在描边内 |
-| 箭头气泡、相连的弹层 | `face.PathEdge` 或着色器内的 `sharpRim` | 沿完整轮廓绘制，连接处不单独描边 |
+| 按钮、输入框、状态标记、滑轨、选中项 | `face.Control`、`face.ControlRadii`、`face.LiftedControl` | 首条内线决定反光色，输入框使用 `face.FieldRim`。凹槽使用上暗下亮的顺序，按下或拖动时光泽留在描边内 |
+| 箭头气泡、相连的弹层 | `face.PathEdge` 或着色器内的 `rimProfile` | 沿完整轮廓绘制，连接处不单独描边 |
 | 照片网格、分隔线、刻度 | `face.FlatEdge`、`face.Glint` | 仅绘制细线，无额外背景采样 |
 
-`Blur = 0` 时关闭面板的背景自适应反光。提高对比度或减少透明度时，关闭额外的方向反光。交互卡片在指针附近局部提亮，减少动态效果时保持静态。指定 `card.LightNone` 可只保留原有细边，其他显式光效会替换默认反光。需要等亮高光时可用 `button.EdgeEnds(1)`。
+`Blur = 0` 时关闭面板的背景自适应反光。提高对比度或减少透明度时，关闭额外的方向反光。交互卡片在指针附近局部提亮，减少动态效果时保持静态。指定 `card.LightNone` 可只保留原有细边，其他显式光效会替换默认反光。显式设置 `button.EdgeEnds` 可改用线性衰减，设为 `1` 得到等亮细线。
 
 ---
 
@@ -136,9 +133,9 @@ const (
 
 | 皮肤 | 底层实现 | 适用场景与细节 |
 | --- | --- | --- |
-| `Solid(true)` | `glass.Blur{Radius: t.ControlBlur}` + `face.Control(...)` | 默认样式；烟熏玻璃面 + 顶边高光 + 发丝边框 |
-| `Liquid(true)` | `glass.Glass{Style: glass.Clear, Tint: tint}` | 调用 mygo 原生玻璃插件 |
-| `Lens(true)` | `liquid.Material{Style: liquid.Clear, Refraction: ..., Bezel: ..., Specular: true}` | goglass 自研液态玻璃折射光学材质 |
+| `Solid(true)` | `glass.Blur{Radius: t.ControlBlur}` + `face.Control(...)` | 烟熏玻璃面、上下反光和发丝边框 |
+| `Liquid(true)` | `face.Liquid{Style: glass.Clear, Tint: tint}` | 用 MyGo 玻璃插件绘制主高光，矢量描边补足内侧衰减。普通大面板降低折射，交互控件保留插件手势反馈 |
+| `Lens(true)` | `liquid.Material{Style: liquid.Clear, Refraction: ..., Bezel: ..., Specular: true}` | 完整着色器和软件简化路径遵循同一光向。用 `Nested: true` 减弱内嵌表面的反光 |
 | `LiquidWith(...)` | 接收 `ui.Material` 或按绘制部位与状态提供材质 | 供调用方自定义折射和色调 |
 
 - `button.LiquidWith` 使用 `LiquidFace` 工厂，按主题、变体和悬停状态选择材质。`slider.LiquidWith` 分别定制轨道、填充和旋钮。`timebar.LiquidWith` 定制日期标签及刻度，刻度工厂接收当前墨色，便于保留选中日和今日的语义强调。`timebar` 的轨道区域保持通透。
@@ -218,6 +215,8 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 
 ### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
 可交互玻璃面默认使用微幅按压放大、拖拽跟随和指针高光。`button.PressScale` 为 Solid 按钮提供显式的缩小反馈，开启 `ReduceMotion` 时保留颜色反馈。
+
+滑动选中块使用 `internal/lifted.Feedback`。用 `Bloom` 和 `Lift` 控制形变与缩放，用 `Glass` 和 `Light` 控制材质和高光。松手后光效单向衰减，弹簧越过零点时不能重新开启浮层。拖动提交选中项时，沿用本次按压的反馈，避免再次触发选中动画。运行 `GOGLASS_RENDER_MATRIX=1 go test . -run TestReleaseGlassSettlesOnce` 可逐帧检查三种皮肤在明暗主题和 1×、2×、3× 下的收尾。
 
 1. **按压指针高光（`internal/glow`）**：
    ```go

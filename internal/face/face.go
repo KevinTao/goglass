@@ -291,6 +291,8 @@ func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c sty.
 // GlassValue returns a copy of the native glass configuration for comparison.
 func GlassValue(m ui.Material) (glass.Glass, bool) {
 	switch g := m.(type) {
+	case Liquid:
+		return glass.Glass(g), true
 	case glass.Glass:
 		return g, true
 	case *glass.Glass:

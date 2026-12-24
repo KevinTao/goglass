@@ -436,7 +436,7 @@ func materialFor(t theme.Theme, cfg config, sk skin, m metrics, accent sty.Color
 	}
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: tint}
+		return face.Liquid{Style: glass.Clear, Tint: tint}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Clear, Tint: tint,

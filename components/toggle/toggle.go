@@ -423,8 +423,8 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color, on bool) (t
 	}
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: trackTint},
-			glass.Glass{Style: glass.Clear}
+		return face.Liquid{Style: glass.Clear, Tint: trackTint},
+			face.Liquid{Style: glass.Clear}
 	case skinLens:
 		return liquid.Material{
 			Style: liquid.Regular, Tint: trackTint,

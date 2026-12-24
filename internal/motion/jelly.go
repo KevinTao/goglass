@@ -7,12 +7,15 @@ import (
 )
 
 const (
+	// StripScale keeps the tray almost steady while the covered item grows.
+	StripScale = 1.012
+
 	// BloomDelay is how long a press is held before a sliding indicator or knob
 	// blooms past its resting box, so quick taps pass cleanly without bloom.
 	BloomDelay = 40 * time.Millisecond
 
-	// PressHold is how long a bar holds its press lift after a tap or selection
-	// change so brief clicks still show tactile lift feedback.
+	// PressHold is how long a bar holds its press lift after pointer down
+	// so even a brief tap gives feedback.
 	PressHold = 140 * time.Millisecond
 )
 
@@ -21,10 +24,9 @@ var (
 	// Track follows a dragged pointer tightly along a track or rail.
 	Track = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
 
-	// Bloom enlarges a pressed indicator or knob with EaseIn so quick clicks
-	// stay subtle while holds accelerate smoothly into full bloom; BloomBack
-	// springs it back to rest with a lively bounce.
-	Bloom     = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseIn}
+	// BloomDelay filters taps. Once held, show the lift promptly and
+	// decelerate into the magnified pose. BloomBack returns it elastically.
+	Bloom     = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
 	BloomBack = PressBack
 
 	// BarLift lifts a navigation bar container under a press; BarLiftBack
@@ -68,7 +70,7 @@ func Soft(v, limit float32) float32 {
 }
 
 // PressBloom follows a press on the moving indicator. Stop the forward
-// velocity on release so it can shrink immediately, even during ease-in.
+// velocity on release so it can shrink immediately, even partway into the bloom.
 func PressBloom(active func() bool) *ui.Animated {
 	x := ui.NewAnimated(0, Bloom)
 	ui.Watch(active, func(down, _ bool) {
@@ -148,15 +150,28 @@ func VelocityDeform(velocity float32, spec DeformSpec) (stretch, lead float32) {
 		speed = -speed
 	}
 	if spec.StretchMax > 0 && spec.StretchFactor > 0 {
-		stretch = min(spec.StretchMax, speed*spec.StretchFactor)
+		stretch = capped(speed*spec.StretchFactor, spec.StretchMax)
 	}
 	if spec.LeadMax > 0 && spec.LeadFactor > 0 {
-		lead = min(max(velocity*spec.LeadFactor, -spec.LeadMax), spec.LeadMax)
+		lead = capped(speed*spec.LeadFactor, spec.LeadMax)
+		if velocity < 0 {
+			lead = -lead
+		}
 	}
 	return stretch, lead
 }
 
-// StretchSize applies area-preserving soft-body stretch along the horizontal
+// Round the knee of a hard speed limit. Both the value and its slope
+// match the linear response at half the limit and the cap at 1.5 times it.
+func capped(v, limit float32) float32 {
+	if v <= .5*limit {
+		return v
+	}
+	d := max(0, 1.5*limit-v)
+	return limit - d*d/(2*limit)
+}
+
+// StretchSize applies soft-body stretch along the horizontal
 // axis to a sliding indicator or knob of size (w, h).
 func StretchSize(w, h, stretch float32) (sw, sh float32) {
 	return w * (1 + stretch), h / (1 + 0.65*stretch)

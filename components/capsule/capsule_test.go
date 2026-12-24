@@ -59,6 +59,48 @@ func TestCapsule_RendersPercentagesCaptionsAndFaces(t *testing.T) {
 	}
 }
 
+func TestSolidShellAndWaveHighlights(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Light(), theme.Dark()} {
+		level := ui.NewSignal(0.0)
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(th.UI())
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(th.Background),
+				sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				capsule.New(level, capsule.Solid(true), capsule.Animated(false), capsule.ValueText(""))
+			})
+		}, 120, 140)
+		for _, scale := range []int{1, 2, 3} {
+			tt.SetScale(float32(scale))
+			for _, v := range []float64{0, .5, 1} {
+				level.Set(v)
+				tt.Frame()
+				img := tt.Image()
+				// The centered MD shell spans y=23..117. Its contact edge is
+				// one device pixel wide, followed by the shared Solid rim.
+				red := func(y int) int { return int(img.RGBAAt(60*scale, y).R) }
+				top, bottom := 23*scale+1, 117*scale-2
+				if red(top) <= red(top+4*scale)+15 || red(bottom) <= red(bottom-4*scale)+15 {
+					t.Errorf("dark=%v %dx level=%g: missing shell reflection at top or bottom", th.Dark, scale, v)
+				}
+				if v == .5 {
+					// Sample a patch so subpixel coverage at a single point on
+					// the curved crest doesn't mask its one-pixel highlight.
+					peak := 0
+					for y := 64 * scale; y < 76*scale; y++ {
+						for x := 50 * scale; x < 70*scale; x++ {
+							peak = max(peak, int(img.RGBAAt(x, y).R))
+						}
+					}
+					if peak <= max(red(60*scale), red(80*scale)) {
+						t.Errorf("dark=%v %dx: missing wave highlight", th.Dark, scale)
+					}
+				}
+			}
+		}
+		tt.Close()
+	}
+}
+
 func TestCapsule_WaveClipsTheFillForEveryFace(t *testing.T) {
 	for _, f := range []struct {
 		name string

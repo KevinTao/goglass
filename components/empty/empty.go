@@ -12,7 +12,6 @@
 package empty
 
 import (
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -209,10 +208,10 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 
 	el.Children(func() {
 		if ic != nil {
-			badge := ui.Row().Style(sty.Width(badgeSize), sty.Height(badgeSize), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Dynamic(func() sty.Attr {
-				t := readTheme()
-				return sty.Of(sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(t.Border), sty.TextColor(t.MutedText))
-			}))
+			badge := ui.Row().Style(sty.Width(badgeSize), sty.Height(badgeSize), sty.Align(sty.Center), sty.Justify(sty.Center),
+				sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			face.ApplyMutedControl(badge, readTheme, func() bool { return cfg.resolveSkin() == skinSolid },
+				func(t theme.Theme) (float32, sty.Color) { return badgeSize / 2, t.ControlRim })
 			sc := motion.Enter(badge, motion.Toggle)
 			badge.Style(sty.Scale(func() float32 { return .85 + .15*sc.Get() }))
 			badge.Children(func() {
@@ -239,7 +238,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 func materialFor(cfg config, sk skin) ui.Material {
 	switch sk {
 	case skinLiquid:
-		return glass.Glass{}
+		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:

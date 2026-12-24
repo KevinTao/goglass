@@ -957,7 +957,7 @@ func drawPie(
 		}
 
 		// Skin-matched sector fill & specular rim
-		switch ui.Untrack(cfg.resolveSkin) {
+		switch sk := ui.Untrack(cfg.resolveSkin); sk {
 		case chart.SkinLens:
 			p.FillPathGradient(sector, ui.LinearGradient{
 				Angle: 145,
@@ -984,11 +984,15 @@ func drawPie(
 					{Color: col.Alpha(fillAlpha * 0.80), At: 1},
 				},
 			})
-			rimCol := t.PrimaryRim.Alpha(0.55 * a.visAlpha)
+			rim, strength := t.PrimaryRim, float32(0.55)
 			if i == selectedIdx || a.explode > 0.5 {
-				rimCol = t.Rim.Alpha(0.85 * a.visAlpha)
+				rim, strength = t.Rim, 0.85
 			}
-			p.StrokePath(sector, t.Hairline, rimCol)
+			if sk == chart.SkinSolid {
+				face.PathEdge(p, sector, t, theme.Mix(col, t.PrimaryEdge, 55), strength*a.visAlpha)
+			} else {
+				p.StrokePath(sector, t.Hairline, rim.Alpha(strength*a.visAlpha))
+			}
 		}
 
 		// Optional in-slice percentage/value label

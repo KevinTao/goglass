@@ -34,6 +34,19 @@ type ResolvedOptics struct {
 	smoothing float32
 }
 
+// Frost is applied only below the content. Its radius follows the weight of
+// the resting pane, so the overlay never blurs labels as it fades away.
+func (m Material) backdropBlur() float32 {
+	if m.Style != Regular || m.lift > 0 {
+		return 0
+	}
+	blur := frostBlur * (1 - m.fade)
+	if m.Nested {
+		blur *= .68
+	}
+	return blur
+}
+
 // ResolveOptics resolves the final optical parameters for m at box size (w, h)
 // and theme brightness dark. Both Material.paintLens and diagnostic panels read
 // this single source of truth so displayed values match rendered pixels.
@@ -146,10 +159,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 
 	adaptiveRim := m.AdaptiveRim
 	nestedLift := float32(0)
-	blur := float32(0)
-	if m.Style == Regular && m.lift == 0 {
-		blur = frostBlur
-	}
+	blur := m.backdropBlur()
 	if m.Nested {
 		bezelScale := 1 - 0.28*keep
 		refractScale := 1 - 0.35*keep
@@ -157,14 +167,9 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		res.BezelLimit += " -> nested 0.72x"
 		res.Refraction = max(4, res.Refraction*refractScale)
 		res.RefractionLimit += " -> nested 0.65x"
-		blur *= 0.68
-		if rim > 0 {
-			boost := float32(0.12)
-			if dark {
-				boost = 0.08
-			}
-			rim = min(rim+boost*keep, 1)
-		}
+		// Secondary glass should not compete with the enclosing panel.
+		// Return to full strength as the pane lifts out of its parent.
+		rim *= 1 - .65*keep
 		adaptiveRim = true
 		nestedLift = 0.045 * keep
 		if dark {
@@ -188,7 +193,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 
 	fresnel := min(max(m.Fresnel, 0), 1)
 	dispersion, dispReason := optics.ResolveDispersion(m.Dispersion, m.Style == Clear)
-	lx, ly := optics.ResolveLight(m.LightAngle, fresnel)
+	lx, ly := optics.ResolveLight(m.LightAngle)
 
 	res.Fresnel = fresnel
 	res.Dispersion = dispersion

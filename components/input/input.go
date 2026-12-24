@@ -430,10 +430,10 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 				if cfg.liquidWith != nil {
 					mat = cfg.liquidWith
 				} else {
-					mat = glass.Glass{}
+					mat = face.Liquid{}
 				}
 			default:
-				mat = glass.Glass{}
+				mat = face.Liquid{}
 			}
 			mat = liquid.PreserveInteraction(mat, prevMat)
 			prevMat = mat
@@ -472,7 +472,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Control(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: t.FieldRim}}, t)
+		face.Control(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 		drawGlow(p, t, rad, r, inside(t, r))
 	})
 	invalid := func() float32 {

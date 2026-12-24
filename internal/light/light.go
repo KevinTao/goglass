@@ -132,8 +132,8 @@ type Spec struct {
 	// underlying backdrop luminance so glass rims remain legible over both
 	// bright white and dark backgrounds (works on Solid, Liquid, and Lens).
 	AdaptiveRim bool
-	// SharpRim confines Specular to Width with pixel coverage at the edges.
-	// Solid panes use this to avoid a diffuse halo under their hairlines.
+	// SharpRim selects the shared one-pixel crest and inward falloff
+	// for Solid panes. The exterior remains clear.
 	SharpRim bool
 }
 

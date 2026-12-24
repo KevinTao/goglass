@@ -504,31 +504,7 @@ func paintSoftware(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surfa
 		fill = fill.MixOklab(opts.Tint, float32(opts.Tint.A)/255*0.32)
 	}
 	p.FillPath(path, fill.Alpha(alpha))
-	if opts.Skin == SkinSolid {
-		face.PathEdge(p, path, t, t.PopoverEdge, alpha)
-		return
-	}
-
-	// Specular top rim clipped to the unified callout contour.
-	p.ClipPath(path, func() {
-		topY := fr.Body.Y
-		if side == SideBottom {
-			topY -= fr.ArrowH
-		}
-		p.Fill(ui.Rect{X: fr.Body.X - fr.ArrowH, Y: topY, W: fr.Body.W + 2*fr.ArrowH, H: max(1, t.Hairline*2)}, t.Rim.Alpha(0.75*alpha), 0)
-	})
-
-	// Single continuous hairline border around the entire body + triangle.
-	borderW := max(t.Hairline, 1/max(p.Scale(), 1))
-	borderCol := t.PopoverEdge
-	if opts.Skin == SkinLens || opts.Skin == SkinLiquid {
-		if t.Dark {
-			borderCol = sty.RGB(255, 255, 255).Alpha(0.22)
-		} else {
-			borderCol = sty.RGB(0, 0, 0).Alpha(0.14)
-		}
-	}
-	p.StrokePath(path, borderW, borderCol.Alpha(alpha))
+	face.PathEdge(p, path, t, t.PopoverEdge, alpha)
 }
 
 // Path builds a single unified rounded-rectangle path with a smooth rounded

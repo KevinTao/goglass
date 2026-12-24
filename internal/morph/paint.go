@@ -101,7 +101,7 @@ func (f Frame) Paint(p *ui.Painter, t theme.Theme, surface Surface, blur float32
 		corner.Fill(p, f.Bounds, radii, fill)
 		face.PopoverEdge(p, f.Bounds, f.Radius, t, t.PopoverEdge)
 	case Liquid:
-		glass.Glass{Style: glass.Clear, Tint: mat.Tint}.PaintMaterial(p, f.Bounds, radii)
+		face.Liquid{Style: glass.Clear, Tint: mat.Tint}.PaintMaterial(p, f.Bounds, radii)
 	default:
 		mat.PaintMaterial(p, f.Bounds, radii)
 	}

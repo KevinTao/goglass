@@ -10,6 +10,7 @@ import (
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/sidebar"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -317,4 +318,54 @@ func TestLiftedInteractionMotionMatrix(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Release must decouple the lens from the elastic indicator even if another
+// press interrupts the fade. Exercise the real frame loop, including the
+// positive rebound that used to re-enable glass after it had disappeared.
+func TestGlassFadesOnceWhilePaneBounces(t *testing.T) {
+	var f *lifted.Feedback
+	var pane *lifted.Pane
+	var host ui.Element
+	tt := ui.NewTester(func() {
+		host = ui.Box()
+		f = lifted.NewFeedback()
+		pane = lifted.NewPane()
+	}, 120, 40)
+	defer tt.Close()
+	tick := func(held bool) {
+		f.Update(pane, host, nil, held, held, 1.03)
+		tt.Frame()
+	}
+	for _, held := range []int{16, 5, 16} {
+		for range held {
+			tick(true)
+		}
+		if f.Glass.Peek() <= 0 {
+			t.Fatal("press did not engage glass")
+		}
+		prev, prevLight := f.Glass.Peek(), f.Light.Peek()
+		negative, rebounded := false, false
+		frames := 48
+		if held == 5 {
+			frames = 4 // press again while the lens is fading
+		}
+		for i := range frames {
+			tick(false)
+			glass, light := f.Glass.Peek(), f.Light.Peek()
+			if glass > prev || light > prevLight || glass < 0 || light < 0 {
+				t.Fatalf("release frame %d: glass %g -> %g, light %g -> %g", i, prev, glass, prevLight, light)
+			}
+			prev, prevLight = glass, light
+			if f.Bloom.Peek() < 0 {
+				negative = true
+			}
+			if negative && f.Bloom.Peek() > .01 {
+				rebounded = true
+			}
+		}
+		if frames == 48 && (!rebounded || f.Moving() || prev != 0 || prevLight != 0) {
+			t.Fatalf("rebound=%v moving=%v glass=%v light=%v", rebounded, f.Moving(), prev, prevLight)
+		}
+	}
 }

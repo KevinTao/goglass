@@ -6,7 +6,7 @@
 //
 // Each capsule is a vertical glass vessel with a gently undulating fill and
 // a centered percentage readout. It supports Solid Glass's three faces: the
-// default recessed well (Solid), mygo's glass plugin (Liquid), and goglass's
+// default smoky glass (Solid), mygo's glass plugin (Liquid), and goglass's
 // Liquid Glass optics (Lens). LiquidWith accepts a custom shell material.
 //
 // A value from 0 to 1 fills that share of the capsule; values outside [0, 1]
@@ -76,7 +76,7 @@ func (f optionFunc) apply(cfg *config) { f(cfg) }
 // Returning nil leaves the shell to the default stylesheet finish.
 type Face func(t theme.Theme) ui.Material
 
-// Solid draws the capsule shell with Solid Glass's recessed smoky glass finish.
+// Solid draws the capsule shell with Solid Glass's smoky fill and reflective rim.
 // It is the default. Supports reactive ui.BoolValue.
 func Solid[V ui.BoolValue](solid V) Option {
 	read := values.Bool(solid)
@@ -532,7 +532,7 @@ func resolveTint(t theme.Theme, frac float32, cfg config) sty.Color {
 func shellMaterial(t theme.Theme, cfg config, radius float32) ui.Material {
 	switch cfg.resolveSkin() {
 	case skinLiquid:
-		return glass.Glass{Style: glass.Clear, Tint: t.Muted}
+		return face.Liquid{Style: glass.Clear, Tint: t.Muted}
 	case skinLens:
 		return liquid.Material{
 			Style:      liquid.Clear,
@@ -553,8 +553,8 @@ func shellMaterial(t theme.Theme, cfg config, radius float32) ui.Material {
 func fillMaterial(shell ui.Material, tint sty.Color) ui.Material {
 	var softwareLens bool
 	switch shell := shell.(type) {
-	case glass.Glass, *glass.Glass:
-		return glass.Glass{Style: glass.Clear, Tint: tint.Alpha(0.38)}
+	case glass.Glass, *glass.Glass, face.Liquid:
+		return face.Liquid{Style: glass.Clear, Tint: tint.Alpha(0.38)}
 	case liquid.Material:
 		softwareLens = shell.SoftwareLens
 	case *liquid.Material:
@@ -564,7 +564,7 @@ func fillMaterial(shell ui.Material, tint sty.Color) ui.Material {
 	}
 	return liquid.Material{
 		Style: liquid.Clear, Tint: tint.Alpha(0.38),
-		Refraction: 8, Bezel: 5, SoftwareLens: softwareLens,
+		Refraction: 8, Bezel: 5, Specular: true, Nested: true, SoftwareLens: softwareLens,
 	}
 }
 
@@ -573,11 +573,10 @@ type glowBoxer interface {
 }
 
 func isInteractiveMaterial(m ui.Material) bool {
+	if g, ok := face.GlassValue(m); ok {
+		return g.Interactive
+	}
 	switch v := m.(type) {
-	case glass.Glass:
-		return v.Interactive
-	case *glass.Glass:
-		return v != nil && v.Interactive
 	case liquid.Material:
 		return v.Interactive
 	case *liquid.Material:
@@ -596,8 +595,12 @@ func drawCapsule(
 		return
 	}
 	radii := corner.Capsule(r.W, r.H)
-	reduceTransparency := p.Preferences().ReduceTransparency
-	if !hasMaterial || reduceTransparency {
+	prefs := p.Preferences()
+	reflect := !hasMaterial && face.SolidRimEnabled(t, prefs)
+	if reflect {
+		// Use the control's pixel-aligned inset for both the base and the rim.
+		face.ControlRadii(p, r, radii, t.Hairline, t.Muted, sty.Transparent, nil, t)
+	} else if !hasMaterial || prefs.ReduceTransparency {
 		face.ControlRadii(p, r, radii, t.Hairline, t.Muted, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.WellShade},
 			{Y: -t.Hairline, C: t.WellRim},
@@ -612,7 +615,7 @@ func drawCapsule(
 
 		corner.Clip(p, inner, innerRadii, func() {
 			paintFill := func() {
-				if fillMat != nil && !reduceTransparency {
+				if fillMat != nil && !prefs.ReduceTransparency {
 					fillMat.PaintMaterial(p, inner, innerRadii)
 					return
 				}
@@ -628,7 +631,7 @@ func drawCapsule(
 			area, crest := buildWavePaths(inner, level, phase, slosh, dragTilt)
 			p.ClipPath(area, paintFill)
 
-			// The wave picks up the same one-device-pixel light as the glass rim.
+			// The wave carries its own one-device-pixel highlight.
 			light := theme.Mix(t.PrimaryRim, t.Inner, 65).Alpha(min(float32(1), 0.70+0.20*hoverGlow))
 			p.StrokePath(crest, 1/p.Scale(), light)
 		})
@@ -637,6 +640,13 @@ func drawCapsule(
 	// Pointer-following radial glass glow on hover and press.
 	if glowStrength > 0.004 {
 		glow.DrawRadii(p, r, radii, glowAbsX, glowAbsY, glowStrength, t.Dark)
+	}
+	if reflect {
+		// Finish the shell above the liquid so even a full vessel catches
+		// the same light at both ends as other Solid controls.
+		face.ControlRadii(p, r, radii, t.Hairline, sty.Transparent, t.Edge, []face.Line{
+			{Y: t.Hairline, C: t.Rim},
+		}, t)
 	}
 }
 

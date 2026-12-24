@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -317,14 +316,14 @@ func ApplyFrameReactive(el ui.Element, readTheme func() theme.Theme, radius func
 		var mat ui.Material
 		switch skinFn() {
 		case SkinLiquid:
-			mat = glass.Glass{}
+			mat = face.Liquid{}
 		case SkinLens:
 			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 		case SkinCustom:
 			if custom != nil {
 				mat = custom
 			} else {
-				mat = glass.Glass{}
+				mat = face.Liquid{}
 			}
 		}
 		if mat != nil {
@@ -440,24 +439,19 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 	switch skin {
 	case SkinLiquid:
 		if alpha > 0.25 {
-			glass.Glass{}.PaintMaterial(p, box, radii)
+			face.Liquid{}.PaintMaterial(p, box, radii)
 		}
 		p.Fill(box, t.Popover.Alpha(0.72*alpha), tipRad)
-		face.Draw(p, box, tipRad, t.Hairline, sty.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
-			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
-		}, 1)
+		face.FlatEdge(p, box, tipRad, t, t.Rim.Alpha(.45*alpha), t.PopoverEdge.Alpha(alpha))
 	case SkinLens:
 		if alpha > 0.25 {
 			liquid.Material{Style: liquid.Regular, Refraction: 20, Bezel: 10, Specular: true}.Enhanced().PaintMaterial(p, box, radii)
 		}
 		p.Fill(box, t.Popover.Alpha(0.68*alpha), tipRad)
-		face.Draw(p, box, tipRad, t.Hairline, sty.Color{}, t.PopoverEdge.Alpha(alpha), []face.Line{
-			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
-		}, 1)
+		face.FlatEdge(p, box, tipRad, t, t.Rim.Alpha(.45*alpha), t.PopoverEdge.Alpha(alpha))
 	default:
 		face.Control(p, box, tipRad, t.Hairline, t.Popover.Alpha(alpha), t.PopoverEdge.Alpha(alpha), []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},
-			{Y: -t.Hairline, C: t.PopoverUnder.Alpha(alpha)},
 		}, t)
 	}
 
