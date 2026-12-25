@@ -427,7 +427,7 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		if pop != nil {
 			panel.Material(pop)
 		} else {
-			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 		}
 		hasPopMat = pop != nil
 		panel.Repaint()

@@ -50,6 +50,35 @@ func TestFeedbackDynamicPolicyAndWindowIsolation(t *testing.T) {
 	}
 }
 
+func TestFeedbackChangesWhileHovered(t *testing.T) {
+	policy := ui.NewSignal(feedback.Full)
+	var btn button.Button
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Padding(16)).Children(func() {
+			btn = button.New("Preview", button.Ghost, button.Feedback(policy.Get))
+		})
+	}, 200, 100)
+	defer tt.Close()
+
+	rest := btn.SurfaceTint()
+	tt.MoveTo(btn.LayoutBounds().Center())
+	tt.Advance(300 * time.Millisecond)
+	hovered := btn.SurfaceTint()
+	if hovered == rest {
+		t.Fatal("hover did not change the button tint")
+	}
+	policy.Set(feedback.Off)
+	tt.Advance(300 * time.Millisecond)
+	if btn.SurfaceTint() != rest {
+		t.Fatal("turning feedback off left the hover tint visible")
+	}
+	policy.Set(feedback.Full)
+	tt.Advance(300 * time.Millisecond)
+	if btn.SurfaceTint() != hovered {
+		t.Fatal("turning feedback back on did not restore the hover tint")
+	}
+}
+
 func TestHoverUnhoverDuringScrollHasNoReactiveCycle(t *testing.T) {
 	scroll := ui.NewScrollState()
 	val := ui.NewSignal(0.5)

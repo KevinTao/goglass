@@ -1294,20 +1294,22 @@ func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, icon *ui.SVG, 
 	return el
 }
 
+// Right-hand metadata can contain durations. Keep digit widths and the
+// time separator stable across material and theme changes.
 func buildCornerTextBadge(readTheme func() theme.Theme, cfg config, m metrics, label func() string, left bool) {
 	ui.Show(func() bool { return cfg.resolveSkin() == skinSolid }, func() {
 		b := buildSolidTextBadge(readTheme, m, label).Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.ZIndex(2))
 		if left {
 			b.Style(sty.Left(m.cornerInset))
 		} else {
-			b.Style(sty.Right(m.cornerInset))
+			b.Style(sty.Right(m.cornerInset), sty.FontFeatures("tnum, calt=0"))
 		}
 	}, func() {
 		b := badge.New(label, m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)).Style(sty.Position(sty.Absolute), sty.Bottom(m.cornerInset), sty.ZIndex(2))
 		if left {
 			b.Style(sty.Left(m.cornerInset))
 		} else {
-			b.Style(sty.Right(m.cornerInset))
+			b.Style(sty.Right(m.cornerInset), sty.FontFeatures("tnum, calt=0"))
 		}
 	})
 }

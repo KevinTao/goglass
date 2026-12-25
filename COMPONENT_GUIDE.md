@@ -147,7 +147,7 @@ const (
 - 开启 `ReduceTransparency` 时，玻璃表面应呈现不透明填充和清晰边框，同时停止折射和背景模糊。`glass.Blur`、`glass.Glass` 和 `liquid.Material` 在绘制时处理降级。Solid 面板使用 `face.ApplyPane` 统一处理 `Blur` 或 `ControlBlur` 为 `0` 的路径，自绘的零模糊填充使用 `face.FlatFill`。两者都将主题填充合成到不透明的主题背景上。使用自定义材质时，应验证材质自身的降级，或切换到组件的 Solid 绘制。
 - **材质原地切换规范（`theme.Skin`）**：
   - 组件不得在构建期通过一次性 `if cfg.skin == ...` 写死不可切换的渲染分支；应支持 `Skin[V theme.SkinValue]`（以及响应式的 `Solid` / `Liquid` / `Lens`）在 `ui.Effect` 中原地更新 `el.Material(...)` 与 `Draw` 路径。
-  - 切换材质时必须复用 `liquid.PreserveInteraction(next, prev)` 与 `face.GlassValue`，确保按压/悬停动画与节点身份不丢失。
+  - 更新 Liquid 时对同一元素调用 `Material`，让 MyGo 的 `UpdateMaterial` 复用交互状态。Lens 仍使用 `liquid.PreserveInteraction(next, prev)`。只在需要读取颜色或交互属性时使用 `face.GlassValue`。
   - 严禁在列表项/卡片内引入额外 backdrop blur，遵循 [docs/glass-performance-guide.md](docs/glass-performance-guide.md) 的 GPU 预算约束。
 
 ---
@@ -279,7 +279,47 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 
 ### 7.3 稳定 Key 与尺寸追踪
 - **稳定 `Key`**：动态列表中的节点或动画承载元素优先使用业务 ID，使用 `ui.For` 按业务 ID 保留节点。`sidebar.ItemIDs` 使用深度优先顺序，`accordion.ItemIDs`、`piechart.SliceIDs` 和折线图、柱状图的 `SeriesIDs` 使用对应切片顺序。组件状态随 ID 移动，选择和回调继续使用当前索引。缺省的位置键适合顺序稳定的数据。
-- 通过 `root.Size().Get()` 追踪布局尺寸，窗口大小使用 `ui.Current().Size().Get()`。用 `ui.DynamicOn` 观察断点是否变化，避免拖动窗口时重复创建控件。
+- 在样式绑定或 Memo 中通过 `root.Size().Get()` 追踪布局尺寸，窗口大小使用 `ui.Current().Size().Get()`。用 `ui.DynamicOn` 观察断点是否变化，避免拖动窗口时重复创建控件。
+
+### 7.4 MyGo 响应式读写规则
+
+**1. 在只读作用域中禁止写入 Signal**
+
+组件构建函数、属性绑定、Memo、`ui.Effect` 和 `ui.Watch` 的计算函数都不得调用 Signal 的 `Set`、`Update` 或 `Notify`。事件处理函数负责写入交互状态。确需根据其他状态写回时，使用 `ui.Watch` 的第二个回调（apply），并确保写回能收敛。不要用 `OwnedWrite()` 绕过检查。
+
+能从已有状态计算出的值用 `ui.NewMemo`。例如按钮的悬浮效果由指针位置和反馈策略共同决定，无需在 Effect 中维护第二个 Signal。
+
+```go
+rawHover := ui.NewSignal(false)
+el.OnHover(rawHover.Set)
+hover := ui.NewMemo(func() bool {
+    return rawHover.Get() && resolvedFeedback.Get().Hover != feedback.None
+})
+```
+
+**2. 区分持续订阅与一次性快照**
+
+- 需要随状态更新的值，在属性绑定、Memo、Effect 或 Watch 的计算函数中读取。组件挂载时直接调用 `Get()` 只会取值一次。检查间接读取信号的函数，包括 `cfg.loading()`、反馈策略回调和 `c.Preferences()`。
+- 只需要初始值或绘制快照时，使用 `Peek()` 或 `ui.Untrack(fn)`。例如按钮和滑块用 `resolvedFeedback.Peek()` 初始化淡出状态，在驱动动画的 Effect 中用 `resolvedFeedback.Get()` 跟踪后续变化。不要为消除警告把共享 getter 中的 `Get()` 改成 `Peek()`，这会让调用方失去订阅。
+
+**3. 检查 Watch 和 Effect 的首次执行路径**
+
+MyGo 只跟踪实际执行的读取。检查默认参数、静态字面量、`&&`、`||` 和提前返回。Watch 只跟踪计算函数，apply 中的读取不会建立订阅。
+
+```go
+// cfg.isDisabled() 若固定为 false，放在左侧就会跳过 opened.Get()。
+if cfg.disabled != nil {
+    ui.Watch(func() bool {
+        return opened.Get() && cfg.isDisabled()
+    }, func(shouldClose, _ bool) {
+        if shouldClose {
+            opened.Set(false)
+        }
+    })
+}
+```
+
+固定值直接应用，避免为常量创建监听或动画。`ui.AnimateTo` 内部也会创建 Watch。侧边栏图标固定禁用时跳过缩放动画，动态禁用时仍需订阅禁用状态。分页条在已有的主题重绘 Effect 中读取皮肤，仅在首次挂载或皮肤变化时设置材质。不要读取无关信号来消除警告。
 
 ---
 
@@ -333,6 +373,28 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 3. **Gallery 集成回归（`examples/gallery/gallery_test.go`）**：
    - 在 `TestNewComponentsPages` 中覆盖新页面在 `Solid` / `Liquid` / `Lens` 三种皮肤下的渲染与核心交互。
 
+### 10.1 响应式回归检查
+
+新增或修改响应式逻辑时，分别覆盖默认值、静态参数和动态参数。挂载后改变信号并推进一帧，涉及动画时用 `tt.Advance(...)`。既要断言界面行为正确，也要检查以下三项诊断。诊断会累积记录从 Tester 创建以来的问题。
+
+```go
+if reads := tt.Untracked(); len(reads) > 0 {
+    t.Errorf("untracked signal reads: %v", reads)
+}
+if writes := tt.OwnedWrites(); len(writes) > 0 {
+    t.Errorf("writes in read-only scopes: %v", writes)
+}
+if effects := tt.StaticEffects(); len(effects) > 0 {
+    t.Errorf("effects without dependencies: %v", effects)
+}
+```
+
+以下用例覆盖 Gallery 首页挂载与换肤、指针停留时切换反馈策略，以及下拉菜单打开后禁用控件。
+
+```bash
+go test -count=1 -run '^(TestOverviewReactivity|TestFeedbackChangesWhileHovered|TestDisableOpenDropdownBlocksSelection)$' ./examples/gallery ./components/button ./components/dropdown
+```
+
 ---
 
 ## 11. 新组件交付 Checklist
@@ -342,7 +404,8 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 - [ ] 包位于 `components/<name>`，结构体嵌入 `ui.Element`，用 `Option` 配置，有预设尺寸时提供 `Size`。
 - [ ] 高频变动 Props（文案、Badge、状态开关、布局尺寸、数据源）支持细粒度响应式绑定（`internal/values` / `*Func` 配套字段），100% 兼容静态字面量调用；内部无包裹 `ScrollView` 或动画节点的粗粒度 `ui.Dynamic`。
 - [ ] 接收 `*ui.Signal[T]` 的组件已在 `New` GoDoc 中明确标注是否自动写回 signal。
-- [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `Skin` / `LiquidWith` 原地切换（复用 `liquid.PreserveInteraction` 与 `face.GlassValue`），遵循 `ReduceTransparency` 与 GPU 性能预算，并记录组件特有的默认材质和自定义接口。
+- [ ] 已按第 7.4 和 10.1 节验证挂载与状态切换，`tt.Untracked()`、`tt.OwnedWrites()`、`tt.StaticEffects()` 均为空，动态参数变化后界面按预期更新。
+- [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `Skin` / `LiquidWith` 原地切换（Liquid 由 MyGo 更新，Lens 复用 `liquid.PreserveInteraction`），遵循 `ReduceTransparency` 与 GPU 性能预算，并记录组件特有的默认材质和自定义接口。
 - [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
 - [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
 - [ ] 连续动画在 `Draw` 内用 `p.RepaintNext()` 驱动，且严格遵循 `ReduceMotion`。

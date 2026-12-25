@@ -403,11 +403,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 
 	readTheme := theme.Track(c)
 	opened := ui.NewSignal(false)
-	ui.Watch(func() bool { return cfg.isDisabled() && opened.Get() }, func(close, _ bool) {
-		if close {
-			opened.Set(false)
-		}
-	})
+	if cfg.disabled != nil {
+		ui.Watch(func() bool { return opened.Get() && cfg.isDisabled() }, func(close, _ bool) {
+			if close {
+				opened.Set(false)
+			}
+		})
+	}
 	parts := ui.SelectBaseOpen(selected, opened)
 	el := parts.Trigger
 	if !el.Valid() {
@@ -702,7 +704,7 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 		if pop != nil {
 			panel.Material(pop)
 		} else {
-			face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 		}
 		hasPopMat = pop != nil
 		panel.Repaint()

@@ -226,7 +226,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 			} else {
 				isSolid = true
 				prevMat = nil
-				face.ApplyThemedPaneFrom(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+				face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 			}
 			panel.Repaint()
 		})

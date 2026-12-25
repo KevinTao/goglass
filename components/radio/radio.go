@@ -342,22 +342,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 					circle.Style(sty.Margin(2, 0, 0, 0))
 				}
 				var mat ui.Material
-				var lastGlass glass.Glass
-				var hasLastGlass bool
 				ui.Effect(func() {
 					t := readTheme()
 					on := active()
-					next := liquid.PreserveInteraction(ringMaterial(t, cfg, m, tintFor(t), on), mat)
-					if g, ok := face.GlassValue(next); ok {
-						if hasLastGlass && g == lastGlass {
-							return
-						}
-						lastGlass = g
-						hasLastGlass = true
-					} else {
-						hasLastGlass = false
-					}
-					mat = next
+					mat = liquid.PreserveInteraction(ringMaterial(t, cfg, m, tintFor(t), on), mat)
 					circle.Material(mat)
 					circle.Repaint()
 				})

@@ -696,27 +696,25 @@ func (b *Button) build(m metrics) {
 	if b.cfg.onClick != nil {
 		el.OnClick(b.cfg.onClick)
 	}
-	hover := ui.NewSignal(false)
-	el.OnHover(hover.Set)
+	rawHover := ui.NewSignal(false)
+	el.OnHover(rawHover.Set)
+	resolvedFeedback := ui.NewMemo(func() feedback.Result {
+		return b.cfg.resolveFeedback(b.c, !inactive())
+	})
 	var getGlow func() glow.Sample
 	opts := follow.Options{
-		Gain: func() float32 {
-			return b.cfg.resolveFeedback(b.c, b.cfg.isInteractive()).Gain
-		},
+		Gain: func() float32 { return resolvedFeedback.Get().Gain },
 	}
 	if paneVariant(b.cfg.variant) {
 		var sx, sy func() float32
-		getGlow, sx, sy = b.trackButtonHover(el, hover)
+		getGlow, sx, sy = b.trackButtonHover(el, rawHover, resolvedFeedback)
 		opts.ScaleX, opts.ScaleY = sx, sy
 	}
+	var hover ui.Reader[bool] = rawHover
 	if b.cfg.feedbackSource != nil {
-		rawHover := hover
-		effectiveHover := ui.NewSignal(false)
-		ui.Effect(func() {
-			r := b.cfg.resolveFeedback(b.c, b.cfg.isInteractive())
-			effectiveHover.Set(rawHover.Get() && r.Hover != feedback.None)
+		hover = ui.NewMemo(func() bool {
+			return rawHover.Get() && resolvedFeedback.Get().Hover != feedback.None
 		})
-		hover = effectiveHover
 	}
 	if b.cfg.skinFunc != nil {
 		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
@@ -741,7 +739,7 @@ func (b *Button) drawSolid(p *ui.Painter, r ui.Rect, t theme.Theme, radius float
 	face.Ring(p, r, radius, t.Hairline, s.ring)
 }
 
-func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
+func (b *Button) paintSolid(readTheme func() theme.Theme, hover ui.Reader[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -837,7 +835,7 @@ func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool]
 	el.Draw(b.surface.draw)
 }
 
-func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool], getGlow func() glow.Sample) bool {
+func (b *Button) paintLiquid(readTheme func() theme.Theme, hover ui.Reader[bool], getGlow func() glow.Sample) bool {
 	el := b.Element
 	b.tint = func() sty.Color {
 		return b.materialTint(b.surface.restore, ui.Untrack(readTheme), hover.Peek())
@@ -859,8 +857,6 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 		m := b.lensMaterial(ui.Untrack(readTheme)).WithInteraction()
 		lensBase = &m
 	}
-	var lastGlass glass.Glass
-	var hasLastGlass bool
 	ui.Effect(func() {
 		t := readTheme()
 		if lensBase != nil {
@@ -876,17 +872,7 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 		if b.cfg.skin == skinCustom {
 			over = hover.Get()
 		}
-		next := liquidglass.PreserveInteraction(b.liquidLook(t, over).material, b.surface.restore)
-		if g, ok := face.GlassValue(next); ok {
-			if hasLastGlass && g == lastGlass {
-				return
-			}
-			lastGlass = g
-			hasLastGlass = true
-		} else {
-			hasLastGlass = false
-		}
-		b.surface.restore = next
+		b.surface.restore = liquidglass.PreserveInteraction(b.liquidLook(t, over).material, b.surface.restore)
 		if !b.surface.custom.Peek() {
 			el.Material(b.surface.restore)
 		}
@@ -937,7 +923,7 @@ func (b *Button) repaintSurface() {
 	}
 }
 
-func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
+func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -964,10 +950,6 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 		return b.materialTint(lk.material, t, false)
 	}
 
-	var lastGlass glass.Glass
-	var hasLastGlass bool
-	var lastSkin skin
-	hasLastSkin := false
 	var lastBlur float32
 	hasLastBlur := false
 	ui.Effect(func() {
@@ -975,15 +957,13 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 		sk := b.cfg.resolveSkin()
 		b.cfg.isStrong()
 		if sk == skinSolid {
-			hasLastGlass = false
 			blur := float32(0)
 			if blurs(b.cfg.variant) {
 				blur = t.ControlBlur
 			}
-			if hasLastSkin && lastSkin == sk && hasLastBlur && lastBlur == blur {
+			if hasLastBlur && lastBlur == blur {
 				return
 			}
-			lastSkin, hasLastSkin = sk, true
 			lastBlur, hasLastBlur = blur, true
 			if blur > 0 {
 				b.surface.restore = glass.Blur{Radius: blur}
@@ -997,18 +977,7 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 			return
 		}
 		hasLastBlur = false
-		next := liquidglass.PreserveInteraction(b.liquidLook(t, false).material, b.surface.restore)
-		if g, ok := face.GlassValue(next); ok {
-			if hasLastSkin && lastSkin == sk && hasLastGlass && g == lastGlass {
-				return
-			}
-			lastGlass = g
-			hasLastGlass = true
-		} else {
-			hasLastGlass = false
-		}
-		lastSkin, hasLastSkin = sk, true
-		b.surface.restore = next
+		b.surface.restore = liquidglass.PreserveInteraction(b.liquidLook(t, false).material, b.surface.restore)
 		if !b.surface.custom.Peek() {
 			el.Material(b.surface.restore)
 		}
@@ -1283,7 +1252,7 @@ func (b *Button) focusRing(el ui.Element, focus *ui.Animated) {
 	})
 }
 
-func (b *Button) content(m metrics, hover *ui.Signal[bool]) {
+func (b *Button) content(m metrics, hover ui.Reader[bool]) {
 	row := ui.Row().Style(sty.Gap(m.gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Opacity(b.opacity.Get))
 	b.contentRow = row
 	if !m.square {

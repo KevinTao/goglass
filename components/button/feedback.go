@@ -27,32 +27,18 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
 }
 
-func (cfg config) readFeedback() feedback.Policy {
-	return feedback.Read(cfg.feedbackSource)
-}
-
-func (cfg config) isInteractive() bool {
-	if cfg.disabled != nil && cfg.disabled() {
-		return false
-	}
-	if cfg.loading != nil && cfg.loading() {
-		return false
-	}
-	return true
-}
-
 func (cfg config) resolveFeedback(c *ui.Context, allowed bool) feedback.Result {
-	normal, ceiling := feedback.Strong, feedback.Strong
+	level := feedback.Strong
 	if cfg.variant == Link {
-		normal, ceiling = feedback.Weak, feedback.Weak
+		level = feedback.Weak
 	}
-	return feedback.Resolve(cfg.readFeedback(), normal, ceiling, allowed, c.Preferences())
+	return feedback.Resolve(feedback.Read(cfg.feedbackSource), level, level, allowed, c.Preferences())
 }
 
 // trackButtonHover wires pointer-following localized hover light (merged with
 // press glow via glow.MergeHoverLight) and 50ms dwell dual-axis hover swell
 // for standalone pane buttons.
-func (b *Button) trackButtonHover(el ui.Element, rawHover *ui.Signal[bool]) (
+func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resolvedFeedback ui.Reader[feedback.Result]) (
 	getGlow func() glow.Sample,
 	scaleX func() float32,
 	scaleY func() float32,
@@ -68,7 +54,7 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover *ui.Signal[bool]) (
 	sx := ui.NewAnimated(1, btnHoverSwellX)
 	sy := ui.NewAnimated(1, btnHoverSwellY)
 	located := false
-	lastRes := b.cfg.resolveFeedback(c, b.cfg.isInteractive())
+	lastRes := resolvedFeedback.Peek()
 
 	el.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Button != 0 {
@@ -109,7 +95,7 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover *ui.Signal[bool]) (
 	ui.Effect(func() {
 		over := rawHover.Get()
 		isDown := pressed.Get()
-		res := b.cfg.resolveFeedback(c, b.cfg.isInteractive())
+		res := resolvedFeedback.Get()
 		if over {
 			lastRes = res
 		}
@@ -130,7 +116,9 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover *ui.Signal[bool]) (
 			}
 		}
 
-		eligible := over && !isDown && res.Hover == feedback.Strong && !res.Static && b.cfg.pressScale >= 1
+		// An attached morph positions its panel from the displayed bounds.
+		// Let it own the surface without a second hover scale on the anchor.
+		eligible := over && !isDown && !b.surface.custom.Get() && res.Hover == feedback.Strong && !res.Static && b.cfg.pressScale >= 1
 		if eligible {
 			lb := el.LayoutBounds()
 			tx := float32(1.04)
@@ -169,7 +157,7 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover *ui.Signal[bool]) (
 		h := hoverAmt.Peek()
 		res := lastRes
 		if over {
-			res = b.cfg.resolveFeedback(c, b.cfg.isInteractive())
+			res = resolvedFeedback.Peek()
 		}
 		pt := res.Paint(h, located)
 		if b.cfg.variant == Glass {

@@ -245,7 +245,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		} else {
 			isSolid = true
 			prevMat = nil
-			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
+			face.ApplyThemedPane(el, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
 		}
 		el.Repaint()
 	})

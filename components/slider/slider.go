@@ -524,7 +524,10 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	hoverSY := ui.NewAnimated(1, hoverSwellIn)
 	located := false
 	wasNear := false
-	lastRes := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+	resolvedFeedback := ui.NewMemo(func() feedback.Result {
+		return feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+	})
+	lastRes := resolvedFeedback.Peek()
 	fade := ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
@@ -576,7 +579,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		cx := m.pad + trackW*clamp(frac.Peek(), 0, 1)
 		rest := ui.Rect{X: cx - m.knobW/2, Y: sz.Height/2 - m.knobH/2, W: m.knobW, H: m.knobH}
 		wasNear = nearThumb(x, y, rest, wasNear)
-		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		res := resolvedFeedback.Peek()
 		over := hoverOver.Peek()
 		eligible := over && wasNear && !held.Peek() && res.Hover == feedback.Strong && !res.Static
 		dwell.Clear()
@@ -588,7 +591,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	ui.Effect(func() {
 		isHeld := held.Get()
 		over := hoverOver.Get()
-		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		res := resolvedFeedback.Get()
 		if over {
 			lastRes = res
 		}
@@ -627,7 +630,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	ui.Effect(func() {
 		frac.Get()
 		w := max(size.Get().Width-2*m.pad, 0)
-		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		res := resolvedFeedback.Get()
 		if c.Preferences().ReduceMotion || res.Gain == 0 {
 			if flexStretch.Peek() != 0 || flexStretch.Target() != 0 {
 				flexStretch.Jump(0)
@@ -652,7 +655,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		fromRight = c.Direction() == ui.RightToLeft
 		isHeld := held.Get()
 		over := hoverOver.Get()
-		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		res := resolvedFeedback.Get()
 		h := hoverAmt.Get()
 		if h <= 0.004 && !over {
 			located = false

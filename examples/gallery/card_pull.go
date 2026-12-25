@@ -51,6 +51,10 @@ func (s *cardPullDemo) Seek(p float64) {
 
 var pullDragOptions = ui.DraggableOptions{Bounds: &ui.Rect{}, Rigid: true}
 
+// The large transfer panel and its handle should follow a short drag by
+// the same visible distance, even when the scene is scaled down.
+var pullFollow = follow.Options{Max: 4}
+
 var pullPeople = [...]struct {
 	name, initials string
 	color          sty.Color
@@ -69,7 +73,9 @@ func (app *demo) cardPullPage(c *ui.Context) {
 	layout := ui.Row
 	if width < 920 {
 		layout = ui.Column
-		height -= 40
+		// Both the gallery switches and the demo controls wrap to a second
+		// row. Keep the bottom trigger inside the scroll viewport.
+		height -= 80
 	}
 	layout().Style(sty.AlignSelf(sty.Center), sty.Align(sty.Center), sty.Gap(12)).Children(func() {
 		tabs.New(s.shape, tabs.Labels("Long", "Short", "Circle"),
@@ -81,7 +87,7 @@ func (app *demo) cardPullPage(c *ui.Context) {
 				append(app.tabOptions(), tabs.Name("Playback speed"), tabs.SM, tabs.Equal(true))...).Style(sty.Width(156))
 		})
 	})
-	scale := min(1, max(.72, (height-294)/pullSize))
+	scale := min(1, max(.6, (height-294)/pullSize))
 	ui.Box().Style(sty.AlignSelf(sty.Center), sty.Width(pullSize*scale), sty.Height(pullSize*scale)).Children(func() {
 		ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(pullSize), sty.Height(pullSize), sty.Origin(0, 0), sty.ScaleX(scale), sty.ScaleY(scale)).Children(func() { app.pullScene(c) })
 	})
@@ -112,7 +118,7 @@ func (app *demo) pullScene(c *ui.Context) {
 		}
 		return sty.Of(sty.Left(bar.X), sty.Top(bar.Y), sty.Width(bar.W), sty.Height(bar.H), sty.Shadow(shadow))
 	}), sty.When(trigger.FocusVisible, sty.BorderWidth(2), sty.BorderColor(sty.Palette.Focus)))
-	follow.Apply(c, trigger, trigger, follow.Options{Max: 1.8})
+	follow.Apply(c, trigger, trigger, pullFollow)
 	light := glow.Track(trigger)
 	trigger.Draw(func(p *ui.Painter, r ui.Rect) {
 		v := pose.Get()
@@ -249,7 +255,7 @@ func (app *demo) pullContacts(c *ui.Context, surface *ui.Memo[morph.DropSurface]
 		return sty.Of(sty.Left(p.X), sty.Top(p.Y), sty.Width(p.W), sty.Height(p.H), sty.Radius(v.Radius), sty.Shadow(shadow))
 	})).Role(ui.RoleGroup).Label("Transfer panel").IgnoreInput(inert).AccessHidden(inert)
 	pane.Draggable(nil, pullDragOptions)
-	follow.Apply(c, pane, pane, follow.Options{Max: 1.8})
+	follow.Apply(c, pane, pane, pullFollow)
 	light := glow.Track(pane)
 	ui.Effect(func() { pose(); surface.Get(); pane.Repaint() })
 	pane.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -279,7 +285,7 @@ func (app *demo) pullContacts(c *ui.Context, surface *ui.Memo[morph.DropSurface]
 				row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.Height(43), sty.Radius(13), sty.Padding(0, 6), sty.Align(sty.Center), sty.Gap(10)).Label(person.name).Style(sty.Cursor(sty.CursorPointer))
 				// A drag on the list moves the panel. A click still selects the row.
 				row.Draggable(nil, pullDragOptions)
-				follow.Apply(c, pane, row, follow.Options{Max: 1.8})
+				follow.Apply(c, pane, row, pullFollow)
 				row.OnClick(func() { s.recipient.Set(i + 1) })
 				selected := func() bool { return s.recipient.Get() == i+1 }
 				row.Role(ui.RoleRadio).Checked(selected).Style(sty.When(selected, sty.Background(galleryState)), sty.Hover(sty.Background(galleryState)))

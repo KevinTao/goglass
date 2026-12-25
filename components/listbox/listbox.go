@@ -1122,7 +1122,7 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		} else {
 			solid = true
 			prevMat = nil
-			face.ApplyThemedPaneFrom(hdr, readTheme, func(t theme.Theme) (float32, sty.Color) {
+			face.ApplyThemedPane(hdr, func(t theme.Theme) (float32, sty.Color) {
 				if reduceTrans {
 					return 0, t.Panel
 				}
@@ -1169,7 +1169,7 @@ func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() the
 			root.Material(mat)
 		} else {
 			solid = true
-			face.ApplyThemedPaneFrom(root, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Panel })
+			face.ApplyThemedPane(root, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Panel })
 		}
 		root.Repaint()
 	})

@@ -132,9 +132,6 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 
 	paintSolid := func(p *ui.Painter, r ui.Rect) {
 		t := theme.FromUI(p.Theme())
-		if !c.WindowActive().Peek() {
-			t = ui.Untrack(readTheme)
-		}
 		accent := statusColor(status, t)
 		fill := t.Control
 		if p.Preferences().ReduceTransparency {
@@ -152,8 +149,6 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 	switch cfg.skin {
 	case skinLiquid, skinLens:
 		el.Material(themedSurfaceMaterial{
-			c:          c,
-			readTheme:  readTheme,
 			status:     status,
 			lens:       cfg.skin == skinLens,
 			paintSolid: paintSolid,
@@ -177,8 +172,6 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 }
 
 type themedSurfaceMaterial struct {
-	c          *ui.Context
-	readTheme  func() theme.Theme
 	status     Status
 	lens       bool
 	paintSolid func(p *ui.Painter, r ui.Rect)
@@ -190,9 +183,6 @@ func (m themedSurfaceMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]
 		return
 	}
 	t := theme.FromUI(p.Theme())
-	if !m.c.WindowActive().Peek() {
-		t = ui.Untrack(m.readTheme)
-	}
 	tint := statusColor(m.status, t).Alpha(0.10)
 	if m.lens {
 		liquid.Material{

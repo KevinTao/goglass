@@ -920,6 +920,9 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 	el.Style(sty.TextColor(fg(80).Get))
 	drawIcon := func() {
 		icon := ui.Icon(n.item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+		if n.item.DisabledFunc == nil && n.item.Disabled {
+			return
+		}
 		grown := ui.AnimateTo(func() float32 {
 			if disabledFn() {
 				return 1

@@ -44,7 +44,7 @@
 
 ## Installation
 
-Requires **Go 1.27.4+** and [mygo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14).
+Requires **Go 1.27.4+** and [mygo v1.0.0-beta.16](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16).
 
 ```bash
 go get github.com/kevintao/goglass

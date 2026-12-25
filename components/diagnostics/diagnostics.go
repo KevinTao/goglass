@@ -53,7 +53,8 @@ func SiteChecks(title, checked string, content func()) ui.Element {
 					ui.Text(title).Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 				}
 				if checked != "" {
-					ui.Text(checked).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Role(ui.RoleStatus)
+					// Keep the check time aligned as the digits and theme change.
+					ui.Text(checked).Style(sty.FontSize(12), sty.FontFeatures("tnum, calt=0"), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Role(ui.RoleStatus)
 				}
 			})
 		}

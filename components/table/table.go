@@ -378,7 +378,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 		} else {
 			isSolid = true
 			prevMat = nil
-			face.ApplyThemedPaneFrom(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+			face.ApplyThemedPane(el, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
 		}
 		el.Repaint()
 	})

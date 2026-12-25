@@ -48,10 +48,15 @@ All UI components live in `components/<name>` and should follow these shared pat
 5. **Gallery & Tests**
    - Add unit tests using `ui.NewTester` covering Light/Dark themes, all three faces, edge values, interactions, and accessibility roles.
    - Add a showcase section to `examples/gallery` (both in `overview` and as a dedicated page) and cover it in `examples/gallery/gallery_test.go`.
+6. **Reactivity**
+   - Derive values with `ui.NewMemo`. Write signals only in event handlers or the apply callback of `ui.Watch`.
+   - Read live values in bindings or tracked computations. Reserve `Peek()` and `ui.Untrack` for intentional snapshots.
+   - Check that each Watch or Effect reads a relevant signal on its first run, including when options are omitted or constant. Skip animations with fixed targets. See [the component guide, section 7.4](COMPONENT_GUIDE.md#74-mygo-响应式读写规则).
 
 ## Pull Request Checklist
 
 - [ ] `go test ./...` passes cleanly.
 - [ ] `go vet ./...` reports no issues.
+- [ ] Reactivity tests verify live updates and report no entries in `tt.Untracked()`, `tt.OwnedWrites()` or `tt.StaticEffects()` after mounting and interaction. See [section 10.1 for examples and a focused test command](COMPONENT_GUIDE.md#101-响应式回归检查).
 - [ ] New or modified components follow the `Solid` / `Liquid` / `Lens` + `ReduceMotion` / `ReduceTransparency` conventions.
 - [ ] Gallery example and `README.md` are updated if you added a component or changed public APIs.

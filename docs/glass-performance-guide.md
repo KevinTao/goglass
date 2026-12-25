@@ -98,7 +98,7 @@ c.SetThemes(fastLight.UI(), fastDark.UI())
 ```
 
 ### 5. Switch Themes In Place Without Remounting Glass Subtrees
-All 49 GoGlass components support MyGo v1.0 in-place reactive theme switching and automatically preserve interaction states (`liquid.PreserveInteraction` and `face.GlassValue`):
+All 49 components support in-place theme changes. MyGo updates interactive Glass on the same element through `UpdateMaterial`. GoGlass retains Lens animations with `liquid.PreserveInteraction`.
 - **Do**: drive theme changes with `c.SetTheme(...)`, `c.SetThemes(...)`, or reactive `ui.Themed(themeSignal)` rather than rebuilding entire views inside `ui.Dynamic`.
 - **Custom `LiquidWith` factories**: keep callbacks pure and return fresh material parameters for `t theme.Theme`; components automatically preserve per-control interaction animation state. Never share a single `WithInteraction()` material instance across multiple controls.
 

@@ -98,7 +98,7 @@ c.SetThemes(fastLight.UI(), fastDark.UI())
 ```
 
 ### 5. 原地响应式换肤，避免整树重建玻璃组件
-GoGlass 全部 49 个组件均已支持 MyGo v1.0 原地响应式主题切换，并内置了交互动画与材质缓存复用（`liquid.PreserveInteraction` 与 `face.GlassValue`）：
+GoGlass 的 49 个组件均支持原地换肤。MyGo 通过 `UpdateMaterial` 保留同一元素的 Glass 交互动画。Lens 继续使用 `liquid.PreserveInteraction`。
 - **推荐**：直接通过 `c.SetTheme(...)`、`c.SetThemes(...)` 或响应式 `ui.Themed(themeSignal)` 切换主题，避免在顶层用 `ui.Dynamic` 销毁并重建整棵组件树。
 - **自定义材质（`LiquidWith`）**：材质工厂应保持轻量、无副作用；只需按 `t theme.Theme` 返回新的 `liquid.Material` / `glass.Glass` 参数，组件会自动复用交互动画状态，切勿在不同控件实例间共享同一个已调用 `WithInteraction()` 的材质指针。
 

@@ -152,3 +152,57 @@ func TestGlassHandoffConvergesToRest(t *testing.T) {
 		})
 	}
 }
+
+// A control retinted during a press must match a control that started with
+// the target tint at both the same animation time and the end of the press.
+func TestLiquidTintKeepsMotion(t *testing.T) {
+	for _, name := range []string{"button", "dynamic-button", "checkbox", "radio"} {
+		t.Run(name, func(t *testing.T) {
+			from, to := theme.Light(), theme.Light()
+			from.Primary, from.Progress = sty.RGB(220, 40, 20), sty.RGB(220, 40, 20)
+			to.Primary, to.Progress = sty.RGB(20, 60, 230), sty.RGB(20, 60, 230)
+			render := func(initial, target theme.Theme) ([]byte, []byte) {
+				local := ui.NewSignal(initial.UI())
+				var el ui.Element
+				tt := ui.NewTester(func() {
+					ui.Themed(local).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Start), sty.Padding(18)).Children(func() {
+						switch name {
+						case "button":
+							el = button.New("Go", button.Primary, button.Liquid(true)).Element
+						case "dynamic-button":
+							el = button.New("Go", button.Primary, button.Liquid(ui.NewSignal(true))).Element
+						case "checkbox":
+							el = checkbox.New(ui.NewSignal(true), checkbox.Liquid(true)).Element
+						case "radio":
+							el = radio.New(ui.NewSignal(0), []radio.Item{{Label: "Alpha"}}, radio.Liquid(true)).Element
+						}
+					})
+				}, 200, 90)
+				defer tt.Close()
+				tt.SetScale(2)
+				tt.Advance(time.Second)
+				r := el.Bounds()
+				pos := ui.Point{X: r.X + 10, Y: r.Y + r.H/2}
+				tt.MoveTo(pos)
+				tt.Advance(time.Second)
+				tt.Press(pos, 0)
+				tt.Advance(16 * time.Millisecond)
+				local.Set(target.UI())
+				tt.Frame()
+				mid := bytes.Clone(tt.Image().Pix)
+				tt.Advance(time.Second)
+				return mid, bytes.Clone(tt.Image().Pix)
+			}
+			wantMid, wantEnd := render(to, to)
+			_, oldEnd := render(from, from)
+			if bytes.Equal(wantMid, wantEnd) || bytes.Equal(wantEnd, oldEnd) {
+				t.Fatal("control did not exercise both motion and tint")
+			}
+			mid, end := render(from, to)
+			if !bytes.Equal(mid, wantMid) || !bytes.Equal(end, wantEnd) {
+				t.Fatalf("retint changed animation or final color: mid matches %v, settled matches %v",
+					bytes.Equal(mid, wantMid), bytes.Equal(end, wantEnd))
+			}
+		})
+	}
+}

@@ -1,19 +1,17 @@
 # MyGo 上游问题与修复建议
 
-本文记录 GoGlass 在 MyGo `v1.0.0-beta.14` 上遇到的四项限制。复核基于 [Go 模块对应的提交][version]，使用 `GOWORK=off` 和 MyGo Tester 软件渲染。四项均有只依赖 MyGo 和 Go 标准库的复现用例。下文的新增接口均为建议，尚未在上游实现或验证。
+GoGlass 当前依赖 [MyGo v1.0.0-beta.16](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.16)。四项上游改动中，两项已发布并接入，两项由维护者标记为 `post-1.0`。主题提案见 [#4276](https://github.com/egoist/mygo/issues/4276)。
 
-## 处理顺序与难度
+## 版本状态与难度
 
-建议先讨论元素主题读取和令牌继承，两者可以分别提交。材质更新与合成层刷新可独立处理。难度根据改动范围、兼容风险和测试成本估计，优先级反映对 GoGlass 的影响。
+| 编号 | 上游 PR | 优先级 | 难度 | GoGlass 当前处理 |
+|---|---|---|---|---|
+| MG-01 | [#4277 Element.Theme](https://github.com/egoist/mygo/pull/4277) | P1 | 高 | 等待上游。保留 `Track` / `TrackUI` 主树及浮层探针，首帧布局仍可能滞后 |
+| MG-02 | [#4278 ThemeKey](https://github.com/egoist/mygo/pull/4278) | P1 | 中 | 已接入。自定义令牌保存在主题内，移除指针注册表和失活猜测 |
+| MG-03 | [#4279 Glass](https://github.com/egoist/mygo/pull/4279) | P2 | 中 | 已接入。兼容的 Glass 参数原地更新，保留独立的 Lens 动画状态 |
+| MG-04 | [#4281 InvalidateContent](https://github.com/egoist/mygo/pull/4281) | P2 | 中低 | 等待上游。Button 保留私有内容行失效处理，保护外部 Draw 和 Material |
 
-| 编号 | 场景 | 类型 | 优先级 | 预计难度 | GoGlass 当前处理 |
-|---|---|---|---|---|---|
-| MG-01 | 局部主题切换后绑定与绘制不一致 | 响应式 API 缺口 | P1 | 高 | 绘制探针能覆盖部分场景，首帧和裁剪场景仍有限制 |
-| MG-02 | 窗口失活等主题派生操作导致外部令牌查找失败 | 主题扩展 API 缺口 | P1 | 中 | 缓存当前作用域的令牌，无法可靠识别所有派生副本 |
-| MG-03 | MyGo Glass 在按压或悬停期间改变 Tint 时跳变 | 材质更新时丢失动画状态 | P2 | 中 | 等值参数跳过重新挂载，真实参数变化仍可能跳变 |
-| MG-04 | 半透明合成组的根元素调用 Repaint 后仍显示旧像素 | 缓存内容刷新能力与文档边界 | P2 | 中低 | Button 通过私有子节点使父层内容失效 |
-
-**归属边界**　Gallery 侧栏布局、自定义 `liquid.Material` 的状态复用、Button 覆盖外部材质和 Gauge 未绑定读取均可在 GoGlass 侧处理，见[本项目待办](mygo-theme-review.zh-CN.md#5-全面复核待办)。页面矩阵中偶发的 14 个差异像素尚未定位，暂不归因于 MyGo。
+以下原因分析及旧实现链接以 [beta.14][version] 为基线。当前 GoGlass 验收记录见[响应式主题清单](mygo-theme-review.zh-CN.md#4-验收与复现)。所有上游版本验证均使用 `GOWORK=off`，避免同级 MyGo 开发分支覆盖发布依赖。
 
 ## MG-01　绑定缺少元素级的响应式主题读取
 
@@ -34,10 +32,10 @@
 
 [Context.Theme][ctx] 订阅窗口的 `themeSig`，在构建子树时还能从当前父节点查找局部主题。稍后运行的绑定没有保存所属元素的身份。[Themed][themed] 在局部信号变化时更新子树和相关浮层的样式、布局及绘制标记，未给任意读取 `c.Theme()` 的闭包建立局部依赖。[绘制阶段][paint] 则沿当前子树切换主题，因此两者可能分离。
 
-GoGlass 的 [Track 和 TrackUI](../theme/theme.go#L365) 用探针的 Draw 回调同步信号，带来两种不同的后果。
+GoGlass 的 [Track 和 TrackUI](../theme/theme.go#L319) 用探针的 Draw 回调同步信号。早期只在主树挂载探针时有两种风险。
 
 - **首帧滞后。** 局部切换时布局已经完成，实测首帧宽度仍为 40，下一帧才达到 120。
-- **持续漏更新。** 零尺寸探针可能被[可见性裁剪][cull]跳过。滚动容器内的可见内容已经使用深色，两个读取器在稳定帧仍可能返回浅色。裁剪本身是渲染优化，应该避免让主题订阅依赖探针是否被画到。
+- **持续漏更新。** 零尺寸探针可能被[可见性裁剪][cull]跳过。滚动容器内的可见内容已经使用深色，两个读取器在稳定帧仍可能返回浅色。当前 GoGlass 另挂载一个浮层探针，已通过裁剪及深滚动回归。首帧布局仍需等待上游接口。
 
 ### 推荐修复与难度
 
@@ -67,15 +65,15 @@ GoGlass 的 [Track 和 TrackUI](../theme/theme.go#L365) 用探针的 Draw 回调
 | 失活 | 否 | 否 | 0 |
 | 再次激活 | 是 | 是 | 26 |
 
-0 是外部映射未命中的零值。另一个 GoGlass 复现是失活期间从自定义主题 A 切到 B，二者的 MyGo 基础字段相同，扩展圆角分别为 3 和 6。探针沿用 A 的 3，重新激活后才读到 6。
+0 是外部映射未命中的零值。旧版 GoGlass 还存在以下问题。失活期间从自定义主题 A 切到 B，二者的 MyGo 基础字段相同，扩展圆角分别为 3 和 6。探针沿用 A 的 3，重新激活后才读到 6。
 
 ### 原因
 
 [drawnTheme、drawnScoped 和 dimmed][dim] 在失活且设置了 `InactiveAccent` 时复制主题并调整强调色与选区颜色。[WithAccent 和 WithPreferences][derive] 也会生成副本。指针变化使外部注册表失去关联，按基础字段比较又无法区分具有不同扩展数据的主题。即使实现 MG-01，得到正确的派生主题指针仍不能恢复这些数据。
 
-### 推荐修复与难度
+### 已发布方案与难度
 
-提供类型安全、身份独立的键，让派生主题携带扩展数据。建议在 `ui` 包提供以下接口。
+提供类型安全、身份独立的键，让派生主题携带扩展数据。`ui` 包已提供以下接口。
 
 ```go
 func NewThemeKey[T any]() *ThemeKey[T]
@@ -87,13 +85,13 @@ func (k *ThemeKey[T]) Lookup(t *Theme) (T, bool)
 - 键按独立身份区分，同类型的两个键也能共存。未命中返回零值和 false。明确引用类型值的不可变约定，避免隐式深拷贝用户数据。
 - 审查偏好反复应用、撤销及失活副本缓存路径，确保派生后覆写键只影响新主题。
 
-**难度中。** 复制主题时保留一个指针相对直接，主要成本在公共 API 设计、键身份、派生链和内存生命周期。GoGlass 可继续使用[作用域内缓存](../theme/theme.go#L390)，应避免全局扫描相似主题。
+**难度中。** 复制主题时保留一个指针相对直接，主要成本在公共 API 设计、键身份、派生链和内存生命周期。[GoGlass 实现](../theme/theme.go)对自定义主题调用 `tokensKey.With`，`FromUI` 通过同一个键读取。普通明暗主题无须分配扩展表。
 
-**验收**
+**验收**　beta.16 的 `TestThemeKeyCopies` 和 `TestThemeKeyWindowAndScope` 均已通过。
 
-- [ ] 使用同一键读取时，激活、失活、再激活均为 26，失活强调色仍正常变化。
-- [ ] 失活期间切换 A → B 立即得到 6。两个相同基础色的局部主题互不污染。
-- [ ] 覆盖 `WithAccent`、多次 `WithPreferences`、同类型多键、缺失键和派生主题覆写，原主题保持不变。
+- [x] 使用同一键读取时，激活、失活、再激活均为 26，失活强调色仍正常变化。
+- [x] 失活期间切换 A → B 立即得到 6。两个相同基础色的局部主题互不污染。
+- [x] 覆盖 `WithAccent`、多次 `WithPreferences`、同类型多键、缺失键和派生主题覆写，原主题保持不变。
 
 ## MG-03　交互式 Glass 更新 Tint 时动画跳到目标值
 
@@ -103,16 +101,16 @@ func (k *ThemeKey[T]) Lookup(t *Theme) (T, bool)
 
 [Material 和 MaterialFunc][material] 设置新值时会执行 `attach`。[Glass.AttachMaterial][attach] 给交互材质分配新的私有 `interactive` 对象，原有的 `grow`、`hover` 动画状态随之丢失。[tween.at][tween] 首次采样直接采用目标值，所以按压中途换色会跳到完全按下的位置。即使控件保留了焦点和按压事件，视觉运动仍会中断。
 
-### 推荐修复与难度
+### 已发布方案与难度
 
-优先在 MyGo 的 `plugins/glass` 提供一次挂载、可更新 Tint 的交互材质。让每个元素保有自己的动画状态，只在参数变化时更新外观并请求绘制。若希望 `MaterialFunc` 自动支持，可在材质挂载路径提供可选的更新机制，允许旧实例接收兼容的新参数。切换材质类型、关闭交互、卸载或更换元素时明确重置规则。
+已挂载材质可以实现可选方法 `UpdateMaterial(el ui.Element, next ui.Material) bool`。返回 true 时保留当前实例并重新绘制。切换材质类型、关闭交互或切换 Native 时重新挂载。系统玻璃的同一节点更新原有位置记录。
 
-**难度中。** 仅在插件内更新 Tint 的改动较集中。若改通用材质协议，还需处理第三方材质兼容性和系统原生玻璃配置同步。GoGlass 已通过 [GlassValue](../internal/face/face.go#L272) 跳过等值更新。真实 Tint 改变时仍需更新材质。GoGlass 自有 Lens 的交互对象由组件库控制，另行修复。
+**难度中。** 仅在插件内更新 Tint 的改动较集中。若改通用材质协议，还需处理第三方材质兼容性和系统原生玻璃配置同步。[内置 Liquid](../internal/face/liquid.go) 将更新转交给 MyGo 的交互实例，保留内缘绘制。Button、Checkbox、Radio 已移除 Glass 参数缓存。GoGlass 自有 Lens 仍由 `liquid.PreserveInteraction` 保持状态。
 
-**验收**
+**验收**　beta.16 的 `TestInteractiveGlassTint` 和 `TestInteractiveGlassUpdateBoundaries` 均已通过。
 
-- [ ] 对照同一时刻、同一目标色，按下、悬停和释放中途改变 Tint，动画进度连续，稳定帧颜色正确。使用新 API 时同步改写附录用例。
-- [ ] 两个元素使用相同配置时互不影响。开启 ReduceMotion 后仍直接到达目标，卸载后不保留动画状态。
+- [x] 对照同一时刻、同一目标色，按下、悬停和释放中途改变 Tint，动画进度连续，稳定帧颜色正确。附录原用例可直接验证此次修复。
+- [x] 两个元素使用相同配置时互不影响。开启 ReduceMotion 后仍直接到达目标，材质类型或渲染方式改变时重新挂载。
 
 ## MG-04　半透明合成组复用旧内容，根元素 Repaint 不重跑 Draw
 
@@ -139,7 +137,7 @@ func (k *ThemeKey[T]) Lookup(t *Theme) (T, bool)
 
 **难度中低。** 增加显式入口可以复用现有机制。若直接修改所有 `dirtyRedraw` 的行为，可能引发合成动画每帧重录整层，需额外评估性能和现有 Cache 契约。
 
-GoGlass 当前保留 [Button 私有内容行失效逻辑](../components/button/button.go#L723)。不要用根元素 `el.Material(nil)` 或重设根 Draw 代替，它们可能覆盖调用方配置。另一处模糊材质更新覆盖外部材质的问题由 GoGlass 自行处理。
+GoGlass 当前保留 [Button 私有内容行失效逻辑](../components/button/button.go#L917)。不要用根元素 `el.Material(nil)` 或重设根 Draw 代替，它们可能覆盖调用方配置。仅当默认模糊半径改变时才更新 Solid 材质。
 
 **验收**
 
@@ -157,7 +155,7 @@ GOWORK=off go mod edit -require=github.com/egoist/mygo@v1.0.0-beta.14
 GOWORK=off go test -mod=mod -count=1 -v .
 ```
 
-以下测试记录当前版本的行为。请查看日志中的观测值，测试进程返回 PASS 仅表示复现代码运行完成。修复后建议将各节验收条件改成断言。
+切换到 beta.16 复测时，将上方依赖版本改为 `v1.0.0-beta.16`。请查看日志中的观测值，测试进程返回 PASS 仅表示复现代码运行完成。修复后建议将各节验收条件改成断言。
 
 ```go
 package themeprobe
@@ -224,10 +222,18 @@ func TestGroupRepaint(t *testing.T) {
 }
 ```
 
-复核输出节选如下。
+以下为 beta.14 的复核输出。
 
 ```text
 TestGlassTint     midEqual=false settledEqual=true
+TestGroupRepaint  alpha=1 calls=1 changed=true
+TestGroupRepaint  alpha=0.5 calls=0 changed=false
+```
+
+使用 beta.16 发布模块复测，Glass 的中间帧和稳定帧均已一致。半透明合成组的根元素仍未重画，因此继续保留 MG-04 的私有行处理。
+
+```text
+TestGlassTint     midEqual=true settledEqual=true
 TestGroupRepaint  alpha=1 calls=1 changed=true
 TestGroupRepaint  alpha=0.5 calls=0 changed=false
 ```

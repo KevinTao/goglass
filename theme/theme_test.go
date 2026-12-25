@@ -421,3 +421,62 @@ func TestTrackScopedAndInactive(t *testing.T) {
 		}
 	})
 }
+
+func TestFromUIDerivedThemes(t *testing.T) {
+	// A library using the same value type still owns an independent key.
+	other := ui.NewThemeKey[Theme]()
+	for _, base := range []Theme{Light(), Dark()} {
+		custom := base
+		custom.ControlRadius, custom.Blur = 3, 7
+		original := custom.UI()
+		copy := *original
+		accent := original.WithAccent(sty.RGB(50, 70, 90))
+		prefs := accent.WithPreferences(ui.Preferences{HighContrast: true, TextScale: 1.5})
+		for _, u := range []*ui.Theme{&copy, accent, prefs, prefs.WithPreferences(ui.Preferences{}), other.With(original, base)} {
+			if got := FromUI(u); got != custom {
+				t.Fatalf("lost tokens on derived theme: radius %v blur %v", got.ControlRadius, got.Blur)
+			}
+		}
+		if FromUI(other.With(base.UI(), custom)) != base {
+			t.Fatal("another key overrode the built-in appearance")
+		}
+	}
+}
+
+func TestInactiveScopeReplacesTokens(t *testing.T) {
+	// All three themes have identical built-in fields. Only GoGlass tokens differ.
+	a, b := Light(), Light()
+	a.ControlRadius, b.ControlRadius = 3, 6
+	local := ui.NewSignal(a.UI())
+	var read func() Theme
+	var painted *ui.Theme
+	var mounts int
+	tt := ui.NewTester(func() {
+		ui.Themed(local).Children(func() {
+			mounts++
+			read = Track(ui.Current())
+			ui.Box().Style(sty.Width(20), sty.Height(20)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				painted = p.Theme()
+			})
+		})
+	}, 120, 80)
+	defer tt.Close()
+	tt.SetWindowActive(false)
+	for _, want := range []Theme{a, b, Light(), a} {
+		u := want.UI()
+		local.Set(u)
+		tt.Frame()
+		if painted == nil || painted == u || painted.Accent != u.InactiveAccent {
+			t.Fatal("expected the painter to receive a dimmed copy")
+		}
+		if FromUI(painted) != want || read() != want || mounts != 1 {
+			t.Fatalf("inactive radius: painted %v tracked %v want %v, mounts %d",
+				FromUI(painted).ControlRadius, read().ControlRadius, want.ControlRadius, mounts)
+		}
+	}
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if FromUI(painted) != a || read() != a || mounts != 1 {
+		t.Fatal("lost the last scoped theme on reactivation")
+	}
+}

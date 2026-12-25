@@ -98,7 +98,7 @@ c.SetThemes(fastLight.UI(), fastDark.UI())
 ```
 
 ### 5. ツリーを再構築せずインプレースでテーマを切り替える
-GoGlass の全 49 コンポーネントは MyGo v1.0 のインプレース・リアクティブテーマ切替に対応しており、押下・ホバーのインタラクション状態も自動保持されます（`liquid.PreserveInteraction` / `face.GlassValue`）：
+GoGlass の全 49 コンポーネントはテーマをその場で切り替えられます。MyGo は `UpdateMaterial` で同じ要素の Glass のアニメーションを維持します。Lens は引き続き `liquid.PreserveInteraction` を使用します。
 - **推奨**：`c.SetTheme(...)`、`c.SetThemes(...)`、またはリアクティブな `ui.Themed(themeSignal)` を使い、`ui.Dynamic` でビュー全体を破棄・再構築しないでください。
 - **カスタム `LiquidWith` ファクトリ**：副作用のない純粋関数として `t theme.Theme` に応じた新しいマテリアル値を返すだけで、コンポーネント側がインタラクション状態を自動引き継ぎます。`WithInteraction()` 済みの同一インスタンスを複数コントロール間で共有しないでください。
 

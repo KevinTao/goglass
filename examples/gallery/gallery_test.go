@@ -13,6 +13,28 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
+func TestOverviewReactivity(t *testing.T) {
+	app := newDemo()
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+
+	app.feedbackIdx.Set(0)
+	tt.Frame()
+	for _, skin := range []int{skinLiquid, skinLens, skinSolid} {
+		app.skin.Set(skin)
+		tt.Frame()
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+}
+
 // TestGalleryRenderMatrix reuses each mounted gallery across page changes so
 // stale page content and writes during mounting are visible to the tester.
 func TestGalleryRenderMatrix(t *testing.T) {

@@ -332,22 +332,10 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 			}))
 		}
 		var mat ui.Material
-		var lastGlass glass.Glass
-		var hasLastGlass bool
 		ui.Effect(func() {
 			t := readTheme()
 			on := active()
-			next := liquid.PreserveInteraction(boxMaterial(t, cfg, m, tintFor(t), on), mat)
-			if g, ok := face.GlassValue(next); ok {
-				if hasLastGlass && g == lastGlass {
-					return
-				}
-				lastGlass = g
-				hasLastGlass = true
-			} else {
-				hasLastGlass = false
-			}
-			mat = next
+			mat = liquid.PreserveInteraction(boxMaterial(t, cfg, m, tintFor(t), on), mat)
 			box.Material(mat)
 			box.Repaint()
 		})

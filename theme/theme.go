@@ -22,10 +22,6 @@
 package theme
 
 import (
-	"runtime"
-	"sync"
-	"weak"
-
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -302,82 +298,48 @@ func makeDark() Theme {
 	}
 }
 
-// FromUI returns the theme tokens for a *ui.Theme, such as p.Theme() during
-// painting or c.Theme() inside a reactive binding.
+// A single key identifies GoGlass tokens across scopes and MyGo theme copies.
+// The two built-in appearances need no extension table.
+var tokensKey = ui.NewThemeKey[Theme]()
+
+// FromUI returns the GoGlass tokens carried by u, including copies made for
+// preferences, accent changes and inactive windows. Plain MyGo themes use
+// the built-in tokens for their appearance.
 func FromUI(u *ui.Theme) Theme {
-	if u == nil {
-		return Light()
-	}
-	if tokens, ok := lookupCustom(u); ok {
+	if tokens, ok := tokensKey.Lookup(u); ok {
 		return tokens
 	}
-	if u.Dark {
+	if u != nil && u.Dark {
 		return Dark()
 	}
 	return Light()
 }
 
-func lookupCustom(u *ui.Theme) (Theme, bool) {
-	if u == nil {
-		return Theme{}, false
-	}
-	if tokens, ok := customThemes.Load(weak.Make(u)); ok {
-		return tokens.(Theme), true
-	}
-	return Theme{}, false
-}
-
-// sameBaseUITheme reports whether u is a dimmed copy of orig created by mygo
-// when a window becomes inactive (dimmed copies *ui.Theme and only alters
-// Accent, AccentHover, AccentPressed, and Selection).
-func sameBaseUITheme(orig, u *ui.Theme) bool {
-	return orig.Dark == u.Dark &&
-		orig.DisableAutoDimming == u.DisableAutoDimming &&
-		orig.DisabledOpacity == u.DisabledOpacity &&
-		orig.Background == u.Background &&
-		orig.Surface == u.Surface &&
-		orig.SurfaceHover == u.SurfaceHover &&
-		orig.SurfacePressed == u.SurfacePressed &&
-		orig.Border == u.Border &&
-		orig.Text == u.Text &&
-		orig.TextMuted == u.TextMuted &&
-		orig.AccentText == u.AccentText &&
-		orig.InactiveAccent == u.InactiveAccent &&
-		orig.Danger == u.Danger &&
-		orig.Warning == u.Warning &&
-		orig.Success == u.Success &&
-		orig.Focus == u.Focus &&
-		orig.FocusRingWidth == u.FocusRingWidth &&
-		orig.FocusRingOffset == u.FocusRingOffset &&
-		orig.Scrollbar == u.Scrollbar &&
-		orig.Radius == u.Radius &&
-		orig.FontSize == u.FontSize &&
-		orig.Font == u.Font &&
-		orig.Spacing == u.Spacing
-}
-
-// Track returns a reactive reader for the theme in effect at the current
-// element. It observes p.Theme() through an out-of-flow zero-size probe in
-// the current parent, so it stays isolated inside a fixed ui.Themed subtree,
-// follows reactive ui.Themed(signal) updates, and updates in place on window
-// theme changes.
+// Track returns a reactive reader for the current scope's GoGlass tokens.
 func Track(c *ui.Context) func() Theme {
-	initialUI := (*ui.Theme)(nil)
+	return track(c, FromUI)
+}
+
+// TrackUI follows the current scope's MyGo theme, including its spacing.
+func TrackUI(c *ui.Context) func() *ui.Theme {
+	return track(c, func(u *ui.Theme) *ui.Theme { return u })
+}
+
+// Context.Theme only tracks the window after construction. Until MyGo
+// exposes Element.Theme, sample the local scope during paint. The overlay
+// also sees changes when clipping or scrolling hides the inline probe.
+func track[T comparable](c *ui.Context, resolve func(*ui.Theme) T) func() T {
+	var last *ui.Theme
 	if c != nil {
-		initialUI = ui.Untrack(c.Theme)
+		last = ui.Untrack(c.Theme)
 	}
-	initialTokens, initialCustom := lookupCustom(initialUI)
-	if !initialCustom {
-		initialTokens = FromUI(initialUI)
+	if last == nil {
+		last = ui.LightTheme()
 	}
-	cur := ui.NewSignal(initialTokens)
+	cur := ui.NewSignal(resolve(last))
 	if c == nil {
 		return cur.Get
 	}
-	last := initialUI
-	lastOrig := initialUI
-	lastCustom := initialCustom
-	active := c.WindowActive()
 	probe := ui.Box().
 		Role(ui.RoleNone).
 		AccessHidden(true).
@@ -386,28 +348,11 @@ func Track(c *ui.Context) func() Theme {
 	if probe.Valid() {
 		sync := func(p *ui.Painter, _ ui.Rect) {
 			u := p.Theme()
-			if u == last {
+			if u == nil || u == last {
 				return
 			}
 			last = u
-			if tokens, ok := lookupCustom(u); ok {
-				lastOrig = u
-				lastCustom = true
-				if cur.Peek() != tokens {
-					cur.Set(tokens)
-					p.RepaintNext()
-				}
-				return
-			}
-			if !active.Peek() && lastCustom && lastOrig != nil && sameBaseUITheme(lastOrig, u) {
-				// Window became inactive and mygo passed a dimmed copy of the
-				// exact custom *ui.Theme this scope was already using.
-				return
-			}
-			lastOrig = u
-			lastCustom = false
-			next := FromUI(u)
-			if cur.Peek() != next {
+			if next := resolve(u); next != cur.Peek() {
 				cur.Set(next)
 				p.RepaintNext()
 			}
@@ -429,61 +374,8 @@ func Track(c *ui.Context) func() Theme {
 			first = false
 			return
 		}
-		cur.Set(FromUI(next))
-	})
-	return cur.Get
-}
-
-// TrackUI returns a reactive reader for the *ui.Theme in effect at the current
-// element, preserving fixed ui.Themed subtrees and following reactive
-// ui.Themed(signal) and window theme updates (including Spacing and metrics).
-func TrackUI(c *ui.Context) func() *ui.Theme {
-	initial := (*ui.Theme)(nil)
-	if c != nil {
-		initial = ui.Untrack(c.Theme)
-	}
-	if initial == nil {
-		initial = ui.LightTheme()
-	}
-	cur := ui.NewSignal(initial)
-	if c == nil {
-		return cur.Get
-	}
-	last := initial
-	probe := ui.Box().
-		Role(ui.RoleNone).
-		AccessHidden(true).
-		IgnoreInput(true).
-		Style(sty.Position(sty.Absolute), sty.Width(0), sty.Height(0))
-	if probe.Valid() {
-		sync := func(p *ui.Painter, _ ui.Rect) {
-			u := p.Theme()
-			if u == nil || u == last {
-				return
-			}
-			last = u
-			cur.Set(u)
-			p.RepaintNext()
-		}
-		probe.Draw(sync)
-		ui.Overlay(func() {
-			ui.Box().
-				Role(ui.RoleNone).
-				AccessHidden(true).
-				IgnoreInput(true).
-				Style(sty.Width(0), sty.Height(0)).
-				Draw(sync)
-		})
-		return cur.Get
-	}
-	first := true
-	ui.Watch(c.Theme, func(next, _ *ui.Theme) {
-		if first {
-			first = false
-			return
-		}
 		if next != nil {
-			cur.Set(next)
+			cur.Set(resolve(next))
 		}
 	})
 	return cur.Get
@@ -506,10 +398,6 @@ func Snapshot(c *ui.Context) Theme {
 	}
 	return FromUI(ui.Untrack(c.Theme))
 }
-
-// mygo scopes themes by pointer. Keep the extra glass tokens for the lifetime
-// of a customized UI theme, including when multiple windows use different ones.
-var customThemes sync.Map // weak.Pointer[ui.Theme] -> Theme
 
 // UI returns the tokens as a *ui.Theme, for ui.Themed and for mygo's own
 // widgets: the page's colors, the accent the ink's, and a 2 DIP focus ring
@@ -540,9 +428,7 @@ func (t Theme) UI() *ui.Theme {
 	u.Scrollbar = t.Foreground.Alpha(0.28)
 	u.Radius = 8
 	if t != light && t != dark {
-		key := weak.Make(u)
-		customThemes.Store(key, t)
-		runtime.AddCleanup(u, func(k weak.Pointer[ui.Theme]) { customThemes.Delete(k) }, key)
+		return tokensKey.With(u, t)
 	}
 	return u
 }

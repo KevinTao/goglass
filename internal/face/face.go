@@ -55,13 +55,6 @@ func ApplyThemedPane(el ui.Element, spec func(theme.Theme) (blur float32, fill s
 	el.Material(ThemedPane(spec))
 }
 
-// ApplyThemedPaneFrom draws a Solid Glass pane whose tokens come from read
-// (for example theme.Track(c)), keeping custom theme tokens intact while a
-// window is inactive.
-func ApplyThemedPaneFrom(el ui.Element, read func() theme.Theme, spec func(theme.Theme) (blur float32, fill sty.Color)) {
-	el.Material(themedPane{read: read, spec: spec})
-}
-
 // ThemedPane returns a Solid Glass pane material whose blur radius and fill
 // resolve dynamically from p.Theme() on each paint.
 func ThemedPane(spec func(theme.Theme) (blur float32, fill sty.Color)) ui.Material {
@@ -84,18 +77,11 @@ func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 }
 
 type themedPane struct {
-	read func() theme.Theme
 	spec func(theme.Theme) (blur float32, fill sty.Color)
 }
 
 func (m themedPane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	var t theme.Theme
-	if m.read != nil {
-		t = ui.Untrack(m.read)
-	} else {
-		t = theme.FromUI(p.Theme())
-	}
-	blur, fill := m.spec(t)
+	blur, fill := m.spec(theme.FromUI(p.Theme()))
 	if blur > 0 {
 		glass.Blur{Radius: blur}.PaintMaterial(p, r, radii)
 		p.FillRadii(r, radii, fill)
@@ -288,7 +274,7 @@ func RingRadii(p *ui.Painter, r ui.Rect, radii [4]float32, width float32, c sty.
 	corner.Stroke(p, outer, outerRadii, width, c)
 }
 
-// GlassValue returns a copy of the native glass configuration for comparison.
+// GlassValue extracts the glass configuration for tint and interaction queries.
 func GlassValue(m ui.Material) (glass.Glass, bool) {
 	switch g := m.(type) {
 	case Liquid:
