@@ -30,6 +30,7 @@ const (
 
 func main() {
 	shot := flag.String("shot", "", "write PNG snapshots of the gallery to `dir`, without a window")
+	clips := flag.String("clips", "", "write animated WebP motion clips of the gallery to `dir`, without a window")
 	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid, photo or prism (default photo)")
 	skin := flag.String("skin", "", "face to start on: solid, liquid or lens (default solid)")
 	page := flag.String("page", "", `page to start on (e.g. "3D Glass Lab", "Cards")`)
@@ -81,6 +82,12 @@ func main() {
 
 	if *shot != "" {
 		if err := writeShots(*shot, app); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *clips != "" {
+		if err := writeClips(*clips, app); err != nil {
 			log.Fatal(err)
 		}
 		return

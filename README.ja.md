@@ -17,6 +17,16 @@
 | --- | --- |
 | ![Liquid](docs/liquid.jpg) | ![Lens](docs/lens.jpg) |
 
+### インタラクティブモーション & Liquid Glass 物理
+
+| Slider（レンズ拡大ノブのドラッグ & ツールチップ） | Tabs（スプリング滑走 & 連動） |
+| --- | --- |
+| ![Slider Motion](docs/motion-slider.webp) | ![Tabs Motion](docs/motion-tabs.webp) |
+
+| Buttons（ホバー2軸膨張 & 押下バウンス） | Capsule（揺らぐ液体ウェーブ & メニスカス光） |
+| --- | --- |
+| ![Buttons Motion](docs/motion-buttons.webp) | ![Capsule Motion](docs/motion-capsule.webp) |
+
 ---
 
 ## 主な特徴

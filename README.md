@@ -17,6 +17,16 @@
 | --- | --- |
 | ![Liquid](docs/liquid.jpg) | ![Lens](docs/lens.jpg) |
 
+### Interactive Motion & Liquid Glass Physics
+
+| Slider (Lens Drag & Tooltip) | Tabs (Spring Glide & Lockstep) |
+| --- | --- |
+| ![Slider Motion](docs/motion-slider.webp) | ![Tabs Motion](docs/motion-tabs.webp) |
+
+| Buttons (Dual-Axis Swell & Press) | Capsule (Sloshing Liquid Waves) |
+| --- | --- |
+| ![Buttons Motion](docs/motion-buttons.webp) | ![Capsule Motion](docs/motion-capsule.webp) |
+
 ---
 
 ## Features

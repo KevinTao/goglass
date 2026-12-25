@@ -17,6 +17,16 @@
 | --- | --- |
 | ![Liquid](docs/liquid.jpg) | ![Lens](docs/lens.jpg) |
 
+### 交互动效与液态玻璃物理
+
+| Slider（液态放大镜旋钮拖拽与实时气泡） | Tabs（弹簧胶囊滑行与联动） |
+| --- | --- |
+| ![Slider Motion](docs/motion-slider.webp) | ![Tabs Motion](docs/motion-tabs.webp) |
+
+| Buttons（悬停双轴膨胀与按压回弹） | Capsule（液态波浪晃动与弯液面高光） |
+| --- | --- |
+| ![Buttons Motion](docs/motion-buttons.webp) | ![Capsule Motion](docs/motion-capsule.webp) |
+
 ---
 
 ## 核心特性
