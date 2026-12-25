@@ -13,13 +13,14 @@ import (
 // snapshot is one picture of the gallery: an appearance, the page and the
 // input that puts it in the state to show.
 type snapshot struct {
-	name    string
-	dark    bool
-	liquid  bool
-	lens  bool
-	prism bool
-	page    int
-	do      func(*ui.Tester)
+	name   string
+	dark   bool
+	liquid bool
+	lens   bool
+	prism  bool
+	photo  bool
+	page   int
+	do     func(*ui.Tester)
 }
 
 // writeShots draws the gallery in a tester, as fast as a unit test, and writes
@@ -35,23 +36,23 @@ func writeShots(dir string, base *demo) error {
 		{name: "liquid", liquid: true},
 		{name: "lens", lens: true},
 		{name: "dark", dark: true},
-		{name: "prism", dark: true, prism: true},
+		{name: "prism", dark: true, lens: true, prism: true},
 		{name: "components", do: scrollDown},
-		{name: "selects", page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Solid select") }},
-		{name: "selects-dark", dark: true, page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Solid select") }},
+		{name: "selects", lens: true, page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Clearable select") }},
+		{name: "selects-dark", dark: true, lens: true, page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Clearable select") }},
 		{name: "components-liquid", liquid: true, do: scrollDown},
 		{name: "components-lens", lens: true, do: scrollDown},
-		{name: "hover", do: func(tt *ui.Tester) { hover(tt, "Outline") }},
-		{name: "pressed", do: func(tt *ui.Tester) { press(tt, "Destructive") }},
-		{name: "focus", do: func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }},
-		{name: "tabs", do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
-		{name: "tabs-dark", dark: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
-		{name: "tabs-docked", page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
-		{name: "tabs-docked-dark", dark: true, liquid: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
-		{name: "rounds", do: func(tt *ui.Tester) { scrollToText(tt, "Round buttons") }},
-		{name: "rounds-pressed", do: func(tt *ui.Tester) {
+		{name: "hover", lens: true, do: func(tt *ui.Tester) { hover(tt, "Outline") }},
+		{name: "pressed", lens: true, do: func(tt *ui.Tester) { press(tt, "Destructive") }},
+		{name: "focus", lens: true, do: func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }},
+		{name: "tabs", lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
+		{name: "tabs-dark", dark: true, lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
+		{name: "tabs-docked", lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
+		{name: "tabs-docked-dark", dark: true, lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
+		{name: "rounds", lens: true, page: pageButtons, do: func(tt *ui.Tester) { scrollToText(tt, "Round buttons") }},
+		{name: "rounds-pressed", lens: true, page: pageButtons, do: func(tt *ui.Tester) {
 			scrollToText(tt, "Round buttons")
-			pressRole(tt, "Lens round")
+			pressRole(tt, "Round glass")
 		}},
 		{name: "sidebar", page: pageSidebar},
 		{name: "sidebar-liquid", page: pageSidebar, liquid: true},
@@ -59,35 +60,35 @@ func writeShots(dir string, base *demo) error {
 		{name: "modules", page: pageModules},
 		{name: "modules-liquid", page: pageModules, liquid: true},
 		{name: "modules-lens", page: pageModules, lens: true},
-		{name: "modules-stacked", page: pageModules, do: func(tt *ui.Tester) {
+		{name: "modules-stacked", lens: true, page: pageModules, do: func(tt *ui.Tester) {
 			scrollToText(tt, "Navigator, stacked")
 		}},
-		{name: "progress", page: pageProgress, do: centerUnknown},
-		{name: "progress-dark", dark: true, page: pageProgress, do: centerUnknown},
-		{name: "sliders", page: pageSlider},
-		{name: "sliders-dark", dark: true, page: pageSlider},
-		{name: "sliders-pressed", page: pageSlider, do: func(tt *ui.Tester) {
-			pressSlider(tt, "Lens slider")
+		{name: "progress", lens: true, page: pageProgress, do: centerUnknown},
+		{name: "progress-dark", dark: true, lens: true, page: pageProgress, do: centerUnknown},
+		{name: "sliders", lens: true, page: pageSlider},
+		{name: "sliders-dark", dark: true, lens: true, page: pageSlider},
+		{name: "sliders-pressed", lens: true, page: pageSlider, do: func(tt *ui.Tester) {
+			pressSlider(tt, "Brightness slider")
 		}},
 		{name: "gauge", page: pageGauge, do: settleGauge},
 		{name: "gauge-liquid", liquid: true, page: pageGauge, do: settleGauge},
-		{name: "gauge-lens", lens: true, page: pageGauge, do: settleGauge},
+		{name: "gauge-lens", dark: true, lens: true, page: pageGauge, do: settleGauge},
 		{name: "gauge-dark", dark: true, page: pageGauge, do: settleGauge},
-		{name: "timebar", page: pageTimeBar, do: func(tt *ui.Tester) { scrollToText(tt, "Four edges") }},
-		{name: "timebar-dark", dark: true, page: pageTimeBar, do: func(tt *ui.Tester) { scrollToText(tt, "Four edges") }},
-		{name: "timebar-drag", page: pageTimeBar, do: func(tt *ui.Tester) {
+		{name: "timebar", lens: true, page: pageTimeBar, do: func(tt *ui.Tester) { scrollToText(tt, "Four edges") }},
+		{name: "timebar-dark", dark: true, lens: true, page: pageTimeBar, do: func(tt *ui.Tester) { scrollToText(tt, "Four edges") }},
+		{name: "timebar-drag", lens: true, page: pageTimeBar, do: func(tt *ui.Tester) {
 			scrollToText(tt, "Four edges")
 			dragTimeBar(tt)
 		}},
-		{name: "buttons", page: pageButtons},
-		{name: "cards", page: pageCards},
-		{name: "capsule", page: pageCapsule},
-		{name: "capsule-dark", dark: true, page: pageCapsule},
-		{name: "segmented", page: pageSegmented},
-		{name: "linechart", page: pageLineChart},
-		{name: "barchart", page: pageBarChart},
-		{name: "piechart", page: pagePieChart},
-		{name: "table", page: pageTable},
+		{name: "buttons", lens: true, page: pageButtons},
+		{name: "cards", lens: true, page: pageCards},
+		{name: "capsule", lens: true, page: pageCapsule},
+		{name: "capsule-dark", dark: true, lens: true, page: pageCapsule},
+		{name: "segmented", lens: true, page: pageSegmented},
+		{name: "linechart", lens: true, page: pageLineChart, do: settleChart},
+		{name: "barchart", lens: true, page: pageBarChart, do: settleChart},
+		{name: "piechart", lens: true, page: pagePieChart, do: settleChart},
+		{name: "table", lens: true, page: pageTable},
 	}
 
 	for _, s := range shots {
@@ -95,7 +96,7 @@ func writeShots(dir string, base *demo) error {
 		app.photo, app.photoDark = base.photo, base.photoDark
 		app.appearance.Set(base.appearance.Peek())
 		app.skin.Set(base.skin.Peek())
-		app.backdrop.Set(base.backdrop.Peek())
+		app.backdrop.Set(backdropMesh)
 		app.softwareLens = true
 		if s.dark {
 			app.appearance.Set(appearanceDark)
@@ -108,6 +109,9 @@ func writeShots(dir string, base *demo) error {
 		}
 		if s.prism {
 			app.backdrop.Set(backdropPrism)
+		}
+		if s.photo {
+			app.backdrop.Set(backdropPhoto)
 		}
 		app.page.Set(s.page)
 		tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})
@@ -234,6 +238,11 @@ func dragTimeBar(tt *ui.Tester) {
 // snapshot shows them.
 func settleGauge(tt *ui.Tester) {
 	tt.Advance(750*time.Millisecond - testerRefresh)
+}
+
+// settleChart lets the chart entrance sweep finish completely before capturing.
+func settleChart(tt *ui.Tester) {
+	tt.Advance(900*time.Millisecond - testerRefresh)
 }
 
 // Advance includes a final 16 ms tester frame. Count it in the snapshot interval.
