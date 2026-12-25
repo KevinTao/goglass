@@ -634,29 +634,33 @@ func TestSolidSelectionRim(t *testing.T) {
 			}, 240, 200)
 			tt.SetScale(float32(scale))
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-			tt.Advance(500*time.Millisecond)
-			cell, ok := tt.AccessByRole(ui.RoleCell, "Selected")
-			if !ok {
-				t.Fatal("missing selected cell")
+			tt.Advance(500 * time.Millisecond)
+			var row ui.Rect
+			for _, item := range tt.AccessAll() {
+				if item.Role == ui.RoleRow && item.Selected {
+					row = item.Bounds
+					break
+				}
 			}
-			if scale==1 { img:=tt.Image(); t.Log(cell.Bounds)
-for i:=73;i<132;i++{ if img.RGBAAt(196,i).R!=img.RGBAAt(196,i-1).R { t.Log(i,img.RGBAAt(196,i)) }}}
-			x := int((cell.Bounds.X + cell.Bounds.W - 24) * float32(scale))
-			top := int(cell.Bounds.Y * float32(scale))
-			bottom := int((cell.Bounds.Y+cell.Bounds.H)*float32(scale)) - 1
+			if row.H <= 0 {
+				t.Fatal("missing selected row")
+			}
+			x := int((row.X + row.W - 24) * float32(scale))
+			top := int(row.Y * float32(scale))
+			bottom := int((row.Y+row.H)*float32(scale)) - 1
 			sample := func() (int, int, int) {
 				img := tt.Image()
 				at := func(y int) int { return int(img.RGBAAt(x, y).R) }
 				return at(top + 1), at((top + bottom) / 2), at(bottom - 1)
 			}
 			a, fill, b := sample()
-			if min(a, b) <= fill+5 {
+			if min(a, b) <= fill+5 || absInt(a-b) > 5 {
 				t.Errorf("dark=%v %dx: top=%d fill=%d bottom=%d", th.Dark, scale, a, fill, b)
 			}
 			skin.Set(theme.SkinLens)
-			tt.Advance(500*time.Millisecond)
+			tt.Advance(500 * time.Millisecond)
 			skin.Set(theme.SkinSolid)
-			tt.Advance(500*time.Millisecond)
+			tt.Advance(500 * time.Millisecond)
 			if x, y, z := sample(); x != a || y != fill || z != b {
 				t.Errorf("dark=%v %dx: selection after switching skins = %d/%d/%d, want %d/%d/%d", th.Dark, scale, x, y, z, a, fill, b)
 			}

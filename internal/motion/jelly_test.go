@@ -11,14 +11,17 @@ func TestSlideSpringScalesAndCaps(t *testing.T) {
 	mid := SlideSpring(160)
 	far := SlideSpring(600)
 
-	if short.Spring.Duration != 220*time.Millisecond {
-		t.Errorf("SlideSpring(0) = %v; want 220ms", short.Spring.Duration)
+	if short.Spring.Duration != 380*time.Millisecond {
+		t.Errorf("SlideSpring(0) = %v; want 380ms", short.Spring.Duration)
 	}
-	if mid.Spring.Duration != 300*time.Millisecond {
-		t.Errorf("SlideSpring(160) = %v; want 300ms", mid.Spring.Duration)
+	if mid.Spring.Duration != 420*time.Millisecond {
+		t.Errorf("SlideSpring(160) = %v; want 420ms", mid.Spring.Duration)
 	}
-	if far.Spring.Duration != 380*time.Millisecond {
-		t.Errorf("SlideSpring(600) = %v; want capped 380ms", far.Spring.Duration)
+	if far.Spring.Duration != 460*time.Millisecond {
+		t.Errorf("SlideSpring(600) = %v; want capped 460ms", far.Spring.Duration)
+	}
+	if short.Spring.Bounce <= 0 || short.Spring.Bounce > 0.25 {
+		t.Errorf("SlideSpring(0) bounce = %v; want subtle settle bounce in (0, 0.25]", short.Spring.Bounce)
 	}
 	if SlideSpring(-160).Spring.Duration != mid.Spring.Duration {
 		t.Errorf("SlideSpring(-160) should match SlideSpring(160)")

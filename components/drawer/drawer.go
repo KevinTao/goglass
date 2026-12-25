@@ -17,6 +17,7 @@ package drawer
 
 import (
 	"strconv"
+	"time"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -225,14 +226,23 @@ func New(open *ui.Signal[bool], opts ...Option) *Drawer {
 		window := c.Size()
 		width := func() float32 { return min(cfg.width(), max(window.Get().Width-32, 240)) }
 
-		scrimFade := motion.Enter(backdrop, motion.FastFade)
-		backdrop.Style(sty.Background(func() sty.Color {
-			scrim := sty.RGB(0, 0, 0).Alpha(0.28)
-			if readTheme().Dark {
-				scrim = sty.RGB(0, 0, 0).Alpha(0.46)
-			}
-			return scrim.Alpha(motion.Clamp01(scrimFade.Get()))
-		}), sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Align(sty.Stretch), sty.Padding(10))
+		backdrop.Style(
+			sty.Background(func() sty.Color {
+				if readTheme().Dark {
+					return sty.RGB(0, 0, 0).Alpha(0.46)
+				}
+				return sty.RGB(0, 0, 0).Alpha(0.28)
+			}),
+			sty.Enter(sty.Opacity(0)),
+			sty.Exit(sty.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    motion.FastFade,
+				Opacity:      true,
+				ExitDuration: 200 * time.Millisecond,
+				ExitEase:     ui.EaseOut,
+			}),
+			sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Align(sty.Stretch), sty.Padding(10),
+		)
 		if cfg.side == Left {
 			backdrop.Style(sty.Justify(sty.Start))
 		} else {
@@ -268,15 +278,21 @@ func New(open *ui.Signal[bool], opts ...Option) *Drawer {
 			face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 		})
 
-		slide := motion.Enter(panel, motion.Slide)
-		panel.Style(sty.Dynamic(func() sty.Attr {
-			v := slide.Get()
-			dx := (1 - v) * 48
-			if cfg.side == Left {
-				dx = -dx
-			}
-			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(dx, 0))
-		}))
+		sign := float32(1)
+		if cfg.side == Left {
+			sign = -1
+		}
+		panel.Style(
+			sty.Enter(sty.X(48*sign), sty.Opacity(0)),
+			sty.Exit(sty.X(24*sign), sty.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    motion.Slide,
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 200 * time.Millisecond,
+				ExitEase:     ui.CubicBezier(0.23, 1, 0.32, 1),
+			}),
+		)
 		const pad = float32(20)
 		panel.Children(func() {
 			if cfg.title != nil || cfg.description != nil || cfg.closable {

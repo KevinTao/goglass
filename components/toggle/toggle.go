@@ -21,6 +21,7 @@
 package toggle
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
@@ -151,6 +153,13 @@ func OnChange(fn func(on bool)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
+// Feedback configures the switch's hover and decorative accent intensity from
+// a feedback.Source. Reducing Accent attenuates decorative bloom and stretch
+// without changing flick velocity thresholds, drag commit, or checked state.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin uint8
 
 const (
@@ -161,14 +170,15 @@ const (
 )
 
 type config struct {
-	size     Size
-	label    func() string
-	tint     sty.Color
-	disabled func() bool
-	skin     skin
-	skinFunc func() theme.Skin
-	face     Face
-	onChange func(bool)
+	size           Size
+	label          func() string
+	tint           sty.Color
+	disabled       func() bool
+	skin           skin
+	skinFunc       func() theme.Skin
+	face           Face
+	feedbackSource feedback.Source
+	onChange       func(bool)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -226,23 +236,91 @@ const (
 	dragThreshold = 4
 )
 
-var slideSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.14}}
+var (
+	slideSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 415 * time.Millisecond, Bounce: 0.30}}
+	bloomExpand    = ui.Animation{Spring: ui.SpringOptions{Duration: 393 * time.Millisecond, Bounce: 0.40}}
+	bloomRelease   = ui.Animation{Spring: ui.SpringOptions{Duration: 393 * time.Millisecond, Bounce: 0.40}}
+	hoverPosSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
+	hoverSwellIn   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	hoverSwellOut  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.26}}
+	switchDeform   = motion.DeformSpec{StretchMax: 0.06, StretchFactor: 0.00020}
+)
+
+type samplePoint struct{ x, ms float64 }
+
+// flickTrail records recent pointer samples (4ms bucketed) to detect quick
+// directional flicks on release while letting slow drags decide by midpoint.
+type flickTrail struct {
+	pts [24]samplePoint
+	n   int
+}
+
+func (t *flickTrail) add(x, ms float64) {
+	if ms <= 0 || (t.n > 0 && ms < t.pts[t.n-1].ms) {
+		t.n = 0
+		return
+	}
+	p := samplePoint{x, ms}
+	if t.n > 0 && math.Floor(ms/4) == math.Floor(t.pts[t.n-1].ms/4) {
+		t.pts[t.n-1] = p
+		return
+	}
+	if t.n == len(t.pts) {
+		copy(t.pts[:], t.pts[1:])
+		t.n--
+	}
+	t.pts[t.n] = p
+	t.n++
+}
+
+func (t *flickTrail) choose(fraction float64, rtl bool) bool {
+	if t.n < 2 {
+		return fraction >= 0.5
+	}
+	end := t.pts[t.n-1]
+	for _, start := range t.pts[:t.n-1] {
+		dt := end.ms - start.ms
+		if dt > 80 || dt < 16 {
+			continue
+		}
+		v := (end.x - start.x) * 1000 / dt
+		if rtl {
+			v = -v
+		}
+		if math.Abs(v) >= 110 {
+			return v > 0
+		}
+		break
+	}
+	return fraction >= 0.5
+}
+
+func trackWeight(screenPos float32, rtl bool) float32 {
+	f := min(float32(1), max(float32(0), screenPos))
+	if rtl {
+		return 1 - f
+	}
+	return f
+}
 
 type state struct {
-	pos      float32
-	onMix    float32
-	held     bool
-	dragging bool
-	startX   float32
-	dragFrac float32
-	bloomAt  time.Time
-	bloom    float32
-	stretch  float32
-	opaque   float32
-	glow     float32
-	glowX    float32
-	glowY    float32
-	focus    float32
+	pos       float32
+	onMix     float32
+	held      bool
+	dragging  bool
+	startX    float32
+	dragFrac  float32
+	bloomAt   time.Time
+	bloom     float32
+	stretch   float32
+	opaque    float32
+	glow      glow.Sample
+	hoverWash float32
+	hoverPeak float32
+	hoverX    float32
+	hoverY    float32
+	hoverS    float32
+	focus     float32
 }
 
 // New builds a toggle switch bound to on, with opts applied in order. Clicking,
@@ -297,28 +375,90 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	el := sw.Element
 	held := ui.NewSignal(false)
 	expanded := ui.NewSignal(false)
-	var cancel func()
+	inFlight := ui.NewSignal(false)
+	var cancelBloom func()
+	var cancelFlight func()
+	clearBloomTimer := func() {
+		if cancelBloom != nil {
+			cancelBloom()
+			cancelBloom = nil
+		}
+	}
+	clearFlightTimer := func() {
+		if cancelFlight != nil {
+			cancelFlight()
+			cancelFlight = nil
+		}
+	}
+	stopFlight := func() {
+		clearFlightTimer()
+		if inFlight.Peek() {
+			inFlight.Set(false)
+		}
+	}
 	el.OnPress(func(down bool) {
 		held.Set(down)
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
+		clearBloomTimer()
 		if down {
-			cancel = c.After(motion.BloomDelay, func() { expanded.Set(true) })
-		} else {
+			stopFlight()
+			cancelBloom = c.After(motion.BloomDelay, func() {
+				if held.Peek() {
+					expanded.Set(true)
+				}
+			})
+		} else if !inFlight.Peek() {
 			expanded.Set(false)
 		}
 	})
 	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
+		clearBloomTimer()
+		clearFlightTimer()
+	})
+	bloom := ui.NewAnimated(0, bloomExpand)
+	ui.Watch(func() bool { return expanded.Get() || inFlight.Get() }, func(open, _ bool) {
+		if open {
+			bloom.Animate(1, bloomExpand)
+		} else {
+			if bloom.Velocity() > 0 {
+				bloom.Stop()
+			}
+			bloom.Animate(0, bloomRelease)
 		}
 	})
-	bloom := motion.PressBloom(expanded.Get)
-	glowAt := glow.Track(el)
-	fade := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
+	glowAt := glow.TrackSample(el)
+	hoverOver := ui.NewSignal(false)
+	dwellReady := ui.NewSignal(false)
+	var dwell motion.Dwell
+	hoverAmt := ui.NewAnimated(0, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+	hoverX := ui.NewAnimated(0, hoverPosSpring)
+	hoverY := ui.NewAnimated(0, hoverPosSpring)
+	hoverScale := ui.NewAnimated(1, hoverSwellIn)
+	located := false
+	resolvedFeedback := ui.NewMemo(func() feedback.Result {
+		return feedback.Resolve(feedback.Read(sw.cfg.feedbackSource), feedback.Strong, feedback.Strong, !sw.cfg.isDisabled(), c.Preferences())
+	})
+	lastRes := resolvedFeedback.Peek()
+	el.OnHover(func(over bool) {
+		hoverOver.Set(over)
+		if !over {
+			dwell.Clear()
+			dwellReady.Set(false)
+		}
+	})
+	el.OnPointerMove(func(x, y float32) {
+		if !located {
+			hoverX.Jump(x)
+			hoverY.Jump(y)
+			located = true
+		} else {
+			hoverX.Animate(x, hoverPosSpring)
+			hoverY.Animate(y, hoverPosSpring)
+		}
+		el.Repaint()
+	})
+	ui.OnCleanup(dwell.Clear)
+	fade := ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	opaque := ui.AnimateTo(func() float32 { return boolFloat(!(held.Get() || inFlight.Get())) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 	el.Style(sty.Opacity(func() float32 {
 		if sw.cfg.isDisabled() {
@@ -329,45 +469,6 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	travel := max(m.width-2*m.inset-m.knobW, 1)
 	drag := ui.NewSignal(float32(-1))
 	rtl := ui.NewMemo(func() bool { return c.Direction() == ui.RightToLeft })
-	commit := func(next bool) {
-		if sw.on.Peek() != next {
-			sw.on.Set(next)
-			el.SetChanged()
-		}
-	}
-	// A drag commits its last position on release, even beyond the track.
-	// The ensuing click must not toggle the value a second time.
-	var dragged bool
-	el.OnPointer(func(e ui.PointerEvent) {
-		if e.Button != 0 {
-			return
-		}
-		switch e.Kind {
-		case ui.PointerPress:
-			s.startX = e.X
-			dragged = false
-		case ui.PointerMove:
-			if !dragged && abs(e.X-s.startX) <= dragThreshold {
-				return
-			}
-			dragged = true
-			f := clamp((e.X-m.inset-m.knobW/2)/travel, 0, 1)
-			if rtl.Get() {
-				f = 1 - f
-			}
-			drag.Set(f)
-		case ui.PointerRelease, ui.PointerCancel:
-			if dragged && e.Kind == ui.PointerRelease {
-				commit(drag.Peek() >= .5)
-			}
-			drag.Set(-1)
-			ui.AfterFrame(func() { dragged = false })
-		}
-	}).OnClick(func() {
-		if !dragged {
-			commit(!sw.on.Peek())
-		}
-	})
 	target := func() float32 {
 		f := drag.Get()
 		if f < 0 {
@@ -379,6 +480,99 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		return f
 	}
 	pos := ui.NewAnimated(ui.Untrack(target), slideSpring)
+	startFlight := func(next bool) {
+		if c.Preferences().ReduceMotion {
+			return
+		}
+		want := boolFloat(next)
+		if rtl.Peek() {
+			want = 1 - want
+		}
+		if abs(pos.Peek()-want) > 0.08 {
+			clearBloomTimer()
+			clearFlightTimer()
+			inFlight.Set(true)
+			cancelFlight = c.After(240*time.Millisecond, func() {
+				inFlight.Set(false)
+				if !held.Peek() {
+					expanded.Set(false)
+				}
+			})
+		} else if !held.Peek() {
+			expanded.Set(false)
+		}
+	}
+	commit := func(next bool) {
+		if sw.on.Peek() != next {
+			sw.on.Set(next)
+			el.SetChanged()
+		}
+	}
+	// A drag commits its last position (or flick direction) on release, even
+	// beyond the track. The ensuing click must not toggle the value a second time.
+	var dragged bool
+	var startFrac float32
+	var trail flickTrail
+	var pointerCommitted bool
+	el.OnPointer(func(e ui.PointerEvent) {
+		if e.Button != 0 {
+			return
+		}
+		switch e.Kind {
+		case ui.PointerPress:
+			s.startX = e.X
+			startFrac = boolFloat(sw.on.Peek())
+			dragged = false
+			pointerCommitted = false
+			trail = flickTrail{}
+			trail.add(float64(e.Window.X), e.Time)
+		case ui.PointerMove:
+			trail.add(float64(e.Window.X), e.Time)
+			if !dragged && abs(e.X-s.startX) <= dragThreshold {
+				return
+			}
+			if !dragged {
+				dragged = true
+				clearBloomTimer()
+				expanded.Set(true)
+			}
+			delta := (e.X - s.startX) / travel
+			if rtl.Get() {
+				delta = -delta
+			}
+			drag.Set(clamp(startFrac+delta, 0, 1))
+		case ui.PointerRelease:
+			if dragged {
+				trail.add(float64(e.Window.X), e.Time)
+				delta := (e.X - s.startX) / travel
+				if rtl.Peek() {
+					delta = -delta
+				}
+				finalFrac := clamp(startFrac+delta, 0, 1)
+				next := trail.choose(float64(finalFrac), rtl.Peek())
+				commit(next)
+				pointerCommitted = true
+				drag.Set(-1)
+				startFlight(next)
+				ui.AfterFrame(func() { dragged = false })
+				return
+			}
+			drag.Set(-1)
+		case ui.PointerCancel:
+			trail = flickTrail{}
+			stopFlight()
+			expanded.Set(false)
+			drag.Set(-1)
+			ui.AfterFrame(func() { dragged = false })
+		}
+	}).OnClick(func() {
+		if !dragged && !pointerCommitted {
+			next := !sw.on.Peek()
+			commit(next)
+			startFlight(next)
+		}
+		pointerCommitted = false
+	})
 	ui.Watch(target, func(v, _ float32) {
 		spring := slideSpring
 		if drag.Peek() >= 0 {
@@ -386,41 +580,123 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		}
 		pos.Animate(v, spring)
 	})
-	mix := ui.AnimateTo(func() float32 {
-		if f := drag.Get(); f >= 0 {
-			return boolFloat(f >= .5)
-		}
-		return boolFloat(sw.on.Get())
-	}, fade)
 	var trackMat, knobMat ui.Material
 	ui.Effect(func() {
 		t := readTheme()
-		active := mix.Get() >= .5
-		trackMat, knobMat = materials(t, sw.cfg, m, tintFor(t), active)
+		w := trackWeight(pos.Get(), rtl.Get())
+		trackMat, knobMat = materials(t, sw.cfg, m, tintFor(t), w)
 		el.Repaint()
 	})
+	// Animate advances the current value even for an unchanged target.
+	// Keep its writes in the untracked half of the watch so a live clock
+	// cannot wake the hover driver again within the same flush.
+	type hoverInput struct {
+		res          feedback.Result
+		over         bool
+		eligible     bool
+		ready        bool
+		reduceMotion bool
+	}
+	ui.Watch(func() hoverInput {
+		res := resolvedFeedback.Get()
+		over := hoverOver.Get()
+		return hoverInput{
+			res:          res,
+			over:         over,
+			eligible:     over && !held.Get() && !inFlight.Get() && res.Hover == feedback.Strong && !res.Static,
+			ready:        dwellReady.Get(),
+			reduceMotion: c.Preferences().ReduceMotion,
+		}
+	}, func(in, _ hoverInput) {
+		if in.over {
+			lastRes = in.res
+		}
+		switch {
+		case in.res.Hover == feedback.None || in.reduceMotion:
+			hoverAmt.Jump(0)
+		case lastRes.Static:
+			hoverAmt.Jump(motion.Bool(in.over))
+		default:
+			hoverAmt.Animate(motion.Bool(in.over), lastRes.Fade(in.over, false))
+		}
+
+		if in.eligible {
+			hoverScale.Animate(1.07, hoverSwellIn)
+		} else if in.res.Static {
+			hoverScale.Jump(1)
+		} else {
+			hoverScale.Animate(1, hoverSwellOut)
+		}
+	})
+	flexStretch := ui.NewAnimated(0, motion.Jelly)
+	// Drive stretch and detect arrival from the knob position.
+	ui.Effect(func() {
+		p := pos.Get()
+		isRTL := rtl.Get()
+		if inFlight.Peek() && !held.Peek() {
+			want := boolFloat(sw.on.Peek())
+			if isRTL {
+				want = 1 - want
+			}
+			if abs(p-want) <= 0.08 {
+				stopFlight()
+				expanded.Set(false)
+			}
+		}
+		res := resolvedFeedback.Get()
+		if c.Preferences().ReduceMotion || res.Gain == 0 {
+			stopFlight()
+			if flexStretch.Peek() != 0 || flexStretch.Target() != 0 {
+				flexStretch.Jump(0)
+			}
+			return
+		}
+		rawStretch, _ := motion.VelocityDeform(pos.Velocity()*travel, switchDeform)
+		if rawStretch != flexStretch.Target() {
+			flexStretch.Animate(rawStretch, motion.Jelly)
+		}
+	})
+	// Sample the animations for paint without changing their targets.
 	ui.Effect(func() {
 		readTheme()
-		s.pos, s.opaque, s.onMix = pos.Get(), opaque.Get(), mix.Get()
-		s.held, s.bloom, s.focus = held.Get(), bloom.Get(), focus.Get()
-		s.stretch, _ = motion.VelocityDeform(pos.Velocity()*travel, motion.SwitchDeform)
-		if c.Preferences().ReduceMotion {
+		p := pos.Get()
+		s.pos = p
+		s.opaque = opaque.Get()
+		s.onMix = trackWeight(p, rtl.Get())
+		isHeld := held.Get()
+		over := hoverOver.Get()
+		s.held, s.bloom, s.focus = isHeld, bloom.Get(), focus.Get()
+		res := resolvedFeedback.Get()
+		h := hoverAmt.Get()
+		if h <= 0.004 && !over {
+			located = false
+		}
+		pt := lastRes.Paint(h, located)
+		if over {
+			pt = res.Paint(h, located)
+		}
+		s.hoverWash = pt.Fill
+		s.hoverPeak = pt.Peak
+		s.hoverX, s.hoverY = hoverX.Get(), hoverY.Get()
+		s.hoverS = hoverScale.Get()
+		if c.Preferences().ReduceMotion || res.Gain == 0 {
 			s.bloom, s.stretch = 0, 0
+		} else {
+			s.bloom *= res.Gain
+			s.stretch = flexStretch.Get() * res.Gain
 		}
 		el.Repaint()
 	})
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
-		s.glow, s.glowX, s.glowY = glowAt()
+		s.glow = glowAt()
 		sw.draw(p, r, t, m, s, tintFor(t), trackMat, knobMat)
 	})
 }
 
-func materials(t theme.Theme, cfg config, m metrics, tint sty.Color, on bool) (track, knob ui.Material) {
-	trackTint := t.Muted
-	if on {
-		trackTint = tint
-	}
+func materials(t theme.Theme, cfg config, m metrics, tint sty.Color, weight float32) (track, knob ui.Material) {
+	w := clamp(weight, 0, 1)
+	trackTint := t.Muted.MixOklab(tint, w)
 	switch cfg.resolveSkin() {
 	case skinLiquid:
 		return face.Liquid{Style: glass.Clear, Tint: trackTint},
@@ -435,7 +711,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color, on bool) (t
 		}
 	case skinCustom:
 		if cfg.face != nil {
-			return cfg.face(t, on)
+			return cfg.face(t, w >= 0.5)
 		}
 	}
 	return nil, nil
@@ -459,6 +735,9 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		onFill := tint.Alpha(t.PrimarySolid)
 		fill := offFill.MixOklab(onFill, clamp(s.onMix, 0, 1))
 		edge := t.Edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(s.onMix, 0, 1))
+		if s.hoverWash > 0.004 {
+			edge = edge.MixOklab(t.Foreground, 0.25*s.hoverWash)
+		}
 		topLine := t.WellShade.MixOklab(t.PrimaryRim, clamp(s.onMix, 0, 1))
 		botLine := t.WellRim.MixOklab(t.PrimaryUnder, clamp(s.onMix, 0, 1))
 		face.Control(p, r, radius, t.Hairline, fill, edge, []face.Line{
@@ -467,19 +746,26 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		}, t)
 	}
 
-	if s.glow > 0.004 {
-		glow.Draw(p, r, radius, r.X+s.glowX, r.Y+s.glowY, s.glow, t.Dark)
+	if light := glow.MergeHoverLight(s.hoverX, s.hoverY, s.hoverPeak, s.glow); light.Strength > 0.004 {
+		light.X += r.X
+		light.Y += r.Y
+		glow.DrawSample(p, r, radii, light, t.Dark)
 	}
 
-	// The knob: slides across the track, blooms under press, stretches with
-	// velocity, and clears while held so the track shows through.
+	// The knob: slides across the track, blooms under press, swells slightly on
+	// 50ms hover dwell, stretches with velocity, and clears while held.
 	travel := max(r.W-2*m.inset-m.knobW, 0)
 	centerX := r.X + m.inset + m.knobW/2 + travel*clamp(s.pos, 0, 1)
 	centerY := r.Y + r.H/2
 	grow := 2 * bloomGrow * s.bloom
-	stretch := 1 + s.stretch
-	kw := (m.knobW + grow) * stretch
-	kh := (m.knobH + grow) / (1 + 0.55*s.stretch)
+	hs := s.hoverS
+	if hs <= 0 {
+		hs = 1
+	}
+	hoverFactor := 1 + (hs-1)*(1-clamp(s.bloom, 0, 1))
+	stretch := max(float32(0.5), 1+s.stretch)
+	kw := (m.knobW*hoverFactor + grow) * stretch
+	kh := (m.knobH*hoverFactor + grow) / max(float32(0.5), 1+0.55*s.stretch)
 	knobBox := ui.Rect{
 		X: centerX - kw/2,
 		Y: centerY - kh/2,

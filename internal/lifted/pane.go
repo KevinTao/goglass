@@ -8,14 +8,16 @@ import (
 	"github.com/kevintao/goglass/internal/motion"
 )
 
-// Pane animates a selection in the host's own coordinates. Only the four
-// spring targets change while dragging. Labels, focus and pointer capture
-// belong to retained native elements.
+// Pane animates a selection in the host's own coordinates. Only the spring
+// targets change while dragging. Labels, focus and pointer capture belong to
+// retained native elements.
 type Pane struct {
 	X, Y, W, H *ui.Animated
+	CX, CY     *ui.Animated
 	Focus      *ui.Animated
 	Held       int
 	pressed    bool // pointer down since the last frame, even if already released
+	released   bool // pointer released since the last frame
 	Canceled   bool
 	Point      ui.Point
 	overlay    ui.Element
@@ -24,7 +26,11 @@ type Pane struct {
 
 func NewPane() *Pane {
 	channel := func() *ui.Animated { return ui.NewAnimated(0, ui.Animation{}) }
-	return &Pane{X: channel(), Y: channel(), W: channel(), H: channel(), Focus: channel(), Held: -1}
+	return &Pane{
+		X: channel(), Y: channel(), W: channel(), H: channel(),
+		CX: channel(), CY: channel(),
+		Focus: channel(), Held: -1,
+	}
 }
 
 func (p *Pane) Jump(r ui.Rect) {
@@ -32,6 +38,17 @@ func (p *Pane) Jump(r ui.Rect) {
 	p.Y.Jump(r.Y)
 	p.W.Jump(r.W)
 	p.H.Jump(r.H)
+	p.CX.Jump(r.X + r.W/2)
+	p.CY.Jump(r.Y + r.H/2)
+}
+
+// JumpRect places the center-based pane at r with zero velocity.
+func (p *Pane) JumpRect(r ui.Rect) {
+	p.Jump(r)
+	p.CX.Stop()
+	p.CY.Stop()
+	p.W.Stop()
+	p.H.Stop()
 }
 
 func (p *Pane) Move(r ui.Rect, a ui.Animation) {
@@ -41,9 +58,31 @@ func (p *Pane) Move(r ui.Rect, a ui.Animation) {
 	p.H.Animate(r.H, a)
 }
 
+// MoveRect animates the pane's center with travel and its size with size so
+// asymmetric-width transitions travel identically in both directions.
+func (p *Pane) MoveRect(r ui.Rect, travel, size ui.Animation) {
+	p.CX.Animate(r.X+r.W/2, travel)
+	p.CY.Animate(r.Y+r.H/2, travel)
+	p.W.Animate(r.W, size)
+	p.H.Animate(r.H, size)
+}
+
 func (p *Pane) Bounds() (x, y, w, h float32) {
 	return p.X.Peek(), p.Y.Peek(), p.W.Peek(), p.H.Peek()
 }
+
+// RectBounds returns the top-left rectangle derived from the center-based
+// CX, CY, W, H channels.
+func (p *Pane) RectBounds() (x, y, w, h float32) {
+	w, h = max(float32(0), p.W.Peek()), max(float32(0), p.H.Peek())
+	return p.CX.Peek() - w/2, p.CY.Peek() - h/2, w, h
+}
+
+// Released reports whether a pointer release occurred since the previous frame.
+func (p *Pane) Released() bool { return p.released }
+
+// Pressed reports whether a pointer press occurred since the previous frame.
+func (p *Pane) Pressed() bool { return p.pressed }
 
 // Mount drives only the moving pane. Changes to selection, keyboard focus
 // and size wake the frame loop. An idle bar requests no further frames.
@@ -59,11 +98,12 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 		}
 		more := update(frame.Now)
 		p.pressed = false
+		p.released = false
 		host.Repaint()
 		if p.overlay.Valid() {
 			p.overlay.Repaint()
 		}
-		return more || !p.X.Settled() || !p.Y.Settled() || !p.H.Settled() || !p.W.Settled() || !p.Focus.Settled()
+		return more || !p.X.Settled() || !p.Y.Settled() || !p.CX.Settled() || !p.CY.Settled() || !p.H.Settled() || !p.W.Settled() || !p.Focus.Settled()
 	})
 	for i, row := range rows {
 		row.OnPointer(func(ev ui.PointerEvent) {
@@ -74,6 +114,7 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 				}
 				p.Held = i
 				p.pressed = true
+				p.released = false
 				p.Canceled = false
 			case ui.PointerCancel, ui.PointerRelease:
 				if p.Held != i {
@@ -81,6 +122,7 @@ func (p *Pane) Mount(host ui.Element, rows []ui.Element, observe func(), update 
 				}
 				p.Held = -1
 				p.Canceled = ev.Kind == ui.PointerCancel
+				p.released = ev.Kind == ui.PointerRelease
 			case ui.PointerMove:
 				if p.Held != i {
 					return
@@ -114,7 +156,10 @@ type Feedback struct {
 	// Glass and Light are optical weights. Only geometry uses the springs,
 	// whose positive second lobe would otherwise bring the overlay back.
 	Glass, Light *ui.Animated
-	X, Y         float32
+	// LiftReturn optionally overrides motion.BarLiftBack when settling the tray
+	// scale back to 1 (e.g., with display-scale-aware precision).
+	LiftReturn ui.Animation
+	X, Y       float32
 }
 
 func NewFeedback() *Feedback {
@@ -132,7 +177,11 @@ func (f *Feedback) Update(p *Pane, host ui.Element, elems []ui.Element, lift, bl
 	if lift {
 		f.Lift.Animate(scale, motion.BarLift)
 	} else {
-		f.Lift.Animate(1, motion.BarLiftBack)
+		back := f.LiftReturn
+		if back.Duration == 0 && back.Spring.Duration == 0 {
+			back = motion.BarLiftBack
+		}
+		f.Lift.Animate(1, back)
 	}
 	if bloom {
 		f.Bloom.Animate(1, motion.Bloom)

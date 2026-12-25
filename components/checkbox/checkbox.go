@@ -16,6 +16,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
@@ -157,6 +158,11 @@ func OnChange(fn func(checked bool)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
+// Feedback configures the checkbox's hover and decorative accent intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin uint8
 
 const (
@@ -177,8 +183,9 @@ type config struct {
 	invalid       func() bool
 	skin          skin
 	skinFunc      func() theme.Skin
-	face          Face
-	onChange      func(bool)
+	face           Face
+	feedbackSource feedback.Source
+	onChange       func(bool)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -297,6 +304,20 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 	ring := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible() && !cfg.isDisabled()) }, motion.Color)
 	hover := ui.NewSignal(false)
 	el.OnHover(hover.Set)
+	hoverMix := ui.NewAnimated(0, motion.Color)
+	ui.Effect(func() {
+		over := hover.Get()
+		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !cfg.isDisabled(), c.Preferences())
+		target := float32(0)
+		if over && res.Hover != feedback.None {
+			target = 1
+		}
+		if res.Static || res.Hover == feedback.None {
+			hoverMix.Jump(target)
+		} else {
+			hoverMix.Animate(target, res.Fade(over, false))
+		}
+	})
 	press := motion.PressScale(el, .92)
 	glowAt := glow.Track(el)
 	el.Children(func() {
@@ -334,6 +355,7 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 			readTheme()
 			cfg.isInvalid()
 			hover.Get()
+			hoverMix.Get()
 			mixAnim.Get()
 			mark.Get()
 			ring.Get()
@@ -342,16 +364,13 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			tint := tintFor(t)
-			hovered := hover.Peek() && !ui.Untrack(cfg.isDisabled)
+			hm := clamp(hoverMix.Peek(), 0, 1)
 			fillMix := mixAnim.Peek()
 			active := ui.Untrack(active)
 			invalid := ui.Untrack(cfg.isInvalid)
 			gs, gx, gy := glowAt()
 			if mat == nil || p.Preferences().ReduceTransparency {
-				offFill := t.Field
-				if hovered && !active {
-					offFill = t.Hover
-				}
+				offFill := t.Field.MixOklab(t.Hover, hm)
 				onFill := tint.Alpha(t.PrimarySolid)
 				fill := offFill.MixOklab(onFill, clamp(fillMix, 0, 1))
 				edge := t.FieldEdge
@@ -359,6 +378,9 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 					edge = t.Destructive
 				} else {
 					edge = edge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(fillMix, 0, 1))
+					if active && hm > 0.004 {
+						edge = edge.MixOklab(t.Foreground, 0.20*hm)
+					}
 				}
 				top := face.FieldRim(t).MixOklab(t.PrimaryRim, clamp(fillMix, 0, 1))
 				face.Control(p, r, m.radius, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)

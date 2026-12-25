@@ -912,6 +912,7 @@ func drawPie(
 		order = append(order, hoverIdx)
 	}
 
+	sk := ui.Untrack(cfg.resolveSkin)
 	for _, i := range order {
 		a := anims[i]
 		span := a.endRad - a.startRad
@@ -957,7 +958,7 @@ func drawPie(
 		}
 
 		// Skin-matched sector fill & specular rim
-		switch sk := ui.Untrack(cfg.resolveSkin); sk {
+		switch sk {
 		case chart.SkinLens:
 			p.FillPathGradient(sector, ui.LinearGradient{
 				Angle: 145,
@@ -976,7 +977,7 @@ func drawPie(
 				},
 			})
 			p.StrokePath(sector, t.Hairline, t.Rim.Alpha(0.55*a.visAlpha))
-		default: // Solid
+		default: // Solid or a custom card surface
 			p.FillPathGradient(sector, ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
@@ -1107,7 +1108,7 @@ func drawPie(
 				Value: valStr,
 				Color: colors[hoverIdx],
 			}}
-			chart.DrawTooltipAlpha(p, r, anchor, title, items, t, ui.Untrack(cfg.resolveSkin), hoverAlpha)
+			chart.DrawTooltipAlpha(p, r, anchor, title, items, t, sk, hoverAlpha)
 		}
 	}
 }

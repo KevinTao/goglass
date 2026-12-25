@@ -115,7 +115,7 @@ Useful CLI flags:
 ```bash
 # Start directly on a specific skin, backdrop, or component page
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
-go run ./examples/gallery -skin liquid -backdrop glitter -page "Gauge"
+go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # Use your own photo as the backdrop
 go run ./examples/gallery -photo /path/to/wallpaper.jpg
@@ -162,9 +162,9 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Segmented](docs/segmented.jpg) | ![Modules](docs/modules-stacked.jpg) |
 
-| Timebar (Four Edges) | Glitter Backdrop |
+| Timebar (Four Edges) | Prism Backdrop |
 | --- | --- |
-| ![Timebar](docs/timebar.jpg) | ![Glitter](docs/glitter.jpg) |
+| ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
 ### Charts & Data Tables
 

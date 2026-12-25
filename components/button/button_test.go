@@ -980,7 +980,7 @@ func TestPressGrowthCarriesTheLabel(t *testing.T) {
 	}
 	w0, h0 := glyphs(b)
 	tt.Press(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0)
-	tt.Advance(300 * time.Millisecond)
+	tt.Advance(800 * time.Millisecond)
 	info, _ = tt.AccessByRole(ui.RoleButton, "Wide button")
 	w1, h1 := glyphs(info.Bounds)
 	if w1 <= w0 {

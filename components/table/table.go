@@ -696,6 +696,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					virtual, hasExpand := s.virtual, s.hasExpand
 					rowKey := rowStateKey(row, ri)
 					isSelected := func() bool { return selected() == ri }
+					solidSelection := func() bool { return isSelected() && cfg.resolveSkin() == skinSolid }
 					isDragging := func() bool { d := drag.Get(); return d.active && d.from == vi }
 					open := ui.NewSignal(row.Expand != nil && st.expanded[rowKey])
 					rowWrap := ui.Column().Style(sty.Width(sty.Fill)).Key(rowKey)
@@ -760,7 +761,9 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 							rowEl.Style(sty.Dynamic(func() sty.Attr {
 								t := readTheme()
 								c := t.Border.Alpha(.65)
-								if isDragging() {
+								// The selection supplies its own seam. A half-DIP divider
+								// would cover part of the reflection on a 3x screen.
+								if isDragging() || solidSelection() {
 									c = sty.Transparent
 								}
 								return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(c))
@@ -805,7 +808,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 							if h := hoverVal(); h > .01 {
 								return t.Hover.Alpha(h)
 							}
-							if cfg.striped && vi%2 == 1 {
+							if cfg.striped && vi%2 == 1 && !solidSelection() {
 								return t.Muted.Alpha(.32)
 							}
 							return sty.Transparent

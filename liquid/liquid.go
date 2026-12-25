@@ -28,6 +28,7 @@
 package liquid
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -260,8 +261,8 @@ func (m Material) smoothing() float32 {
 // application uses the same Material value in multiple places.
 type interaction struct{ press, hover spring }
 type spring struct {
-	from, value, target float32
-	start               time.Time
+	value, velocity, target float32
+	lastTime                time.Time
 }
 
 func (s *spring) sample(p *ui.Painter, on bool, spec ui.SpringOptions) float32 {
@@ -270,13 +271,42 @@ func (s *spring) sample(p *ui.Painter, on bool, spec ui.SpringOptions) float32 {
 		target = 1
 	}
 	now := p.Now()
-	if s.target != target {
-		s.from, s.start, s.target = s.value, now, target
+	if p.Preferences().ReduceMotion || spec.Duration <= 0 {
+		s.value, s.velocity, s.target, s.lastTime = target, 0, target, now
+		return s.value
 	}
-	if s.value == target || p.Preferences().ReduceMotion || now.Sub(s.start) > spec.Duration*3 {
-		s.value = target
+	// Integrate toward the previous target up to now (at most once per frame)
+	// so rapid press/release preserves velocity continuously without jumping.
+	if !s.lastTime.IsZero() && now.After(s.lastTime) {
+		dt := now.Sub(s.lastTime).Seconds()
+		if dt > 0.25 {
+			dt = 0.25
+		}
+		w := 2 * math.Pi / spec.Duration.Seconds()
+		z := max(0.05, 1-spec.Bounce)
+		d := float64(s.value - s.target)
+		v := float64(s.velocity)
+		if z >= 0.9995 {
+			b := v + w*d
+			e := math.Exp(-w * dt)
+			s.value = s.target + float32((d+b*dt)*e)
+			s.velocity = float32((v - w*b*dt) * e)
+		} else {
+			wd := w * math.Sqrt(1-z*z)
+			b := (v + z*w*d) / wd
+			e := math.Exp(-z * w * dt)
+			cos, sin := math.Cos(wd*dt), math.Sin(wd*dt)
+			x := (d*cos + b*sin) * e
+			s.value = s.target + float32(x)
+			s.velocity = float32(e*wd*(b*cos-d*sin) - z*w*x)
+		}
+	}
+	s.lastTime = now
+	s.target = target
+	diff := s.value - s.target
+	if diff > -5e-4 && diff < 5e-4 && s.velocity > -5e-3 && s.velocity < 5e-3 {
+		s.value, s.velocity = s.target, 0
 	} else {
-		s.value = s.from + (target-s.from)*float32(spec.Progress(now.Sub(s.start)))
 		p.RepaintNext()
 	}
 	return s.value

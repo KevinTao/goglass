@@ -26,6 +26,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -203,23 +204,29 @@ const (
 	skinCustom
 )
 
+// Feedback configures the capsule's hover lift and decorative press/drag gain.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type config struct {
-	size      Size
-	width     float32
-	height    float32
-	caption   func() string
-	label     func() string
-	valueText func() string
-	hasValue  bool
-	tint      sty.Color
-	hasTint   bool
-	autoTint  bool
-	phase     float64
-	animated  bool
-	tooltip   func() string
-	skin      skin
-	skinFunc  func() theme.Skin
-	face      Face
+	size           Size
+	width          float32
+	height         float32
+	caption        func() string
+	label          func() string
+	valueText      func() string
+	hasValue       bool
+	tint           sty.Color
+	hasTint        bool
+	autoTint       bool
+	phase          float64
+	animated       bool
+	tooltip        func() string
+	skin           skin
+	skinFunc       func() theme.Skin
+	face           Face
+	feedbackSource feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -479,10 +486,19 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 				Max:    2.0,
 				Deform: 0.09,
 				NoGrow: isInteractiveMaterial(initialShell),
+				Gain: func() float32 {
+					return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Strong, feedback.Strong, true, c.Preferences()).Gain
+				},
 			})
 		})
 
-		lift := ui.AnimateTo(func() float32 { return motion.Bool(hovered.Get()) }, hoverSpring)
+		lift := ui.AnimateTo(func() float32 {
+			r := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Strong, feedback.Strong, true, c.Preferences())
+			if r.Hover == feedback.None || r.Static {
+				return 0
+			}
+			return motion.Bool(hovered.Get())
+		}, hoverSpring)
 		hoverBox.Style(sty.Dynamic(func() sty.Attr {
 			if c.Preferences().ReduceMotion {
 				return sty.Attr{}

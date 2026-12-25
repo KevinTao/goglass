@@ -1,6 +1,7 @@
 package lifted
 
 import (
+	"math"
 	"time"
 
 	sty "github.com/egoist/mygo/style"
@@ -10,29 +11,123 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
+// LiftGate tracks one pointer gesture's bloom lifecycle: quick taps under
+// motion.BloomDelay do not bloom; once lifted (via hold or drag), the glass
+// stays up after release until both a 180ms minimum hang and proximity to the
+// target slot are satisfied, or a 280ms post-release timeout elapses.
+type LiftGate struct {
+	start, released time.Time
+	raised          bool
+}
+
+// LiftInput describes the pointer and travel state for one frame of LiftGate.
+type LiftInput struct {
+	Down, Held, Up, Dragged, Near, Abort bool
+}
+
+// Reset clears any active gesture immediately.
+func (g *LiftGate) Reset() { *g = LiftGate{} }
+
+// Step advances the lift state machine for frame timestamp now and reports
+// whether the glass should remain open and whether another frame is needed.
+func (g *LiftGate) Step(now time.Time, in LiftInput) (open, waiting bool) {
+	if in.Abort {
+		*g = LiftGate{}
+		return false, false
+	}
+	if in.Down {
+		*g = LiftGate{start: now, raised: g.raised}
+	}
+	if g.start.IsZero() {
+		return false, false
+	}
+	age := now.Sub(g.start)
+	if in.Held {
+		g.raised = g.raised || in.Dragged || age >= motion.BloomDelay
+		return g.raised, !g.raised
+	}
+	if in.Up && g.released.IsZero() {
+		g.released = now
+		// A quick click on a different tab sends the lens traveling across the
+		// bar as clear refractive glass (matching liquid-glass's GlassLens),
+		// while a quick tap on the already-selected tab (in.Near) stays flat.
+		if !g.raised && !in.Near {
+			g.raised = true
+		}
+	}
+	if !g.raised || g.released.IsZero() {
+		*g = LiftGate{}
+		return false, false
+	}
+	expired := now.Sub(g.released) >= 280*time.Millisecond
+	if expired || (age >= 180*time.Millisecond && in.Near) {
+		*g = LiftGate{}
+		return false, false
+	}
+	return true, true
+}
+
+// NearSlot reports whether the indicator center is close enough to its target
+// slot center for lifted glass to begin settling.
+func NearSlot(center, target, width float32) bool {
+	tolerance := min(float32(8), max(float32(3), 0.06*width))
+	return math.Abs(float64(center-target)) <= float64(tolerance)
+}
+
 // Strip keeps a horizontal pane's label feedback in phase with the painted
 // glass. Selection, pointer capture and keyboard focus stay on the native rows.
 type Strip struct {
 	*Feedback
-	labels             []*ui.Signal[highlight]
-	bloomAt, liftUntil time.Time
+	ctx       *ui.Context
+	labels    []*ui.Signal[highlight]
+	gate      LiftGate
+	liftUntil time.Time
 }
 
 func NewStrip() *Strip {
-	return &Strip{Feedback: NewFeedback()}
+	return &Strip{Feedback: NewFeedback(), ctx: ui.Current()}
 }
 
 // Animate starts one lift per pointer press. A tap entirely between frames
 // still lifts the tray, while a selection commit never starts another pulse.
 func (s *Strip) Animate(now time.Time, p *Pane, host ui.Element, rows []ui.Element, reduce bool) bool {
+	return s.AnimateAt(now, p, host, rows, false, true, false, reduce)
+}
+
+// AnimateAt updates tray lift and bloom using LiftGate so an already-lifted
+// glass lens waits until it nears its target slot (or times out) before
+// settling, while quick taps under BloomDelay pass without blooming.
+func (s *Strip) AnimateAt(now time.Time, p *Pane, host ui.Element, rows []ui.Element, dragged, near, abort, reduce bool) bool {
 	if p.pressed {
-		s.bloomAt = now.Add(motion.BloomDelay)
 		s.liftUntil = now.Add(motion.PressHold)
 	}
 	held := p.Held >= 0 && p.Held < len(rows)
-	pulse := !p.Canceled && now.Before(s.liftUntil)
-	waiting := held && now.Before(s.bloomAt)
-	s.Feedback.Update(p, host, rows, !reduce && (held || pulse), !reduce && held && !waiting, motion.StripScale)
+	pulse := !p.Canceled && !abort && now.Before(s.liftUntil)
+	open, waiting := s.gate.Step(now, LiftInput{
+		Down:    p.pressed,
+		Held:    held,
+		Up:      p.released,
+		Dragged: dragged,
+		Near:    near,
+		Abort:   reduce || abort || p.Canceled,
+	})
+	if host.Valid() {
+		lb := host.LayoutBounds()
+		if lb.W > 0 || lb.H > 0 {
+			scale := 1.0
+			if s.ctx != nil {
+				scale = float64(ui.Untrack(s.ctx.Scale().Get) * ui.Untrack(s.ctx.Zoom))
+				if scale < 1 {
+					scale = 1
+				}
+			}
+			// Use half-width and full height so both centered (Floating) and
+			// edge-docked (Top/Bottom) scale origins stay within 0.02 physical px.
+			radiusPx := math.Hypot(float64(lb.W)/2, float64(lb.H)) * scale
+			s.Feedback.LiftReturn = motion.TrayReturn(motion.BarLiftBack, radiusPx)
+		}
+	}
+	s.Feedback.Update(p, host, rows, !reduce && (held || pulse), !reduce && open, motion.StripScale)
 	return s.Moving() || !reduce && (waiting || pulse)
 }
 
@@ -75,7 +170,7 @@ func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled fun
 // UpdateLabels uses the visible pane, including its stretch and edge braking. A
 // separate color tween would lag behind the glass on a quick reversal.
 func (s *Strip) UpdateLabels(rows []ui.Rect, pane ui.Rect, p *Pane) {
-	tracking := p.Held >= 0 || !p.X.Settled() || !p.W.Settled()
+	tracking := p.Held >= 0 || !p.CX.Settled() || !p.CY.Settled() || !p.X.Settled() || !p.W.Settled()
 	bloom := motion.Clamp01(s.Bloom.Peek())
 	for i, row := range rows {
 		ink := coverage(row, pane)

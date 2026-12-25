@@ -16,8 +16,8 @@ type snapshot struct {
 	name    string
 	dark    bool
 	liquid  bool
-	lens    bool
-	glitter bool
+	lens  bool
+	prism bool
 	page    int
 	do      func(*ui.Tester)
 }
@@ -35,7 +35,7 @@ func writeShots(dir string, base *demo) error {
 		{name: "liquid", liquid: true},
 		{name: "lens", lens: true},
 		{name: "dark", dark: true},
-		{name: "glitter", glitter: true},
+		{name: "prism", dark: true, prism: true},
 		{name: "components", do: scrollDown},
 		{name: "selects", page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Solid select") }},
 		{name: "selects-dark", dark: true, page: pageSelects, do: func(tt *ui.Tester) { openRole(tt, "Solid select") }},
@@ -106,8 +106,8 @@ func writeShots(dir string, base *demo) error {
 		if s.lens {
 			app.skin.Set(skinLens)
 		}
-		if s.glitter {
-			app.backdrop.Set(backdropGlitter)
+		if s.prism {
+			app.backdrop.Set(backdropPrism)
 		}
 		app.page.Set(s.page)
 		tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})

@@ -115,7 +115,7 @@ go run ./examples/gallery
 ```bash
 # スキン・背景・表示ページを指定して起動
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
-go run ./examples/gallery -skin liquid -backdrop glitter -page "Gauge"
+go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 任意の画像を背景に使用
 go run ./examples/gallery -photo /path/to/wallpaper.jpg
@@ -162,9 +162,9 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Segmented](docs/segmented.jpg) | ![Modules](docs/modules-stacked.jpg) |
 
-| タイムバー (Timebar) | グリッター背景 (Glitter Backdrop) |
+| タイムバー (Timebar) | プリズム背景 (Prism Backdrop) |
 | --- | --- |
-| ![Timebar](docs/timebar.jpg) | ![Glitter](docs/glitter.jpg) |
+| ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
 ### チャート & データテーブル
 

@@ -11,6 +11,7 @@ package follow
 
 import (
 	"math"
+	"time"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -36,8 +37,16 @@ type Options struct {
 	// while still allowing press growth unless NoGrow is also set.
 	NoFollow bool
 	// OffsetY and Scale compose the control's press feedback into the drag pose.
+	// ScaleX and ScaleY optionally compose independent dual-axis scaling (such
+	// as Strong-tier hover swell) without conflicting with follow transforms.
 	OffsetY func() float32
 	Scale   func() float32
+	ScaleX  func() float32
+	ScaleY  func() float32
+	// Gain optionally scales decorative translation, deformation, and press
+	// growth in [0, 1] (nil defaults to 1). Use this rather than Max=0 to
+	// attenuate or disable decorative follow under feedback.Accent.
+	Gain func() float32
 }
 
 // The springs of a follow: one while the pointer moves, one as it settles.
@@ -60,6 +69,8 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 	yAnim := ui.NewAnimated(0, trackSpring)
 	lift := ui.NewAnimated(0, growAnimation)
 	var origin ui.Point
+	var loX, hiX, loY, hiY, pressSize float32
+	var pressTrack ui.Animation
 	var active bool
 	pressed.OnPointer(func(e ui.PointerEvent) {
 		switch e.Kind {
@@ -68,6 +79,15 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 				return
 			}
 			origin, active = e.Window, true
+			r := target.LayoutBounds()
+			pressSize = max(r.W, r.H)
+			wx0, wy0 := target.LocalToWindow(0, 0)
+			wx1, wy1 := target.LocalToWindow(r.W, r.H)
+			loX, hiX = min(wx0, wx1), max(wx0, wx1)
+			loY, hiY = min(wy0, wy1), max(wy0, wy1)
+			pressTrack = ui.Animation{Spring: ui.SpringOptions{
+				Duration: time.Duration((180 + min(float32(80), 0.5*pressSize)) * float32(time.Millisecond)),
+			}}
 			noGrow := o.NoGrow
 			if o.NoGrowFunc != nil {
 				noGrow = o.NoGrowFunc()
@@ -79,10 +99,14 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			if !active || o.NoFollow {
 				return
 			}
-			r := target.LayoutBounds()
-			limit, _, pull := parameters(o, max(r.W, r.H))
-			xAnim.Animate(limit*motion.Soft(e.Window.X-origin.X, pull)/pull, trackSpring)
-			yAnim.Animate(limit*motion.Soft(e.Window.Y-origin.Y, pull)/pull, trackSpring)
+			if o.Max > 0 {
+				limit, _, pull := parameters(o, pressSize)
+				xAnim.Animate(limit*motion.Soft(e.Window.X-origin.X, pull)/pull, pressTrack)
+				yAnim.Animate(limit*motion.Soft(e.Window.Y-origin.Y, pull)/pull, pressTrack)
+			} else {
+				xAnim.Animate(pullAxis(e.Window.X, origin.X, loX, hiX, pressSize), pressTrack)
+				yAnim.Animate(pullAxis(e.Window.Y, origin.Y, loY, hiY, pressSize), pressTrack)
+			}
 		case ui.PointerRelease, ui.PointerCancel:
 			active = false
 			xAnim.Animate(0, backSpring)
@@ -98,14 +122,27 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			return sty.Attr{}
 		}
 		x, y, grow := xAnim.Get(), yAnim.Get(), lift.Get()
-		offset, scale := float32(0), float32(1)
+		gain := float32(1)
+		if o.Gain != nil {
+			gain = motion.Clamp01(o.Gain())
+		}
+		x *= gain
+		y *= gain
+		grow *= gain
+		offset, scale, scaleX, scaleY := float32(0), float32(1), float32(1), float32(1)
 		if o.OffsetY != nil {
 			offset = o.OffsetY()
 		}
 		if o.Scale != nil {
 			scale = o.Scale()
 		}
-		if x == 0 && y == 0 && grow == 0 && offset == 0 && scale == 1 {
+		if o.ScaleX != nil {
+			scaleX = o.ScaleX()
+		}
+		if o.ScaleY != nil {
+			scaleY = o.ScaleY()
+		}
+		if x == 0 && y == 0 && grow == 0 && offset == 0 && scale == 1 && scaleX == 1 && scaleY == 1 {
 			return sty.Attr{}
 		}
 		b := target.LayoutBounds()
@@ -126,8 +163,8 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		anchorX := (x / max(abs(x), eps)) * max(0, sx-1) * b.W * 0.5
 		anchorY := (y / max(abs(y), eps)) * max(0, sy-1) * b.H * 0.5
 
-		g := 1 + min(.045, 4.4/(b.W+b.H))*grow
-		return sty.Of(sty.Translate(x+anchorX, y+anchorY+offset), sty.ScaleX(sx*g*scale), sty.ScaleY(sy*g*scale))
+		g := 1 + min(.07, 8.0/(b.W+b.H))*grow
+		return sty.Of(sty.Translate(x+anchorX, y+anchorY+offset), sty.ScaleX(sx*g*scale*scaleX), sty.ScaleY(sy*g*scale*scaleY))
 	}))
 }
 
@@ -140,16 +177,30 @@ func strain(offset, velocity, limit, deform float32) float32 {
 	return deform * (pull + (1-pull)*kick)
 }
 
+// pullAxis computes size-aware rubber-band displacement along one axis:
+// small controls (<=60 DIP) follow from the press origin, large controls
+// (>=100 DIP) only pull once the pointer crosses the resting edge, with a
+// smoothstep transition in between and a 6 DIP cap.
+func pullAxis(now, down, lo, hi, size float32) float32 {
+	t := min(float32(1), max(float32(0), (size-60)/40))
+	t = t * t * (3 - 2*t)
+	outside := now - min(hi, max(lo, now))
+	d := (1-t)*(now-down) + t*outside
+	limit := min(float32(6), 2+size*(0.06-0.04*t))
+	return limit * d * 0.55 / (limit + 0.55*abs(d))
+}
+
 func parameters(o Options, size float32) (float32, float32, float32) {
+	t := motion.Clamp01((size - 60) / 40)
+	t = t * t * (3 - 2*t)
 	limit := o.Max
 	if limit <= 0 {
-		limit = min(1.8, .8+.02*size)
+		limit = min(float32(6), 2+size*(0.06-0.04*t))
 	}
 	deform := o.Deform
 	if deform <= 0 {
-		// Blend compact controls into panels without a step at 72 DIPs.
-		// A wide card should move only a few DIPs even on a long drag.
-		deform = min(.11-.04*motion.Clamp01((size-60)/40), 12/max(size, 1))
+		// Small buttons up to 8%, wide buttons up to 5%, capped at 8 DIP.
+		deform = min(0.08-0.03*t, 8/max(size, 1))
 	}
 
 	// Both displacement and soft-body deformation are driven by the same

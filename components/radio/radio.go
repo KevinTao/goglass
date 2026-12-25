@@ -15,6 +15,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -154,6 +155,11 @@ func OnChange(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
+// Feedback configures the radio group's hover and decorative accent intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin uint8
 
 const (
@@ -171,8 +177,9 @@ type config struct {
 	disabled   func() bool
 	skin       skin
 	skinFunc   func() theme.Skin
-	face       Face
-	onChange   func(int)
+	face           Face
+	feedbackSource feedback.Source
+	onChange       func(int)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -312,6 +319,20 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 			ring := ui.AnimateTo(func() float32 { return boolFloat(row.FocusVisible() && !disabled()) }, motion.Color)
 			hover := ui.NewSignal(false)
 			row.OnHover(hover.Set)
+			hoverMix := ui.NewAnimated(0, motion.Color)
+			ui.Effect(func() {
+				over := hover.Get()
+				res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !disabled(), c.Preferences())
+				target := float32(0)
+				if over && res.Hover != feedback.None {
+					target = 1
+				}
+				if res.Static || res.Hover == feedback.None {
+					hoverMix.Jump(target)
+				} else {
+					hoverMix.Animate(target, res.Fade(over, false))
+				}
+			})
 			press := motion.PressScale(row, .92)
 
 			row.Children(func() {
@@ -343,6 +364,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 				ui.Effect(func() {
 					readTheme()
 					hover.Get()
+					hoverMix.Get()
 					mixAnim.Get()
 					mark.Get()
 					ring.Get()
@@ -351,19 +373,19 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 				circle.Draw(func(p *ui.Painter, r ui.Rect) {
 					t := ui.Untrack(readTheme)
 					tint := tintFor(t)
-					hovered := hover.Peek() && !ui.Untrack(disabled)
+					hm := clamp(hoverMix.Peek(), 0, 1)
 					mix := mixAnim.Peek()
 					chosen := ui.Untrack(active)
 					dotScale := mark.Peek()
 					rad := m.ring / 2
 					if mat == nil || p.Preferences().ReduceTransparency {
-						offFill := t.Field
-						if hovered && !chosen {
-							offFill = t.Hover
-						}
+						offFill := t.Field.MixOklab(t.Hover, hm)
 						onFill := tint.Alpha(t.PrimarySolid)
 						fill := offFill.MixOklab(onFill, clamp(mix, 0, 1))
 						edge := t.FieldEdge.MixOklab(theme.Mix(tint, t.PrimaryEdge, 55), clamp(mix, 0, 1))
+						if chosen && hm > 0.004 {
+							edge = edge.MixOklab(t.Foreground, 0.20*hm)
+						}
 						top := face.FieldRim(t).MixOklab(t.PrimaryRim, clamp(mix, 0, 1))
 						face.Control(p, r, rad, t.Hairline, fill, edge, []face.Line{{Y: t.Hairline, C: top}}, t)
 					}

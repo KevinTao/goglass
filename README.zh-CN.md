@@ -115,7 +115,7 @@ go run ./examples/gallery
 ```bash
 # 指定默认皮肤、背景材质或直接打开某个组件页
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
-go run ./examples/gallery -skin liquid -backdrop glitter -page "Gauge"
+go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 使用自定义图片作为背景
 go run ./examples/gallery -photo /path/to/wallpaper.jpg
@@ -162,9 +162,9 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Segmented](docs/segmented.jpg) | ![Modules](docs/modules-stacked.jpg) |
 
-| 贴边时间轴 (Timebar) | 星尘微光背景 (Glitter Backdrop) |
+| 贴边时间轴 (Timebar) | 棱镜焦散背景 (Prism Backdrop) |
 | --- | --- |
-| ![Timebar](docs/timebar.jpg) | ![Glitter](docs/glitter.jpg) |
+| ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
 ### 图表与数据表格
 

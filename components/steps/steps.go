@@ -24,6 +24,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -958,9 +959,7 @@ func paintStepNode(
 				},
 			}, radius)
 		}
-		// Keep the active node's rim on the same contour as its peers.
 		if sk == skinSolid {
-			face.ControlEdge(p, circle, radius, t, theme.Mix(accent, t.PrimaryEdge, 50), t.Rim)
 			break
 		}
 		var coreRim ui.Path
@@ -993,9 +992,11 @@ func paintStepNode(
 					{Color: fillBot, At: 1},
 				},
 			}, radius)
-			face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
-				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.40)},
-			}, t)
+			if sk != skinSolid {
+				face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(accent, t.PrimaryEdge, 50), []face.Line{
+					{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.40)},
+				}, t)
+			}
 		} else {
 			p.Border(circle, sty.RGB(255, 255, 255).Alpha(0.32), hl, radius)
 		}
@@ -1011,9 +1012,11 @@ func paintStepNode(
 				fill = errColor.Alpha(0.92)
 			}
 			p.Fill(circle, fill, radius)
-			face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
-				{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.35)},
-			}, t)
+			if sk != skinSolid {
+				face.Control(p, circle, radius, hl, sty.Color{}, theme.Mix(errColor, t.PrimaryEdge, 50), []face.Line{
+					{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.35)},
+				}, t)
+			}
 		}
 		if hov > 0.01 {
 			p.Fill(circle, sty.RGB(255, 255, 255).Alpha(0.14*hov), radius)
@@ -1021,6 +1024,11 @@ func paintStepNode(
 
 	default: // StatusPending
 		if sk == skinSolid || reduceTrans {
+			// Blur the backdrop before the finish. Putting the blur on the
+			// inner label would diffuse the rim painted by its parent.
+			if !reduceTrans && t.ControlBlur > 0 {
+				glass.Blur{Radius: t.ControlBlur}.PaintMaterial(p, circle, corner.Uniform(radius))
+			}
 			fill := t.Card
 			if !t.Dark && !reduceTrans {
 				fill = t.Card.MixOklab(t.Muted, 0.35)
@@ -1033,7 +1041,6 @@ func paintStepNode(
 			}
 			p.Fill(circle, fill, radius)
 			if sk == skinSolid {
-				face.ControlEdge(p, circle, radius, t, t.Edge, t.ControlRim)
 				break
 			}
 			face.Control(p, circle, radius, max(hl, 1), sty.Color{}, t.Edge, []face.Line{
@@ -1046,6 +1053,21 @@ func paintStepNode(
 			}
 			p.Border(circle, t.Edge.Alpha(0.75), max(hl, 1), radius)
 		}
+	}
+
+	// Finish all Solid nodes after their gradient and hover wash. The active
+	// ripple stays outside this contour and keeps its own animated light.
+	if sk == skinSolid {
+		edge, rim := t.Edge, t.ControlRim
+		switch st {
+		case StatusActive:
+			edge, rim = theme.Mix(accent, t.PrimaryEdge, 50), t.Rim
+		case StatusCompleted:
+			edge, rim = theme.Mix(accent, t.PrimaryEdge, 50), t.PrimaryRim
+		case StatusError:
+			edge, rim = theme.Mix(t.Destructive, t.PrimaryEdge, 50), t.PrimaryRim
+		}
+		face.ControlEdge(p, circle, radius, t, edge, rim)
 	}
 }
 
@@ -1087,10 +1109,6 @@ func nodeMaterial(cfg config, sk skin, t theme.Theme, st Status, accent sty.Colo
 		}
 	case skinCustom:
 		return cfg.face
-	case skinSolid:
-		if st == StatusPending && t.ControlBlur > 0 {
-			return blurPane{blur: glass.Blur{Radius: t.ControlBlur}}
-		}
 	}
 	return nil
 }

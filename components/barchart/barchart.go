@@ -1728,6 +1728,7 @@ func drawPlot(
 
 func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32) {
 	col := b.color
+	sk := ui.Untrack(cfg.resolveSkin)
 	// Smoothly map focus in [0, 1] -> alpha in [0.46, 0.98] (0.5 -> 0.88).
 	var alpha float32
 	if focus <= 0.5 {
@@ -1738,7 +1739,7 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 
 	// Liquid & Lens glass bar materials when GlassBars is enabled.
 	if cfg.glassBars && !p.Preferences().ReduceTransparency {
-		switch ui.Untrack(cfg.resolveSkin) {
+		switch sk {
 		case chart.SkinLiquid:
 			face.Liquid{Tint: col.Alpha(alpha * 0.85)}.PaintMaterial(p, b.rect, b.radii)
 			return
@@ -1779,7 +1780,7 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 				To:    botCol,
 			}, 0)
 		}
-		if ui.Untrack(cfg.resolveSkin) == chart.SkinSolid {
+		if sk == chart.SkinSolid {
 			corner.Clip(p, b.rect, b.radii, paint)
 		} else {
 			p.Clip(b.rect, max(b.radii[0], b.radii[1], b.radii[2], b.radii[3]), paint)

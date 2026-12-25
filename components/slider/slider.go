@@ -32,6 +32,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/lifted"
@@ -199,6 +200,13 @@ func Format(fn func(value float64) string) Option {
 	return optionFunc(func(cfg *config) { cfg.format = fn })
 }
 
+// Feedback configures the slider's hover and decorative accent intensity from
+// a feedback.Source. Reducing Accent attenuates decorative bloom and velocity
+// deformation without changing value tracking, step snapping, or drag bounds.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin int
 
 const (
@@ -217,10 +225,11 @@ type config struct {
 	ticks        bool
 	valueTooltip bool
 	format       func(float64) string
-	skin         skin
-	skinFunc     func() theme.Skin
-	face         Face
-	onChange     func(float64)
+	skin           skin
+	skinFunc       func() theme.Skin
+	face           Face
+	feedbackSource feedback.Source
+	onChange       func(float64)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -282,14 +291,57 @@ func metricsFor(s Size) metrics {
 // transition is how long the focus mark takes to follow its state.
 const transition = 150 * time.Millisecond
 
-// The spring of the knob when settling after a click or key press.
-var settleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond}}
+// Slider motion springs tuned for an unhurried, tactile liquid-glass feel.
+var (
+	// settleSpring moves the knob on clicks, step jumps, and keyboard input
+	// with a smooth liquid glide and subtle settle bounce.
+	settleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.22}}
 
-// How far the held knob expands in width/height into an elongated glass capsule.
-const (
-	bloomGrowW = 0.95 // width growth ratio when held (elongates into a horizontal capsule)
-	bloomGrowH = 0.25 // height growth ratio when held
+	// bloomExpand and bloomRelease drive the knob's press swell and elastic
+	// return (matching liquid-glass's PRESS: omega=16, zeta=0.6 -> 393ms / 0.40).
+	bloomExpand  = ui.Animation{Spring: ui.SpringOptions{Duration: 393 * time.Millisecond, Bounce: 0.40}}
+	bloomRelease = ui.Animation{Spring: ui.SpringOptions{Duration: 393 * time.Millisecond, Bounce: 0.40}}
+
+	// knobFlexSpring smooths velocity-driven stretch and lean so the knob
+	// elongates fluidly while moving and gathers slightly as it comes to rest.
+	knobFlexSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.34}}
+
+	// hoverPosSpring tracks pointer movement smoothly without flying in from 0.
+	hoverPosSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond}}
+	hoverSwellIn   = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.42}}
+	hoverSwellOut  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.26}}
+
+	// sliderDeform caps motion stretch at +6% and skew at ±3° so the held
+	// glass capsule stays crisp while moving.
+	sliderDeform = motion.DeformSpec{
+		StretchMax:    0.06,
+		StretchFactor: 0.00010,
+		LeadMax:       2,
+		LeadFactor:    0.003,
+	}
 )
+
+func nearThumb(x, y float32, rest ui.Rect, wasNear bool) bool {
+	if rest.W <= 0 || rest.H <= 0 {
+		return false
+	}
+	pad := float32(3)
+	if wasNear {
+		pad = 6
+	}
+	return x >= rest.X-pad && x <= rest.X+rest.W+pad &&
+		y >= rest.Y-pad && y <= rest.Y+rest.H+pad
+}
+
+// knobSize computes the pressed/stretched knob dimensions (1.75×1.50 at full
+// press) while clamping height to the control's available vertical space.
+func knobSize(w, h, availableH, bloom, stretch float32) (float32, float32) {
+	p := min(float32(1.12), max(float32(-0.08), bloom))
+	s := min(float32(0.06), max(float32(0), stretch))
+	width := w * (1 + 0.75*p) * (1 + s)
+	height := h * (1 + 0.50*p) / (1 + 0.45*s)
+	return width, min(height, max(h, availableH-2))
+}
 
 // New builds a slider of value between lo and hi, with opts applied in order.
 // Dragging or pressing arrow keys automatically writes the new value back to
@@ -384,12 +436,16 @@ type state struct {
 	bloom   float32
 	stretch float32
 	lead    float32
-	glow    float32
-	glowX   float32
-	glowY   float32
-	focus   float32
-	opaque  float32   // the knob's solid base, 1 at rest and 0 while held
-	fill    sty.Color // the knob's own fill, thinned while held
+	glow       glow.Sample
+	hoverWash  float32
+	hoverPeak  float32
+	hoverX     float32
+	hoverY     float32
+	hoverSX    float32
+	hoverSY    float32
+	focus      float32
+	opaque     float32   // the knob's solid base, 1 at rest and 0 while held
+	fill       sty.Color // the knob's own fill, thinned while held
 }
 
 // paint follows the value, the press and the focus, then sets the draw
@@ -411,6 +467,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	held := ui.NewSignal(false)
 	expanded := ui.NewSignal(false)
 	var cancel func()
+	var pressX float32
 	el.OnPress(func(down bool) {
 		held.Set(down)
 		if cancel != nil {
@@ -423,14 +480,52 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 			expanded.Set(false)
 		}
 	})
+	el.OnPointer(func(e ui.PointerEvent) {
+		if e.Button != 0 {
+			return
+		}
+		switch e.Kind {
+		case ui.PointerPress:
+			pressX = e.X
+		case ui.PointerMove:
+			if held.Peek() && !expanded.Peek() && abs(e.X-pressX) > 4 {
+				if cancel != nil {
+					cancel()
+					cancel = nil
+				}
+				expanded.Set(true)
+			}
+		}
+	})
 	ui.OnCleanup(func() {
 		if cancel != nil {
 			cancel()
 		}
 	})
-	bloom := motion.PressBloom(expanded.Get)
-	glowAt := glow.Track(el)
-	fade := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	bloom := ui.NewAnimated(0, bloomExpand)
+	ui.Watch(expanded.Get, func(down, _ bool) {
+		if down {
+			bloom.Animate(1, bloomExpand)
+		} else {
+			if bloom.Velocity() > 0 {
+				bloom.Stop()
+			}
+			bloom.Animate(0, bloomRelease)
+		}
+	})
+	glowAt := glow.TrackSample(el)
+	hoverOver := ui.NewSignal(false)
+	dwellReady := ui.NewSignal(false)
+	var dwell motion.Dwell
+	hoverAmt := ui.NewAnimated(0, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
+	hoverX := ui.NewAnimated(0, hoverPosSpring)
+	hoverY := ui.NewAnimated(0, hoverPosSpring)
+	hoverSX := ui.NewAnimated(1, hoverSwellIn)
+	hoverSY := ui.NewAnimated(1, hoverSwellIn)
+	located := false
+	wasNear := false
+	lastRes := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+	fade := ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	opaque := ui.AnimateTo(func() float32 { return boolFloat(!held.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 	el.Style(sty.Opacity(func() float32 {
@@ -448,6 +543,8 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		}
 		frac.Animate(v, spring)
 	})
+	flexStretch := ui.NewAnimated(0, knobFlexSpring)
+	flexLead := ui.NewAnimated(0, knobFlexSpring)
 	ink := ui.AnimateColorTo(func() sty.Color {
 		t := readTheme()
 		color := knobInk(t, tintFor(t))
@@ -457,16 +554,125 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		return color
 	}, fade)
 	size := el.Size()
+	el.OnHover(func(over bool) {
+		hoverOver.Set(over)
+		if !over {
+			wasNear = false
+			dwell.Clear()
+			dwellReady.Set(false)
+		}
+	})
+	el.OnPointerMove(func(x, y float32) {
+		if !located {
+			hoverX.Jump(x)
+			hoverY.Jump(y)
+			located = true
+		} else {
+			hoverX.Animate(x, hoverPosSpring)
+			hoverY.Animate(y, hoverPosSpring)
+		}
+		sz := size.Peek()
+		trackW := max(sz.Width-2*m.pad, 0)
+		cx := m.pad + trackW*clamp(frac.Peek(), 0, 1)
+		rest := ui.Rect{X: cx - m.knobW/2, Y: sz.Height/2 - m.knobH/2, W: m.knobW, H: m.knobH}
+		wasNear = nearThumb(x, y, rest, wasNear)
+		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		over := hoverOver.Peek()
+		eligible := over && wasNear && !held.Peek() && res.Hover == feedback.Strong && !res.Static
+		dwell.Clear()
+		dwellReady.Set(eligible)
+		el.Repaint()
+	})
+	ui.OnCleanup(dwell.Clear)
+	// Effect 1: drive hover/swell animation targets from input signals only.
+	ui.Effect(func() {
+		isHeld := held.Get()
+		over := hoverOver.Get()
+		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		if over {
+			lastRes = res
+		}
+		if res.Hover == feedback.None || c.Preferences().ReduceMotion {
+			dwell.Clear()
+			hoverAmt.Jump(0)
+		} else if over {
+			if res.Static {
+				hoverAmt.Jump(1)
+			} else {
+				hoverAmt.Animate(1, res.Fade(true, false))
+			}
+		} else {
+			if lastRes.Static {
+				hoverAmt.Jump(0)
+			} else {
+				hoverAmt.Animate(0, lastRes.Fade(false, false))
+			}
+		}
+		if isHeld {
+			dwell.Clear()
+		}
+		ready := dwellReady.Get() && over && !isHeld && res.Hover == feedback.Strong && !res.Static
+		if ready {
+			hoverSX.Animate(1.06, hoverSwellIn)
+			hoverSY.Animate(1.08, hoverSwellIn)
+		} else if res.Static {
+			hoverSX.Jump(1)
+			hoverSY.Jump(1)
+		} else {
+			hoverSX.Animate(1, hoverSwellOut)
+			hoverSY.Animate(1, hoverSwellOut)
+		}
+	})
+	// Effect 2: drive flexStretch/flexLead targets from velocity (never reads flexStretch/flexLead).
+	ui.Effect(func() {
+		frac.Get()
+		w := max(size.Get().Width-2*m.pad, 0)
+		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		if c.Preferences().ReduceMotion || res.Gain == 0 {
+			if flexStretch.Peek() != 0 || flexStretch.Target() != 0 {
+				flexStretch.Jump(0)
+			}
+			if flexLead.Peek() != 0 || flexLead.Target() != 0 {
+				flexLead.Jump(0)
+			}
+			return
+		}
+		rawStretch, rawLead := motion.VelocityDeform(frac.Velocity()*w, sliderDeform)
+		if rawStretch != flexStretch.Target() {
+			flexStretch.Animate(rawStretch, knobFlexSpring)
+		}
+		if rawLead != flexLead.Target() {
+			flexLead.Animate(rawLead, knobFlexSpring)
+		}
+	})
 	var fromRight bool
+	// Effect 3: read animated values into paint state and repaint only (zero writes).
 	ui.Effect(func() {
 		readTheme()
 		fromRight = c.Direction() == ui.RightToLeft
-		s.held = held.Get()
+		isHeld := held.Get()
+		over := hoverOver.Get()
+		res := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
+		h := hoverAmt.Get()
+		if h <= 0.004 && !over {
+			located = false
+		}
+		pt := lastRes.Paint(h, located)
+		if over {
+			pt = res.Paint(h, located)
+		}
+		s.hoverWash = pt.Fill
+		s.hoverPeak = pt.Peak
+		s.hoverX, s.hoverY = hoverX.Get(), hoverY.Get()
+		s.hoverSX, s.hoverSY = hoverSX.Get(), hoverSY.Get()
+		s.held = isHeld
 		s.frac, s.opaque, s.fill = frac.Get(), opaque.Get(), ink.Get()
 		s.bloom, s.focus = bloom.Get(), focus.Get()
-		s.stretch, s.lead = motion.VelocityDeform(frac.Velocity()*max(size.Get().Width-2*m.pad, 0), motion.KnobDeform)
-		if c.Preferences().ReduceMotion {
+		if c.Preferences().ReduceMotion || res.Gain == 0 {
 			s.bloom, s.stretch, s.lead = 0, 0, 0
+		} else {
+			s.bloom *= res.Gain
+			s.stretch, s.lead = flexStretch.Get()*res.Gain, flexLead.Get()*res.Gain
 		}
 		el.Repaint()
 	})
@@ -498,7 +704,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
-		s.glow, s.glowX, s.glowY = glowAt()
+		s.glow = glowAt()
 		b.draw(p, r, t, m, s, fromRight, tintFor(t), track, fill, knob)
 	})
 }
@@ -543,7 +749,11 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		track.PaintMaterial(p, trackBox, [4]float32{radius, radius, radius, radius})
 	}
 	if track == nil || p.Preferences().ReduceTransparency {
-		face.Control(p, trackBox, radius, t.Hairline, t.Muted, t.Edge, []face.Line{
+		grooveFill := t.Muted
+		if s.hoverWash > 0.004 {
+			grooveFill = grooveFill.MixOklab(t.Hover, s.hoverWash)
+		}
+		face.Control(p, trackBox, radius, t.Hairline, grooveFill, t.Edge, []face.Line{
 			{Y: t.Hairline, C: t.WellShade},
 			{Y: -t.Hairline, C: t.WellRim},
 		}, t)
@@ -577,9 +787,11 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		})
 	}
 
-	// The highlight a glass control wears while it is held, at the pointer.
-	if s.glow > 0.004 {
-		glow.Draw(p, trackBox, radius, r.X+s.glowX, r.Y+s.glowY, s.glow, t.Dark)
+	// Merge pointer hover light with press glow into a single radial pass.
+	if light := glow.MergeHoverLight(s.hoverX, s.hoverY, s.hoverPeak, s.glow); light.Strength > 0.004 {
+		light.X += r.X
+		light.Y += r.Y
+		glow.DrawSample(p, trackBox, [4]float32{radius, radius, radius, radius}, light, t.Dark)
 	}
 
 	// Optional step ticks along the track.
@@ -612,9 +824,17 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	if p.Preferences().ReduceTransparency {
 		lift = 0
 	}
-	stretch := 1 + s.stretch
-	kw := m.knobW * (1 + bloomGrowW*s.bloom) * stretch
-	kh := m.knobH * (1 + bloomGrowH*s.bloom) / (1 + 0.55*s.stretch)
+	restMix := 1 - clamp(s.bloom, 0, 1)
+	hx, hy := s.hoverSX, s.hoverSY
+	if hx <= 0 {
+		hx = 1
+	}
+	if hy <= 0 {
+		hy = 1
+	}
+	baseW := m.knobW * (1 + (hx-1)*restMix)
+	baseH := m.knobH * (1 + (hy-1)*restMix)
+	kw, kh := knobSize(baseW, baseH, r.H, s.bloom, s.stretch)
 	box := ui.Rect{
 		X: center - kw/2,
 		Y: r.Y + r.H/2 - kh/2,
@@ -682,7 +902,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		}, knobRadius)
 	}
 
-	lean := clamp(-s.lead*1.5, -18, 18)
+	lean := clamp(-s.lead*1.5, -3, 3)
 	if lean != 0 {
 		p.Transform(ui.Skewing(lean, 0).Around(box.X+box.W/2, box.Y+box.H/2), paint)
 	} else {

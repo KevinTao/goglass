@@ -28,6 +28,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -346,6 +347,11 @@ const (
 	skinCustom
 )
 
+// Feedback configures the listbox items' hover and decorative press/follow intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type config struct {
 	size                Size
 	columns             func() int
@@ -373,6 +379,7 @@ type config struct {
 	skin                skin
 	skinFunc            func() theme.Skin
 	face                ui.Material
+	feedbackSource      feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -816,7 +823,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			})
 
 			if !item.Disabled && cfg.animated {
-				follow.Apply(c, cell, cell, follow.Options{})
+				follow.Apply(c, cell, cell, follow.Options{
+					Gain: func() float32 {
+						return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !item.Disabled, c.Preferences()).Gain
+					},
+				})
 			}
 
 			// Click and 2D keyboard arrow navigation.
@@ -842,8 +853,8 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		const secHeaderGap float32 = 8
 		const secGap float32 = 14
 		type geometry struct {
-			rows               int
-			bodyH, top, stride float32
+			rows                          int
+			bodyH, headerTop, top, stride float32
 		}
 		layout := ui.NewMemoFunc(func() []geometry {
 			v, cols := view.Get(), columns.Get()
@@ -852,11 +863,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			var y float32
 			for i, sec := range v.sections {
 				n := (sec.end - sec.start + cols - 1) / cols
+				headerTop := y
 				if sec.title != "" {
 					y += cfg.getSectionHeaderH() + secHeaderGap
 				}
 				h := float32(n)*stride - m.rowGap
-				result[i] = geometry{n, h, y, stride}
+				result[i] = geometry{n, h, headerTop, y, stride}
 				y += h + secGap
 			}
 			return result
@@ -908,9 +920,29 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				}))
 				secCol.Children(func() {
 					if key.title != "" {
-						hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(cfg.getSectionHeaderH), sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0)).
+						hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(cfg.getSectionHeaderH), sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0), sty.Cursor(func() sty.CursorShape {
+							if cfg.getMaxHeight() > 0 {
+								return sty.CursorPointer
+							}
+							return sty.CursorDefault
+						})).
 							Role(ui.RoleHeading).
 							Label(key.title)
+						hdr.OnClick(func() {
+							if ui.Untrack(cfg.getMaxHeight) <= 0 {
+								return
+							}
+							sizes := layout.Peek()
+							if key.index >= len(sizes) {
+								return
+							}
+							target := sizes[key.index].headerTop
+							if cfg.animated && !c.Preferences().ReduceMotion {
+								st.scroll.ScrollTo(0, target, ui.Smooth)
+								return
+							}
+							st.scroll.ScrollTo(0, target)
+						})
 						if cfg.stickyHeaders {
 							hdr.Style(sty.Position(sty.Sticky), sty.Top(cfg.getSectionHeaderOffset), sty.ZIndex(4))
 						} else {

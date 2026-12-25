@@ -9,6 +9,7 @@ import (
 
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/internal/lifted"
 )
 
 // Read the actual rendered text so a stale selection binding or cached
@@ -92,5 +93,66 @@ func TestProgrammaticChoiceDoesNotLiftTray(t *testing.T) {
 		if w := width(); w != before {
 			t.Fatalf("selection alone grew the tray from %g to %g", before, w)
 		}
+	}
+}
+
+func TestLiftGateAcceptance(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// 1. Quick 32ms tap on the already-selected tab (Near: true) must not bloom.
+	var g lifted.LiftGate
+	open, waiting := g.Step(t0, lifted.LiftInput{Down: true, Held: true})
+	if open || !waiting {
+		t.Fatalf("at 0ms: open=%v waiting=%v; want false, true", open, waiting)
+	}
+	open, waiting = g.Step(t0.Add(32*time.Millisecond), lifted.LiftInput{Up: true, Near: true})
+	if open || waiting {
+		t.Fatalf("32ms quick tap on current tab: open=%v waiting=%v; want false, false", open, waiting)
+	}
+
+	// 1b. Quick 32ms click on a different tab (Near: false) blooms into clear glass during travel.
+	g.Reset()
+	g.Step(t0, lifted.LiftInput{Down: true, Held: true})
+	open, waiting = g.Step(t0.Add(32*time.Millisecond), lifted.LiftInput{Up: true, Near: false})
+	if !open || !waiting {
+		t.Fatalf("32ms click on far tab: open=%v waiting=%v; want true, true", open, waiting)
+	}
+
+	// 2. Released at 80ms while far; nears target at 240ms -> stays open until 240ms.
+	g.Reset()
+	g.Step(t0, lifted.LiftInput{Down: true, Held: true})
+	open, _ = g.Step(t0.Add(50*time.Millisecond), lifted.LiftInput{Held: true})
+	if !open {
+		t.Fatal("expected open after 50ms hold")
+	}
+	open, waiting = g.Step(t0.Add(80*time.Millisecond), lifted.LiftInput{Up: true, Near: false})
+	if !open || !waiting {
+		t.Fatalf("80ms far release: open=%v waiting=%v; want true, true", open, waiting)
+	}
+	open, _ = g.Step(t0.Add(160*time.Millisecond), lifted.LiftInput{Near: true})
+	if !open {
+		t.Fatal("expected open before 180ms minimum hang even when near")
+	}
+	open, waiting = g.Step(t0.Add(240*time.Millisecond), lifted.LiftInput{Near: true})
+	if open || waiting {
+		t.Fatalf("240ms near target: open=%v waiting=%v; want false, false", open, waiting)
+	}
+
+	// 3. Held 550ms and already near target -> drops immediately on release.
+	g.Reset()
+	g.Step(t0, lifted.LiftInput{Down: true, Held: true})
+	g.Step(t0.Add(550*time.Millisecond), lifted.LiftInput{Held: true, Near: true})
+	open, waiting = g.Step(t0.Add(550*time.Millisecond), lifted.LiftInput{Up: true, Near: true})
+	if open || waiting {
+		t.Fatalf("550ms near release: open=%v waiting=%v; want false, false", open, waiting)
+	}
+
+	// 4. Abort resets immediately.
+	g.Reset()
+	g.Step(t0, lifted.LiftInput{Down: true, Held: true})
+	g.Step(t0.Add(60*time.Millisecond), lifted.LiftInput{Held: true})
+	open, waiting = g.Step(t0.Add(70*time.Millisecond), lifted.LiftInput{Abort: true})
+	if open || waiting {
+		t.Fatalf("abort: open=%v waiting=%v; want false, false", open, waiting)
 	}
 }

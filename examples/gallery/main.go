@@ -30,7 +30,7 @@ const (
 
 func main() {
 	shot := flag.String("shot", "", "write PNG snapshots of the gallery to `dir`, without a window")
-	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid, photo or glitter (default photo)")
+	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid, photo or prism (default photo)")
 	skin := flag.String("skin", "", "face to start on: solid, liquid or lens (default solid)")
 	page := flag.String("page", "", `page to start on (e.g. "3D Glass Lab", "Cards")`)
 	photo := flag.String("photo", "", "show this JPEG or PNG in the Photo backdrop instead of the sample")
@@ -55,7 +55,7 @@ func main() {
 	if *backdrop != "" {
 		mode, ok := parseName(backdropNames, *backdrop)
 		if !ok {
-			log.Fatalf("unknown backdrop %q: use mesh, grid, photo or glitter", *backdrop)
+			log.Fatalf("unknown backdrop %q: use mesh, grid, photo or prism", *backdrop)
 		}
 		app.backdrop.Set(mode)
 	}

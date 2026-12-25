@@ -19,20 +19,20 @@ var (
 	// FastFade handles quick opacity transitions such as backdrop scrims.
 	FastFade = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 
-	// Press gives interactive controls a crisp springy press feel; PressBack
-	// adds a slight bounce when springing back to rest on release.
-	Press     = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.12}}
-	PressBack = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.42}}
+	// Press gives interactive controls a supple liquid press feel; PressBack
+	// springs back elastically on release (matching liquid-glass's PRESS).
+	Press     = ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.36}}
+	PressBack = ui.Animation{Spring: ui.SpringOptions{Duration: 390 * time.Millisecond, Bounce: 0.42}}
 
 	// Toggle drives state indicators: checkmarks, radio dots, chevrons, sort
 	// arrows and active pills.
-	Toggle = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.18}}
+	Toggle = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.22}}
 
 	// Pop drives modal, popover, menu, command palette and card entrances.
-	Pop = ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.07}}
+	Pop = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.14}}
 
 	// Slide drives edge sheets (drawer) and toast notifications.
-	Slide = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.04}}
+	Slide = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.10}}
 )
 
 // Timed builds a timed ui.Animation using duration d and easing curve ease

@@ -25,6 +25,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -368,6 +369,11 @@ const (
 	skinCustom
 )
 
+// Feedback configures the route nodes' hover and decorative press/follow intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type config struct {
 	size              Size
 	direction         Orientation
@@ -387,6 +393,7 @@ type config struct {
 	skin              skin
 	skinFn            func() theme.Skin
 	face              ui.Material
+	feedbackSource    feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -1150,7 +1157,11 @@ func drawNodeCapsule(
 
 	// Signature goglass press-grow & pointer-follow drag deformation (like button).
 	if canEnable {
-		follow.Apply(c, box, box, follow.Options{})
+		nodeFollow := follow.RouteNodeLimits()
+		nodeFollow.Gain = func() float32 {
+			return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !nd.isDisabled(), c.Preferences()).Gain
+		}
+		follow.Apply(c, box, box, nodeFollow)
 	}
 
 	if clickable {

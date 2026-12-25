@@ -12,11 +12,12 @@
 package popover
 
 import (
+	"time"
+
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
-	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -238,22 +239,29 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 			face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 		})
 
-		pop := motion.Enter(panel, motion.Pop)
-		panel.Style(sty.Dynamic(func() sty.Attr {
-			v := pop.Get()
-			var dx, dy float32
-			switch cfg.placement {
-			case TopStart, TopEnd:
-				dy = 5 * (1 - v)
-			case RightStart:
-				dx = -5 * (1 - v)
-			case LeftStart:
-				dx = 5 * (1 - v)
-			default:
-				dy = -5 * (1 - v)
-			}
-			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(dx, dy), sty.Scale(.95+.05*v))
-		}))
+		var enterOffset sty.Attr
+		switch cfg.placement {
+		case TopStart, TopEnd:
+			enterOffset = sty.Y(5)
+		case RightStart:
+			enterOffset = sty.X(-5)
+		case LeftStart:
+			enterOffset = sty.X(5)
+		default:
+			enterOffset = sty.Y(-5)
+		}
+		panel.Style(
+			sty.Enter(enterOffset, sty.Scale(0.95), sty.Opacity(0)),
+			sty.Exit(enterOffset, sty.Scale(0.96), sty.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+				Pose:         true,
+				Opacity:      true,
+				Flip:         true,
+				ExitDuration: 125 * time.Millisecond,
+				ExitEase:     ui.EaseOut,
+			}),
+		)
 		panel.Children(func() {
 			if cfg.title != nil || cfg.description != nil {
 				ui.Show(func() bool {

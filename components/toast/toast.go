@@ -364,15 +364,22 @@ func Show(stack *Stack, opts ...Option) {
 				itTitle := it.Title
 				el := buildBanner(readTheme, func() string { return itTitle }, itemCfg)
 				if el.Valid() {
-					entry := motion.Enter(el, motion.Slide)
-					el.Style(sty.Dynamic(func() sty.Attr {
-						enter := entry.Get()
-						dy := (1 - enter) * 18
-						if cfg.position == TopRight || cfg.position == TopCenter {
-							dy = -dy
-						}
-						return sty.Of(sty.Opacity(motion.Clamp01(enter)), sty.Translate(0, dy), sty.Scale(.96+.04*enter))
-					}))
+					sign := float32(1)
+					if cfg.position == TopRight || cfg.position == TopCenter {
+						sign = -1
+					}
+					el.Style(
+						sty.Enter(sty.Y(18*sign), sty.Scale(0.96), sty.Opacity(0)),
+						sty.Exit(sty.Y(8*sign), sty.Scale(0.98), sty.Opacity(0)),
+						ui.Animate(&ui.Transition{
+							Animation:    motion.Slide,
+							Pose:         true,
+							Opacity:      true,
+							Position:     true,
+							ExitDuration: 150 * time.Millisecond,
+							ExitEase:     ui.CubicBezier(0.23, 1, 0.32, 1),
+						}),
+					)
 				}
 			})
 		})

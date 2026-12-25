@@ -49,6 +49,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -249,19 +250,25 @@ const (
 	skinCustom
 )
 
+// Feedback configures the segmented control's hover and decorative accent intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type config struct {
-	size     Size
-	name     string
-	skin     skin
-	skinFunc func() theme.Skin
-	face     Face
-	equal    bool
-	disabled func() bool
-	pill     bool
-	pillSet  bool
-	pending  func() int
-	rejected func() int
-	onSelect func(int)
+	size           Size
+	name           string
+	skin           skin
+	skinFunc       func() theme.Skin
+	face           Face
+	equal          bool
+	disabled       func() bool
+	pill           bool
+	pillSet        bool
+	pending        func() int
+	rejected       func() int
+	feedbackSource feedback.Source
+	onSelect       func(int)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -606,11 +613,17 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 			ready = ready && ok
 			rects[i] = r
 		}
+		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !cfg.isDisabled(), c.Preferences())
+		reduce := c.Preferences().ReduceMotion || res.Gain == 0
 		if ready {
 			s.rects = rects
 			s.ready = true
-			if i, ok := b.track(s, elems, rects); ok {
+			if i, ok := b.track(s, elems, rects, now, reduce); ok {
 				choose(i)
+			}
+			if res.Gain < 1 {
+				s.stretch *= res.Gain
+				s.lead *= res.Gain
 			}
 			if s.tint != tint.Peek() {
 				s.tint = tint.Peek()
@@ -659,7 +672,19 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 
 			shake.Set(shift)
 		}
-		moving := strip.Animate(now, s.motion, list, elems, c.Preferences().ReduceMotion)
+		near := true
+		if ready {
+			idx := selected.Peek()
+			if p := pending(); p >= 0 && p < len(rects) {
+				idx = p
+			}
+			if idx < 0 || idx >= len(rects) {
+				idx = 0
+			}
+			t := rects[idx]
+			near = lifted.NearSlot(s.x+s.w/2, t.X+t.W/2, t.W)
+		}
+		moving := strip.AnimateAt(now, s.motion, list, elems, s.dragging, near, s.rejectActive, reduce)
 		s.light, s.glass = strip.Light.Peek(), strip.Glass.Peek()
 		s.bloom = strip.Bloom.Peek()
 		if ready {
@@ -676,7 +701,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		}
 		s.motion.Focus.Animate(boolFloat(s.focusIdx >= 0), ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 		s.focus = s.motion.Focus.Peek()
-		return moving || s.rejectActive
+		return moving || s.rejectActive || !s.flex.Settled()
 	}, func(p *ui.Painter) {
 		if active(p) {
 			t := ui.Untrack(readTheme)
@@ -768,6 +793,7 @@ type state struct {
 
 	stretch float32
 	lead    float32
+	flex    motion.FlexTracker
 
 	slideX, slideW float32
 	slide          ui.Animation
@@ -785,7 +811,7 @@ type state struct {
 	rejectFlash  float32
 }
 
-func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect) (dragChosen int, dragFired bool) {
+func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect, now time.Time, reduceMotion bool) (dragChosen int, dragFired bool) {
 	dragChosen = -1
 	pressed := s.motion.Held
 
@@ -841,16 +867,17 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect) (dragCh
 	}
 	if s.press >= 0 && !s.dragging {
 		if !s.started {
-			s.motion.Jump(rects[i])
-			s.x, s.y, s.w, s.h = s.motion.Bounds()
+			s.motion.JumpRect(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.RectBounds()
 			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
 	if !s.started {
-		s.motion.Jump(target)
-		s.x, s.y, s.w, s.h = s.motion.Bounds()
+		s.motion.JumpRect(target)
+		s.flex.Reset(now)
+		s.x, s.y, s.w, s.h = s.motion.RectBounds()
 		s.stretch, s.lead = 0, 0
 		s.started = true
 		return dragChosen, dragFired
@@ -877,12 +904,12 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect) (dragCh
 		spring = s.slide
 	}
 
-	s.motion.Move(target, spring)
-	s.x, s.y, s.w, s.h = s.motion.Bounds()
+	s.motion.MoveRect(target, spring, motion.SlideSize)
+	s.x, s.y, s.w, s.h = s.motion.RectBounds()
 
 	s.started = true
-	velocity := s.motion.X.Velocity() + s.motion.W.Velocity()/2
-	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
+	velocity := s.motion.CX.Velocity()
+	s.stretch, s.lead = s.flex.Step(now, velocity, s.w, motion.TabsFlex, reduceMotion)
 	return dragChosen, dragFired
 }
 

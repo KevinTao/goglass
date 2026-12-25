@@ -53,6 +53,7 @@ import (
 	"github.com/kevintao/goglass/components/timebar"
 	"github.com/kevintao/goglass/components/toast"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -71,10 +72,10 @@ const (
 	backdropMesh = iota
 	backdropGrid
 	backdropPhoto
-	backdropGlitter
+	backdropPrism
 )
 
-var backdropNames = []string{"Mesh", "Grid", "Photo", "Glitter"}
+var backdropNames = []string{"Mesh", "Grid", "Photo", "Prism"}
 
 // The faces the gallery offers: the stylesheet's panes, mygo's glass plugin, or
 // goglass's own Liquid Glass, drawn with the reference implementation's optics.
@@ -85,6 +86,11 @@ const (
 )
 
 var skinNames = []string{"Solid", "Liquid", "Lens"}
+
+var (
+	feedbackNames   = []string{"Off", "Weak", "Medium", "Strong"}
+	feedbackPresets = []feedback.Policy{feedback.Off, feedback.Subtle, feedback.Balanced, feedback.Full}
+)
 
 // The pages the sidebar switches between: what the gallery shows.
 const (
@@ -226,6 +232,24 @@ var backdropLightJPEG []byte
 //go:embed assets/backdrop_dark.jpg
 var backdropDarkJPEG []byte
 
+// meshLightJPEG and meshDarkJPEG are fluid ribbon backdrops tailored to show
+// Liquid Glass blur and Lens edge refraction in light and dark mode.
+//
+//go:embed assets/mesh_light.jpg
+var meshLightJPEG []byte
+
+//go:embed assets/mesh_dark.jpg
+var meshDarkJPEG []byte
+
+// prismLightJPEG and prismDarkJPEG are light and dark geometric crystal prism
+// studio backdrops with crisp spectral dispersion beams for Lens refraction.
+//
+//go:embed assets/prism_light.jpg
+var prismLightJPEG []byte
+
+//go:embed assets/prism_dark.jpg
+var prismDarkJPEG []byte
+
 // demo is the app's state: what the gallery shows and what it counts.
 type demo struct {
 	appearance *ui.Signal[int]
@@ -247,7 +271,10 @@ type demo struct {
 	capsuleValues  []*ui.Signal[float64]
 	photo          *ui.Bitmap
 	photoDark      *ui.Bitmap
-	glitter        *glitterSheet
+	mesh           *ui.Bitmap
+	meshDark       *ui.Bitmap
+	prism          *ui.Bitmap
+	prismDark      *ui.Bitmap
 	tab            *ui.Signal[int]
 	tabEqual       *ui.Signal[int]
 	tabSizes       []*ui.Signal[int]
@@ -403,6 +430,7 @@ type demo struct {
 	photoCards photoCardDemo
 
 	softwareLens bool // full optics for offline snapshots
+	feedbackIdx  *ui.Signal[int]
 
 	light, dark *ui.Theme
 }
@@ -528,7 +556,7 @@ func newDemo() *demo {
 		deck:            ui.NewSignal(0),
 		appearance:      ui.NewSignal(appearanceAuto),
 		backdrop:        ui.NewSignal(backdropPhoto),
-		glitter:         newGlitterSheet(),
+		feedbackIdx:     ui.NewSignal(3), // Strong (feedback.Full) by default
 		light:           theme.Light().UI(),
 		dark:            theme.Dark().UI(),
 	}
@@ -554,6 +582,18 @@ func newDemo() *demo {
 	if photo, err := ui.DecodeBitmap(backdropDarkJPEG); err == nil {
 		d.photoDark = photo
 	}
+	if mesh, err := ui.DecodeBitmap(meshLightJPEG); err == nil {
+		d.mesh = mesh
+	}
+	if mesh, err := ui.DecodeBitmap(meshDarkJPEG); err == nil {
+		d.meshDark = mesh
+	}
+	if prism, err := ui.DecodeBitmap(prismLightJPEG); err == nil {
+		d.prism = prism
+	}
+	if prism, err := ui.DecodeBitmap(prismDarkJPEG); err == nil {
+		d.prismDark = prism
+	}
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
 	return d
@@ -567,6 +607,22 @@ func (app *demo) activePhoto(dark bool) *ui.Bitmap {
 	return app.photo
 }
 
+// activeMesh returns the fluid mesh bitmap for the resolved theme appearance.
+func (app *demo) activeMesh(dark bool) *ui.Bitmap {
+	if dark && app.meshDark != nil {
+		return app.meshDark
+	}
+	return app.mesh
+}
+
+// activePrism returns the geometric prism bitmap for the resolved appearance.
+func (app *demo) activePrism(dark bool) *ui.Bitmap {
+	if dark && app.prismDark != nil {
+		return app.prismDark
+	}
+	return app.prism
+}
+
 // view builds the window: the page, and the gallery on it.
 //
 // The gallery always builds with goglass's theme, so mygo's own widgets and the
@@ -576,10 +632,6 @@ func (app *demo) view() {
 	// Keep the window read outside the local scope. Only the appearance
 	// signal changes when Auto follows the desktop or a user chooses a mode.
 	appearance := ui.NewMemo(func() *ui.Theme {
-		// The glitter sheet always needs light ink.
-		if app.backdrop.Get() == backdropGlitter {
-			return app.dark
-		}
 		switch app.appearance.Get() {
 		case appearanceDark:
 			return app.dark
@@ -626,16 +678,11 @@ func pageRebuildsOnSkin(page int) bool {
 func (app *demo) gallery(c *ui.Context) {
 	app.diagnostics.update(c)
 	mode := app.backdrop.Peek()
-	// The sheet is composed before the frame is built: thinning its dust is
-	// work for the frame, not for the paint.
-	var sparkle *ui.Bitmap
 	canvas := ui.Column()
-	if mode == backdropGlitter {
-		ui.Effect(func() { sparkle = app.glitter.bitmap(); canvas.Repaint() })
-	}
 	canvas.Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.Palette.Background)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			backdrop(p, r, theme.FromUI(p.Theme()), mode, app.activePhoto(p.Theme().Dark), sparkle)
+			dark := p.Theme().Dark
+			backdrop(p, r, theme.FromUI(p.Theme()), mode, app.activeMesh(dark), app.activePhoto(dark), app.activePrism(dark))
 		}).Style(sty.Overflow(sty.Clip)).Children(func() {
 		ui.Column().Style(sty.Padding(28, 40, 0, 40)).Children(func() { app.header(c) })
 		ui.Row().Style(sty.Grow(1), sty.Width(sty.Fill), sty.Align(sty.Start), sty.Gap(26), sty.Padding(20, 40, 30, 40)).Children(func() {
@@ -811,10 +858,21 @@ func (app *demo) pageContent(c *ui.Context) {
 	}
 }
 
+func (app *demo) feedbackPolicy() feedback.Policy {
+	if app.feedbackIdx == nil {
+		return feedback.Full
+	}
+	idx := app.feedbackIdx.Get()
+	if idx < 0 || idx >= len(feedbackPresets) {
+		return feedback.Full
+	}
+	return feedbackPresets[idx]
+}
+
 // modeTabs is the mode bar in the header's top-right corner: the three faces of
 // the glass. It wears the face it chooses, so the whole gallery turns at once.
 func (app *demo) modeTabs(c *ui.Context) {
-	opts := []tabs.Option{tabs.MD, tabs.Name("Glass")}
+	opts := []tabs.Option{tabs.MD, tabs.Name("Glass"), tabs.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
 		opts = append(opts, tabs.Skin(app.themeSkin))
 	} else {
@@ -842,9 +900,7 @@ func (app *demo) header(c *ui.Context) {
 			ui.Row().Style(sty.Wrap(true), sty.Gap(14), sty.Align(sty.Center)).Children(func() {
 				app.switcher(c, backdropNames, app.backdrop.Peek(), func(i int) { app.backdrop.Set(i) })
 				ui.DynamicOn(app.appearance.Get, func(chosen int) { app.switcher(c, appearanceNames, chosen, app.appearance.Set) })
-				if app.backdrop.Peek() == backdropGlitter {
-					app.densityControl(c)
-				}
+				ui.DynamicOn(app.feedbackIdx.Get, func(chosen int) { app.switcher(c, feedbackNames, chosen, app.feedbackIdx.Set) })
 			})
 		})
 		app.modeTabs(c)
@@ -858,6 +914,7 @@ func (app *demo) button(c *ui.Context, label string, opts ...button.Option) butt
 }
 
 func (app *demo) buttonOptions(opts ...button.Option) []button.Option {
+	opts = append([]button.Option{button.Feedback(app.feedbackPolicy)}, opts...)
 	if !app.softwareLens {
 		return append(opts, button.Skin(app.themeSkin))
 	}
@@ -872,6 +929,7 @@ func (app *demo) buttonOptions(opts ...button.Option) []button.Option {
 
 // card builds a card with the pane the mode bar chose.
 func (app *demo) card(c *ui.Context, opts ...card.Option) card.Card {
+	opts = append([]card.Option{card.Feedback(app.feedbackPolicy)}, opts...)
 	if !app.softwareLens {
 		opts = append(opts, card.Skin(app.themeSkin))
 		return card.New(opts...)
@@ -893,6 +951,7 @@ func (app *demo) cardLensFace() liquid.Material {
 
 // field builds a text field with the pane the mode bar chose.
 func (app *demo) field(c *ui.Context, value *ui.Signal[string], opts ...input.Option) input.Input {
+	opts = append([]input.Option{input.Feedback(app.feedbackPolicy)}, opts...)
 	if !app.softwareLens {
 		opts = append(opts, input.Skin(app.themeSkin))
 		return input.New(value, opts...)
@@ -1847,16 +1906,17 @@ func (app *demo) progressLensFace(t theme.Theme) (ui.Material, ui.Material) {
 }
 
 func (app *demo) capsuleOptions() []capsule.Option {
+	opts := []capsule.Option{capsule.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []capsule.Option{capsule.Skin(app.themeSkin)}
+		return append(opts, capsule.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []capsule.Option{capsule.Liquid(true)}
+		return append(opts, capsule.Liquid(true))
 	case skinLens:
-		return []capsule.Option{capsule.LiquidWith(app.capsuleLensFace)}
+		return append(opts, capsule.LiquidWith(app.capsuleLensFace))
 	}
-	return []capsule.Option{capsule.Solid(true)}
+	return append(opts, capsule.Solid(true))
 }
 
 func (app *demo) capsuleLensFace(t theme.Theme) ui.Material {
@@ -2146,16 +2206,17 @@ func (app *demo) timeBarPanel(c *ui.Context, dock timebar.Dock, i int) {
 }
 
 func (app *demo) sliderOptions() []slider.Option {
+	opts := []slider.Option{slider.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []slider.Option{slider.Skin(app.themeSkin)}
+		return append(opts, slider.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []slider.Option{slider.Liquid(true)}
+		return append(opts, slider.Liquid(true))
 	case skinLens:
-		return []slider.Option{slider.LiquidWith(app.sliderLensFace)}
+		return append(opts, slider.LiquidWith(app.sliderLensFace))
 	}
-	return []slider.Option{slider.Solid(true)}
+	return append(opts, slider.Solid(true))
 }
 
 // sliders shows the slider in the selected skin: value tooltip with custom
@@ -2194,16 +2255,17 @@ func (app *demo) sliders(c *ui.Context) {
 }
 
 func (app *demo) switchOptions() []toggle.Option {
+	opts := []toggle.Option{toggle.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []toggle.Option{toggle.Skin(app.themeSkin)}
+		return append(opts, toggle.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []toggle.Option{toggle.Liquid(true)}
+		return append(opts, toggle.Liquid(true))
 	case skinLens:
-		return []toggle.Option{toggle.LiquidWith(app.switchLensFace)}
+		return append(opts, toggle.LiquidWith(app.switchLensFace))
 	}
-	return []toggle.Option{toggle.Solid(true)}
+	return append(opts, toggle.Solid(true))
 }
 
 func (app *demo) switchLensFace(t theme.Theme, on bool) (ui.Material, ui.Material) {
@@ -2275,7 +2337,7 @@ func (app *demo) switchSample(c *ui.Context, name string, on *ui.Signal[bool], o
 }
 
 func (app *demo) checkboxOptions() []checkbox.Option {
-	return []checkbox.Option{checkbox.Skin(app.themeSkin)}
+	return []checkbox.Option{checkbox.Skin(app.themeSkin), checkbox.Feedback(app.feedbackPolicy)}
 }
 
 func (app *demo) checkboxes(c *ui.Context) {
@@ -2311,7 +2373,7 @@ func (app *demo) checkboxes(c *ui.Context) {
 }
 
 func (app *demo) radioOptions() []radio.Option {
-	return []radio.Option{radio.Skin(app.themeSkin)}
+	return []radio.Option{radio.Skin(app.themeSkin), radio.Feedback(app.feedbackPolicy)}
 }
 
 func (app *demo) radios(c *ui.Context) {
@@ -2489,7 +2551,7 @@ func (app *demo) toastShowcase(c *ui.Context) {
 }
 
 func (app *demo) textareaOptions() []textarea.Option {
-	return []textarea.Option{textarea.Skin(app.themeSkin)}
+	return []textarea.Option{textarea.Skin(app.themeSkin), textarea.Feedback(app.feedbackPolicy)}
 }
 
 func (app *demo) textareas(c *ui.Context) {
@@ -3159,20 +3221,6 @@ func (app *demo) switcher(c *ui.Context, names []string, chosen int, set func(in
 	})
 }
 
-// densityControl is the header's slider for the Glitter backdrop: how much of
-// the sheet's dust still catches the light. It is built only while Glitter is
-// chosen, since it says nothing about the other backdrops, and wears the face
-// the mode bar chose, as every control does. It steps by whole percent, which
-// is the sheet's own granularity.
-func (app *demo) densityControl(c *ui.Context) {
-	ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
-		ui.Text("Density").Style(sty.FontSize(12), sty.TextColor(app.note()), sty.SingleLine(true))
-		opts := append(app.sliderOptions(), slider.SM, slider.Step(1), slider.Label("Glitter density"))
-		slider.New(app.glitter.density, 0, 100, opts...).Style(sty.Width(120))
-		ui.Text(func() string { return fmt.Sprintf("%.0f%%", app.glitter.density.Get()) }).Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true))
-	})
-}
-
 func (app *demo) variants(c *ui.Context) {
 	section(c, app.note(), "Variants", "Every look is one pane: the finish is at the edge, never across the face.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(8)).Children(func() {
@@ -3250,16 +3298,17 @@ func (app *demo) roundButtons(c *ui.Context) {
 }
 
 func (app *demo) tabOptions() []tabs.Option {
+	opts := []tabs.Option{tabs.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []tabs.Option{tabs.Skin(app.themeSkin)}
+		return append(opts, tabs.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []tabs.Option{tabs.Liquid(true)}
+		return append(opts, tabs.Liquid(true))
 	case skinLens:
-		return []tabs.Option{tabs.LiquidWith(app.tabLensFace)}
+		return append(opts, tabs.LiquidWith(app.tabLensFace))
 	}
-	return []tabs.Option{tabs.Solid(true)}
+	return append(opts, tabs.Solid(true))
 }
 
 // The tabs the gallery's bars show: an icon, a label, and one tab that cannot
@@ -3393,14 +3442,15 @@ func (app *demo) tabLensFace(t theme.Theme) (ui.Material, ui.Material) {
 }
 
 func (app *demo) segmentedOptions() []segmented.Option {
+	opts := []segmented.Option{segmented.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []segmented.Option{segmented.Skin(app.themeSkin)}
+		return append(opts, segmented.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []segmented.Option{segmented.Liquid(true)}
+		return append(opts, segmented.Liquid(true))
 	case skinLens:
-		return []segmented.Option{segmented.LiquidWith(func(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
+		return append(opts, segmented.LiquidWith(func(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
 			var gt sty.Color
 			if tint.A > 0 {
 				a := float32(0.24)
@@ -3418,9 +3468,9 @@ func (app *demo) segmentedOptions() []segmented.Option {
 				Refraction: 24, Bezel: 14, Specular: true,
 			}
 			return bar, pane
-		})}
+		}))
 	default:
-		return []segmented.Option{segmented.Solid(true)}
+		return append(opts, segmented.Solid(true))
 	}
 }
 
@@ -3508,16 +3558,17 @@ func (app *demo) segmentedShowcase(c *ui.Context) {
 }
 
 func (app *demo) sidebarOptions() []sidebar.Option {
+	opts := []sidebar.Option{sidebar.Feedback(app.feedbackPolicy)}
 	if !app.softwareLens {
-		return []sidebar.Option{sidebar.Skin(app.themeSkin)}
+		return append(opts, sidebar.Skin(app.themeSkin))
 	}
 	switch app.skin.Peek() {
 	case skinLiquid:
-		return []sidebar.Option{sidebar.Liquid(true)}
+		return append(opts, sidebar.Liquid(true))
 	case skinLens:
-		return []sidebar.Option{sidebar.LiquidWith(app.sidebarLensFace)}
+		return append(opts, sidebar.LiquidWith(app.sidebarLensFace))
 	}
-	return []sidebar.Option{sidebar.Solid(true)}
+	return append(opts, sidebar.Solid(true))
 }
 
 // sidebarShowcase shows sidebar features in the selected skin: badges and
@@ -5086,11 +5137,11 @@ func (app *demo) gauges(c *ui.Context) {
 	})
 }
 
-// backdrop paints what is behind the glass: a mesh of colored light, a grid, a
-// photograph, or a sheet of black glitter. Over a flat page a glass button
-// reads as a plain tinted rectangle: the blur only tells from what it bends,
-// and the tint from what it lets through.
-func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme, mode int, photo, sparkle *ui.Bitmap) {
+// backdrop paints what is behind the glass: a fluid ribbon mesh, a grid, a
+// photograph, or a dark optical prism caustic field. Over a flat page a glass
+// button reads as a plain tinted rectangle: the blur only tells from what it
+// bends, and the tint from what it lets through.
+func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme, mode int, meshImg, photo, prismImg *ui.Bitmap) {
 	switch mode {
 	case backdropPhoto:
 		if photo != nil {
@@ -5108,12 +5159,28 @@ func backdrop(p *ui.Painter, r ui.Rect, t theme.Theme, mode int, photo, sparkle 
 	case backdropGrid:
 		grid(p, r, t)
 		return
-	case backdropGlitter:
-		if sparkle != nil {
-			p.Image(sparkle, r, ui.Cover)
+	case backdropPrism:
+		if prismImg != nil {
+			p.Image(prismImg, r, ui.Cover)
+			veil := float32(0.16)
+			if t.Dark {
+				veil = 0.26
+			}
+			p.Fill(r, t.Background.Alpha(veil), 0)
 			return
 		}
-		p.Fill(r, sty.Hex("#08080b"), 0)
+		p.Fill(r, t.Background, 0)
+		return
+	}
+	if meshImg != nil {
+		p.Image(meshImg, r, ui.Cover)
+		// A gentle veil keeps foreground typography crisp over the ribbons
+		// while preserving the curved color boundaries for Lens refraction.
+		veil := float32(0.18)
+		if t.Dark {
+			veil = 0.14
+		}
+		p.Fill(r, t.Background.Alpha(veil), 0)
 		return
 	}
 	mesh(p, r, t)

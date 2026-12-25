@@ -1,7 +1,6 @@
 package main
 
 import (
-	"image"
 	"math"
 	"os"
 	"slices"
@@ -56,7 +55,7 @@ func TestGalleryRenderMatrix(t *testing.T) {
 // TestBackdrops checks that every backdrop draws a full gallery, and that the
 // switcher chooses between them.
 func TestBackdrops(t *testing.T) {
-	for _, mode := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropGlitter} {
+	for _, mode := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropPrism} {
 		app := newDemo()
 		app.backdrop.Set(mode)
 		tt := ui.NewTester(app.view, width, height)
@@ -78,7 +77,7 @@ func TestBackdropSwitcher(t *testing.T) {
 	if app.backdrop.Peek() != backdropPhoto {
 		t.Errorf("the gallery starts on %s; want Photo", backdropNames[app.backdrop.Peek()])
 	}
-	for _, want := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropGlitter} {
+	for _, want := range []int{backdropMesh, backdropGrid, backdropPhoto, backdropPrism} {
 		if err := tt.Click(backdropNames[want]); err != nil {
 			t.Fatal(err)
 		}
@@ -88,132 +87,62 @@ func TestBackdropSwitcher(t *testing.T) {
 	}
 }
 
-// TestGlitterBackdrop checks the sheet itself: a black ground under a dense
-// dust of flecks, not a field of stars on empty black.
-func TestGlitterBackdrop(t *testing.T) {
-	sheet := newGlitterSheet()
-	if sheet.bitmap() == nil {
-		t.Fatal("the glitter sheet did not decode")
-	}
-	avg, flecked := sheetPixels(sheet.sheet)
-	if avg > 60 {
-		t.Errorf("the sheet averages %v brightness; want a black ground", avg)
-	}
-	if flecked < 0.15 {
-		t.Errorf("only %.0f%% of the sheet is flecked; want a dense dust", flecked*100)
-	}
-	// The gallery draws it full width, as the switcher chose it.
-	tt := ui.NewTester(func() {
-		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-			backdrop(p, r, theme.FromUI(p.Theme()), backdropGlitter, nil, sheet.bitmap())
-		})
-	}, width, height)
-	if tt.Image() == nil {
-		t.Fatal("the glitter backdrop drew nothing")
-	}
-}
-
-// TestGlitterDensity checks the slider's effect on the sheet: fewer and fewer
-// of its flecks catch the light, until none does.
-func TestGlitterDensity(t *testing.T) {
-	sheet := newGlitterSheet()
-	sheet.density.Set(100)
-	sheet.bitmap()
-	_, dense := sheetPixels(sheet.sheet)
-
-	sheet.density.Set(20)
-	sheet.bitmap()
-	_, sparse := sheetPixels(sheet.sheet)
-	if sparse >= dense*0.6 {
-		t.Errorf("20%% leaves %.0f%% of the sheet flecked, the full sheet's %.0f%%; want much less",
-			sparse*100, dense*100)
-	}
-	if sparse <= dense*0.02 {
-		t.Errorf("20%% leaves %.1f%% of the sheet flecked; want some of the dust", sparse*100)
-	}
-
-	// Nothing of the dust survives an empty sheet: only the ground is left.
-	sheet.density.Set(0)
-	sheet.bitmap()
-	avg, none := sheetPixels(sheet.sheet)
-	if none > 0.01 {
-		t.Errorf("%.0f%% of the sheet is still flecked at 0%%", none*100)
-	}
-	if avg < 4 {
-		t.Errorf("the ground averages %v brightness; want the black sheet, not nothing", avg)
-	}
-	// A hundredth of a percent is the same whole percent as none.
-	sheet.density.Set(0.4)
-	if sheet.bitmap(); sheet.drawn != 0 {
-		t.Errorf("the sheet redrew at %d%% for 0.4%%", sheet.drawn)
-	}
-}
-
-// TestGlitterDensitySlider checks the header's control: it is there while
-// Glitter is chosen, it moves the sheet's density, and the sheet redraws.
-func TestGlitterDensitySlider(t *testing.T) {
+// TestMeshAndPrismBackdrops checks that the embedded fluid mesh and geometric
+// prism backdrops decode and render cleanly in both light and dark modes.
+func TestMeshAndPrismBackdrops(t *testing.T) {
 	app := newDemo()
-	app.backdrop.Set(backdropGlitter)
-	tt := ui.NewTester(app.view, width, height)
-	info, ok := tt.AccessByRole(ui.RoleSlider, "Glitter density")
-	if !ok {
-		t.Fatal("no Glitter density slider over the glitter")
+	if app.mesh == nil || app.meshDark == nil {
+		t.Fatal("the light or dark mesh backdrop did not decode")
 	}
-	if app.glitter.density.Peek() != 100 {
-		t.Fatalf("the sheet starts at %v%%; want 100", app.glitter.density.Peek())
+	if app.prism == nil || app.prismDark == nil {
+		t.Fatal("the light or dark prism backdrop did not decode")
 	}
-	r := info.Bounds
-	const pad = 8.5 // SM's knob is 17 DIPs wide
-	y := r.Y + r.H/2
-	x := r.X + pad + (r.W-2*pad)*0.25
-	tt.Press(ui.Point{X: x, Y: y}, 0)
-	tt.Advance(100 * time.Millisecond)
-	tt.Release(ui.Point{X: x, Y: y})
-	tt.Advance(400 * time.Millisecond)
-	if math.Abs(app.glitter.density.Peek()-25) > 1.5 {
-		t.Errorf("dragging the density slider to 25 left it at %v", app.glitter.density.Peek())
-	}
-	if app.glitter.density.Peek() != math.Round(app.glitter.density.Peek()) {
-		t.Errorf("the density is %v; want a whole percent", app.glitter.density.Peek())
-	}
-	if sheet := app.glitter; sheet.drawn != int(math.Round(sheet.density.Peek())) {
-		t.Errorf("the sheet shows %d%% at a density of %v", sheet.drawn, sheet.density.Peek())
-	}
-}
-
-// TestGlitterDensityOnlyOverGlitter checks that the density control is built
-// only for the backdrop it says something about.
-func TestGlitterDensityOnlyOverGlitter(t *testing.T) {
-	app := newDemo()
-	tt := ui.NewTester(app.view, width, height)
-	if _, ok := tt.AccessByRole(ui.RoleSlider, "Glitter density"); ok {
-		t.Error("the density slider shows over Photo")
-	}
-	if err := tt.Click("Glitter"); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := tt.AccessByRole(ui.RoleSlider, "Glitter density"); !ok {
-		t.Error("choosing Glitter shows no density slider")
-	}
-}
-
-// sheetPixels returns the sheet's average brightness and the share of it a
-// fleck lights.
-func sheetPixels(img *image.RGBA) (avg, flecked float64) {
-	b := img.Bounds()
-	var sum, lit uint64
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		row := img.Pix[(y-b.Min.Y)*img.Stride:]
-		for x := b.Min.X; x < b.Max.X; x++ {
-			v := uint64(row[(x-b.Min.X)*4])
-			sum += v
-			if v > 40 {
-				lit++
+	for _, tc := range []struct {
+		name string
+		mode int
+		dark bool
+	}{
+		{"mesh-light", backdropMesh, false},
+		{"mesh-dark", backdropMesh, true},
+		{"prism-light", backdropPrism, false},
+		{"prism-dark", backdropPrism, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					backdrop(p, r, theme.FromUI(p.Theme()), tc.mode, app.activeMesh(tc.dark), nil, app.activePrism(tc.dark))
+				})
+			}, width, height)
+			if tt.Image() == nil {
+				t.Fatalf("%s backdrop drew nothing", tc.name)
 			}
-		}
+		})
 	}
-	n := float64(b.Dx() * b.Dy())
-	return float64(sum) / n, float64(lit) / n
+}
+
+// TestPrismFollowsAppearance checks that Prism supports both Light and Dark
+// appearances rather than forcing dark mode.
+func TestPrismFollowsAppearance(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		appearance int
+	}{
+		{"light", appearanceLight},
+		{"dark", appearanceDark},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newDemo()
+			app.appearance.Set(tc.appearance)
+			app.backdrop.Set(backdropPrism)
+			tt := ui.NewTester(app.view, width, height)
+			if tt.Image() == nil {
+				t.Fatalf("prism %s gallery drew nothing", tc.name)
+			}
+			if _, ok := tt.AccessByRole(ui.RoleButton, "Primary"); !ok {
+				t.Fatalf("no Primary button over prism %s backdrop", tc.name)
+			}
+		})
+	}
 }
 
 // TestLiquidSkin checks the gallery on the glass plugin's panes: the same

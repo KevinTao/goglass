@@ -475,3 +475,93 @@ func TestListboxSectionHeaderOffset(t *testing.T) {
 		t.Fatalf("expected Alpha 1 (y=%.1f) to scroll above floating header (y=%.1f)", alpha1.Bounds.Y, hdrA.Bounds.Y)
 	}
 }
+
+func TestSectionHeaderClickScrollsToSectionStart(t *testing.T) {
+	items := []Item{
+		{Section: "Section A", Label: "Alpha 1"},
+		{Section: "Section A", Label: "Alpha 2"},
+		{Section: "Section A", Label: "Alpha 3"},
+		{Section: "Section A", Label: "Alpha 4"},
+		{Section: "Section B", Label: "Beta 1"},
+		{Section: "Section B", Label: "Beta 2"},
+		{Section: "Section B", Label: "Beta 3"},
+		{Section: "Section B", Label: "Beta 4"},
+		{Section: "Section B", Label: "Beta 5"},
+		{Section: "Section B", Label: "Beta 6"},
+		{Section: "Section B", Label: "Beta 7"},
+		{Section: "Section B", Label: "Beta 8"},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		offset   float32
+		animated bool
+	}{
+		{name: "no offset immediate", offset: 0, animated: false},
+		{name: "with offset immediate", offset: 40, animated: false},
+		{name: "with offset smooth", offset: 40, animated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := ui.NewScrollState()
+			tt := ui.NewTester(func() {
+				New(nil, items,
+					Frameless(true),
+					Columns(2),
+					RowHeight(60),
+					MaxHeight(260),
+					Scroll(sc),
+					Highlight(false),
+					StickyHeaders(true),
+					SectionHeaderOffset(tc.offset),
+					Animated(tc.animated),
+				)
+			}, 460, 300)
+			defer tt.Close()
+
+			tt.Frame()
+
+			// 1. Scroll partway into Section A, then click its sticky header -> scrolls back to 0.
+			sc.ScrollTo(0, 70)
+			tt.Frame()
+			if sc.Y() < 60 {
+				t.Fatalf("expected scroll Y >= 60, got %.1f", sc.Y())
+			}
+
+			if err := tt.Click("Section A"); err != nil {
+				t.Fatalf("click Section A header: %v", err)
+			}
+			if tc.animated {
+				for range 30 {
+					tt.Advance(30 * time.Millisecond)
+				}
+			} else {
+				tt.Frame()
+			}
+			if sc.Y() > 1 {
+				t.Fatalf("clicking Section A header expected scroll Y ~0, got %.1f", sc.Y())
+			}
+
+			// 2. Click visible Section B header -> scrolls Section B's header to y=offset.
+			if err := tt.Click("Section B"); err != nil {
+				t.Fatalf("click Section B header: %v", err)
+			}
+			if tc.animated {
+				for range 30 {
+					tt.Advance(30 * time.Millisecond)
+				}
+			} else {
+				tt.Frame()
+			}
+			hdrB, ok := tt.AccessByRole(ui.RoleHeading, "Section B")
+			if !ok {
+				t.Fatal("Section B heading missing after scroll")
+			}
+			if sc.Y() < 100 {
+				t.Fatalf("clicking Section B header expected scroll Y >= 100, got %.1f", sc.Y())
+			}
+			if hdrB.Bounds.Y < tc.offset-1 || hdrB.Bounds.Y > tc.offset+1 {
+				t.Fatalf("expected Section B heading at y=%.1f after click, got %.1f", tc.offset, hdrB.Bounds.Y)
+			}
+		})
+	}
+}

@@ -17,6 +17,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -138,6 +139,11 @@ const (
 	skinCustom
 )
 
+// Feedback configures the textarea's hover and decorative follow intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(c *config) { c.feedbackSource = read })
+}
+
 type config struct {
 	placeholder        func() string
 	name               string
@@ -149,6 +155,7 @@ type config struct {
 	skin               skin
 	skinFunc           func() theme.Skin
 	liquidWith         ui.Material
+	feedbackSource     feedback.Source
 	onChange           func(string)
 }
 
@@ -363,7 +370,13 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 		p.Border(ui.Rect{X: r.X - d, Y: r.Y - d, W: r.W + 2*d, H: r.H + 2*d}, color, d, t.ControlRadius+d)
 	})
 
-	follow.Apply(c, el, field, follow.Options{Max: 1.0, Deform: 0.025})
+	follow.Apply(c, el, field, follow.Options{
+		Max:    1.0,
+		Deform: 0.025,
+		Gain: func() float32 {
+			return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !cfg.isDisabled() && !cfg.isReadOnly(), c.Preferences()).Gain
+		},
+	})
 
 	return TextArea{Element: el, field: field}
 }

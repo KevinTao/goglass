@@ -17,6 +17,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -121,6 +122,11 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Feedback configures the pagination bar's hover and decorative accent intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin uint8
 
 const (
@@ -136,8 +142,9 @@ type config struct {
 	onChange func(int)
 	pill     bool
 	skin     skin
-	skinFunc func() theme.Skin
-	face     ui.Material
+	skinFunc       func() theme.Skin
+	face           ui.Material
+	feedbackSource feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -202,6 +209,7 @@ type sliderState struct {
 	glass        float32
 	stretch      float32
 	lead         float32
+	flex         motion.FlexTracker
 	glow         float32
 	glowX, glowY float32
 }
@@ -363,9 +371,10 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 				pageElems = append(pageElems, btn)
 				pageNums = append(pageNums, pNum)
 			}
-			s.motion.Mount(el, pageElems, func() { page.Get() }, func(time.Time) bool {
-				updateSlider(c, el, s, pageElems, pageNums, slices.Index(pageNums, page.Peek()), setPage)
-				return s.feedback.Moving()
+			s.motion.Mount(el, pageElems, func() { page.Get() }, func(now time.Time) bool {
+				res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences())
+				updateSlider(c, el, s, pageElems, pageNums, slices.Index(pageNums, page.Peek()), setPage, now, res.Gain)
+				return s.feedback.Moving() || !s.flex.Settled()
 			}, nil)
 		})
 		arrow("Next page", nextIcon, 1, func() bool { return page.Get() >= total() })
@@ -382,6 +391,8 @@ func updateSlider(
 	pages []int,
 	activeIdx int,
 	setPage func(int),
+	now time.Time,
+	gain float32,
 ) {
 	rects := s.rects
 	if len(rects) != len(elems) {
@@ -444,8 +455,8 @@ func updateSlider(
 		}
 		if s.press >= 0 && !s.dragging {
 			if !s.started {
-				s.motion.Jump(rects[idx])
-				s.x, s.y, s.w, s.h = s.motion.Bounds()
+				s.motion.JumpRect(rects[idx])
+				s.x, s.y, s.w, s.h = s.motion.RectBounds()
 			}
 			idx = s.press
 		}
@@ -476,19 +487,22 @@ func updateSlider(
 		}
 
 		if !s.started {
-			s.motion.Jump(target)
+			s.motion.JumpRect(target)
+			s.flex.Reset(now)
 		} else {
-			s.motion.Move(target, spring)
+			s.motion.MoveRect(target, spring, motion.SlideSize)
 		}
-		s.x, s.y, s.w, s.h = s.motion.Bounds()
+		s.x, s.y, s.w, s.h = s.motion.RectBounds()
 		s.started = true
 		s.ready = true
 
-		vel := s.motion.X.Velocity() + s.motion.W.Velocity()/2
-		s.stretch, s.lead = motion.VelocityDeform(vel, motion.PaginationDeform)
+		vel := s.motion.CX.Velocity()
+		s.stretch, s.lead = s.flex.Step(now, vel, s.w, motion.PaginationFlex, c.Preferences().ReduceMotion || gain == 0)
+		s.stretch *= gain
+		s.lead *= gain
 	}
 
-	active := (s.press >= 0 || s.dragging) && !c.Preferences().ReduceMotion
+	active := (s.press >= 0 || s.dragging) && !c.Preferences().ReduceMotion && gain > 0
 	s.feedback.Update(s.motion, bar, elems, active, active, pressScale)
 	s.bloom, s.glass = s.feedback.Bloom.Peek(), s.feedback.Glass.Peek()
 	s.glow, s.glowX, s.glowY = s.feedback.Glow.Peek(), s.feedback.X, s.feedback.Y

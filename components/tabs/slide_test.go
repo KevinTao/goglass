@@ -21,11 +21,11 @@ func TestSlideSpringGrowsWithDistance(t *testing.T) {
 	}
 	for _, distance := range []float32{87, 260, 2000} {
 		spring := motion.SlideSpring(distance).Spring
-		if progress := spring.Progress(400 * time.Millisecond); progress < 0.98 || progress > 1 {
-			t.Errorf("slide of %v DIPs is %.1f%% complete after 400ms", distance, 100*progress)
+		if progress := spring.Progress(600 * time.Millisecond); progress < 0.98 || progress > 1.02 {
+			t.Errorf("slide of %v DIPs is %.1f%% complete after 600ms", distance, 100*progress)
 		}
-		if spring.Bounce != 0 {
-			t.Errorf("slide of %v DIPs has bounce %v", distance, spring.Bounce)
+		if spring.Bounce <= 0 || spring.Bounce > 0.25 {
+			t.Errorf("slide of %v DIPs has bounce %v; want subtle settle bounce", distance, spring.Bounce)
 		}
 	}
 }
@@ -133,5 +133,39 @@ func TestFirstAppearanceStartsAtRestPosition(t *testing.T) {
 					frame, pane.x, pane.w, pane.bloom, pane.stretch, want.X, want.W)
 			}
 		}
+	}
+}
+
+// TestCenterTrajectorySymmetricAcrossWidths checks that switching between
+// narrow and wide tabs covers the same center distance in both directions at
+// the same elapsed timestamp.
+func TestCenterTrajectorySymmetricAcrossWidths(t *testing.T) {
+	measure := func(from, to int) float32 {
+		selected := ui.NewSignal(from)
+		var pane *state
+		view := func() {
+			ui.Row().Children(func() {
+				bar := New(selected, Labels("One", "A much wider tab"))
+				pane = bar.pane
+			})
+		}
+		rec := ui.NewRecorder(view, ui.RecorderOptions{Width: 420, Height: 100})
+		defer rec.Close()
+		var clock time.Duration
+		step := func(d time.Duration) { clock += d; rec.Frame(clock, nil) }
+		step(0)
+		step(100 * time.Millisecond)
+		startCenter := pane.x + pane.w/2
+		selected.Set(to)
+		step(0)
+		for range 5 {
+			step(16 * time.Millisecond)
+		}
+		return abs((pane.x + pane.w/2) - startCenter)
+	}
+	fwd := measure(0, 1)
+	rev := measure(1, 0)
+	if abs(fwd-rev) > 0.5 {
+		t.Fatalf("asymmetric center travel at 80ms: narrow->wide=%.2f DIP, wide->narrow=%.2f DIP", fwd, rev)
 	}
 }

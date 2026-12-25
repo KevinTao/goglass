@@ -110,7 +110,9 @@ var Sizes = []Size{SM, MD, LG}
 | 卡片、图表容器、常规浮层 | `card.Edge`、`face.PanelEdge`、`face.PopoverEdge` | 根据背景亮度调节反光和接触阴影 |
 | 导航托盘、列表和表格外框 | `face.TrayEdge`、`face.FrameEdge` | GPU 上随背景调节，软件绘制时使用矢量描边。滚动框的描边收在裁剪区域内 |
 | 按钮、输入框、状态标记、滑轨、选中项 | `face.Control`、`face.ControlRadii`、`face.LiftedControl` | 首条内线决定反光色，输入框使用 `face.FieldRim`。凹槽使用上暗下亮的顺序，按下或拖动时光泽留在描边内 |
-| 箭头气泡、相连的弹层 | `face.PathEdge` 或着色器内的 `rimProfile` | 沿完整轮廓绘制，连接处不单独描边 |
+| 渐变表盘、动画填充、步骤节点 | `face.ControlEdge` | 先画内容，再沿轮廓绘制一次反光。保留水波、进度光晕等内容自身的光效 |
+| 快捷键、图标底座、下拉搜索框 | `face.ApplyMutedControl` | Solid 保留边框占位，由控件统一绘制细边和反光 |
+| 箭头气泡、相连的弹层、饼图扇区 | `face.PathEdge` 或着色器内的 `rimProfile` | 沿完整轮廓绘制，连接处不单独描边 |
 | 照片网格、分隔线、刻度 | `face.FlatEdge`、`face.Glint` | 仅绘制细线，无额外背景采样 |
 
 `Blur = 0` 时关闭面板的背景自适应反光。提高对比度或减少透明度时，关闭额外的方向反光。交互卡片在指针附近局部提亮，减少动态效果时保持静态。指定 `card.LightNone` 可只保留原有细边，其他显式光效会替换默认反光。显式设置 `button.EdgeEnds` 可改用线性衰减，设为 `1` 得到等亮细线。
@@ -209,9 +211,11 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 禁止随意手写时长和缓动，优先复用 `internal/motion` 预设：
 - `motion.Color`（150ms EaseOut，`NonMotion: true`）：悬停底色、边框、文字色、焦点环淡入淡出（在 `ReduceMotion` 下仍保持平滑颜色反馈）。
 - `motion.FastFade`（180ms EaseOut，`NonMotion: true`）：遮罩层与快速显隐。
-- `motion.Toggle`（220ms Spring, Bounce 0.18）：开关、选中点、指示器切换。
-- `motion.Pop`（210ms Spring, Bounce 0.07）：弹层、菜单、卡片入场。
-- `motion.Slide`（260ms Spring, Bounce 0.04）：抽屉、Toast、滑移过渡。
+- `motion.Press` / `motion.PressBack`（240ms Spring, Bounce 0.20 / 360ms Spring, Bounce 0.42）：按压反馈与松手弹性回位。
+- `motion.Toggle`（300ms Spring, Bounce 0.22）：开关指示器、选中点、折叠箭头切换（`toggle.New` 本体滑块另用独立 `slideSpring` 340ms / 0.20）。
+- `motion.Pop`（300ms Spring, Bounce 0.14）：弹层、菜单、卡片入场。
+- `motion.Slide`（340ms Spring, Bounce 0.10）：抽屉、Toast、滑移过渡。
+- `motion.SlideSpring(d)` / `motion.SlideSize` / `motion.FlexTracker`：滑块按中心轨迹（`CX`/`CY`）移动（340–452ms / Bounce 0.16），宽高采用临界阻尼（280ms / 0），并由加减速滤波驱动弹性拉伸与刹车压缩。
 
 ### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
 可交互玻璃面默认使用微幅按压放大、拖拽跟随和指针高光。`button.PressScale` 为 Solid 按钮提供显式的缩小反馈，开启 `ReduceMotion` 时保留颜色反馈。

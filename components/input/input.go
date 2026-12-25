@@ -22,6 +22,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -227,6 +228,11 @@ const (
 	skinCustom
 )
 
+// Feedback configures the input's hover and decorative follow intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(c *config) { c.feedbackSource = read })
+}
+
 type config struct {
 	size                     Size
 	placeholder              func() string
@@ -241,6 +247,7 @@ type config struct {
 	skin                     skin
 	skinFunc                 func() theme.Skin
 	liquidWith               ui.Material
+	feedbackSource           feedback.Source
 	onChange                 func(string)
 	onSubmit                 func(string)
 }
@@ -382,19 +389,28 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 			cfg.onChange(value.Peek())
 		}
 	})
+	hoverEl := ui.NewSignal(false)
+	el.OnHover(hoverEl.Set)
 	border := ui.AnimateColorTo(func() sty.Color {
 		t := readTheme()
-		switch {
-		case cfg.invalid():
-			return t.Destructive
-		case !cfg.isDisabled() && field.Focused():
-			return t.FocusLine
-		case cfg.resolveSkin() != skinSolid:
-			return sty.Transparent
-		default:
-			return t.FieldEdge
+		if cfg.resolveSkin() != skinSolid {
+			switch {
+			case cfg.invalid():
+				return t.Destructive
+			case !cfg.isDisabled() && field.Focused():
+				return t.FocusLine
+			default:
+				return sty.Transparent
+			}
 		}
-	}, ui.Animation{Duration: transition, Ease: ui.EaseOut})
+		editable := !cfg.isDisabled() && !cfg.isReadOnly()
+		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, editable, c.Preferences())
+		h := float32(0)
+		if hoverEl.Get() && res.Hover != feedback.None {
+			h = 1
+		}
+		return feedback.FieldInk(t.FieldEdge, t.FocusLine, t.Destructive, cfg.invalid(), !cfg.isDisabled() && field.Focused(), editable, h)
+	}, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 	el.Style(sty.Opacity(func() float32 {
 		if cfg.isDisabled() {
 			return opacity
@@ -498,7 +514,13 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 	// A field follows the pointer a little while it is pressed and dragged;
 	// the movement is kept small so that selecting text still reads as
 	// selecting text.
-	follow.Apply(c, el, field, follow.Options{Max: 1.2, Deform: 0.035})
+	follow.Apply(c, el, field, follow.Options{
+		Max:    1.2,
+		Deform: 0.035,
+		Gain: func() float32 {
+			return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !cfg.isDisabled() && !cfg.isReadOnly(), c.Preferences()).Gain
+		},
+	})
 
 	return Input{Element: el, field: ed}
 }

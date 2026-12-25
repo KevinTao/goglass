@@ -12,6 +12,45 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
+func TestHoverFramesOnlyRepaint(t *testing.T) {
+	on := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Padding(20)).Children(func() {
+			toggle.New(on, toggle.Label("Wi-Fi"))
+		})
+	}, 200, 100)
+	defer tt.Close()
+
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Wi-Fi")
+	if !ok {
+		t.Fatal("missing switch")
+	}
+	// The tester freezes time within a flush. A second effect that reads
+	// and retargets the animation can loop on a live clock but looks like
+	// just one extra binding here. Only the paint effect should run.
+	checkFrame := func() {
+		t.Helper()
+		before := tt.Stats().Bindings
+		tt.Frame()
+		if n := tt.Stats().Bindings - before; n != 1 {
+			t.Fatalf("hover frame ran %d bindings, want only the paint effect", n)
+		}
+	}
+	tt.MoveTo(sw.Bounds.Center())
+	checkFrame()
+	tt.Advance(40 * time.Millisecond) // past the 50 ms dwell, while still swelling
+	checkFrame()
+	tt.MoveTo(ui.Point{})
+	checkFrame()
+	tt.MoveTo(sw.Bounds.Center()) // interrupt the fade-out
+	checkFrame()
+	tt.MoveTo(ui.Point{})
+	tt.Advance(time.Second)
+	if tt.FrameRequested() || tt.Timers() != 0 || on.Peek() {
+		t.Fatal("hover should settle without toggling the switch or leaving work pending")
+	}
+}
+
 func TestClickAndOnChange(t *testing.T) {
 	on := ui.NewSignal(false)
 	changes := 0

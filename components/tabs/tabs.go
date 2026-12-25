@@ -42,6 +42,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -270,6 +271,11 @@ func Pill(pill bool) Option {
 	})
 }
 
+// Feedback configures the tab bar's hover and decorative accent intensity.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin int
 
 const (
@@ -292,9 +298,10 @@ type config struct {
 	face     Face
 	stacked  bool
 	equal    bool
-	pill     bool
-	pillSet  bool
-	onChange func(int)
+	pill           bool
+	pillSet        bool
+	feedbackSource feedback.Source
+	onChange       func(int)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -532,7 +539,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		list.Repaint()
 	})
 
-	s := &state{motion: lifted.NewPane(), press: -1, focusIdx: -1}
+	s := &state{
+		motion:   lifted.NewPane(),
+		press:    -1,
+		focusIdx: -1,
+	}
 	s.side = cfg.side
 	s.disabled = make([]func() bool, len(items))
 	for i, item := range items {
@@ -624,12 +635,27 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 			ready = ready && ok
 			rects[i] = r
 		}
+		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences())
+		reduce := c.Preferences().ReduceMotion || res.Gain == 0
 		if ready {
 			s.rects = rects
 			s.ready = true
-			b.track(s, elems, rects)
+			b.track(s, elems, rects, now, reduce)
+			if res.Gain < 1 {
+				s.stretch *= res.Gain
+				s.lead *= res.Gain
+			}
 		}
-		moving := strip.Animate(now, s.motion, list, elems, c.Preferences().ReduceMotion)
+		near := true
+		if ready {
+			idx := selected.Peek()
+			if idx < 0 || idx >= len(rects) {
+				idx = 0
+			}
+			t := rects[idx]
+			near = lifted.NearSlot(s.x+s.w/2, t.X+t.W/2, t.W)
+		}
+		moving := strip.AnimateAt(now, s.motion, list, elems, s.dragging, near, false, reduce)
 		s.light, s.glass = strip.Light.Peek(), strip.Glass.Peek()
 		s.bloom = strip.Bloom.Peek()
 		if ready {
@@ -646,7 +672,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		}
 		s.motion.Focus.Animate(boolFloat(s.focusIdx >= 0), ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 		s.focus = s.motion.Focus.Peek()
-		return moving
+		return moving || !s.flex.Settled()
 	}, func(p *ui.Painter) {
 		if active(p) {
 			t := ui.Untrack(readTheme)
@@ -748,6 +774,7 @@ type state struct {
 
 	stretch float32
 	lead    float32
+	flex    motion.FlexTracker
 
 	// The tab a choice is heading for, and the spring made for that distance:
 	// a far tab takes longer to reach, and the spring is chosen once so that
@@ -762,7 +789,7 @@ type state struct {
 	glowX, glowY float32 // where the highlight follows the pointer
 }
 
-func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect) {
+func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect, now time.Time, reduceMotion bool) {
 	pressed := s.motion.Held
 
 	if s.press < 0 {
@@ -827,16 +854,17 @@ func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect) {
 		// A first press can arrive on the first frame with layout bounds.
 		// Start the spring at the selection just as on an already painted bar.
 		if !s.started {
-			s.motion.Jump(rects[i])
-			s.x, s.y, s.w, s.h = s.motion.Bounds()
+			s.motion.JumpRect(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.RectBounds()
 			s.started = true
 		}
 		i = s.press
 	}
 	target := rects[i]
 	if !s.started {
-		s.motion.Jump(target)
-		s.x, s.y, s.w, s.h = s.motion.Bounds()
+		s.motion.JumpRect(target)
+		s.flex.Reset(now)
+		s.x, s.y, s.w, s.h = s.motion.RectBounds()
 		s.stretch, s.lead = 0, 0
 		s.started = true
 		return
@@ -866,14 +894,14 @@ func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect) {
 		spring = s.slide
 	}
 
-	s.motion.Move(target, spring)
-	s.x, s.y, s.w, s.h = s.motion.Bounds()
+	s.motion.MoveRect(target, spring, motion.SlideSize)
+	s.x, s.y, s.w, s.h = s.motion.RectBounds()
 
 	s.started = true
-	// The center moves with both the left edge and the width. Its spring
-	// velocity stays continuous on retarget and is zero under Reduce Motion.
-	velocity := s.motion.X.Velocity() + s.motion.W.Velocity()/2
-	s.stretch, s.lead = motion.VelocityDeform(velocity, motion.PaneDeform)
+	// Center velocity comes directly from CX so asymmetric-width transitions
+	// have identical center kinematics in both directions.
+	velocity := s.motion.CX.Velocity()
+	s.stretch, s.lead = s.flex.Step(now, velocity, s.w, motion.TabsFlex, reduceMotion)
 }
 
 // paneBox returns the pane's box for a bar at r, from the animated tab. Its

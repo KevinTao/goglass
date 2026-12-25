@@ -53,6 +53,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	fb "github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
@@ -278,6 +279,11 @@ func OnToggle(fn func(index int, open bool)) Option {
 	return optionFunc(func(cfg *config) { cfg.onToggle = fn })
 }
 
+// Feedback configures the sidebar's hover and decorative accent intensity.
+func Feedback(read fb.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
+}
+
 type skin int
 
 const (
@@ -295,8 +301,9 @@ type config struct {
 	skin      skin
 	skinFunc  func() theme.Skin
 	face      Face
-	itemIDs   []string
-	onChange  func(int)
+	itemIDs        []string
+	feedbackSource fb.Source
+	onChange       func(int)
 	onToggle  func(int, bool)
 }
 
@@ -396,8 +403,8 @@ const transition = 150 * time.Millisecond
 var (
 	// iconSpring pops an icon and slides its label as the item is chosen or
 	// hovered; chevronSpring turns a submenu's chevron.
-	iconSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.30}}
-	chevronSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.22}}
+	iconSpring    = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.32}}
+	chevronSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.24}}
 )
 
 // chevron is the mark a submenu turns open and closed.
@@ -770,15 +777,15 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 
 					// The rail itself keeps still: only the pane moves, so that a click or a
 					// drag never shifts the navigation under the pointer. Held down, the pane
-					// grows and turns clear dynamically; released, it starts shrinking at once
-					// (matching tabs).
+					// grows and turns clear dynamically; released, it starts shrinking at once.
 					active := s.press >= 0
-					if c.Preferences().ReduceMotion {
+					res := fb.Resolve(fb.Read(cfg.feedbackSource), fb.Medium, fb.Medium, true, c.Preferences())
+					if c.Preferences().ReduceMotion || res.Gain == 0 {
 						// Less motion asks for still glass: the pane keeps its face and place.
 						s.grow, s.glass, s.followY, s.jelly = 0, 0, 0, 0
 					} else {
 						feedback.Update(s.motion, rail, elems, false, active, 1)
-						s.grow, s.glass = feedback.Bloom.Peek(), feedback.Glass.Peek()
+						s.grow, s.glass = feedback.Bloom.Peek()*res.Gain, feedback.Glass.Peek()*res.Gain
 						pull := float32(0)
 						followAnim := motion.FollowBack
 						if s.press >= 0 && (s.pressedChosen || s.dragging) {
@@ -786,16 +793,15 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 							followAnim = motion.Follow
 						}
 						follow.Animate(motion.Soft(pull, followMax), followAnim)
-						s.followY = follow.Peek()
-						// Use the spring's analytical velocity (matching tabs) so jelly stretch
-						// stays smooth throughout the entire slide and settles cleanly on landing.
-						velocity := s.motion.Y.Velocity() + s.motion.H.Velocity()/2
+						s.followY = follow.Peek() * res.Gain
+						// Use center velocity directly from CY so vertical jelly stays symmetric.
+						velocity := s.motion.CY.Velocity()
 						stretch := float32(0)
 						if active {
 							stretch = abs(pull)*jellyPull + abs(velocity)*jellySpeed
 						}
 						jelly.Set(min(stretch, jellyMax))
-						s.jelly = jelly.Peek()
+						s.jelly = jelly.Peek() * res.Gain
 					}
 
 					s.focusIdx = -1
@@ -1242,8 +1248,8 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	}
 	if s.press >= 0 && !s.dragging && s.press < len(rects) && (s.press >= len(s.disabled) || !ui.Untrack(s.disabled[s.press])) {
 		if !s.started {
-			s.motion.Jump(rects[i])
-			s.x, s.y, s.w, s.h = s.motion.Bounds()
+			s.motion.JumpRect(rects[i])
+			s.x, s.y, s.w, s.h = s.motion.RectBounds()
 		}
 		i = s.press
 	}
@@ -1272,14 +1278,14 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 	}
 
 	if !s.started {
-		s.motion.Jump(target)
-		s.x, s.y, s.w, s.h = s.motion.Bounds()
+		s.motion.JumpRect(target)
+		s.x, s.y, s.w, s.h = s.motion.RectBounds()
 		s.started = true
 		return
 	}
 
-	s.motion.Move(target, spring)
-	s.x, s.y, s.w, s.h = s.motion.Bounds()
+	s.motion.MoveRect(target, spring, motion.SlideSize)
+	s.x, s.y, s.w, s.h = s.motion.RectBounds()
 }
 
 // draw paints the pane and the focus mark. The pane is drawn here, in the

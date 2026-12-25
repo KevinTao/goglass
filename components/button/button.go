@@ -28,6 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -387,6 +388,7 @@ type config struct {
 	skin            skin
 	skinFunc        func() theme.Skin
 	liquidFace      LiquidFace
+	feedbackSource  feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -696,11 +698,26 @@ func (b *Button) build(m metrics) {
 	}
 	hover := ui.NewSignal(false)
 	el.OnHover(hover.Set)
-	var getGlow func() (float32, float32, float32)
-	if paneVariant(b.cfg.variant) {
-		getGlow = glow.Track(el)
+	var getGlow func() glow.Sample
+	opts := follow.Options{
+		Gain: func() float32 {
+			return b.cfg.resolveFeedback(b.c, b.cfg.isInteractive()).Gain
+		},
 	}
-	opts := follow.Options{}
+	if paneVariant(b.cfg.variant) {
+		var sx, sy func() float32
+		getGlow, sx, sy = b.trackButtonHover(el, hover)
+		opts.ScaleX, opts.ScaleY = sx, sy
+	}
+	if b.cfg.feedbackSource != nil {
+		rawHover := hover
+		effectiveHover := ui.NewSignal(false)
+		ui.Effect(func() {
+			r := b.cfg.resolveFeedback(b.c, b.cfg.isInteractive())
+			effectiveHover.Set(rawHover.Get() && r.Hover != feedback.None)
+		})
+		hover = effectiveHover
+	}
 	if b.cfg.skinFunc != nil {
 		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
 	} else if b.cfg.skin == skinSolid {
@@ -724,7 +741,7 @@ func (b *Button) drawSolid(p *ui.Painter, r ui.Rect, t theme.Theme, radius float
 	face.Ring(p, r, radius, t.Hairline, s.ring)
 }
 
-func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) {
+func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -807,15 +824,20 @@ func (b *Button) paintSolid(readTheme func() theme.Theme, hover *ui.Signal[bool]
 		}
 		b.drawSolid(p, r, t, rad, s, color, border.Peek())
 		if getGlow != nil {
-			gs, gx, gy := getGlow()
-			inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
-			glow.Draw(p, inner, max(rad-s.border, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+			gs := getGlow()
+			if gs.Strength > 0.004 {
+				inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
+				gs.X += r.X
+				gs.Y += r.Y
+				radIn := max(rad-s.border, 0)
+				glow.DrawSample(p, inner, [4]float32{radIn, radIn, radIn, radIn}, gs, t.Dark)
+			}
 		}
 	}
 	el.Draw(b.surface.draw)
 }
 
-func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool], getGlow func() (float32, float32, float32)) bool {
+func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool], getGlow func() glow.Sample) bool {
 	el := b.Element
 	b.tint = func() sty.Color {
 		return b.materialTint(b.surface.restore, ui.Untrack(readTheme), hover.Peek())
@@ -888,8 +910,8 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 	}
 	if getGlow != nil {
 		b.surface.draw = func(p *ui.Painter, r ui.Rect) {
-			gs, gx, gy := getGlow()
-			if gs <= .004 {
+			gs := getGlow()
+			if gs.Strength <= .004 {
 				return
 			}
 			t := ui.Untrack(readTheme)
@@ -897,7 +919,9 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover *ui.Signal[bool
 			if f, ok := b.surface.restore.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
 				box, radius = f.GlowBox(p, r, radius)
 			}
-			glow.Draw(p, box, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+			gs.X += r.X
+			gs.Y += r.Y
+			glow.DrawSample(p, box, [4]float32{radius, radius, radius, radius}, gs, t.Dark)
 		}
 		el.Draw(b.surface.draw)
 	}
@@ -913,7 +937,7 @@ func (b *Button) repaintSurface() {
 	}
 }
 
-func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() (float32, float32, float32), opts *follow.Options) {
+func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -1064,22 +1088,29 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover *ui.Signal[boo
 			}
 			b.drawSolid(p, r, t, rad, s, color, border.Peek())
 			if getGlow != nil {
-				gs, gx, gy := getGlow()
-				inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
-				glow.Draw(p, inner, max(rad-s.border, 0), r.X+gx, r.Y+gy, gs, t.Dark)
+				gs := getGlow()
+				if gs.Strength > 0.004 {
+					inner := ui.Rect{X: r.X + s.border, Y: r.Y + s.border, W: max(r.W-2*s.border, 0), H: max(r.H-2*s.border, 0)}
+					gs.X += r.X
+					gs.Y += r.Y
+					radIn := max(rad-s.border, 0)
+					glow.DrawSample(p, inner, [4]float32{radIn, radIn, radIn, radIn}, gs, t.Dark)
+				}
 			}
 			return
 		}
 		if getGlow != nil {
-			gs, gx, gy := getGlow()
-			if gs <= .004 {
+			gs := getGlow()
+			if gs.Strength <= .004 {
 				return
 			}
 			box, radius := r, rad
 			if f, ok := b.surface.restore.(glowBoxer); ok && !p.Preferences().ReduceTransparency {
 				box, radius = f.GlowBox(p, r, radius)
 			}
-			glow.Draw(p, box, radius, r.X+gx, r.Y+gy, gs, t.Dark)
+			gs.X += r.X
+			gs.Y += r.Y
+			glow.DrawSample(p, box, [4]float32{radius, radius, radius, radius}, gs, t.Dark)
 		}
 	}
 	el.Draw(b.surface.draw)

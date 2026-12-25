@@ -15,6 +15,8 @@
 package dialog
 
 import (
+	"time"
+
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -204,14 +206,22 @@ func New(open *ui.Signal[bool], opts ...Option) *Dialog {
 		window := c.Size()
 		width := func() float32 { return min(cfg.width(), max(window.Get().Width-40, 240)) }
 
-		scrimFade := motion.Enter(backdrop, motion.FastFade)
-		backdrop.Style(sty.Background(func() sty.Color {
-			scrim := sty.RGB(0, 0, 0).Alpha(0.32)
-			if readTheme().Dark {
-				scrim = sty.RGB(0, 0, 0).Alpha(0.50)
-			}
-			return scrim.Alpha(motion.Clamp01(scrimFade.Get()))
-		}))
+		backdrop.Style(
+			sty.Background(func() sty.Color {
+				if readTheme().Dark {
+					return sty.RGB(0, 0, 0).Alpha(0.50)
+				}
+				return sty.RGB(0, 0, 0).Alpha(0.32)
+			}),
+			sty.Enter(sty.Opacity(0)),
+			sty.Exit(sty.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    motion.FastFade,
+				Opacity:      true,
+				ExitDuration: 150 * time.Millisecond,
+				ExitEase:     ui.EaseOut,
+			}),
+		)
 
 		role := ui.RoleDialog
 		if cfg.alert {
@@ -246,9 +256,18 @@ func New(open *ui.Signal[bool], opts ...Option) *Dialog {
 			face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 		})
 
-		// Subtle entrance scale from 96% to 100%.
-		pop := motion.Enter(panel, motion.Pop)
-		panel.Style(sty.Dynamic(func() sty.Attr { v := pop.Get(); return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Scale(.96+.04*v)) }))
+		// Entrance scale from 96% to 100%, asymmetric exit 100% -> 97% with fade.
+		panel.Style(
+			sty.Enter(sty.Scale(0.96), sty.Opacity(0)),
+			sty.Exit(sty.Scale(0.97), sty.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    motion.Pop,
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 150 * time.Millisecond,
+				ExitEase:     ui.EaseOut,
+			}),
+		)
 		const pad = float32(20)
 		panel.Style(sty.Gap(14))
 		if cfg.footer != nil {

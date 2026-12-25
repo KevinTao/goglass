@@ -304,3 +304,36 @@ func TestCustomNodeIconsLabelsAndBadges(t *testing.T) {
 		t.Fatalf("expected custom label 'A' and custom badge '★', got %v", tt.Texts())
 	}
 }
+
+func TestPendingSolidRimAboveBlur(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Light(), theme.Dark()} {
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(th.UI())
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12), sty.Background(th.Background)).Children(func() {
+				steps.New(ui.NewSignal(0), []steps.Item{{Title: "Now"}, {Title: "Later"}}, steps.Solid(true))
+			})
+		}, 264, 124)
+		tt.SetScale(2)
+		tt.Advance(time.Second)
+		node, ok := tt.AccessByRole(ui.RoleGroup, "Step 2: Later")
+		if !ok {
+			t.Fatal("missing pending node")
+		}
+		img := tt.Image()
+		x := int((node.Bounds.X + node.Bounds.W/2) * 2)
+		y := int((node.Bounds.Y + node.Bounds.H/2) * 2)
+		// The medium circle is 38 DIP across. Sample just inside its seam.
+		for _, dir := range []int{-1, 1} {
+			edge := y + 38*dir
+			if dir > 0 {
+				edge--
+			}
+			crest := int(img.RGBAAt(x, edge-dir).R)
+			fill := int(img.RGBAAt(x, edge-10*dir).R)
+			if crest <= fill+4 {
+				t.Errorf("dark=%v direction=%d: reflection=%d fill=%d", th.Dark, dir, crest, fill)
+			}
+		}
+		tt.Close()
+	}
+}

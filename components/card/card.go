@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -268,6 +269,11 @@ const (
 	skinCustom
 )
 
+// Feedback configures hover and decorative drag/press gain for interactive cards.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(c *config) { c.feedbackSource = read })
+}
+
 type config struct {
 	title           func() string
 	description     func() string
@@ -279,6 +285,7 @@ type config struct {
 	skin            skin
 	skinFunc        func() theme.Skin
 	liquidWith      ui.Material
+	feedbackSource  feedback.Source
 	lightEffect     LightEffect
 	lightSet        bool
 	lightColor      sty.Color
@@ -384,7 +391,8 @@ func New(opts ...Option) Card {
 		a := ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 		h := ui.NewAnimated(0, a)
 		el.OnHover(func(over bool) {
-			if over {
+			r := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, cfg.interactive, c.Preferences())
+			if over && r.Hover != feedback.None {
 				h.Set(1)
 			} else {
 				h.Set(0)
@@ -486,10 +494,15 @@ func New(opts ...Option) Card {
 	// Pressed on a area of its own and moved, the card follows the pointer
 	// a little. A press on a control inside it is the control's, not the
 	// card's, so the card stays where it is then.
-	follow.Apply(c, el, el, follow.Options{
-		NoFollow: !cfg.dragFollow,
-		NoGrow:   !cfg.pressGrow,
-	})
+	cardFollow := follow.CardLimits(cfg.dragFollow, cfg.pressGrow)
+	cardFollow.Gain = func() float32 {
+		lvl := feedback.None
+		if cfg.interactive {
+			lvl = feedback.Medium
+		}
+		return feedback.Resolve(feedback.Read(cfg.feedbackSource), lvl, lvl, cfg.interactive, c.Preferences()).Gain
+	}
+	follow.Apply(c, el, el, cardFollow)
 	return Card{Element: el}
 }
 
