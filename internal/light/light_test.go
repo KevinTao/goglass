@@ -147,7 +147,7 @@ func TestLineGaussianBloom(t *testing.T) {
 			img := tt.Image()
 			const x = 74 // Inside the static sweep, away from its moving head.
 			near, mid, far := img.RGBAAt(x, 34).R, img.RGBAAt(x, 35).R, img.RGBAAt(x, 36).R
-			if !(near > mid && mid > far && far > 0) {
+			if near <= mid || mid <= far || far <= 0 {
 				t.Errorf("halo should fall off smoothly beyond the core, got %d, %d, %d", near, mid, far)
 			}
 			if img.RGBAAt(x, 43).R != 0 {

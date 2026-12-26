@@ -220,7 +220,15 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 ### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
 可交互玻璃面默认使用微幅按压放大、拖拽跟随和指针高光。`button.PressScale` 为 Solid 按钮提供显式的缩小反馈，开启 `ReduceMotion` 时保留颜色反馈。
 
-滑动选中块使用 `internal/lifted.Feedback`。用 `Bloom` 和 `Lift` 控制形变与缩放，用 `Glass` 和 `Light` 控制材质和高光。松手后光效单向衰减，弹簧越过零点时不能重新开启浮层。拖动提交选中项时，沿用本次按压的反馈，避免再次触发选中动画。运行 `GOGLASS_RENDER_MATRIX=1 go test . -run TestReleaseGlassSettlesOnce` 可逐帧检查三种皮肤在明暗主题和 1×、2×、3× 下的收尾。
+Tabs 和 Segmented 的默认磨砂、Liquid 和 Lens 皮肤使用 `face.FlatSelection` 绘制静止选中块。把语义色合入底色，不再叠加材质、亮边或阴影。交接时用 `lifted.Weight` 的有效权重淡出底色，无法绘制透镜时保留完整填充。高对比度或降低透明度时使用不透明底色。焦点和异步状态提示独立绘制。Solid 和自定义 `LiquidWith` 沿用各自的绘制方式。
+
+`tabs.Highlight`、`segmented.Highlight`、`sidebar.Highlight`、`pagination.Highlight` 和 `table.Highlight` 共用 `theme.HighlightMode`，可绑定同一个信号。`theme.HighlightFlat` 强制使用无描边填充，`theme.HighlightGlass` 复用选中块材质，缺少材质时使用 Regular 玻璃。空值、未知字符串和 `theme.HighlightDefault` 均跟随皮肤。单独切换高亮只重绘选中块所在的控件，保留外框材质、焦点、选择和拖动状态。两种显式模式均遵循高对比度和降低透明度设置。
+
+Sidebar 和 Pagination 使用 `lifted.Weight` 同步底色和抬升透镜。软件渲染无法绘制透镜时，保留完整底色和 Sidebar 两端的越界绘制。Table 的 Flat 选中行使用一次 `Row.Tint` 填充，缺省时取 `Theme.Progress`。只有 Glass 或自定义皮肤的默认选中行绘制嵌套材质，拖动排序的浮层独立处理。
+
+`slider.Highlight` 和 `toggle.Highlight` 也接受 `theme.HighlightMode`。Liquid 和 Lens 默认使用 `face.FlatKnob`，保留细轮廓和接触阴影。Slider 旋钮使用进度色，Toggle 旋钮使用白色，状态色留在轨道上。旋钮用独立的透明度动画控制材质交接，避免尺寸弹簧回弹时重新触发折射。高对比度或降低透明度时，两种显式模式都回到不透明旋钮。
+
+滑动选中块使用 `internal/lifted.Feedback`。用 `Bloom` 和 `Lift` 控制形变与缩放，用 `Glass` 和 `Light` 控制材质和高光。松手后光效单向衰减，弹簧越过零点时不能重新开启浮层。拖动提交选中项时，沿用本次按压的反馈，避免再次触发选中动画。运行 `GOGLASS_RENDER_MATRIX=1 go test . -run TestReleaseGlassSettlesOnce` 可逐帧检查三种皮肤在明暗主题和 1×、2×、3× 下的收尾。Tabs 和 Segmented 另测默认磨砂皮肤。
 
 1. **按压指针高光（`internal/glow`）**：
    ```go

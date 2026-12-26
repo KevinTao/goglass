@@ -32,10 +32,17 @@ func Data[T any](items []T, ids []string, hidden func(T) bool, previous *Dataset
 
 // Interact shares the plot's local coordinates across mouse, touch and
 // keyboard activation. A keyboard click can arrive without a prior move.
-func Interact(plot ui.Element, move func(x, y float32, inside bool), click func()) {
+func Interact(plot ui.Element, move func(x, y float32, inside bool), click func(fromPointer bool)) {
+	released := false
 	plot.OnPointerMove(func(x, y float32) { move(x, y, true) }).
 		OnPointer(func(e ui.PointerEvent) {
-			if e.Kind == ui.PointerPress {
+			// Pointer clicks are dispatched immediately after release. A drag
+			// may finish without a click, so expire the flag at frame end.
+			if e.Kind == ui.PointerRelease {
+				released = true
+				ui.AfterFrame(func() { released = false })
+			}
+			if e.Kind == ui.PointerPress || e.Kind == ui.PointerRelease {
 				move(e.X, e.Y, true)
 			}
 			if e.Kind == ui.PointerCancel {
@@ -45,5 +52,9 @@ func Interact(plot ui.Element, move func(x, y float32, inside bool), click func(
 		if !in {
 			move(0, 0, false)
 		}
-	}).OnClick(click)
+	}).OnClick(func() {
+		fromPointer := released
+		released = false
+		click(fromPointer)
+	})
 }

@@ -259,7 +259,9 @@ func TestDisabledItem(t *testing.T) {
 	if a, ok := tt.AccessByRole(ui.RoleTreeItem, "Settings"); !ok || !a.Disabled {
 		t.Errorf("the disabled item reads as %+v, found %v", a, ok)
 	}
-	tt.Click("Settings")
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
 	if selected.Peek() != 0 {
 		t.Errorf("a disabled item was chosen: %d", selected.Peek())
 	}
@@ -1304,6 +1306,16 @@ func TestPill(t *testing.T) {
 // inside a clipping ui.ScrollView container preserves the full horizontal overhang
 // at both ends without clipping while keeping the label sharp.
 func TestSolidOverhangNotClippedInScroll(t *testing.T) {
+	testScrollOverhang(t, sidebar.Solid(true))
+}
+
+// The software renderer has no lifted lens for the plugin. The flat pane
+// still needs its full width when the rail is clipped by an ancestor.
+func TestSidebarHighlightLiquidOverhang(t *testing.T) {
+	testScrollOverhang(t, sidebar.Liquid(true))
+}
+
+func testScrollOverhang(t *testing.T, opt sidebar.Option) {
 	selected := ui.NewSignal(0)
 	bg := sty.RGB(20, 22, 26)
 	view := func() {
@@ -1313,11 +1325,12 @@ func TestSolidOverhangNotClippedInScroll(t *testing.T) {
 					{Label: "Overview"},
 					{Label: "Buttons"},
 					{Label: "Cards"},
-				}, sidebar.Solid(true)).Style(sty.Width(196))
+				}, opt).Style(sty.Width(196))
 			})
 		})
 	}
 	tt := ui.NewTester(view, 280, 240)
+	defer tt.Close()
 	tt.SetScale(1)
 	tt.Advance(400 * time.Millisecond)
 

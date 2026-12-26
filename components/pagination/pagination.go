@@ -1,7 +1,7 @@
 // Package pagination draws Solid Glass's pagination bar — previous/next controls
-// and numbered page pills with smart ellipsis collapsing and a draggable glass
-// slider that blooms into a clear magnifying lens while pressed — for mygo's
-// native UI.
+// and numbered buttons with smart ellipsis collapsing — for mygo's native UI.
+// Liquid and Lens use a flat highlight at rest. Highlight(Glass) restores
+// a glass surface beneath the current page. Both keep the draggable slider.
 //
 //	pagination.New(app.page, 12,
 //		pagination.OnChange(func(p int) { ... }),
@@ -102,6 +102,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 	})
 }
 
+// HighlightMode is shared with the other selection controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat fills the current page without a separate glass surface.
+	Flat = theme.HighlightFlat
+	// Glass paints a glass surface beneath the current page.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting current page style. Liquid and Lens default
+// to Flat. Omit it to preserve Solid and LiquidWith styling. A signal
+// changes the highlight in place without affecting selection or gestures.
+//
+//	pagination.Highlight(pagination.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
+}
+
 // Skin selects the pagination bar's surface material family (Solid, Liquid, or
 // Lens) and updates it in place without rebuilding the bar when given a
 // reactive theme.SkinValue.
@@ -137,11 +157,12 @@ const (
 )
 
 type config struct {
-	size     Size
-	siblings int
-	onChange func(int)
-	pill     bool
-	skin     skin
+	highlight      func() theme.HighlightMode
+	size           Size
+	siblings       int
+	onChange       func(int)
+	pill           bool
+	skin           skin
 	skinFunc       func() theme.Skin
 	face           ui.Material
 	feedbackSource feedback.Source
@@ -391,7 +412,8 @@ func updateSlider(
 		s.pages = pages
 		pressed := s.motion.Held
 
-		if s.press < 0 {
+		switch {
+		case s.press < 0:
 			if pressed >= 0 {
 				s.press = pressed
 				px := s.motion.Point.X
@@ -407,11 +429,12 @@ func updateSlider(
 				}
 				s.dragging = false
 			}
-		} else if s.press >= len(elems) || s.motion.Canceled {
+		case s.press >= len(elems) || s.motion.Canceled:
 			s.press = -1
 			s.dragging = false
-		} else if s.motion.Held < 0 {
+		case s.motion.Held < 0:
 			if s.dragging {
+				s.pointerX = rects[s.press].X + s.motion.Point.X
 				if idx, ok := nearestRect(rects, s.pointerX-s.grab); ok && idx < len(pages) {
 					setPage(pages[idx])
 					activeIdx = idx
@@ -419,7 +442,7 @@ func updateSlider(
 			}
 			s.press = -1
 			s.dragging = false
-		} else {
+		default:
 			px := s.motion.Point.X
 			s.pointerX = rects[s.press].X + px
 			if !s.dragging && abs32(s.pointerX-s.startX) > 3 {
@@ -496,9 +519,13 @@ func drawSlider(
 ) {
 	var barMat, restPaneMat ui.Material
 	var activeSkin skin
+	var highlight theme.HighlightMode
 	initialized := false
 	ui.Effect(func() {
 		readTheme()
+		if cfg.highlight != nil {
+			highlight = cfg.highlight()
+		}
 		if next := cfg.resolveSkin(); !initialized || next != activeSkin {
 			activeSkin, initialized = next, true
 			bm, pm := materialsFor(next, cfg.face)
@@ -512,7 +539,15 @@ func drawSlider(
 		bar.Repaint()
 	})
 
-	// Pass 1 (under page numbers): bar border/rim + at-rest glass slider + pointer glow.
+	// Only fade the base when the same lens can be drawn over the numbers.
+	weight := func(p *ui.Painter) float32 {
+		if activeSkin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || p.Preferences().HighContrast {
+			return 0
+		}
+		return lifted.Weight(p, restPaneMat, s.glass)
+	}
+
+	// Pass 1 draws the tray, resting highlight and pointer glow.
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		barRadius := barRadiusFor(t)
@@ -521,14 +556,14 @@ func drawSlider(
 			face.TrayEdge(p, r, corner.Uniform(barRadius), t)
 		}
 
-		if s.ready && s.w > 0 && s.h > 0 && (activeSkin == skinSolid || s.glass < 1 || p.Preferences().ReduceTransparency) {
+		if w := weight(p); s.ready && s.w > 0 && s.h > 0 && w < 1 {
 			box := sliderBox(r, s)
 			rad := sliderRadius(box, s, pillRadius, cfg.pill)
 			radii := corner.Uniform(rad)
-			b := s.glass
 
 			paintRest := func() {
-				if activeSkin == skinSolid {
+				if activeSkin == skinSolid && highlight == theme.HighlightDefault {
+					b := s.glass
 					// Solid skin keeps its tactile frosted-glass character (no
 					// backdrop refraction shader): a semi-translucent lifted body,
 					// top dome highlight + bottom bounce light, and a crisp rim.
@@ -539,12 +574,12 @@ func drawSlider(
 					fillAlpha := 1 - 0.52*b
 					fill, rim := face.SelectionColors(t)
 					face.LiftedControl(p, box, radii, t, fill.Alpha(fillAlpha), t.Edge, rim, b)
-				} else if restPaneMat != nil {
-					if p.Preferences().ReduceTransparency {
-						face.OpaqueSelection(p, box, radii)
-					} else {
-						lifted.PaintBase(p, restPaneMat, box, radii, b)
+				} else {
+					mode := highlight
+					if activeSkin == skinCustom && mode == theme.HighlightDefault {
+						mode = Glass
 					}
+					lifted.PaintHighlight(p, box, radii, mode, restPaneMat, sty.Transparent, w)
 				}
 			}
 
@@ -565,7 +600,8 @@ func drawSlider(
 	// dragged, the slider blooms into a transparent clear refracting glass lens
 	// that magnifies and overflows the pagination bar.
 	bar.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if activeSkin == skinSolid || !s.ready || s.w <= 0 || s.h <= 0 || s.glass <= 0 {
+		b := weight(p)
+		if b <= 0 {
 			return
 		}
 		t := ui.Untrack(readTheme)
@@ -574,18 +610,9 @@ func drawSlider(
 		rad := sliderRadius(box, s, pillRadius, cfg.pill)
 		radii := corner.Uniform(rad)
 
-		b := s.glass
 		paintLens := func() {
 			// Soft elevated drop shadow as the glass lens lifts off the bar.
 			p.Shadow(box, rad, 0, 4*b, 14*b, -2, t.Shade.Alpha(0.55*b))
-
-			if p.Preferences().ReduceTransparency {
-				face.Draw(p, box, rad, t.Hairline,
-					t.Control.Alpha(0.35*b),
-					t.Rim.Alpha(0.9*b),
-					[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(b)}}, 1)
-				return
-			}
 
 			switch activeSkin {
 			case skinLiquid:
@@ -595,13 +622,6 @@ func drawSlider(
 				// stay sharp and legible while pressed or dragged.
 				liquid.LiftedLens(restPaneMat, b).PaintStrength(p, box, radii, b)
 			}
-			// Crisp specular edge rim so the magnified transparent lens reads clearly
-			// even over uniform backdrops.
-			rim := sty.RGB(255, 255, 255).Alpha(0.55 * b)
-			if t.Dark {
-				rim = sty.RGB(255, 255, 255).Alpha(0.38 * b)
-			}
-			p.Border(box, rim, max(t.Hairline, 1), rad)
 		}
 
 		lean := clamp32(-s.lead*1.5, -18, 18)

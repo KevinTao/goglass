@@ -253,11 +253,11 @@ var (
 
 // metrics are the distances a navigator is laid out by.
 type metrics struct {
-	height                 float32
-	gap, rail, radius, pad float32
-	icon, iconGap          float32
-	font, title            float32
-	minBody                float32
+	height         float32
+	gap, rail, pad float32
+	icon, iconGap  float32
+	font, title    float32
+	minBody        float32
 }
 
 func metricsFor(cfg config) metrics {

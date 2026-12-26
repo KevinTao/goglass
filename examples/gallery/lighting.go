@@ -44,10 +44,6 @@ func (s lineLightingState) glowWidthScale() float32 {
 	return float32(s.glowHalo.Get() / 100)
 }
 
-func (s lineLightingState) glowWidthScalePeek() float32 {
-	return float32(s.glowHalo.Peek() / 100)
-}
-
 var bezelProfileLabels = segmented.Labels("Circle", "Soft", "Concave")
 
 func newLightingState() lightingState {

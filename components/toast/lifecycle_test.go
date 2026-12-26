@@ -18,7 +18,7 @@ func TestStackReleasesRemovedItems(t *testing.T) {
 			t.Fatalf("expected only the sticky toast, got %d items", len(stack.items))
 		}
 		for _, item := range stack.items[1:cap(stack.items)] {
-			if item.OnAction != nil || item.Title != "" {
+			if item != nil {
 				t.Fatalf("removed toast retained in the slice: %q", item.Title)
 			}
 		}

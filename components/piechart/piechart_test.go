@@ -105,10 +105,55 @@ func TestPieChartLegendToggleAndClick(t *testing.T) {
 	if err := tt.Click("Toggle Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Share Pie"); err != nil {
-		t.Fatal(err)
+	plot, ok := tt.AccessByRole(ui.RoleButton, "Share Pie")
+	if !ok {
+		t.Fatal("missing pie plot")
 	}
+	b := plot.Bounds
+	tt.ClickAt(ui.Point{X: b.X + b.W/2 + b.H*0.30, Y: b.Y + b.H/2})
 	if selected.Get() != 1 || clickedIdx != 1 {
 		t.Fatalf("expected click on remaining visible slice 1, got selected=%d clickedIdx=%d", selected.Get(), clickedIdx)
+	}
+}
+
+func TestLargeStartAngleHitTest(t *testing.T) {
+	for _, angle := range []float32{1e10, -1e10, float32(math.Inf(1)), float32(math.NaN())} {
+		var plot piechart.Chart
+		tt := ui.NewTester(func() {
+			plot = piechart.New([]piechart.Slice{{Label: "A", Value: 10}, {Label: "B", Value: 20}},
+				piechart.Name("Plot"), piechart.StartAngle(angle), piechart.Animated(false))
+		}, 550, 400)
+		defer tt.Close()
+		a, ok := tt.AccessByRole(ui.RoleButton, "Plot")
+		if !ok {
+			t.Fatal("missing plot")
+		}
+		p := a.Bounds.Center()
+		p.X += 35
+		tt.MoveTo(p)
+		if plot.HoveredIndex() < 0 {
+			t.Errorf("angle %v: no slice hit", angle)
+		}
+	}
+}
+
+func TestPieGapAndRimIgnoreClicks(t *testing.T) {
+	index := ui.NewSignal(-1)
+	tt := ui.NewTester(func() {
+		piechart.New([]piechart.Slice{{Label: "A", Value: 1}, {Label: "B", Value: 1}}, piechart.Name("Plot"), piechart.PadAngle(10), piechart.Selected(index), piechart.Animated(false))
+	}, 550, 400)
+	defer tt.Close()
+	a, ok := tt.AccessByRole(ui.RoleButton, "Plot")
+	if !ok {
+		t.Fatal("missing plot")
+	}
+	p := a.Bounds.Center()
+	tt.ClickAt(ui.Point{X: p.X, Y: p.Y - 50})
+	if index.Peek() != -1 {
+		t.Error("gap selected a slice")
+	}
+	tt.ClickAt(ui.Point{X: p.X + a.Bounds.H/2 - 10, Y: p.Y})
+	if index.Peek() != -1 {
+		t.Error("empty rim selected a slice")
 	}
 }

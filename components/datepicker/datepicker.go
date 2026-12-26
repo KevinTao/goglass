@@ -115,7 +115,6 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 			location = selected.Location()
 		}
 	}
-	selected = civilDay(selected, location)
 	limits := bounds{min: civilDay(cfg.min, location), max: civilDay(cfg.max, location)}
 	staticUnavailable := day == nil || (!limits.min.IsZero() && !limits.max.IsZero() && limits.max.Before(limits.min))
 	isDisabled := func() bool {
@@ -150,7 +149,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		width = min(width, max(w-16, 0))
 	}
 	popover.New(trigger, open, func() {
-		selected := civilDay(day.Peek(), location)
+		selected := ui.NewMemo(func() time.Time { return civilDay(day.Get(), location) })
 		buildCalendar(c, selected, limits, location, func(next time.Time) {
 			value, ok := localDay(next, location)
 			if !open.Peek() || ui.Untrack(isDisabled) || !ok || !limits.contains(next) {

@@ -25,8 +25,8 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"

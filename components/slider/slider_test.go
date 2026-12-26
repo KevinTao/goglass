@@ -477,3 +477,20 @@ func TestPressedKnobMorphsIntoTransparentGlassCapsule(t *testing.T) {
 			solidHeldTop, heldTop)
 	}
 }
+
+func TestDecimalStepReachesMaximum(t *testing.T) {
+	v := ui.NewSignal(0.3)
+	tt := ui.NewTester(func() { slider.New(v, 0, 0.3, slider.Step(0.1)).Style(sty.Width(240)) }, 400, 120)
+	defer tt.Close()
+	if v.Peek() != 0.3 {
+		t.Errorf("init 0.3 -> %v", v.Peek())
+	}
+	if err := tt.Focus("Slider"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if v.Peek() != 0.3 {
+		t.Errorf("End -> %v", v.Peek())
+	}
+}

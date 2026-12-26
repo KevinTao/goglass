@@ -33,8 +33,9 @@
 // advancing, the capsule springs back to the true selected segment. Incrementing
 // Rejected(seq) triggers a brief ~220ms horizontal shake and destructive red edge flash.
 //
-// Each Item may set a semantic Tint color; the sliding glass capsule smoothly
-// cross-fades its liquid glass tint and luminous rim to match the active segment.
+// The frosted tray, Liquid and Lens default to a flat fill beneath the
+// selected label. Item.Tint follows the selected or pending segment. Only
+// a raised capsule refracts the labels beneath it.
 //
 // Assistive technology sees a RoleRadioGroup containing RoleRadio items inside a
 // single horizontal FocusGroup tab stop.
@@ -108,8 +109,8 @@ type Item struct {
 	// place without rebuilding the control or interrupting its slide spring.
 	// When non-nil, it takes precedence over Badge.
 	BadgeFunc func() string
-	// Tint is an optional semantic color for this segment's active glass capsule
-	// and luminous edge. A zero value (or sty.Transparent) uses neutral glass.
+	// Tint colors this segment's selection. An unset or transparent tint
+	// keeps the neutral fill.
 	Tint sty.Color
 	// Disabled leaves the segment out of pointer and keyboard interaction at
 	// half opacity.
@@ -146,7 +147,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the bar and its capsule with mygo's clear glass plugin.
+// Liquid draws a clear mygo glass tray with a flat resting selection.
 // Supports reactive ui.BoolValue.
 func Liquid[V ui.BoolValue](liquid V) Option {
 	read := values.Bool(liquid)
@@ -156,7 +157,7 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the bar and its capsule with goglass's Liquid Glass optics.
+// Lens uses Liquid Glass optics for the tray and the raised capsule.
 // Supports reactive ui.BoolValue.
 func Lens[V ui.BoolValue](lens V) Option {
 	read := values.Bool(lens)
@@ -164,6 +165,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skin = skinLens
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinDefault)
 	})
+}
+
+// HighlightMode is shared with the other navigation controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws a borderless fill beneath the selected label.
+	Flat = theme.HighlightFlat
+	// Glass draws a glass pane beneath the selected label.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting selection independently of the tray and press
+// animation. Built-in glass trays default to Flat. Omit Highlight to keep
+// the original Solid or LiquidWith treatment. A signal changes it in place.
+//
+//	segmented.Highlight(segmented.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
 }
 
 // Skin selects the segmented control's surface material family (Default/Frosted,
@@ -241,8 +262,7 @@ func OnSelect(fn func(index int)) Option {
 type skin int
 
 const (
-	// skinFrost is the default: a frosted bar of mygo's glass with a clear
-	// glass capsule on it.
+	// skinFrost is the default frosted tray.
 	skinFrost skin = iota
 	skinSolid
 	skinLiquid
@@ -260,6 +280,7 @@ type config struct {
 	name           string
 	skin           skin
 	skinFunc       func() theme.Skin
+	highlight      func() theme.HighlightMode
 	face           Face
 	equal          bool
 	disabled       func() bool
@@ -470,12 +491,22 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		)
 	}))
 	type skinTheme struct {
-		t theme.Theme
-		s skin
+		t         theme.Theme
+		s         skin
+		highlight theme.HighlightMode
 	}
 	ui.Watch(func() skinTheme {
-		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		v := skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		if cfg.highlight != nil {
+			v.highlight = cfg.highlight()
+		}
+		return v
 	}, func(next, prev skinTheme) {
+		s.highlight = next.highlight
+		if next.s == prev.s && next.t == prev.t {
+			list.Repaint()
+			return
+		}
 		curSkin = next.s
 		b, p := materialsFor(next.t, next.s, cfg.face, tint.Peek())
 		pane = p
@@ -594,13 +625,19 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		}
 	})
 	list.Style(sty.Scale(strip.Lift.Get))
-	active := func(p *ui.Painter) bool {
-		return !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.glass > 0
+	weight := func(p *ui.Painter) float32 {
+		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+			return 0
+		}
+		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
+			return 0
+		}
+		return lifted.Weight(p, pane, s.glass)
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		mt := metricsFor(cfg.size, t, cfg.isCapsule())
-		b.draw(p, r, t, mt, s, pane, active(p), pending() >= 0)
+		b.draw(p, r, t, mt, s, pane, weight(p), pending() >= 0)
 	})
 	s.motion.Mount(list, elems, func() { selected.Get(); pending(); cfg.rejected(); tint.Get() }, func(now time.Time) bool {
 		rects := s.rects
@@ -703,7 +740,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 		s.focus = s.motion.Focus.Peek()
 		return moving || s.rejectActive || !s.flex.Settled()
 	}, func(p *ui.Painter) {
-		if active(p) {
+		if weight(p) > 0 {
 			t := ui.Untrack(readTheme)
 			mt := metricsFor(cfg.size, t, cfg.isCapsule())
 			b.paintLiftedLens(p, list, t, mt, s, pane)
@@ -773,7 +810,8 @@ func materialsFor(t theme.Theme, s skin, custom Face, tint sty.Color) (ui.Materi
 }
 
 type state struct {
-	motion *lifted.Pane
+	motion    *lifted.Pane
+	highlight theme.HighlightMode
 
 	ready    bool
 	started  bool
@@ -820,7 +858,8 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect, now tim
 		activeIdx = b.pending()
 	}
 
-	if s.press < 0 {
+	switch {
+	case s.press < 0:
 		if pressed >= 0 {
 			s.press = pressed
 			px := s.motion.Point.X
@@ -836,14 +875,15 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect, now tim
 			}
 			s.dragging = false
 		}
-	} else if s.press >= len(elems) {
+	case s.press >= len(elems):
 		s.press = -1
 		s.dragging = false
-	} else if s.motion.Canceled {
+	case s.motion.Canceled:
 		s.press = -1
 		s.dragging = false
-	} else if s.motion.Held < 0 {
+	case s.motion.Held < 0:
 		if s.dragging {
+			s.pointerX = rects[s.press].X + s.motion.Point.X
 			if i, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
 				dragChosen = i
 				dragFired = true
@@ -852,7 +892,7 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect, now tim
 		}
 		s.press = -1
 		s.dragging = false
-	} else {
+	default:
 		px := s.motion.Point.X
 		s.pointerX = rects[s.press].X + px
 		if !s.dragging && abs(s.pointerX-s.startX) > 4 {
@@ -887,9 +927,18 @@ func (b *Segmented) track(s *state, elems []ui.Element, rects []ui.Rect, now tim
 			target = rects[n]
 		}
 		if len(rects) > 0 {
-			center := clamp(s.pointerX-s.grab,
-				rects[0].X+target.W/2,
-				rects[len(rects)-1].X+rects[len(rects)-1].W-target.W/2)
+			lo := rects[0].X + target.W/2
+			hi := rects[len(rects)-1].X + rects[len(rects)-1].W - target.W/2
+			raw := s.pointerX - s.grab
+			const maxSlip = float32(6)
+			center := raw
+			if raw < lo {
+				d := lo - raw
+				center = lo - maxSlip*(d/(d+maxSlip*2.5))
+			} else if raw > hi {
+				d := raw - hi
+				center = hi + maxSlip*(d/(d+maxSlip*2.5))
+			}
 			target.X = center - target.W/2
 		}
 		s.slideSet = false
@@ -930,7 +979,7 @@ func paneRadii(box, container ui.Rect, m metrics, s *state, capsule bool, scale 
 	return corner.ConcentricRadii(inner, container.W, container.H, corner.Uniform(m.radius*scale), own)
 }
 
-func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, floating bool, pendingActive bool) {
+func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, weight float32, pendingActive bool) {
 	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		trayR := corner.Uniform(m.radius)
 		if b.cfg.isCapsule() {
@@ -958,15 +1007,10 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	}
 
 	activeSkin := ui.Untrack(b.cfg.resolveSkin)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
-	weight := float32(0)
-	if floating {
-		weight = lifted.Weight(p, pane, s.glass)
-	}
 	if weight < 1 {
 		paint := func() {
-			switch activeSkin {
-			case skinSolid:
+			switch {
+			case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
 				fill, rim := face.SelectionColors(t)
 				edge := t.Edge
 				if ta > 0.004 {
@@ -989,23 +1033,19 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 					p.Shadow(box, shadowRadius, 0, 2+4*bloom, 6+10*bloom, -1, t.Shade.Alpha(0.28*bloom))
 				}
 				face.LiftedControl(p, box, radii, t, fill, edge, rim, bloom)
-			default:
-				if opaqueSelection {
-					face.OpaqueSelection(p, box, radii)
-				} else if pane != nil {
-					lifted.PaintBase(p, pane, box, radii, weight)
-				}
+			case activeSkin == skinCustom && s.highlight == theme.HighlightDefault:
+				lifted.PaintBase(p, pane, box, radii, weight)
 				if ta > 0.004 {
-					// Soft liquid glass tint wash and luminous colored rim.
+					// Soft semantic tint wash without an extra border ring so
+					// tinted and untinted selections share the same silhouette.
 					washAlpha := float32(0.12)
-					rimAlpha := float32(0.42)
 					if t.Dark {
 						washAlpha = 0.16
-						rimAlpha = 0.52
 					}
 					p.FillRadii(box, radii, s.tint.Alpha(washAlpha*ta*(1-weight)))
-					p.Border(box, s.tint.Alpha(rimAlpha*ta*(1-weight)), 1, shadowRadius)
 				}
+			default:
+				lifted.PaintHighlight(p, box, radii, s.highlight, pane, s.tint, weight)
 			}
 
 			// Pending breathing micro-glow on the preview capsule.

@@ -305,7 +305,8 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	})
 	light := glow.Track(surface)
 	hasTrigMat := ui.NewSignal(trigMat != nil)
-	if cfg.skin == skinCustom || cfg.skinFunc != nil {
+	switch {
+	case cfg.skin == skinCustom || cfg.skinFunc != nil:
 		var prevTrig ui.Material
 		type skinTheme struct {
 			t theme.Theme
@@ -317,20 +318,21 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 			trig, _ := materials(next.t, cfg)
 			trig = liquid.PreserveInteraction(trig, prevTrig)
 			prevTrig = trig
-			if trig != nil {
+			switch {
+			case trig != nil:
 				el.Material(trig)
-			} else if next.t.ControlBlur > 0 {
+			case next.t.ControlBlur > 0:
 				el.Material(glass.Blur{Radius: next.t.ControlBlur})
-			} else {
+			default:
 				el.Material(nil)
 			}
 			hasTrigMat.Set(trig != nil)
 			el.Repaint()
 		})
-	} else if trigMat != nil {
+	case trigMat != nil:
 		el.Material(trigMat)
 		ui.Effect(func() { readTheme(); el.Repaint() })
-	} else {
+	default:
 		ui.Effect(func() {
 			t := readTheme()
 			if t.ControlBlur > 0 {

@@ -7,10 +7,9 @@
 //	wifi := ui.NewSignal(true)
 //	toggle.New(wifi, toggle.Label("Wi-Fi"))
 //
-// The switch has the same three faces as the other components: the
-// stylesheet's groove and glass knob by default (toggle.Solid(true));
-// toggle.Liquid(true) on mygo's glass plugin; toggle.Lens(true) on goglass's
-// own Liquid Glass; and LiquidWith for custom track and knob materials.
+// Solid is the default. Liquid and Lens use a flat white knob at rest
+// and reveal the glass knob while pressed or in flight. Highlight(Glass)
+// keeps the glass visible at rest. LiquidWith supplies custom materials.
 //
 // Clicking, Space/Enter, or dragging the knob past the midpoint toggles on.
 // While held, the knob blooms a little past the track, turns clearer so the
@@ -32,6 +31,7 @@ import (
 	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
@@ -86,7 +86,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the track and the knob with mygo's glass plugin. Supports
+// Liquid draws the track and raised knob with mygo's glass plugin. Supports
 // reactive ui.BoolValue.
 func Liquid[V ui.BoolValue](liquid V) Option {
 	read := values.Bool(liquid)
@@ -96,7 +96,7 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the track and the knob with goglass's own Liquid Glass. Supports
+// Lens draws the track and raised knob with Liquid Glass. Supports
 // reactive ui.BoolValue.
 func Lens[V ui.BoolValue](lens V) Option {
 	read := values.Bool(lens)
@@ -104,6 +104,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
 		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
+}
+
+// HighlightMode is shared with the other selection controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the knob with a fill, positioning outline and contact shadow.
+	Flat = theme.HighlightFlat
+	// Glass draws the resting knob with a glass material.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting knob independently of the track. Liquid and
+// Lens default to Flat. Omit it to keep the Solid or LiquidWith treatment.
+// A shared signal can change the mode during a gesture.
+//
+//	toggle.Highlight(toggle.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
 }
 
 // Skin selects the toggle switch's surface material family (Solid, Liquid, or
@@ -176,6 +196,7 @@ type config struct {
 	disabled       func() bool
 	skin           skin
 	skinFunc       func() theme.Skin
+	highlight      func() theme.HighlightMode
 	face           Face
 	feedbackSource feedback.Source
 	onChange       func(bool)
@@ -304,13 +325,13 @@ func trackWeight(screenPos float32, rtl bool) float32 {
 }
 
 type state struct {
+	highlight theme.HighlightMode
 	pos       float32
 	onMix     float32
 	held      bool
-	dragging  bool
-	startX    float32
-	dragFrac  float32
-	bloomAt   time.Time
+
+	startX float32
+
 	bloom     float32
 	stretch   float32
 	opaque    float32
@@ -458,7 +479,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	})
 	ui.OnCleanup(dwell.Clear)
 	fade := ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	opaque := ui.AnimateTo(func() float32 { return boolFloat(!(held.Get() || inFlight.Get())) }, fade)
+	opaque := ui.AnimateTo(func() float32 { return boolFloat(!expanded.Get() && !inFlight.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
 	el.Style(sty.Opacity(func() float32 {
 		if sw.cfg.isDisabled() {
@@ -481,7 +502,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	}
 	pos := ui.NewAnimated(ui.Untrack(target), slideSpring)
 	startFlight := func(next bool) {
-		if c.Preferences().ReduceMotion {
+		if c.Preferences().ReduceMotion || el.FocusVisible() {
 			return
 		}
 		want := boolFloat(next)
@@ -513,7 +534,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	var dragged bool
 	var startFrac float32
 	var trail flickTrail
-	var pointerCommitted bool
+
 	el.OnPointer(func(e ui.PointerEvent) {
 		if e.Button != 0 {
 			return
@@ -523,7 +544,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 			s.startX = e.X
 			startFrac = boolFloat(sw.on.Peek())
 			dragged = false
-			pointerCommitted = false
+
 			trail = flickTrail{}
 			trail.add(float64(e.Window.X), e.Time)
 		case ui.PointerMove:
@@ -551,7 +572,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 				finalFrac := clamp(startFrac+delta, 0, 1)
 				next := trail.choose(float64(finalFrac), rtl.Peek())
 				commit(next)
-				pointerCommitted = true
+
 				drag.Set(-1)
 				startFlight(next)
 				ui.AfterFrame(func() { dragged = false })
@@ -566,12 +587,12 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 			ui.AfterFrame(func() { dragged = false })
 		}
 	}).OnClick(func() {
-		if !dragged && !pointerCommitted {
+		if !dragged {
 			next := !sw.on.Peek()
 			commit(next)
 			startFlight(next)
 		}
-		pointerCommitted = false
+
 	})
 	ui.Watch(target, func(v, _ float32) {
 		spring := slideSpring
@@ -620,11 +641,12 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 			hoverAmt.Animate(motion.Bool(in.over), lastRes.Fade(in.over, false))
 		}
 
-		if in.eligible {
+		switch {
+		case in.eligible:
 			hoverScale.Animate(1.07, hoverSwellIn)
-		} else if in.res.Static {
+		case in.res.Static:
 			hoverScale.Jump(1)
-		} else {
+		default:
 			hoverScale.Animate(1, hoverSwellOut)
 		}
 	})
@@ -663,6 +685,9 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		s.pos = p
 		s.opaque = opaque.Get()
 		s.onMix = trackWeight(p, rtl.Get())
+		if sw.cfg.highlight != nil {
+			s.highlight = sw.cfg.highlight()
+		}
 		isHeld := held.Get()
 		over := hoverOver.Get()
 		s.held, s.bloom, s.focus = isHeld, bloom.Get(), focus.Get()
@@ -680,6 +705,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		s.hoverX, s.hoverY = hoverX.Get(), hoverY.Get()
 		s.hoverS = hoverScale.Get()
 		if c.Preferences().ReduceMotion || res.Gain == 0 {
+			s.opaque = 1
 			s.bloom, s.stretch = 0, 0
 		} else {
 			s.bloom *= res.Gain
@@ -776,14 +802,28 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	knobRadii := [4]float32{knobRadius, knobRadius, knobRadius, knobRadius}
 
 	p.Shadow(knobBox, knobRadius, 0, 1, 2, 0, t.Contact)
-	// Nearly opaque at rest, clearer while held.
-	baseAlpha := float32(0.06) + 0.92*clamp(s.opaque, 0, 1)
-	p.Fill(knobBox, sty.RGB(255, 255, 255).Alpha(baseAlpha), knobRadius)
-	if knobMat != nil {
-		knobMat.PaintMaterial(p, knobBox, knobRadii)
+	sk := ui.Untrack(sw.cfg.resolveSkin)
+	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, knobMat, s.opaque)
+	white := sty.RGB(255, 255, 255)
+	if mode == Flat {
+		// The track carries the state color. Keep the thumb neutral on both
+		// ends and reveal the existing knob material only during interaction.
+		face.FlatKnob(p, knobBox, knobRadius, white, 1-lift)
+		if lift > 0 {
+			p.Fill(knobBox, white.Alpha(.06*lift), knobRadius)
+			lifted.PaintBase(p, knobMat, knobBox, knobRadii, 1-lift)
+		}
 	} else {
-		face.Control(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(0.35+0.65*clamp(s.opaque, 0, 1)),
-			t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
+		p.Fill(knobBox, white.Alpha(.98-.92*lift), knobRadius)
+		switch {
+		case knobMat != nil:
+			knobMat.PaintMaterial(p, knobBox, knobRadii)
+		case mode == Glass:
+			face.Liquid{Style: glass.Clear}.PaintMaterial(p, knobBox, knobRadii)
+		default:
+			face.Control(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(1-.65*lift),
+				t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
+		}
 	}
 
 	if s.focus <= 0.01 {
@@ -794,7 +834,6 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 		X: r.X - off - width, Y: r.Y - off - width,
 		W: r.W + 2*(off+width), H: r.H + 2*(off+width),
 	}
-	sk := ui.Untrack(sw.cfg.resolveSkin)
 	solid := sk == skinSolid || (sk == skinCustom && trackMat == nil && knobMat == nil)
 	if solid {
 		p.Border(ring, t.FocusLine.Alpha(s.focus), width, radius+off+width)

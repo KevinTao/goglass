@@ -107,7 +107,9 @@ func TestDisabledTab(t *testing.T) {
 	if a, ok := tt.AccessByRole(ui.RoleTab, "Settings"); !ok || !a.Disabled {
 		t.Errorf("the disabled tab reads as %+v, found %v", a, ok)
 	}
-	tt.Click("Settings")
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
 	if selected.Peek() != 0 {
 		t.Errorf("a disabled tab was chosen: %d", selected.Peek())
 	}

@@ -212,7 +212,7 @@ go run ./examples/gallery -shot ./out
 ### 导航与结构
 | 包路径 | 说明 |
 | --- | --- |
-| `components/tabs` | 悬浮式或贴边吸附式（`Top`/`Bottom`）标签栏，带平滑滑动玻璃胶囊 |
+| `components/tabs` | 悬浮式或贴边吸附式（`Top`/`Bottom`）标签栏，滑动选中块可选 Flat 或 Glass |
 | `components/segmented` | 受控 2–4 项分段控制器，支持异步 Pending 预览与拒绝抖动反馈 |
 | `components/sidebar` | 可折叠侧边导航栏，支持分组、徽章、子菜单与滑动选中面板 |
 | `components/navigator` | 折叠书脊式多模块导航器，支持弹簧宽度切换 |
@@ -267,7 +267,7 @@ go run ./examples/gallery -shot ./out
 
 ## 切换玻璃皮肤
 
-所有组件默认采用 **Solid** 风格，可按需单独或全局切换：
+组件各有默认皮肤。按钮默认使用 **Solid**，Tabs 和 Segmented 默认使用磨砂玻璃外框。
 
 ```go
 // Solid（默认）
@@ -288,6 +288,41 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 		Specular:   true,
 	}
 }))
+```
+
+### 切换 Tabs 和 Segmented 的高亮样式
+
+用 `tabs.Highlight(tabs.Flat)` 或 `segmented.Highlight(segmented.Glass)` 指定静止选中块的样式，外框和按压动效仍由皮肤决定。两个选项都接受 `"flat"`、`"glass"` 或共享信号。内置玻璃皮肤默认使用 Flat。省略选项时，Solid 和自定义 `LiquidWith` 保留原样。
+
+```go
+mode := ui.NewSignal(tabs.Flat)
+page, period := ui.NewSignal(0), ui.NewSignal(0)
+
+tabs.New(page, tabs.Labels("Inbox", "Sent"), tabs.Lens(true), tabs.Highlight(mode))
+segmented.New(period, segmented.Labels("Day", "Week"), segmented.Highlight(mode),
+	segmented.OnSelect(period.Set))
+
+button.New("Glass").OnClick(func() { mode.Set(tabs.Glass) })
+button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
+```
+
+### 切换 Sidebar、Pagination 和 Table 的高亮样式
+
+[Sidebar](docs/sidebar-lens.jpg)、[Pagination](docs/pagination.jpg) 和 [Table](docs/table.jpg) 同样支持上面的共享信号。分别传入 `sidebar.Highlight(mode)`、`pagination.Highlight(mode)` 和 `table.Highlight(mode)` 即可。Liquid 和 Lens 默认使用 Flat，省略选项时 Solid 和 `LiquidWith` 保留原有样式。Table 的 Flat 选中行使用 `Row.Tint` 或主题强调色，只有拖动排序时才抬起整行透镜。
+
+### 切换 Slider 和 Toggle 的旋钮样式
+
+[Slider](docs/sliders.jpg) 和 [Toggle](docs/switches-dark.jpg) 支持同一个信号、组件常量或字符串 `"flat"` 和 `"glass"`。Liquid 和 Lens 默认使用 Flat，滑块旋钮沿用进度色，开关用白色旋钮和轨道颜色表达状态。省略 `Highlight` 时，Solid 和自定义 `LiquidWith` 保留原有样式。
+
+```go
+mode := ui.NewSignal(theme.HighlightFlat)
+level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
+
+slider.New(level, 0, 1, slider.Lens(true), slider.Highlight(mode), slider.Label("Volume"))
+toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Audio"))
+
+button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
+button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
 ```
 
 ---

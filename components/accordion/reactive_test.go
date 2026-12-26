@@ -29,7 +29,7 @@ func TestAccordionReactiveItemAndSkinPreserveNode(t *testing.T) {
 	}, 360, 220)
 	defer tester.Close()
 
-	id := acc.Element.ID()
+	id := acc.ID()
 	open.Set(true)
 	tester.Advance(50 * time.Millisecond)
 	title.Set("Tool calls (live)")
@@ -37,7 +37,7 @@ func TestAccordionReactiveItemAndSkinPreserveNode(t *testing.T) {
 	skin.Set(theme.SkinLens)
 	tester.Advance(50 * time.Millisecond)
 
-	if acc.Element.ID() != id {
-		t.Fatalf("accordion root rebuilt on reactive updates: got %v want %v", acc.Element.ID(), id)
+	if acc.ID() != id {
+		t.Fatalf("accordion root rebuilt on reactive updates: got %v want %v", acc.ID(), id)
 	}
 }

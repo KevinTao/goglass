@@ -630,7 +630,7 @@ func TestPopupUnfolds(t *testing.T) {
 	mid := tt.Image().RGBAAt(x, y).R
 	tt.Advance(400 * time.Millisecond)
 	settled := tt.Image().RGBAAt(x, y).R
-	if !(early < mid && mid < settled) {
+	if early >= mid || mid >= settled {
 		t.Errorf("the popup reads %d, %d and %d as it opens; want it to fade in", early, mid, settled)
 	}
 	if settled < 235 {

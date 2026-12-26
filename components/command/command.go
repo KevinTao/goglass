@@ -10,13 +10,13 @@ package command
 
 import (
 	"strings"
+	"time"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
-	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -220,20 +220,27 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 		window := c.Size()
 		width := func() float32 { return min(cfg.width(), max(window.Get().Width-40, 260)) }
 
-		scrimFade := motion.Enter(backdrop, motion.FastFade)
-		backdrop.Style(sty.Background(func() sty.Color {
-			scrim := sty.RGB(0, 0, 0).Alpha(0.30)
-			if readTheme().Dark {
-				scrim = sty.RGB(0, 0, 0).Alpha(0.48)
-			}
-			return scrim.Alpha(motion.Clamp01(scrimFade.Get()))
-		}), sty.Align(sty.Start), sty.Justify(sty.Center), sty.Padding(72, 20, 20, 20))
+		backdrop.Style(
+			sty.Background(sty.Transparent),
+			sty.Align(sty.Center),
+			sty.Justify(sty.Center),
+			sty.Padding(20),
+		)
 
 		panel.Style(sty.Width(width), sty.Radius(radius), sty.Overflow(sty.Clip)).Role(ui.RoleDialog).Label("Command Palette").Style(
 			sty.TextColor(func() sty.Color { return readTheme().Foreground }),
 			sty.Dynamic(func() sty.Attr {
 				t := readTheme()
-				return sty.Shadow(sty.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -18, Color: t.Shade}, sty.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: t.Lift})
+				if t.Dark {
+					return sty.Shadow(
+						sty.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: sty.RGB(0, 0, 0).Alpha(0.42)},
+						sty.BoxShadow{X: 0, Y: 16, Blur: 36, Spread: -8, Color: sty.RGB(0, 0, 0).Alpha(0.55)},
+					)
+				}
+				return sty.Shadow(
+					sty.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: sty.RGB(0, 0, 0).Alpha(0.16)},
+					sty.BoxShadow{X: 0, Y: 16, Blur: 36, Spread: -8, Color: sty.RGB(0, 0, 0).Alpha(0.24)},
+				)
 			}),
 		)
 
@@ -246,6 +253,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			}
 			panel.Repaint()
 		})
+
 		panel.Draw(func(p *ui.Painter, r ui.Rect) {
 			if materialFor(cfg, ui.Untrack(cfg.resolveSkin)) != nil {
 				return
@@ -255,11 +263,19 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 		})
 
-		pop := motion.Enter(panel, motion.Pop)
-		panel.Style(sty.Dynamic(func() sty.Attr {
-			v := pop.Get()
-			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(0, -8*(1-v)), sty.Scale(.97+.03*v))
-		}))
+		// Lightweight GPU-friendly entrance/exit: Pose + Opacity only (no per-frame
+		// shadow re-blurring, 3D tilt, jelly deformation, or per-row animations).
+		panel.Style(
+			sty.Enter(sty.Opacity(0), sty.Y(-10), sty.Scale(0.96)),
+			sty.Exit(sty.Opacity(0), sty.Y(-6), sty.Scale(0.98)),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 120 * time.Millisecond,
+				ExitEase:     ui.EaseOut,
+			}),
+		)
 		query := ui.NewSignal("")
 		current := ui.NewSignal(-1)
 		var filtered []int
@@ -299,6 +315,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 		}
 
 		panel.Children(func() {
+			var search ui.Element
 			// Search header
 
 			ui.Row().Style(sty.Height(48), sty.Padding(0, 16), sty.Gap(10), sty.Align(sty.Center), sty.Dynamic(func() sty.Attr {
@@ -307,6 +324,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 			})).Children(func() {
 				ui.Icon(searchIcon).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.Shrink(0))
 				field := ui.TextInputBase(query)
+				search = field.Element
 				field.Placeholder(cfg.placeholder).OnSubmit(func() {
 					if i := current.Peek(); i >= 0 && i < len(filtered) {
 						activate(filtered[i])
@@ -321,7 +339,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 					sty.TextColor(func() sty.Color { return readTheme().Foreground }),
 					sty.PlaceholderColor(func() sty.Color { return readTheme().MutedText }),
 				).FocusRing(false).Label("Search commands").AutoFocus()
-				field.Element.OnKey(func(k ui.KeyEvent) bool {
+				field.OnKey(func(k ui.KeyEvent) bool {
 					if k.Mods != 0 {
 						return false
 					}
@@ -350,7 +368,102 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 				}
 
 				ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(cfg.maxHeight)).ScrollbarAxes(false, true).Children(func() {
-					ui.Column().Style(sty.Width(sty.Fill), sty.Padding(6), sty.Gap(2)).Children(func() {
+					list := ui.Column().Style(sty.Width(sty.Fill), sty.Padding(6), sty.Gap(2))
+					rows := make([]ui.Element, len(filtered))
+					slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.14}}
+					pillY := ui.NewAnimated(0, slideAnim)
+					pillH := ui.NewAnimated(0, slideAnim)
+					positioned := false
+
+					syncPill := func(idx int, allowAnimate bool) bool {
+						if idx < 0 || idx >= len(rows) {
+							return false
+						}
+						lb := list.LayoutBounds()
+						rb := rows[idx].LayoutBounds()
+						if lb.W <= 0 || rb.W <= 0 || rb.H <= 0 {
+							return false
+						}
+						ty := rb.Y - lb.Y
+						th := rb.H
+						if !positioned || !allowAnimate {
+							pillY.Jump(ty)
+							pillH.Jump(th)
+							positioned = true
+						} else {
+							pillY.Set(ty)
+							pillH.Set(th)
+						}
+						return true
+					}
+
+					ui.Effect(func() {
+						readTheme()
+						cfg.resolveSkin()
+						pillY.Get()
+						pillH.Get()
+						list.Repaint()
+					})
+
+					list.Draw(func(p *ui.Painter, r ui.Rect) {
+						idx := current.Peek()
+						if idx < 0 || idx >= len(rows) {
+							return
+						}
+						if !positioned && !syncPill(idx, false) {
+							return
+						}
+						lb := list.LayoutBounds()
+						rb := rows[idx].LayoutBounds()
+						if lb.W <= 0 || rb.W <= 0 {
+							return
+						}
+						box := ui.Rect{
+							X: r.X + (rb.X - lb.X),
+							Y: r.Y + pillY.Peek(),
+							W: rb.W,
+							H: pillH.Peek(),
+						}
+						if box.W <= 0 || box.H <= 0 {
+							return
+						}
+						t := ui.Untrack(readTheme)
+						pb := panel.LayoutBounds()
+						panelRadii := corner.Uniform(t.Radius * 1.4)
+						ownRadii := corner.Uniform(t.ControlRadius)
+						radii := ownRadii
+						if pb.W > 0 && pb.H > 0 {
+							inner := ui.Rect{
+								X: (lb.X - pb.X) + (rb.X - lb.X),
+								Y: (lb.Y - pb.Y) + pillY.Peek(),
+								W: box.W,
+								H: box.H,
+							}
+							radii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
+						}
+						fillAlpha := float32(0.24)
+						borderAlpha := float32(0.45)
+						rimAlpha := float32(0.28)
+						if t.Dark {
+							fillAlpha = 0.34
+							borderAlpha = 0.52
+							rimAlpha = 0.16
+						}
+						if ui.Untrack(cfg.resolveSkin) == skinSolid {
+							face.ControlRadii(p, box, radii, t.Hairline, t.Accent.Alpha(fillAlpha), t.Accent.Alpha(borderAlpha),
+								[]face.Line{{Y: t.Hairline, C: sty.RGB(255, 255, 255).Alpha(rimAlpha)}}, t)
+						} else {
+							corner.Fill(p, box, radii, t.Accent.Alpha(fillAlpha))
+							corner.Stroke(p, box, radii, max(1, t.Hairline), t.Accent.Alpha(borderAlpha))
+						}
+						// Crisp left accent bar sliding with the highlight pill.
+						if barH := box.H - 12; barH > 4 {
+							bar := ui.Rect{X: box.X + 3, Y: box.Y + 6, W: 3, H: barH}
+							corner.Fill(p, bar, corner.Uniform(1.5), t.Accent)
+						}
+					})
+
+					list.Children(func() {
 						lastGroup := ""
 						for fi, origIdx := range filtered {
 							it := items[origIdx]
@@ -363,23 +476,9 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 							}
 
 							active := func() bool { return current.Get() == fi }
-							row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.MinHeight(36), sty.Padding(6, 10), sty.Gap(10), sty.Align(sty.Center)).
+							row := ui.ButtonBase().Style(sty.Width(sty.Fill), sty.MinHeight(36), sty.Padding(6, 12), sty.Gap(10), sty.Align(sty.Center)).
 								FocusRing(false).DimDisabled(false).Label(it.Label)
-							radiiFor := func(t theme.Theme) [4]float32 {
-								pb := panel.LayoutBounds()
-								panelRadii := corner.Uniform(t.Radius * 1.4)
-								ownRadii := corner.Uniform(t.ControlRadius)
-								rowRadii := ownRadii
-								if rb := row.LayoutBounds(); pb.W > 0 && pb.H > 0 && rb.W > 0 && rb.H > 0 {
-									inner := ui.Rect{X: rb.X - pb.X, Y: rb.Y - pb.Y, W: rb.W, H: rb.H}
-									rowRadii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
-								}
-								return rowRadii
-							}
-							row.Style(sty.Dynamic(func() sty.Attr {
-								radii := radiiFor(readTheme())
-								return sty.Radius(radii[0], radii[1:]...)
-							}))
+							rows[fi] = row
 							if it.Disabled {
 								row.Disabled(true).Style(sty.Opacity(0.45))
 							} else {
@@ -389,23 +488,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 										current.Set(fi)
 									}
 								})
-								hi := ui.AnimateTo(func() float32 { return motion.Bool(active()) }, motion.Color)
-								row.Style(sty.Background(func() sty.Color {
-									if cfg.resolveSkin() == skinSolid {
-										return sty.Transparent
-									}
-									return readTheme().Accent.Alpha(.16 * hi.Get())
-								})).OnClick(func() { activate(origIdx) })
-								ui.Effect(func() { readTheme(); cfg.resolveSkin(); hi.Get(); row.Repaint() })
-								row.Draw(func(p *ui.Painter, r ui.Rect) {
-									a := motion.Clamp01(hi.Peek())
-									if a <= .004 || ui.Untrack(cfg.resolveSkin) != skinSolid {
-										return
-									}
-									t := ui.Untrack(readTheme)
-									face.ControlRadii(p, r, radiiFor(t), t.Hairline, t.Accent.Alpha(.16*a), t.StateEdge.Alpha(a),
-										[]face.Line{{Y: t.Hairline, C: t.StateRim.Alpha(a)}}, t)
-								})
+								row.OnClick(func() { activate(origIdx) })
 							}
 							row.Children(func() {
 								if it.Leading != nil {
@@ -419,7 +502,14 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									ui.Icon(it.Leading).Style(sty.Width(15), sty.Height(15), sty.TextColor(icColor), sty.Shrink(0))
 								}
 								ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(1)).Children(func() {
-									ui.Text(it.Label).Style(sty.FontSize(13.5), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+									labelColor := func() sty.Color {
+										t := readTheme()
+										if active() {
+											return t.Foreground
+										}
+										return t.Foreground.Alpha(0.86)
+									}
+									ui.Text(it.Label).Style(sty.FontSize(13.5), sty.FontWeight(500), sty.TextColor(labelColor))
 									if it.Description != "" {
 										ui.Text(it.Description).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 									}
@@ -428,8 +518,16 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									keycap(it.Shortcut, 11, 500)
 								}
 							})
-
 						}
+					})
+					ui.Effect(func() {
+						idx := current.Get()
+						if idx >= 0 && idx < len(rows) {
+							search.ActiveDescendant(rows[idx])
+							rows[idx].ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+						}
+						syncPill(idx, true)
+						list.Repaint()
 					})
 				})
 			})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -34,9 +35,16 @@ type clipRecorder struct {
 	crop       image.Rectangle // in DIPs
 	dir        string
 	frames     []string
+	err        error
 	px, py     float32
 	down       bool
 	showCursor bool
+}
+
+func (r *clipRecorder) record() {
+	if r.err == nil {
+		r.err = r.capture()
+	}
 }
 
 func (r *clipRecorder) capture() error {
@@ -51,6 +59,9 @@ func (r *clipRecorder) capture() error {
 	x1 := min(b.Max.X, int(math.Round(float64(r.crop.Max.X)*clipScale)))
 	y1 := min(b.Max.Y, int(math.Round(float64(r.crop.Max.Y)*clipScale)))
 
+	if x1 <= x0 || y1 <= y0 {
+		return fmt.Errorf("goglass: empty frame for crop %v", r.crop)
+	}
 	dst := image.NewNRGBA(image.Rect(0, 0, x1-x0, y1-y0))
 	for y := y0; y < y1; y++ {
 		for x := x0; x < x1; x++ {
@@ -70,8 +81,7 @@ func (r *clipRecorder) capture() error {
 	}
 	enc := png.Encoder{CompressionLevel: png.BestSpeed}
 	if err := enc.Encode(f, dst); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -116,11 +126,12 @@ func drawPointerDisc(img *image.NRGBA, cx, cy float64, pressed bool) {
 			}
 			// Translucent white disc + crisp rim.
 			var a float64
-			if d <= rad-1.4 {
+			switch {
+			case d <= rad-1.4:
 				a = fillA
-			} else if d <= rad {
+			case d <= rad:
 				a = rimA
-			} else if d < rad+1.0 {
+			case d < rad+1.0:
 				a = rimA * (1 - (d - rad))
 			}
 			if a > 0 {
@@ -148,7 +159,7 @@ func blendOver(img *image.NRGBA, x, y int, src color.NRGBA) {
 func (r *clipRecorder) step(n int) {
 	for range n {
 		r.tt.Advance(clipAdvance)
-		_ = r.capture()
+		r.record()
 	}
 }
 
@@ -167,7 +178,7 @@ func (r *clipRecorder) glide(tx, ty float32, frames int) {
 		r.py = sy + (ty-sy)*e
 		r.tt.MoveTo(ui.Point{X: r.px, Y: r.py})
 		r.tt.Advance(clipAdvance)
-		_ = r.capture()
+		r.record()
 	}
 }
 
@@ -175,26 +186,38 @@ func (r *clipRecorder) press() {
 	r.down = true
 	r.tt.Press(ui.Point{X: r.px, Y: r.py}, 0)
 	r.tt.Advance(clipAdvance)
-	_ = r.capture()
+	r.record()
 }
 
 func (r *clipRecorder) release() {
 	r.down = false
 	r.tt.Release(ui.Point{X: r.px, Y: r.py})
 	r.tt.Advance(clipAdvance)
-	_ = r.capture()
+	r.record()
 }
 
-func (r *clipRecorder) centerOfText(text string) (float32, float32, bool) {
-	rect, ok := r.tt.Find(text)
-	if !ok {
+// Labels such as Overview also occur in the sidebar and window toolbar.
+// Only point at controls that are visible in the recorded part of the page.
+func (r *clipRecorder) target(text string) (float32, float32, bool) {
+	if r.err != nil {
 		return 0, 0, false
 	}
-	return rect.X + rect.W/2, rect.Y + rect.H/2, true
+	for _, node := range r.tt.AccessAll() {
+		if node.Name != text || (node.Role != ui.RoleButton && node.Role != ui.RoleTab) ||
+			node.Disabled || node.Bounds.W <= 0 || node.Bounds.H <= 0 {
+			continue
+		}
+		p := node.Bounds.Center()
+		if image.Pt(int(p.X), int(p.Y)).In(r.crop) {
+			return p.X, p.Y, true
+		}
+	}
+	r.err = fmt.Errorf("goglass: missing clip target %q in %v", text, r.crop)
+	return 0, 0, false
 }
 
 func (r *clipRecorder) clickText(text string, moveFrames, holdFrames, settleFrames int) {
-	x, y, ok := r.centerOfText(text)
+	x, y, ok := r.target(text)
 	if !ok {
 		return
 	}
@@ -223,6 +246,7 @@ func writeClips(dir string, base *demo) error {
 			run: func(r *clipRecorder) {
 				info, ok := r.tt.AccessByRole(ui.RoleSlider, "Brightness slider")
 				if !ok {
+					r.err = fmt.Errorf("goglass: missing brightness slider")
 					return
 				}
 				b := info.Bounds
@@ -257,7 +281,7 @@ func writeClips(dir string, base *demo) error {
 			crop: contentCrop,
 			run: func(r *clipRecorder) {
 				r.showCursor = true
-				ox, oy, ok := r.centerOfText("Overview")
+				ox, oy, ok := r.target("Overview")
 				if !ok {
 					return
 				}
@@ -278,10 +302,10 @@ func writeClips(dir string, base *demo) error {
 		{
 			name: "motion-buttons",
 			page: pageButtons,
-			crop: image.Rect(244, 134, 924, 520),
+			crop: image.Rect(244, 134, 924, 590),
 			run: func(r *clipRecorder) {
 				r.showCursor = true
-				px, py, ok := r.centerOfText("Primary")
+				px, py, ok := r.target("Primary")
 				if !ok {
 					return
 				}
@@ -289,10 +313,12 @@ func writeClips(dir string, base *demo) error {
 				r.step(5)
 				// Glide across buttons to showcase immediate dual-axis hover swell & pointer light.
 				for _, label := range []string{"Primary", "Outline", "Secondary", "Destructive", "Glass"} {
-					if x, y, found := r.centerOfText(label); found {
-						r.glide(x, y, 10)
-						r.step(5)
+					x, y, found := r.target(label)
+					if !found {
+						return
 					}
+					r.glide(x, y, 10)
+					r.step(5)
 				}
 				// Press & bounce Glass button.
 				r.press()
@@ -314,7 +340,7 @@ func writeClips(dir string, base *demo) error {
 			crop: image.Rect(244, 134, 924, 534),
 			run: func(r *clipRecorder) {
 				r.showCursor = true
-				mx, my, ok := r.centerOfText("-15%")
+				mx, my, ok := r.target("-15%")
 				if !ok {
 					return
 				}
@@ -336,46 +362,65 @@ func writeClips(dir string, base *demo) error {
 	}
 
 	for _, c := range clips {
-		tmpDir, err := os.MkdirTemp("", "goglass-clip-"+c.name+"-*")
-		if err != nil {
-			return err
+		if err := writeClip(dir, base, c); err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
 		}
-
-		app := newDemo()
-		app.photo, app.photoDark = base.photo, base.photoDark
-		app.appearance.Set(appearanceLight)
-		if c.dark {
-			app.appearance.Set(appearanceDark)
-		}
-		app.skin.Set(skinLens)
-		app.backdrop.Set(backdropMesh)
-		app.softwareLens = true
-		app.page.Set(c.page)
-
-		tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})
-		tt.SetScale(clipScale)
-		tt.Advance(250*time.Millisecond - testerRefresh)
-
-		rec := &clipRecorder{
-			tt:   tt,
-			crop: c.crop,
-			dir:  tmpDir,
-		}
-		c.run(rec)
-		tt.Close()
-
-		outPath := filepath.Join(dir, c.name+".webp")
-		args := []string{"-loop", "0", "-lossy", "-q", "80", "-m", "4", "-d", fmt.Sprintf("%d", clipFrameMS)}
-		args = append(args, rec.frames...)
-		args = append(args, "-o", outPath)
-		cmd := exec.Command("img2webp", args...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			os.RemoveAll(tmpDir)
-			return fmt.Errorf("goglass: img2webp %s: %w\n%s", outPath, err, string(out))
-		}
-		os.RemoveAll(tmpDir)
-		fi, _ := os.Stat(outPath)
-		fmt.Printf("%s (%d frames, %.1f KB)\n", outPath, len(rec.frames), float64(fi.Size())/1024)
 	}
+	return nil
+}
+
+func writeClip(dir string, base *demo, c motionClip) (err error) {
+	tmpDir, err := os.MkdirTemp("", "goglass-clip-"+c.name+"-*")
+	if err != nil {
+		return err
+	}
+
+	defer func() { err = errors.Join(err, os.RemoveAll(tmpDir)) }()
+
+	app := newDemo()
+	app.photo, app.photoDark = base.photo, base.photoDark
+	app.appearance.Set(appearanceLight)
+	if c.dark {
+		app.appearance.Set(appearanceDark)
+	}
+	app.skin.Set(skinLens)
+	app.backdrop.Set(backdropMesh)
+	app.softwareLens = true
+	app.page.Set(c.page)
+
+	tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})
+	tt.SetScale(clipScale)
+	tt.Advance(250*time.Millisecond - testerRefresh)
+
+	rec := &clipRecorder{
+		tt:   tt,
+		crop: c.crop,
+		dir:  tmpDir,
+	}
+	c.run(rec)
+	tt.Close()
+	if rec.err != nil {
+		return rec.err
+	}
+	if len(rec.frames) == 0 {
+		return fmt.Errorf("goglass: no frames captured")
+	}
+
+	outPath := filepath.Join(dir, c.name+".webp")
+	args := []string{"-loop", "0", "-lossy", "-q", "80", "-m", "4", "-d", fmt.Sprintf("%d", clipFrameMS)}
+	args = append(args, rec.frames...)
+	args = append(args, "-o", outPath)
+	cmd := exec.Command("img2webp", args...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("goglass: img2webp %s: %w\n%s", outPath, err, string(out))
+	}
+	fi, err := os.Stat(outPath)
+	if err != nil {
+		return err
+	}
+	if fi.Size() == 0 {
+		return fmt.Errorf("goglass: empty output %s", outPath)
+	}
+	fmt.Printf("%s (%d frames, %.1f KB)\n", outPath, len(rec.frames), float64(fi.Size())/1024)
 	return nil
 }

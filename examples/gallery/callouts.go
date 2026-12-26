@@ -167,7 +167,7 @@ func (app *demo) contextMenusPage(c *ui.Context) {
 				{"Right", contextmenu.Right},
 			}
 			for _, sc := range sides {
-				sc := sc
+
 				b := app.button(c, "Open "+sc.label, button.Outline, button.MD)
 				b.OnClick(func() {
 					p := origin{side: sc.side}
@@ -230,7 +230,7 @@ func (app *demo) bubblesPage(c *ui.Context) {
 			}
 			for i, d := range dirs {
 				idx := i
-				d := d
+
 				b := app.button(c, d.label, button.Outline, button.MD)
 				b.OnClick(func() { st.bubbleSideOpen[idx].Set(!st.bubbleSideOpen[idx].Peek()) })
 				opts := append(app.bubbleOptions(),

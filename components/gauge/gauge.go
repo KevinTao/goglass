@@ -376,7 +376,10 @@ func Step(step float64) Option {
 // Disabled dims an interactive gauge and takes it out of the pointer's and
 // the keys' way. Supports reactive ui.BoolValue.
 func Disabled[V ui.BoolValue](disabled V) Option {
-	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
+	return optionFunc(func(cfg *config) {
+		cfg.disabled = values.Bool(disabled)
+		cfg.dynamicDisabled = values.Dynamic(disabled)
+	})
 }
 
 // OnChange runs fn with the value chosen, as the pointer or the keys choose
@@ -484,11 +487,12 @@ type config struct {
 	readout         bool
 	format          func(float64) string
 
-	tint        sty.Color
-	interactive bool
-	step        float64
-	disabled    func() bool
-	onChange    func(float64)
+	tint            sty.Color
+	interactive     bool
+	step            float64
+	disabled        func() bool
+	dynamicDisabled bool
+	onChange        func(float64)
 
 	animated bool
 	name     string
@@ -787,6 +791,9 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		}
 		return text
 	}
+	if math.IsNaN(cfg.step) || math.IsInf(cfg.step, 0) {
+		cfg.step = 0
+	}
 	nudge := cfg.step
 	if nudge <= 0 {
 		nudge = (hi - lo) / 100
@@ -797,9 +804,9 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 	commit := func(v float64) {
 		v = clampValue(v, lo, hi)
 		if cfg.step > 0 {
-			v = snapToStep(v, lo, hi, cfg.step)
+			v = values.SnapStep(v, lo, hi, cfg.step)
 		}
-		if math.Abs(v-value.Peek()) <= max(1e-9, math.Abs(hi-lo)*1e-6) {
+		if v == value.Peek() || (cfg.step <= 0 && math.Abs(v-value.Peek()) <= math.Abs(hi-lo)*1e-6) {
 			return
 		}
 		value.Set(v)
@@ -843,7 +850,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 
 		dialEl = ui.Box().Style(sty.Width(sty.Fill), sty.Height(plotH)).
 			Label(nameFn).Range(lo, hi, reading).Value(func() string { return accessValue(reading()) })
-		enabled := cfg.interactive && !ui.Untrack(cfg.isDisabled)
+		enabled := func() bool { return cfg.interactive && !ui.Untrack(cfg.isDisabled) }
 		if cfg.interactive {
 			dialEl.Focusable().FocusRing(false).Role(ui.RoleSlider).Disabled(cfg.isDisabled)
 			if cfg.step > 0 {
@@ -856,10 +863,15 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		needle := ui.NewAnimated(0, needleSpring)
 		active := ui.NewSignal(false)
 		feedback := newFeedback()
-		if enabled {
-			dialEl.Style(sty.Cursor(sty.CursorPointer))
+		if cfg.interactive {
+			dialEl.Style(sty.Cursor(func() sty.CursorShape {
+				if cfg.isDisabled() {
+					return sty.CursorDefault
+				}
+				return sty.CursorPointer
+			}))
 			dialEl.OnKey(func(ev ui.KeyEvent) bool {
-				if ev.Mods&^ui.Shift != 0 {
+				if !enabled() || ev.Mods&^ui.Shift != 0 {
 					return false
 				}
 				step := nudge
@@ -894,7 +906,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		point := func(x, y float32) {
 			lightPtr.X, lightPtr.Y = x, y
 			active.Set(true)
-			if enabled {
+			if enabled() {
 				bounds := dialEl.LayoutBounds()
 				f, valid := fractionAt(dialFor(bounds.W, bounds.H, cfg.small), cfg, x, y)
 				v := lo + (hi-lo)*float64(f)
@@ -902,13 +914,13 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 					commit(v)
 				}
 				if cfg.step > 0 {
-					f = fractionAtValue(snapToStep(v, lo, hi, cfg.step), lo, hi)
+					f = fractionAtValue(values.SnapStep(v, lo, hi, cfg.step), lo, hi)
 				}
 				feedback.aim(f, valid, held, cfg.animated)
 			}
 			dialEl.Repaint()
 		}
-		if enabled || effectiveLightMode(cfg) == light.Pointer {
+		if cfg.interactive || effectiveLightMode(cfg) == light.Pointer {
 			dialEl.OnPointerMove(point).OnHover(func(in bool) {
 				active.Set(in)
 				if !in && !held {
@@ -916,8 +928,20 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 				}
 			})
 		}
-		if enabled {
+		if cfg.interactive {
+			if cfg.dynamicDisabled {
+				ui.Watch(cfg.isDisabled, func(disabled, _ bool) {
+					if disabled {
+						held = false
+						active.Set(false)
+						feedback.aim(0, false, false, false)
+					}
+				})
+			}
 			dialEl.OnPointer(func(e ui.PointerEvent) {
+				if !enabled() {
+					return
+				}
 				switch e.Kind {
 				case ui.PointerPress:
 					held = e.Button == 0
@@ -1028,9 +1052,10 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard sty.Color, cfg 
 	entry = clamp(entry, 0, 1)
 	frac = clamp(frac, 0, 1)
 	zoneAlpha := float32(0.90)
-	if cfg.skin == chart.SkinLiquid {
+	switch cfg.skin {
+	case chart.SkinLiquid:
 		zoneAlpha = 0.96
-	} else if cfg.skin == chart.SkinLens {
+	case chart.SkinLens:
 		zoneAlpha = 0.94
 	}
 	glassBand := glassy(cfg)
@@ -1525,13 +1550,14 @@ func drawArcReadout(p *ui.Painter, t theme.Theme, cfg config,
 			medR := clamp(rad*0.225, 15, 34)
 			medBox := ui.Rect{X: cx - medR, Y: medCY - medR, W: 2 * medR, H: 2 * medR}
 			var medFill, medRim sty.Color
-			if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+			switch {
+			case p.Preferences().ReduceTransparency || p.Preferences().HighContrast:
 				medFill = theme.Mix(t.Muted, t.Background, 55)
 				medRim = t.Edge.Alpha(0.45)
-			} else if t.Dark {
+			case t.Dark:
 				medFill = sty.RGBA(215, 232, 250, 0.11)
 				medRim = sty.RGBA(225, 240, 255, 0.22)
-			} else {
+			default:
 				medFill = sty.RGBA(20, 32, 48, 0.065)
 				medRim = t.Edge.Alpha(0.28)
 			}
@@ -1999,19 +2025,6 @@ func fractionAt(g dial, cfg config, px, py float32) (float32, bool) {
 		return 0, false // the opening below the scale
 	}
 	return clamp(float32(rel/sweep), 0, 1), true
-}
-
-// snapToStep returns v at the nearest step from lo, kept between lo and hi.
-func snapToStep(v, lo, hi, step float64) float64 {
-	if step <= 0 {
-		return v
-	}
-	v = max(lo, min(hi, v))
-	v = lo + math.Round((v-lo)/step)*step
-	if v > hi {
-		v -= step
-	}
-	return max(lo, min(hi, v))
 }
 
 // clampValue keeps v in [lo, hi], reading a NaN as the lower bound.

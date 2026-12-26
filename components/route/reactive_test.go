@@ -29,15 +29,15 @@ func TestRouteReactiveSelectionAndBadgePreserveCapsule(t *testing.T) {
 	}, 520, 120)
 	defer tester.Close()
 
-	rootID := built.Element.ID()
+	rootID := built.ID()
 	selected.Set(1)
 	tester.Advance(50 * time.Millisecond)
 	badge.Set("18 ms")
 	skin.Set(theme.SkinLiquid)
 	tester.Advance(50 * time.Millisecond)
 
-	if built.Element.ID() != rootID {
-		t.Fatalf("route root rebuilt on reactive updates: got %v want %v", built.Element.ID(), rootID)
+	if built.ID() != rootID {
+		t.Fatalf("route root rebuilt on reactive updates: got %v want %v", built.ID(), rootID)
 	}
 }
 

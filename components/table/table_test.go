@@ -668,3 +668,19 @@ func TestSolidSelectionRim(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyboardReorderSkipsDisabledRows(t *testing.T) {
+	rows := []table.Row{{Cells: []string{"Alpha"}}, {Cells: []string{"Beta"}, Disabled: true}, {Cells: []string{"Gamma"}}}
+	dest := -1
+	tt := ui.NewTester(func() {
+		table.New([]table.Column{{Title: "Name"}}, rows, table.Selected(ui.NewSignal(0)), table.OnReorder(func(from, to int) { dest = to }))
+	}, 500, 270)
+	defer tt.Close()
+	if err := tt.Focus("Alpha"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Alt, ui.KeyDown)
+	if dest != 2 {
+		t.Fatalf("reorder destination = %d, want 2", dest)
+	}
+}

@@ -92,3 +92,30 @@ func TestFocusFirstInvalidSkipsDisabledControl(t *testing.T) {
 		t.Fatal("the first enabled invalid control was not focused")
 	}
 }
+
+func TestDynamicFieldFocusAndUnmount(t *testing.T) {
+	show := ui.NewSignal(false)
+	v := ui.NewSignal("")
+	var built form.Form
+	tt := ui.NewTester(func() {
+		built = form.New(func(f *form.Form) {
+			ui.Show(show.Get, func() {
+				f.Field("Name", func() ui.Element { return ui.TextInput(v).Element }, form.ID("name"), form.Error("Required"))
+			})
+		})
+	}, 500, 250)
+	defer tt.Close()
+	show.Set(true)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "Name"); !ok {
+		t.Fatal("mount")
+	}
+	if !built.FocusFirstInvalid() {
+		t.Errorf("not focused: %v", tt.Texts())
+	}
+	show.Set(false)
+	tt.Frame()
+	if built.FocusFirstInvalid() {
+		t.Error("unmounted field retained")
+	}
+}

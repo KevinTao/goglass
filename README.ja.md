@@ -288,6 +288,41 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 }))
 ```
 
+### Tabs と Segmented の選択表示
+
+`tabs.Highlight(tabs.Flat)` または `segmented.Highlight(segmented.Glass)` で静止時の選択表示を指定できます。外枠と押下時の動きはスキンに従います。どちらも `"flat"`、`"glass"`、共有シグナルを受け付けます。内蔵ガラススキンの既定値は Flat です。省略すると Solid と独自の `LiquidWith` は従来の表示を維持します。
+
+```go
+mode := ui.NewSignal(tabs.Flat)
+page, period := ui.NewSignal(0), ui.NewSignal(0)
+
+tabs.New(page, tabs.Labels("Inbox", "Sent"), tabs.Lens(true), tabs.Highlight(mode))
+segmented.New(period, segmented.Labels("Day", "Week"), segmented.Highlight(mode),
+	segmented.OnSelect(period.Set))
+
+button.New("Glass").OnClick(func() { mode.Set(tabs.Glass) })
+button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
+```
+
+### Sidebar、Pagination、Table の選択表示
+
+[Sidebar](docs/sidebar-lens.jpg)、[Pagination](docs/pagination.jpg)、[Table](docs/table.jpg) でも同じシグナルを共有できます。それぞれ `sidebar.Highlight(mode)`、`pagination.Highlight(mode)`、`table.Highlight(mode)` を指定します。Liquid と Lens の既定値は Flat です。省略時は Solid と `LiquidWith` の表示を維持します。Flat の選択行には `Row.Tint` またはテーマのアクセント色を使い、並べ替えのドラッグ中だけ行のレンズが浮き上がります。
+
+### Slider と Toggle のつまみ
+
+[Slider](docs/sliders.jpg) と [Toggle](docs/switches-dark.jpg) でも同じシグナル、定数、文字列 `"flat"` と `"glass"` を使えます。Liquid と Lens の既定値は Flat です。スライダーのつまみは進捗の色に合わせ、スイッチは白いつまみとトラックの色で状態を示します。`Highlight` を省略すると Solid と独自の `LiquidWith` の表示を維持します。
+
+```go
+mode := ui.NewSignal(theme.HighlightFlat)
+level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
+
+slider.New(level, 0, 1, slider.Lens(true), slider.Highlight(mode), slider.Label("Volume"))
+toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Audio"))
+
+button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
+button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
+```
+
 ---
 
 ## ディレクトリ構成

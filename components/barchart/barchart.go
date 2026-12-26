@@ -341,7 +341,9 @@ func Selected(index *ui.Signal[int]) Option {
 	return optionFunc(func(cfg *config) { cfg.selected = index })
 }
 
-// OnBarClick runs fn when a bar or category is clicked.
+// OnBarClick runs fn when a bar or category is clicked. A category click
+// between bars uses the first visible series with a finite value there.
+// Empty categories and the margins outside the plot are ignored.
 func OnBarClick(fn func(seriesIdx, categoryIdx int, value float64)) Option {
 	return optionFunc(func(cfg *config) { cfg.onBarClick = fn })
 }
@@ -825,6 +827,15 @@ func New(series []Series, opts ...Option) Chart {
 				clickPulse := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.22}})
 				clicked := int64(-1)
 				if cfg.interactive {
+					firstSeriesAt := func(cat int) int {
+						for _, si := range visibleSeries {
+							data := series[si].Values
+							if cat >= 0 && cat < len(data) && !math.IsNaN(data[cat]) && !math.IsInf(data[cat], 0) {
+								return si
+							}
+						}
+						return -1
+					}
 					chart.Interact(plotEl, func(px, py float32, ok bool) {
 						hoveredCat, hoveredSeries := -1, -1
 						bounds := plotEl.LayoutBounds()
@@ -853,8 +864,8 @@ func New(series []Series, opts ...Option) Chart {
 										break
 									}
 								}
-								if hoveredSeries < 0 && len(visibleSeries) > 0 {
-									hoveredSeries = visibleSeries[0]
+								if hoveredSeries < 0 {
+									hoveredSeries = firstSeriesAt(hoveredCat)
 								}
 							}
 						}
@@ -883,15 +894,15 @@ func New(series []Series, opts ...Option) Chart {
 								cfg.onHover(hoveredSeries, hoveredCat)
 							}
 						}
-					}, func() {
-						hoveredCat, hoveredSeries := ch.hoveredCategory.Peek(), ch.hoveredSeries.Peek()
-						clickCat := hoveredCat
-						if clickCat < 0 && catCount > 0 {
-							clickCat = 0
-						}
-						clickSeries := hoveredSeries
-						if clickSeries < 0 && len(visibleSeries) > 0 {
-							clickSeries = visibleSeries[0]
+					}, func(fromPointer bool) {
+						clickCat, clickSeries := ch.hoveredCategory.Peek(), ch.hoveredSeries.Peek()
+						if !fromPointer && clickCat < 0 {
+							for cat := 0; cat < catCount; cat++ {
+								if si := firstSeriesAt(cat); si >= 0 {
+									clickCat, clickSeries = cat, si
+									break
+								}
+							}
 						}
 						if clickCat >= 0 && clickSeries >= 0 {
 
@@ -903,10 +914,7 @@ func New(series []Series, opts ...Option) Chart {
 								clickPulse.Jump(1)
 								clickPulse.Set(0)
 							}
-							var val float64
-							if clickSeries < len(series) && clickCat < len(series[clickSeries].Values) {
-								val = series[clickSeries].Values[clickCat]
-							}
+							val := series[clickSeries].Values[clickCat]
 							if cfg.onBarClick != nil {
 								cfg.onBarClick(clickSeries, clickCat, val)
 							}

@@ -1,6 +1,8 @@
 package pagination_test
 
 import (
+	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -119,5 +121,66 @@ func TestPill(t *testing.T) {
 		if tt.Image() == nil || !tt.HasText("2") {
 			t.Fatalf("pill=%v: pagination did not render cleanly", pill)
 		}
+	}
+}
+
+// The software renderer cannot refract the plugin tray. At full bloom the
+// resting highlight must still be visible and respond to a mode change.
+func TestPaginationHighlightSoftwareFallback(t *testing.T) {
+	mode := ui.NewSignal("flat")
+	page := ui.NewSignal(2)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Padding(20), sty.Background(sty.RGB(130, 140, 150))).Children(func() {
+			pagination.New(page, 3, pagination.Liquid(true), pagination.Highlight(mode))
+		})
+	}, 260, 100)
+	defer tt.Close()
+	tt.SetScale(1)
+	tt.Advance(time.Second)
+	item, ok := tt.AccessByRole(ui.RoleButton, "Page 2")
+	if !ok {
+		t.Fatal("missing selected page")
+	}
+	tt.Press(item.Bounds.Center(), 0)
+	tt.Advance(time.Second)
+	flat := tt.Image()
+	mode.Set("glass")
+	tt.Frame()
+	glass := tt.Image()
+	mode.Set("flat")
+	tt.Frame()
+	if bytes.Equal(flat.Pix, glass.Pix) || !bytes.Equal(flat.Pix, tt.Image().Pix) {
+		t.Fatal("missing or unstable selection beneath an unavailable lens")
+	}
+	tt.CancelPress()
+	tt.MoveTo(ui.Point{})
+	tt.Advance(time.Second)
+	if page.Peek() != 2 || tt.FrameRequested() {
+		t.Fatal("cancel did not return to the selected page at rest")
+	}
+}
+
+func TestDragCommitsReleasePage(t *testing.T) {
+	v := ui.NewSignal(1)
+	tt := ui.NewTester(func() { pagination.New(v, 4) }, 500, 120)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	pos := func(i int) ui.Point {
+		a, ok := tt.AccessByRole(ui.RoleButton, fmt.Sprint("Page ", i))
+		if !ok {
+			t.Fatal(i)
+		}
+		b := a.Bounds
+		return ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	}
+	x, y, z := pos(1), pos(2), pos(4)
+	tt.Press(x, 0)
+	tt.Advance(200 * time.Millisecond)
+	tt.MoveTo(y)
+	tt.Advance(100 * time.Millisecond)
+	tt.Release(z)
+	tt.Advance(time.Second)
+	if v.Peek() != 4 {
+		t.Errorf("released on 4, got %v", v.Peek())
 	}
 }

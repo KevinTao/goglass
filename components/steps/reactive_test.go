@@ -29,7 +29,7 @@ func TestStepsReactivePropsAndSkinPreserveNode(t *testing.T) {
 	}, 480, 160)
 	defer tester.Close()
 
-	nodeID := built.Element.ID()
+	nodeID := built.ID()
 	active.Set(1)
 	tester.Advance(50 * time.Millisecond)
 	title.Set("Step One Updated")
@@ -37,7 +37,7 @@ func TestStepsReactivePropsAndSkinPreserveNode(t *testing.T) {
 	disabled.Set(true)
 	tester.Advance(50 * time.Millisecond)
 
-	if built.Element.ID() != nodeID {
-		t.Fatalf("steps root rebuilt on reactive updates: got %v want %v", built.Element.ID(), nodeID)
+	if built.ID() != nodeID {
+		t.Fatalf("steps root rebuilt on reactive updates: got %v want %v", built.ID(), nodeID)
 	}
 }

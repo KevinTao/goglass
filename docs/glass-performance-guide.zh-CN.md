@@ -54,7 +54,7 @@ iOS Liquid Glass 之所以既具备通透的光学质感，又能维持极高帧
 - **同屏可见 Backdrop 采样表面总数建议 ≤ 8–12 个**。超过该规模时，应将次级面板收敛为 `Solid` 或无模糊主题。
 
 ### 2. 长列表与照片网格必须走“虚拟化 + 零模糊卡片”
-在 `listbox` 或 `table` 中展示大量条目时，结合 `MaxHeight` 虚拟滚动、`Highlight(false)` 与 `photocard.Solid(true)`（`Solid` 皮肤的 `PhotoCard` 卡片体与角标均采用零模糊纯 GPU 圆角绘制，且 `listbox` 会按行高自动缩减预渲染缓冲区 `overscanForRow`）：
+在 `listbox` 中展示大量条目时，结合 `MaxHeight` 虚拟滚动、`listbox.Highlight(false)` 与 `photocard.Solid(true)`（`Solid` 皮肤的 `PhotoCard` 卡片体与角标均采用零模糊纯 GPU 圆角绘制，且 `listbox` 会按行高自动缩减预渲染缓冲区 `overscanForRow`）：
 
 ```go
 // ✅ 推荐：大规模照片网格保持 60–120fps 流畅滚动
@@ -76,6 +76,15 @@ photocard.New(img,
 ```
 
 ### 3. 杜绝“玻璃叠玻璃”，使用轻量内部变体
+
+内置的 `tabs` 和 `segmented` 在默认磨砂、Liquid 和 Lens 皮肤下只给外框使用常驻玻璃。静止选中块用一次圆角填充，Segmented 的语义色合入底色。按住、拖动或跨项轻点时才在标签上方临时绘制透镜。Solid 和自定义 `LiquidWith` 保留各自的绘制路径。
+
+需要常驻玻璃选中块时，可用 `tabs.Highlight(tabs.Glass)` 或 `segmented.Highlight(segmented.Glass)`。这可能增加背景采样，滚动场景建议使用 Flat。开启高对比度或降低透明度后，两种显式模式都使用不透明填充。
+
+简单等高表格可配合使用 `MaxHeight` 和 `FixedRowHeight`。`table.Highlight(table.Flat)` 仅用一次填充绘制选中行，Glass 可能采样整行宽度。Sidebar 和 Pagination 在 Liquid 和 Lens 下也默认使用 Flat。需要玻璃选中块时传入 `sidebar.Highlight(sidebar.Glass)` 或 `pagination.Highlight(pagination.Glass)`。
+
+使用 `slider.Highlight(slider.Flat)` 和 `toggle.Highlight(toggle.Flat)` 可跳过静止旋钮的材质绘制。细轮廓和接触阴影帮助辨认两端位置。轨道与进度填充仍使用各自的材质。Glass 会启用静止旋钮材质。
+
 当外层容器（如 `card`、`dialog`、`popover`、`sidebar`）已经是玻璃面板时，内部的子控件应优先选用无独立 Backdrop 采样的变体：
 - 按钮优先使用 `button.Ghost`、`button.Link`、`button.Destructive`（均不触发 `glass.Blur`）或默认 `Solid`；
 - 表单分割使用 `separator`（纯 0.5 DIP 发丝线）；

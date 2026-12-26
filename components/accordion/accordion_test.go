@@ -84,3 +84,20 @@ func TestFacesAndMultiple(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovingOpenSignalDetachesController(t *testing.T) {
+	old := ui.NewSignal(false)
+	var a accordion.Accordion
+	tt := ui.NewTester(func() {
+		a = accordion.New([]accordion.Item{{Title: "One", Open: old}}, accordion.ItemIDs([]string{"A"}))
+	}, 420, 260)
+	defer tt.Close()
+	a.SetItems([]accordion.Item{{Title: "Two"}}, []string{"A"})
+	tt.Frame()
+	if err := tt.Click("Two"); err != nil {
+		t.Fatal(err)
+	}
+	if old.Peek() {
+		t.Errorf("writes to detached external signal")
+	}
+}

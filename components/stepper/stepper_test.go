@@ -98,3 +98,18 @@ func TestPill(t *testing.T) {
 		t.Fatal("expected pill stepper rendered")
 	}
 }
+
+func TestFractionalOriginWithIntegerStep(t *testing.T) {
+	v := ui.NewSignal(0.5)
+	tt := ui.NewTester(func() { stepper.New(v, 0.5, 5.5, stepper.Step(1)) }, 400, 120)
+	defer tt.Close()
+	if !tt.HasText("0.5") {
+		t.Fatalf("expected 0.5, got %v", tt.Texts())
+	}
+	if err := tt.Click("Increase"); err != nil {
+		t.Fatal(err)
+	}
+	if v.Peek() != 1.5 {
+		t.Errorf("0.5 + 1 = %v, want 1.5", v.Peek())
+	}
+}

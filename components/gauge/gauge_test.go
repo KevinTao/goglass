@@ -773,3 +773,45 @@ func TestCaptionAloneRepaintsGauge(t *testing.T) {
 		t.Errorf("updated caption differs from fresh AFTER, identical to BEFORE=%v", bytes.Equal(a, b))
 	}
 }
+
+func TestSteppedKeyboardPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		hi, step, want float64
+		key            ui.Key
+	}{{.3, .1, .3, ui.KeyEnd}, {1000000, 1, 1, ui.KeyRight}} {
+		v := ui.NewSignal(0.0)
+		tt := ui.NewTester(func() { gauge.New(v, 0, tc.hi, gauge.Step(tc.step), gauge.Name("Gauge"), gauge.Interactive(true)) }, 400, 400)
+		defer tt.Close()
+		if err := tt.Focus("Gauge"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(0, tc.key)
+		tt.Frame()
+		if v.Peek() != tc.want {
+			t.Errorf("hi=%v step=%v want=%v got %v", tc.hi, tc.step, tc.want, v.Peek())
+		}
+	}
+}
+
+func TestEnableAfterMount(t *testing.T) {
+	off := ui.NewSignal(true)
+	v := ui.NewSignal(10.0)
+	tt := ui.NewTester(func() {
+		gauge.New(v, 0, 100, gauge.Name("Gauge"), gauge.Interactive(true), gauge.Disabled(off), gauge.Step(1))
+	}, 400, 400)
+	defer tt.Close()
+	off.Set(false)
+	tt.Frame()
+	a, ok := tt.AccessByRole(ui.RoleSlider, "Gauge")
+	if !ok || a.Disabled {
+		t.Fatal("still disabled")
+	}
+	if err := tt.Focus("Gauge"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if v.Peek() != 11 {
+		t.Errorf("enabled=%v value=%v", !a.Disabled, v.Peek())
+	}
+}

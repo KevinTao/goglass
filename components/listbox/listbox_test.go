@@ -30,7 +30,7 @@ func sampleItems() []Item {
 func TestListboxRenderAndSelect(t *testing.T) {
 	items := sampleItems()
 	sel := ui.NewSignal(0)
-	var gotSelect int = -1
+	var gotSelect = -1
 	var changedCount int
 
 	tt := ui.NewTester(func() {
@@ -124,7 +124,7 @@ func TestListboxFilterAndEmpty(t *testing.T) {
 	sel := ui.NewSignal(0)
 	query := ui.NewSignal("hong kong")
 	var lb Listbox
-	var selectedIdx int = -1
+	var selectedIdx = -1
 
 	tt := ui.NewTester(func() {
 		lb = New(sel, items,
@@ -224,10 +224,42 @@ func TestListboxKeyboardNavigation(t *testing.T) {
 	if sel.Peek() != 1 {
 		t.Fatalf("expected KeyRight to select 1, got %d", sel.Peek())
 	}
+	// The cell below index 1 is disabled and has no successor.
+	tt.Key(0, ui.KeyDown)
+	if !tt.Focused("Singapore 01") || sel.Peek() != 1 {
+		t.Fatalf("expected focus and selection to remain on index 1, got %d", sel.Peek())
+	}
+	tt.Key(0, ui.KeyLeft)
 	// Down from index 0 moves by +3 to index 3.
 	tt.Key(0, ui.KeyDown)
 	if sel.Peek() != 3 {
 		t.Fatalf("expected KeyDown to select 3, got %d", sel.Peek())
+	}
+}
+
+func TestKeyboardSkipsDisabledVirtualRows(t *testing.T) {
+	items := make([]Item, 80)
+	for i := range items {
+		items[i] = Item{Label: fmt.Sprintf("Row %d", i), Disabled: i > 0 && i < 78}
+	}
+	sel := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		New(sel, items, Columns(1), MaxHeight(120), Animated(false))
+	}, 330, 220)
+	defer tt.Close()
+	if err := tt.Click("Row 0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{78, 79, 78, 0} {
+		if want > sel.Peek() {
+			tt.Key(0, ui.KeyDown)
+		} else {
+			tt.Key(0, ui.KeyUp)
+		}
+		tt.Frame()
+		if sel.Peek() != want || !tt.Focused(items[want].Label) {
+			t.Fatalf("expected focus and selection on %d, got selection %d", want, sel.Peek())
+		}
 	}
 }
 

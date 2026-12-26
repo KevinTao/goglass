@@ -180,3 +180,29 @@ func Dynamic[V ui.BoolValue | ui.FloatValue](value V) bool {
 		return false
 	}
 }
+
+// Highlight reads either the typed mode or a string-backed preference.
+// Unknown settings follow the skin, just like an omitted option.
+func Highlight[V theme.HighlightValue](v V) func() theme.HighlightMode {
+	var read func() theme.HighlightMode
+	switch x := any(v).(type) {
+	case ui.Reader[theme.HighlightMode]:
+		read = x.Get
+	case func() theme.HighlightMode:
+		read = x
+	case ui.Reader[string]:
+		read = func() theme.HighlightMode { return theme.HighlightMode(x.Get()) }
+	case func() string:
+		read = func() theme.HighlightMode { return theme.HighlightMode(x()) }
+	default:
+		read = constant(theme.HighlightMode(reflect.ValueOf(v).String()))
+	}
+	return func() theme.HighlightMode {
+		switch mode := read(); mode {
+		case theme.HighlightFlat, theme.HighlightGlass:
+			return mode
+		default:
+			return theme.HighlightDefault
+		}
+	}
+}

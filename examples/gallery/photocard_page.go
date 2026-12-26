@@ -35,7 +35,7 @@ type photoCardDemo struct {
 
 func newPhotoCardDemo(lightPhoto, darkPhoto *ui.Bitmap) photoCardDemo {
 	return photoCardDemo{
-		fit:      ui.NewSignal(ui.Fit(ui.Cover)),
+		fit:      ui.NewSignal(ui.Cover),
 		lighting: ui.NewSignal(true),
 		items: []photoCardSample{
 			{

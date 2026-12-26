@@ -23,10 +23,9 @@
 // selected counts every item depth first, children included, so opening a
 // submenu leaves the choice's index alone.
 //
-// The rail is the design system's tray by default: a muted groove with a pane
-// of clear glass lying in it. sidebar.Liquid(true) draws it on mygo's glass
-// plugin, sidebar.Lens(true) on goglass's own Liquid Glass, and LiquidWith puts
-// a material of the caller's on the rail and on its pane.
+// Solid is the default. Liquid and Lens draw a glass rail with a flat
+// selection that lifts on press. Highlight(Glass) keeps a glass pane at
+// rest. LiquidWith supplies the rail and pane materials.
 //
 // Behaviour — the pointer, Up and Down, Home and End, Left and Right, and
 // assistive technology's tree — is the sidebar's own, in the shape of mygo's
@@ -178,10 +177,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the rail and its pane with mygo's glass plugin instead of the
-// design system's tray: what is behind them shows through, frosted and bent
-// near their edges, with the plugin's rim. Behaviour, sizes, type and
-// accessibility are unchanged. Supports reactive ui.BoolValue.
+// Liquid draws the rail with mygo's glass plugin. Supports reactive ui.BoolValue.
 //
 //	sidebar.New(s, items, sidebar.Liquid(true))
 func Liquid[V ui.BoolValue](liquid V) Option {
@@ -192,9 +188,8 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the rail and its pane with goglass's own Liquid Glass, the
-// reference implementation's optics: a frosted rail, and a clearer pane that
-// slides on it. Supports reactive ui.BoolValue.
+// Lens uses Liquid Glass for the rail and lifted selection. Supports
+// reactive ui.BoolValue.
 //
 //	sidebar.New(s, items, sidebar.Lens(true))
 func Lens[V ui.BoolValue](lens V) Option {
@@ -203,6 +198,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skin = skinLens
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
 	})
+}
+
+// HighlightMode is shared with the other selection controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat fills the selected item without a separate glass surface.
+	Flat = theme.HighlightFlat
+	// Glass paints a glass surface beneath the selected item.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting selected item style. Liquid and Lens default
+// to Flat. Omit it to preserve Solid and LiquidWith styling. A signal
+// changes the highlight in place without affecting selection or gestures.
+//
+//	sidebar.Highlight(sidebar.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
 }
 
 // Skin selects the sidebar's surface material family (Solid, Liquid, or Lens)
@@ -294,17 +309,18 @@ const (
 )
 
 type config struct {
-	size      Size
-	name      string
-	collapsed func() bool
-	pill      bool
-	skin      skin
-	skinFunc  func() theme.Skin
-	face      Face
+	highlight      func() theme.HighlightMode
+	size           Size
+	name           string
+	collapsed      func() bool
+	pill           bool
+	skin           skin
+	skinFunc       func() theme.Skin
+	face           Face
 	itemIDs        []string
 	feedbackSource fb.Source
 	onChange       func(int)
-	onToggle  func(int, bool)
+	onToggle       func(int, bool)
 }
 
 func (cfg config) resolveSkin() skin {
@@ -517,13 +533,24 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 			),
 		)
 	}))
+	s := &state{press: -1, motion: lifted.NewPane()}
 	type skinTheme struct {
-		t theme.Theme
-		s skin
+		highlight theme.HighlightMode
+		t         theme.Theme
+		s         skin
 	}
 	ui.Watch(func() skinTheme {
-		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		v := skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		if cfg.highlight != nil {
+			v.highlight = cfg.highlight()
+		}
+		return v
 	}, func(next, prev skinTheme) {
+		s.highlight = next.highlight
+		if next.s == prev.s && next.t == prev.t {
+			rail.Repaint()
+			return
+		}
 		curSkin = next.s
 		rm, p := materialsFor(next.t, next.s, cfg.face)
 		pane = p
@@ -540,7 +567,6 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 		rail.Repaint()
 	})
 
-	s := &state{press: -1, motion: lifted.NewPane()}
 	tr.initialize(nil)
 	b := &Sidebar{Element: rail, cfg: cfg, selected: selected, pane: s, tree: ui.NewSignal(&tr)}
 	if cfg.onChange != nil {
@@ -583,14 +609,20 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 	follow := ui.NewAnimated(0, motion.Follow)
 	jelly := ui.NewAnimated(0, motion.Jelly)
 	growing := func() bool { return s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 }
-	floating := func(p *ui.Painter) bool {
-		return s.ready && s.w > 0 && s.h > 0 && s.glass > 0 && !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil
+	weight := func(p *ui.Painter) float32 {
+		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+			return 0
+		}
+		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
+			return 0
+		}
+		return lifted.Weight(p, pane, s.glass)
 	}
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		mt := resolvedMetrics(t)
-		fl := floating(p)
-		b.draw(p, r, t, mt, s, pane, fl, growing() && !fl)
+		w := weight(p)
+		b.draw(p, r, t, mt, s, pane, w, growing() && w == 0)
 	})
 	restoreFocus := -1
 	rail.Children(func() {
@@ -818,8 +850,8 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 				}, func(p *ui.Painter) {
 					t := ui.Untrack(readTheme)
 					mt := resolvedMetrics(t)
-					if floating(p) {
-						b.paintLiftedLens(p, rail, t, mt, s, pane)
+					if w := weight(p); w > 0 {
+						b.paintLiftedLens(p, rail, t, mt, s, pane, w)
 					} else if growing() {
 						b.paintOverhangOverlay(p, rail, t, mt, s, pane)
 					}
@@ -1129,8 +1161,7 @@ func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material)
 	case skinLiquid:
 		return face.Liquid{Style: glass.Clear, Interactive: true}, face.Liquid{Style: glass.Regular}
 	case skinLens:
-		// A regular rail, and a frosted nested pane at rest so the chosen item
-		// contrasts clearly; on press it lifts into a crystal-clear LiftedLens.
+		// The nested material seeds the lifted lens and optional glass highlight.
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
@@ -1148,7 +1179,8 @@ func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material)
 // and the drag of a press on an item. It lives in the rail element's local
 // state.
 type state struct {
-	motion *lifted.Pane
+	highlight theme.HighlightMode
+	motion    *lifted.Pane
 
 	requestedLayout bool
 
@@ -1183,7 +1215,8 @@ type state struct {
 func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.Rect, now time.Time) {
 	pressed := s.motion.Held
 
-	if s.press < 0 {
+	switch {
+	case s.press < 0:
 		if pressed >= 0 {
 			// A press begins on an item: remember where, and what of the
 			// pane it holds, so that dragging it from the chosen item
@@ -1205,22 +1238,23 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 			}
 			s.dragging = false
 		}
-	} else if s.press >= len(elems) {
+	case s.press >= len(elems):
 		// The visible rows shrank while an item was held: drop the stale press safely.
 		s.press = -1
 		s.dragging = false
 		s.pressedChosen = false
-	} else if s.motion.Canceled {
+	case s.motion.Canceled:
 		// The system took the press: choose nothing.
 		s.press = -1
 		s.dragging = false
 		s.pressedChosen = false
-	} else if s.motion.Held < 0 {
+	case s.motion.Held < 0:
 		// The press ended: a drag chooses the item under the pointer, where
 		// the pane was heading, and a click is the item's to choose. A click
 		// on the pane itself holds its press on a moment, so a quick one
 		// still shows its growth.
 		if s.dragging {
+			s.pointerY = rects[s.press].Y + s.motion.Point.Y
 			if i, ok := nearest(rects, s.disabled, s.pointerY-s.grab); ok {
 				if i < len(s.all) && s.all[i] != b.selected.Get() {
 					b.selected.Set(s.all[i])
@@ -1233,7 +1267,7 @@ func (b *Sidebar) track(c *ui.Context, s *state, elems []ui.Element, rects []ui.
 		s.press = -1
 		s.dragging = false
 		s.pressedChosen = false
-	} else {
+	default:
 		// The pointer, in the item's axes, wherever on the rail it goes.
 		py := s.motion.Point.Y
 		s.pointerY = rects[s.press].Y + py
@@ -1337,12 +1371,11 @@ func paneRadii(box, rail ui.Rect, m metrics, s *state, pill bool, scale float32)
 // paintLiftedLens draws a clear refractive lens in an overlay above the
 // sidebar's items while the pane is pressed and growing, so backdrop refraction
 // samples the already-painted labels and icons underneath it.
-func (b *Sidebar) paintLiftedLens(p *ui.Painter, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material) bool {
+func (b *Sidebar) paintLiftedLens(p *ui.Painter, rail ui.Element, t theme.Theme, m metrics, s *state, pane ui.Material, grow float32) bool {
 	lb := rail.LayoutBounds()
 	if lb.W <= 0 || lb.H <= 0 {
 		return false
 	}
-	grow := s.glass
 	lifted.Paint(p, lifted.OverlaySpec{
 		Resolve: func() (lifted.Geometry, bool) {
 			lb := rail.LayoutBounds()
@@ -1397,7 +1430,7 @@ func (b *Sidebar) paintOverhangOverlay(p *ui.Painter, rail ui.Element, t theme.T
 				H: box.H + 2*shadowPad,
 			}
 			p.Clip(left, 0, func() {
-				b.paintPane(p, box, radii, t, s, pane, false)
+				b.paintPane(p, box, radii, t, s, pane, 0)
 			})
 		}
 		if box.X+box.W > bar.W {
@@ -1408,13 +1441,13 @@ func (b *Sidebar) paintOverhangOverlay(p *ui.Painter, rail ui.Element, t theme.T
 				H: box.H + 2*shadowPad,
 			}
 			p.Clip(right, 0, func() {
-				b.paintPane(p, box, radii, t, s, pane, false)
+				b.paintPane(p, box, radii, t, s, pane, 0)
 			})
 		}
 	})
 }
 
-func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, lifted, overhangOverlay bool) {
+func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, weight float32, overhangOverlay bool) {
 	if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 		trayR := corner.Uniform(m.radius)
 		face.TrayEdge(p, r, trayR, t)
@@ -1426,7 +1459,7 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	radii := paneRadii(box, r, m, s, b.cfg.pill, 1)
 
 	paint := func() {
-		b.paintPane(p, box, radii, t, s, pane, lifted)
+		b.paintPane(p, box, radii, t, s, pane, weight)
 	}
 	if overhangOverlay && (box.X < r.X || box.X+box.W > r.X+r.W) {
 		const shadowPad = 24
@@ -1455,24 +1488,18 @@ func (b *Sidebar) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	corner.Fill(p, box, corner.Uniform(m.itemRadius), t.Foreground.Alpha(0.08*s.focus))
 }
 
-func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, s *state, pane ui.Material, floating bool) {
+func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, s *state, pane ui.Material, weight float32) {
 	radius := max(radii[0], radii[1], radii[2], radii[3])
 
-	// At rest the chosen item sits on a frosted contrast pane; pressed and
-	// enlarged it becomes highly transparent so underlying text stays clear.
 	activeSkin := ui.Untrack(b.cfg.resolveSkin)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
-	weight := float32(0)
-	if floating {
-		weight = lifted.Weight(p, pane, s.glass)
-	}
+	custom := activeSkin == skinCustom && s.highlight == theme.HighlightDefault
 	if weight < 1 {
 		if weight == 0 && s.glass > 0.01 {
 			// Lifted off the tray, the pane gathers a deeper shadow under it.
 			p.Shadow(box, radius, 0, 2+4*s.glass, 6+10*s.glass, 0, t.Shade.Alpha(0.30*s.glass))
 		}
 		switch {
-		case activeSkin == skinSolid:
+		case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
 			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
 			g := s.glass
 			// Solid skin keeps its tactile frosted-glass character (no
@@ -1481,19 +1508,15 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 			fillAlpha := 1 - 0.52*g
 			pillFill, pillRim := face.SelectionColors(t)
 			face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, g)
+		case custom:
+			lifted.PaintBase(p, pane, box, radii, weight)
 		default:
-			if opaqueSelection {
-				face.OpaqueSelection(p, box, radii)
-			} else if pane != nil {
-				lifted.PaintBase(p, pane, box, radii, weight)
-			}
+			lifted.PaintHighlight(p, box, radii, s.highlight, pane, sty.Transparent, weight)
 		}
 	}
 
-	if a := 1 - s.glass; activeSkin != skinSolid && !opaqueSelection && a > 0.01 {
-		// At rest the pane is clear glass: a brighter wash over its face, a
-		// sheen from the top edge, and a rim of light all round it; held, the
-		// wash eases out as the stylesheet's pane takes over.
+	// Preserve the original wash and rim only for caller-supplied faces.
+	if a := 1 - weight; custom && a > 0.01 {
 		white := float32(0.16)
 		sheen := float32(0.24)
 		rim := t.Rim

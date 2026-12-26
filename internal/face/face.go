@@ -29,11 +29,42 @@ func FlatFill(c *ui.Context, fill sty.Color) sty.Color {
 	return fill.Over(background)
 }
 
+// FlatSelection draws the built-in tab and segment underlay. Compose the
+// segment tint before fading so the whole fill gives way to the lens at once.
+func FlatSelection(p *ui.Painter, box ui.Rect, radii [4]float32, tint sty.Color, lift float32) {
+	prefs := p.Preferences()
+	if prefs.HighContrast || prefs.ReduceTransparency {
+		opaqueSelection(p, box, radii, tint)
+		return
+	}
+	fill := sty.RGBA(255, 255, 255, .72)
+	if p.Theme().Dark {
+		fill = sty.RGBA(0, 0, 0, .42)
+	}
+	fill = selectionTint(p, fill, tint)
+	corner.Fill(p, box, radii, fill.Alpha(1-lift))
+}
+
+func selectionTint(p *ui.Painter, fill, tint sty.Color) sty.Color {
+	if tint.A == 0 {
+		return fill
+	}
+	amount := float32(.14)
+	if p.Theme().Dark {
+		amount = .18
+	}
+	return p.Theme().Resolve(tint).Alpha(amount).Over(fill)
+}
+
 // OpaqueSelection paints a contrasting navigation pane beneath its labels.
 func OpaqueSelection(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	opaqueSelection(p, box, radii, sty.Transparent)
+}
+
+func opaqueSelection(p *ui.Painter, box ui.Rect, radii [4]float32, tint sty.Color) {
 	background, text := p.Theme().Background, p.Theme().Text
 	background.A = 255
-	corner.Fill(p, box, radii, text.Alpha(0.16).Over(background))
+	corner.Fill(p, box, radii, selectionTint(p, text.Alpha(0.16).Over(background), tint))
 	if p.Preferences().HighContrast {
 		corner.Stroke(p, box, radii, 2, text)
 	}

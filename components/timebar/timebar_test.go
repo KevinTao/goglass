@@ -247,7 +247,7 @@ func TestGradient(t *testing.T) {
 	// A curve, not a ladder: the fall from the day is steepest at first and
 	// eases as it goes, then dies out entirely.
 	step1, step2, step3 := lengths[0]-lengths[1], lengths[1]-lengths[2], lengths[2]-lengths[3]
-	if !(step1 > step2 && step2 > step3) {
+	if step1 <= step2 || step2 <= step3 {
 		t.Errorf("the marks %v fall in steps %d, %d, %d; want the fall to ease", lengths, step1, step2, step3)
 	}
 	if lengths[7] != lengths[8] {
@@ -1381,10 +1381,10 @@ func TestScrollAnimatesActiveTick(t *testing.T) {
 
 	oldMid := tickLen(t, tt, bar, true, oldAt)
 	newMid := tickLen(t, tt, bar, true, newAt)
-	if !(oldMid < oldBefore && oldMid > 14) {
+	if oldMid >= oldBefore || oldMid <= 14 {
 		t.Errorf("mid-animation old tick is %d px (was %d); want it shrinking smoothly", oldMid, oldBefore)
 	}
-	if !(newMid > newBefore && newMid < oldBefore) {
+	if newMid <= newBefore || newMid >= oldBefore {
 		t.Errorf("mid-animation new tick is %d px (was %d); want it growing smoothly", newMid, newBefore)
 	}
 
@@ -1396,5 +1396,29 @@ func TestScrollAnimatesActiveTick(t *testing.T) {
 	}
 	if newAfter < 28 || newAfter > 36 {
 		t.Errorf("settled new tick is %d px; want ~16 DIPs (32px)", newAfter)
+	}
+}
+
+func TestMidnightGapKeepsCivilDate(t *testing.T) {
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(d int) time.Time { return time.Date(2018, 11, d, 12, 0, 0, 0, loc) }
+	v := ui.NewSignal(day(4))
+	tt := ui.NewTester(func() { timebar.New(v, timebar.Range{Start: day(1), End: day(8)}, timebar.Top) }, 500, 140)
+	defer tt.Close()
+	tt.Frame()
+	if !sameDay(v.Peek(), day(4)) || v.Peek().Hour() != 1 {
+		t.Errorf("first valid time on Nov 4 = %v", v.Peek())
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyRight)
+	if !sameDay(v.Peek(), day(5)) || v.Peek().Hour() != 0 {
+		t.Errorf("next day = %v", v.Peek())
+	}
+	tt.Key(0, ui.KeyLeft)
+	if !sameDay(v.Peek(), day(4)) {
+		t.Errorf("return across gap = %v", v.Peek())
 	}
 }

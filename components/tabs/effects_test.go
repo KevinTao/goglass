@@ -123,7 +123,6 @@ func TestGlowFollowsThePointer(t *testing.T) {
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
 	first, _ := tt.AccessByRole(ui.RoleTab, "Overview")
-	last, _ := tt.AccessByRole(ui.RoleTab, "Reports")
 	barBounds := func() ui.Rect {
 		a, _ := tt.AccessByRole(ui.RoleTabList, "Sections")
 		return a.Bounds
@@ -137,7 +136,7 @@ func TestGlowFollowsThePointer(t *testing.T) {
 	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Advance(200 * time.Millisecond)
 	first, _ = tt.AccessByRole(ui.RoleTab, "Overview")
-	last, _ = tt.AccessByRole(ui.RoleTab, "Reports")
+	last, _ := tt.AccessByRole(ui.RoleTab, "Reports")
 	bar := barBounds()
 	// The bar's glass is already bright in daylight, so the light at the
 	// pointer shows as a small lift: anywhere brighter will do.

@@ -54,7 +54,7 @@ iOS の Liquid Glass が高い透明感と滑らかなフレームレートを�
 - **背景サンプリングを伴うサーフェス全体は 8〜12 個以内**に収め、それ以上の補助パネルは `Solid` またはブラーなしテーマへ下げてください。
 
 ### 2. 大規模リスト・写真グリッドは「仮想スクロール + ブラーなしカード」を徹底する
-`listbox` や `table` で多数の要素を扱う場合は、`MaxHeight` による仮想スクロール、`Highlight(false)`、`photocard.Solid(true)` を組み合わせます（`Solid` の `PhotoCard` は本体・角丸バッジともに `glass.Blur` を使わず純粋な GPU 図形で描画され、`listbox` は `overscanForRow` により背の高いカードの事前バッファ行数を自動抑制します）：
+`listbox` で多数の要素を扱う場合は、`MaxHeight` による仮想スクロール、`listbox.Highlight(false)`、`photocard.Solid(true)` を組み合わせます（`Solid` の `PhotoCard` は本体・角丸バッジともに `glass.Blur` を使わず純粋な GPU 図形で描画され、`listbox` は `overscanForRow` により背の高いカードの事前バッファ行数を自動抑制します）：
 
 ```go
 // ✅ 推奨：60〜120 fps を維持する写真グリッド
@@ -76,6 +76,15 @@ photocard.New(img,
 ```
 
 ### 3. グラス内では軽量バリアントを選び多重ブラーを防ぐ
+
+内蔵の `tabs` と `segmented` の標準すりガラス、Liquid、Lens では、常時ガラスを描画するのは外枠だけです。静止時の選択部分はセグメントの色も含めて一度の塗りつぶしで描画します。長押し、ドラッグ、別の項目のタップ時だけラベルの上にレンズが現れます。Solid と独自の `LiquidWith` は従来の描画方法を維持します。
+
+静止時もガラスで表示するには `tabs.Highlight(tabs.Glass)` または `segmented.Highlight(segmented.Glass)` を指定します。背景のサンプリングが増える場合があるため、スクロール中は Flat を推奨します。高コントラストまたは透明度の低減が有効な場合、どちらの指定でも不透明な塗りつぶしになります。
+
+単純な固定行高の表には `MaxHeight` と `FixedRowHeight` を併用できます。`table.Highlight(table.Flat)` は選択行を一度の塗りつぶしで描画します。Glass は行全体の背景をサンプリングする場合があります。Sidebar と Pagination も Liquid と Lens では Flat が既定です。ガラス表示には `sidebar.Highlight(sidebar.Glass)` または `pagination.Highlight(pagination.Glass)` を指定します。
+
+`slider.Highlight(slider.Flat)` と `toggle.Highlight(toggle.Flat)` では、静止時につまみのガラス描画を省きます。細い輪郭と接地影で両端の位置を示します。トラックと進捗部分にはそれぞれのマテリアルが適用されます。Glass では静止時もつまみにガラスを描画します。
+
 `card`、`dialog`、`popover`、`sidebar` など既にグラス面を持つコンテナの内部では、追加の背景ブラーを発生させない子コントロールを選びます：
 - ボタンは `button.Ghost`、`button.Link`、`button.Destructive`（いずれも `glass.Blur` なし）または標準 `Solid` を優先；
 - 区切りには `separator`（0.5 DIP ヘアライン）を使用；

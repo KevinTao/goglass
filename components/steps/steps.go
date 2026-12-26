@@ -527,7 +527,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 				trackRadius := m.trackH / 2
 
 				// Base upcoming track (glass groove).
-				trackFill := t.Border
+				var trackFill sty.Color
 				if t.Dark {
 					trackFill = sty.Oklch(1, 0, 0).Alpha(0.14)
 				} else {
@@ -739,11 +739,12 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 										if st == StatusActive {
 											weight = 700
 										}
-										if item.Icon != nil {
+										switch {
+										case item.Icon != nil:
 											ui.Icon(item.Icon).Style(sty.Width(m.checkSize+3), sty.Height(m.checkSize+3), sty.TextColor(txtColor))
-										} else if item.Label != "" {
+										case item.Label != "":
 											ui.Text(item.Label).Style(sty.FontSize(m.numSize), sty.FontWeight(weight), sty.TextColor(txtColor))
-										} else if cfg.showNumbers {
+										case cfg.showNumbers:
 											ui.Text(strconv.Itoa(i+1)).Style(sty.FontSize(m.numSize), sty.FontWeight(weight), sty.TextColor(txtColor))
 										}
 									}
@@ -1185,7 +1186,7 @@ func buildCalloutCard(
 				// Material paints the card body; fill only the caret beak with matching frosted tint
 				// so the beak visually fuses with the glass card.
 				caret := caretOnlyPath(r, tipX, m.caretW, m.caretH)
-				beakFill := t.Card
+				var beakFill sty.Color
 				if t.Dark {
 					beakFill = sty.Oklch(0.32, 0, 0).Alpha(0.55)
 				} else {

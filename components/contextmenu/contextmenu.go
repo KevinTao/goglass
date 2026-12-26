@@ -821,25 +821,6 @@ func itemsHaveGutter(items []Item) bool {
 	return false
 }
 
-func estimateMenuHeight(items []Item, mt metrics) float32 {
-	h := 2 * mt.padY
-	lastGroup := ""
-	for i, it := range items {
-		if it.Divider && i > 0 {
-			h += 9
-		}
-		if it.Group != "" && it.Group != lastGroup {
-			lastGroup = it.Group
-			h += 22
-		}
-		h += mt.itemH
-		if i > 0 {
-			h += 2
-		}
-	}
-	return max(h, mt.itemH+2*mt.padY)
-}
-
 func firstEnabled(items []Item) int {
 	for i, it := range items {
 		if !it.Disabled {

@@ -10,6 +10,9 @@
 //		table.OnReorder(func(from, to int) { table.Reorder(app.rows, from, to) }),
 //		table.Striped(true),
 //	)
+//
+// Liquid and Lens use a flat row tint by default. Highlight(Glass) opts
+// into a nested glass selection. Only drag-to-reorder raises a row lens.
 package table
 
 import (
@@ -218,6 +221,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 	})
 }
 
+// HighlightMode is shared with the other selection controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat fills the selected row without a separate glass surface.
+	Flat = theme.HighlightFlat
+	// Glass paints a glass surface beneath the selected row.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting selected row style. Liquid and Lens default
+// to Flat. Omit it to preserve Solid and LiquidWith styling. A signal
+// changes the highlight in place without affecting selection or gestures.
+//
+//	table.Highlight(table.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
+}
+
 // Skin selects the table frame's surface material family (Solid, Liquid, or
 // Lens) and updates it in place when given a reactive theme.SkinValue.
 func Skin[V theme.SkinValue](s V) Option {
@@ -247,6 +270,7 @@ const (
 )
 
 type config struct {
+	highlight      func() theme.HighlightMode
 	selected       *ui.Signal[int]
 	checked        *ui.Signal[[]bool]
 	sortCol        *ui.Signal[int]
@@ -696,7 +720,6 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					virtual, hasExpand := s.virtual, s.hasExpand
 					rowKey := rowStateKey(row, ri)
 					isSelected := func() bool { return selected() == ri }
-					solidSelection := func() bool { return isSelected() && cfg.resolveSkin() == skinSolid }
 					isDragging := func() bool { d := drag.Get(); return d.active && d.from == vi }
 					open := ui.NewSignal(row.Expand != nil && st.expanded[rowKey])
 					rowWrap := ui.Column().Style(sty.Width(sty.Fill)).Key(rowKey)
@@ -761,9 +784,8 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 							rowEl.Style(sty.Dynamic(func() sty.Attr {
 								t := readTheme()
 								c := t.Border.Alpha(.65)
-								// The selection supplies its own seam. A half-DIP divider
-								// would cover part of the reflection on a 3x screen.
-								if isDragging() || solidSelection() {
+								// Keep dividers and stripes off the selection band.
+								if isDragging() || isSelected() {
 									c = sty.Transparent
 								}
 								return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(c))
@@ -808,7 +830,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 							if h := hoverVal(); h > .01 {
 								return t.Hover.Alpha(h)
 							}
-							if cfg.striped && vi%2 == 1 && !solidSelection() {
+							if cfg.striped && vi%2 == 1 && !isSelected() {
 								return t.Muted.Alpha(.32)
 							}
 							return sty.Transparent
@@ -994,7 +1016,18 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 
 						// Keyboard reorder (Alt+Up / Alt+Down) on focused row.
 						if reorderEnabled && !row.Disabled {
-							rowEl.OnShortcut(ui.Alt, ui.KeyUp, func() { reorder(vi, vi-1) }).OnShortcut(ui.Alt, ui.KeyDown, func() { reorder(vi, vi+1) })
+							moveRow := func(step int) func() {
+								return func() {
+									v := view.Peek()
+									for i := vi + step; i >= 0 && i < len(v.visible); i += step {
+										if !v.rows[v.visible[i]].Disabled {
+											reorder(vi, i)
+											return
+										}
+									}
+								}
+							}
+							rowEl.OnShortcut(ui.Alt, ui.KeyUp, moveRow(-1)).OnShortcut(ui.Alt, ui.KeyDown, moveRow(1))
 						}
 						if !row.Disabled && selectable {
 							rowEl.OnClick(func() {
@@ -1125,8 +1158,13 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					}
 					alpha.Set(motion.Bool(targetH > 0))
 				})
+				var highlight theme.HighlightMode
+				var activeSkin skin
 				ui.Effect(func() {
 					readTheme()
+					if cfg.highlight != nil {
+						highlight = cfg.highlight()
+					}
 					y.Get()
 					h.Get()
 					alpha.Get()
@@ -1135,7 +1173,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					hoverRow.Get()
 					drag.Get()
 					bloom.Get()
-					cfg.resolveSkin()
+					activeSkin = cfg.resolveSkin()
 					bodyContent.Repaint()
 				})
 				bodyContent.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1170,13 +1208,16 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					}
 					var radii [4]float32
 
-					if p.Preferences().ReduceTransparency {
-						face.OpaqueSelection(p, band, radii)
+					if prefs := p.Preferences(); prefs.ReduceTransparency || prefs.HighContrast {
+						face.FlatSelection(p, band, radii, specTint, 0)
 						return
 					}
-
+					if highlight == Flat || (highlight == theme.HighlightDefault && (activeSkin == skinLiquid || activeSkin == skinLens)) {
+						p.Fill(band, paneTint, 0)
+						return
+					}
 					p.Shadow(band, 0, 0, 1, 3, 0, t.Shade.Alpha(0.22*selAmt))
-					if ui.Untrack(cfg.resolveSkin) == skinSolid {
+					if activeSkin == skinSolid && highlight == theme.HighlightDefault {
 						face.Control(p, band, 0, t.Hairline, paneTint, specTint.Alpha(0.55*selAmt),
 							[]face.Line{{Y: t.Hairline, C: t.StateRim.Alpha(selAmt)}}, t)
 						return
@@ -1363,21 +1404,18 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 	}
 	rad := min(t.ControlRadius+4*bloom, box.H/2)
 	radii := corner.Uniform(rad)
-	lm := liquid.LiftedLens(materialFor(cfg), bloom)
 
 	p.Shadow(box, rad, 0, 8*bloom, 24*bloom, -4, t.Shade.Alpha(0.36*bloom))
-	if ui.Untrack(cfg.resolveSkin) != skinSolid && p.Accelerated() {
-		lm.PaintMaterial(p, box, radii)
+	if prefs := p.Preferences(); prefs.ReduceTransparency || prefs.HighContrast {
+		corner.Stroke(p, box, radii, max(t.Hairline, 2), t.Foreground.Alpha(bloom))
 		return
 	}
-	// High-transparency glass overlay for Solid skin or software fallback
-	// so the dragged row's text stays crisp and legible.
-	if p.Preferences().ReduceTransparency {
-		face.DrawRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.24*bloom), t.Progress.Alpha(0.65*bloom),
-			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(bloom)}}, 1)
+	sk := ui.Untrack(cfg.resolveSkin)
+	if sk != skinSolid && p.Accelerated() {
+		liquid.LiftedLens(materialForSkin(sk, cfg.face), bloom).PaintMaterial(p, box, radii)
 		return
 	}
-	if ui.Untrack(cfg.resolveSkin) == skinSolid {
+	if sk == skinSolid {
 		face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
 			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)
 		return
@@ -1412,13 +1450,17 @@ func applyColumnLayout(el ui.Element, col Column, width *ui.Signal[float32]) {
 }
 
 func materialFor(cfg config) ui.Material {
-	switch cfg.resolveSkin() {
+	return materialForSkin(cfg.resolveSkin(), cfg.face)
+}
+
+func materialForSkin(sk skin, custom ui.Material) ui.Material {
+	switch sk {
 	case skinLiquid:
 		return face.Liquid{}
 	case skinLens:
 		return liquid.Material{Style: liquid.Regular, Refraction: 36, Bezel: 18, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
 	case skinCustom:
-		return cfg.face
+		return custom
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -54,6 +55,7 @@ import (
 	"github.com/kevintao/goglass/components/toast"
 	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -277,6 +279,7 @@ type demo struct {
 	prismDark      *ui.Bitmap
 	tab            *ui.Signal[int]
 	tabEqual       *ui.Signal[int]
+	highlight      *ui.Signal[theme.HighlightMode]
 	tabSizes       []*ui.Signal[int]
 	segMode        *ui.Signal[int]
 	segPending     *ui.Signal[int]
@@ -454,6 +457,7 @@ func newDemo() *demo {
 		capsuleValues:   signals[float64](0.78, 0.89, 0.67, 0.83, 0.79),
 		tab:             ui.NewSignal(0),
 		tabEqual:        ui.NewSignal(0),
+		highlight:       ui.NewSignal(theme.HighlightFlat),
 		tabSizes:        signals(0, 0, 0),
 		segMode:         ui.NewSignal(1),
 		segPending:      ui.NewSignal(-1),
@@ -872,19 +876,7 @@ func (app *demo) feedbackPolicy() feedback.Policy {
 // modeTabs is the mode bar in the header's top-right corner: the three faces of
 // the glass. It wears the face it chooses, so the whole gallery turns at once.
 func (app *demo) modeTabs(c *ui.Context) {
-	opts := []tabs.Option{tabs.MD, tabs.Name("Glass"), tabs.Feedback(app.feedbackPolicy)}
-	if !app.softwareLens {
-		opts = append(opts, tabs.Skin(app.themeSkin))
-	} else {
-		switch app.skin.Peek() {
-		case skinLiquid:
-			opts = append(opts, tabs.Liquid(true))
-		case skinLens:
-			opts = append(opts, tabs.LiquidWith(app.tabLensFace))
-		default:
-			opts = append(opts, tabs.Solid(true))
-		}
-	}
+	opts := append(app.baseTabOptions(), tabs.MD, tabs.Name("Glass"))
 	tabs.New(app.skin, tabs.Labels(skinNames...), opts...)
 }
 
@@ -1124,7 +1116,7 @@ func (app *demo) overview(c *ui.Context) {
 			}{
 				{"Solid", []slider.Option{slider.Solid(true)}},
 				{"Liquid", []slider.Option{slider.Liquid(true)}},
-				{"Lens", []slider.Option{slider.LiquidWith(app.sliderLensFace)}},
+				{"Lens", []slider.Option{slider.LiquidWith(app.sliderLensFace), slider.Highlight(slider.Flat)}},
 			} {
 				app.sliderSample(c, f.name, app.sliderValues[i], 190, f.opts)
 			}
@@ -1140,7 +1132,7 @@ func (app *demo) overview(c *ui.Context) {
 			}{
 				{"Solid", []toggle.Option{toggle.Solid(true)}},
 				{"Liquid", []toggle.Option{toggle.Liquid(true)}},
-				{"Lens", []toggle.Option{toggle.LiquidWith(app.switchLensFace)}},
+				{"Lens", []toggle.Option{toggle.LiquidWith(app.switchLensFace), toggle.Highlight(toggle.Flat)}},
 			} {
 				app.switchSample(c, f.name, app.switchFaces[i], f.opts)
 			}
@@ -1495,7 +1487,7 @@ func (app *demo) overview(c *ui.Context) {
 			}{
 				{"Solid", []tabs.Option{tabs.Solid(true)}},
 				{"Liquid", []tabs.Option{tabs.Liquid(true)}},
-				{"Lens", []tabs.Option{tabs.LiquidWith(app.tabLensFace)}},
+				{"Lens", []tabs.Option{tabs.Lens(true)}},
 			} {
 				app.tabRow(c, f.name, f.opts, false)
 			}
@@ -1511,7 +1503,7 @@ func (app *demo) overview(c *ui.Context) {
 			}{
 				{"Solid", []sidebar.Option{sidebar.Solid(true)}},
 				{"Liquid", []sidebar.Option{sidebar.Liquid(true)}},
-				{"Lens", []sidebar.Option{sidebar.LiquidWith(app.sidebarLensFace)}},
+				{"Lens", []sidebar.Option{sidebar.LiquidWith(app.sidebarLensFace), sidebar.Highlight(sidebar.Flat)}},
 			} {
 				app.sidebarSample(c, f.name, i, f.opts)
 			}
@@ -2222,8 +2214,13 @@ func (app *demo) sliderOptions() []slider.Option {
 // sliders shows the slider in the selected skin: value tooltip with custom
 // format, sizes, ticks on stepped/levelled tracks, disabled and tinted states.
 func (app *demo) sliders(c *ui.Context) {
+	base := append(app.sliderOptions(), slider.Highlight(app.highlight))
+	optsForDemo := func(extra ...slider.Option) []slider.Option {
+		return slices.Concat(base, extra)
+	}
 	section(c, app.note(), "Value tooltip", "Hold or focus the slider to show a floating formatted value bubble above the knob.", func() {
-		opts := append(app.sliderOptions(),
+		app.highlightPicker(c)
+		opts := optsForDemo(
 			slider.ValueTooltip(true),
 			slider.Format(func(v float64) string { return fmt.Sprintf("%.0f%%", v) }),
 		)
@@ -2232,22 +2229,22 @@ func (app *demo) sliders(c *ui.Context) {
 	section(c, app.note(), "Sizes", "24, 32 and 38 DIPs tall; the track, the knob and the padding follow.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(18), sty.Align(sty.Start)).Children(func() {
 			for i, size := range slider.Sizes {
-				opts := append(app.sliderOptions(), size)
+				opts := optsForDemo(size)
 				app.sliderSample(c, upper(size.String())+" size", app.sliderSizes[i], 180, opts)
 			}
 		})
 	})
 	section(c, app.note(), "Steps, ticks & states", "Stepped sliders with track tick marks, disabled, and custom tint.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(18), sty.Align(sty.Start)).Children(func() {
-			stepped := append(app.sliderOptions(), slider.Step(10), slider.Ticks(true), slider.ValueTooltip(true))
+			stepped := optsForDemo(slider.Step(10), slider.Ticks(true), slider.ValueTooltip(true))
 			app.sliderSample(c, "Step 10", app.sliderStates[1], 180, stepped)
-			stepped25 := append(app.sliderOptions(), slider.Step(25), slider.Ticks(true), slider.ValueTooltip(true))
+			stepped25 := optsForDemo(slider.Step(25), slider.Ticks(true), slider.ValueTooltip(true))
 			app.sliderSample(c, "Step 25", app.sliderStates[3], 180, stepped25)
-			disabled := append(app.sliderOptions(), slider.Disabled(true))
+			disabled := optsForDemo(slider.Disabled(true))
 			app.sliderSample(c, "Disabled", app.sliderStates[0], 180, disabled)
-			tinted := append(app.sliderOptions(), slider.Tint(galleryDanger))
+			tinted := optsForDemo(slider.Tint(galleryDanger))
 			if app.softwareLens && app.skin.Peek() == skinLens {
-				tinted = []slider.Option{slider.LiquidWith(app.sliderLensFaceTinted(galleryDanger)), slider.Tint(galleryDanger)}
+				tinted = append(tinted, slider.LiquidWith(app.sliderLensFaceTinted(galleryDanger)))
 			}
 			app.sliderSample(c, "Tinted", app.sliderStates[2], 180, tinted)
 		})
@@ -2283,20 +2280,32 @@ func (app *demo) switchLensFace(t theme.Theme, on bool) (ui.Material, ui.Materia
 }
 
 func (app *demo) switches(c *ui.Context) {
+	base := append(app.switchOptions(), toggle.Highlight(app.highlight))
+	optsForDemo := func(extra ...toggle.Option) []toggle.Option {
+		return slices.Concat(base, extra)
+	}
 	section(c, app.note(), "Sizes", "SM (36×20), MD (44×24) and LG (52×28) DIPs on the selected face.", func() {
+		app.highlightPicker(c)
 		ui.Row().Style(sty.Wrap(true), sty.Gap(24), sty.Align(sty.Center)).Children(func() {
 			for i, size := range toggle.Sizes {
-				opts := append(app.switchOptions(), size)
+				opts := optsForDemo(size)
 				app.switchSample(c, upper(size.String())+" size", app.switchSizes[i], opts)
 			}
 		})
 	})
 	section(c, app.note(), "States", "Off, on, disabled at half opacity, and tinted in the failure color.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(24), sty.Align(sty.Center)).Children(func() {
-			app.switchSample(c, "Off", app.switchStates[0], app.switchOptions())
-			app.switchSample(c, "On", app.switchStates[1], app.switchOptions())
-			app.switchSample(c, "Disabled", app.switchStates[2], append(app.switchOptions(), toggle.Disabled(true)))
-			app.switchSample(c, "Tinted", app.switchStates[3], append(app.switchOptions(), toggle.Tint(galleryDanger)))
+			app.switchSample(c, "Off", app.switchStates[0], base)
+			app.switchSample(c, "On", app.switchStates[1], base)
+			app.switchSample(c, "Disabled", app.switchStates[2], optsForDemo(toggle.Disabled(true)))
+			tinted := optsForDemo(toggle.Tint(galleryDanger))
+			if app.softwareLens && app.skin.Peek() == skinLens {
+				tinted = append(tinted, toggle.LiquidWith(func(t theme.Theme, on bool) (ui.Material, ui.Material) {
+					t.Progress = galleryDanger
+					return app.switchLensFace(t, on)
+				}))
+			}
+			app.switchSample(c, "Tinted", app.switchStates[3], tinted)
 		})
 	})
 	section(c, app.note(), "Settings group", "Labeled rows inside a glass card, following the selected face.", func() {
@@ -2310,7 +2319,7 @@ func (app *demo) switches(c *ui.Context) {
 						ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).Children(func() {
 							ui.Text(name).Style(sty.FontSize(13.5), sty.TextColor(sty.Palette.Text), sty.SingleLine(true))
 							ui.Spacer()
-							toggle.New(app.switchSettings[i], append(app.switchOptions(), toggle.SM, toggle.Label(name))...)
+							toggle.New(app.switchSettings[i], optsForDemo(toggle.SM, toggle.Label(name))...)
 						})
 					}
 				})
@@ -3298,17 +3307,11 @@ func (app *demo) roundButtons(c *ui.Context) {
 }
 
 func (app *demo) tabOptions() []tabs.Option {
-	opts := []tabs.Option{tabs.Feedback(app.feedbackPolicy)}
-	if !app.softwareLens {
-		return append(opts, tabs.Skin(app.themeSkin))
-	}
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return append(opts, tabs.Liquid(true))
-	case skinLens:
-		return append(opts, tabs.LiquidWith(app.tabLensFace))
-	}
-	return append(opts, tabs.Solid(true))
+	return append(app.baseTabOptions(), tabs.Highlight(app.highlight))
+}
+
+func (app *demo) baseTabOptions() []tabs.Option {
+	return []tabs.Option{tabs.Feedback(app.feedbackPolicy), tabs.Skin(app.themeSkin)}
 }
 
 // The tabs the gallery's bars show: an icon, a label, and one tab that cannot
@@ -3322,12 +3325,25 @@ var tabItems = []tabs.Item{
 	{Label: tabLabels[3], Leading: iconSettings},
 }
 
+// The live selection demos share a single highlight preference.
+func (app *demo) highlightPicker(c *ui.Context) {
+	ui.Row().Style(sty.Align(sty.Center), sty.Gap(10)).Children(func() {
+		ui.Text("Highlight").Style(sty.FontSize(12), sty.TextColor(app.note()))
+		ui.DynamicOn(app.highlight.Get, func(mode theme.HighlightMode) {
+			modes := []theme.HighlightMode{theme.HighlightFlat, theme.HighlightGlass}
+			app.switcher(c, []string{"Flat", "Glass"}, slices.Index(modes, mode), func(i int) { app.highlight.Set(modes[i]) })
+		})
+	})
+}
+
 // tabBars shows tab bar layouts, badges, equal width and sizes in the selected skin.
 func (app *demo) tabBars(c *ui.Context) {
 	section(c, app.note(), "Layouts", "Horizontal row and icon-above-label stacked mode sharing one choice.", func() {
 		ui.Column().Style(sty.Gap(10)).Children(func() {
-			app.tabRow(c, "Row", app.tabOptions(), false)
-			app.tabRow(c, "Stacked", app.tabOptions(), true)
+			app.highlightPicker(c)
+			opts := app.tabOptions()
+			app.tabRow(c, "Row", opts, false)
+			app.tabRow(c, "Stacked", opts, true)
 			ui.Row().Style(sty.Gap(6), sty.Align(sty.Center)).Children(func() {
 				ui.Text("Showing").Style(sty.FontSize(12), sty.TextColor(app.note()))
 				ui.Text(func() string { return tabLabels[app.tab.Get()] }).Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
@@ -3367,7 +3383,13 @@ func (app *demo) tabBars(c *ui.Context) {
 			})
 		})
 	})
-	section(c, app.note(), "Docked", "Top and Bottom dock the bar to a window's border: its outer corners square to it, its sides run straight into the frame, its pane's bloom stops there, and a press grows inward.", func() {
+	section(c, app.note(), "Selection on glass", "Hold a tab to compare the two selections as they lift.", func() {
+		ui.Column().Style(sty.Gap(14)).Children(func() {
+			app.tabRow(c, "Flat", []tabs.Option{tabs.Lens(true), tabs.Highlight(tabs.Flat), tabs.Feedback(app.feedbackPolicy)}, true)
+			app.tabRow(c, "Glass", []tabs.Option{tabs.Lens(true), tabs.Highlight(tabs.Glass), tabs.Feedback(app.feedbackPolicy)}, true)
+		})
+	})
+	section(c, app.note(), "Docked", "The selected tab expands inward at the top and bottom edges.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(18), sty.Align(sty.Start)).Children(func() {
 			for _, f := range []struct {
 				name string
@@ -3427,55 +3449,167 @@ func (app *demo) tabRow(c *ui.Context, name string, opts []tabs.Option, stacked 
 	})
 }
 
-// tabLensFace is the Lens bar's two materials: a frosted bar with a clearer
-// pane lying on it, with the full optics an offline snapshot asks for.
-func (app *demo) tabLensFace(t theme.Theme) (ui.Material, ui.Material) {
+type solidTrayMaterial struct {
+	t theme.Theme
+}
+
+func (m solidTrayMaterial) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	fill := m.t.Panel
+	if m.t.Dark {
+		fill = m.t.Card
+	}
+	face.Pane(m.t.Blur, fill).PaintMaterial(p, r, radii)
+	face.TrayEdge(p, r, radii, m.t)
+}
+
+func segmentedTint(t theme.Theme, tint sty.Color) sty.Color {
+	if tint.A == 0 {
+		return sty.Transparent
+	}
+	a := float32(0.24)
+	if t.Dark {
+		a = 0.32
+	}
+	return tint.Alpha(a * float32(tint.A) / 255)
+}
+
+func (app *demo) segmentedLensFace(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
 	bar := liquid.Material{
 		SoftwareLens: app.softwareLens, Style: liquid.Regular,
 		Refraction: 30, Bezel: 16, Specular: true,
 	}
 	pane := liquid.Material{
-		SoftwareLens: app.softwareLens, Style: liquid.Regular,
-		Refraction: 22, Bezel: 14, Specular: true, Nested: true,
+		SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: segmentedTint(t, tint),
+		Refraction: 24, Bezel: 14, Specular: true,
 	}
 	return bar, pane
 }
 
+// segmentedHybridSolidLens pairs the exact Solid baseline tray (face.Pane +
+// face.TrayEdge) with a Clear Lens optical capsule.
+func (app *demo) segmentedHybridSolidLens(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
+	bar := solidTrayMaterial{t: t}
+	pane := liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: segmentedTint(t, tint),
+		Refraction: 24, Bezel: 14, Specular: true,
+	}
+	return bar, pane
+}
+
+// segmentedHybridLiquidLens pairs a soft frosted Liquid rail with a Clear Lens
+// optical capsule — the size-tiered layering pattern.
+func (app *demo) segmentedHybridLiquidLens(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
+	bar := glass.Glass{Style: glass.Regular, Interactive: true}
+	pane := liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: segmentedTint(t, tint),
+		Refraction: 24, Bezel: 14, Specular: true,
+	}
+	return bar, pane
+}
+
+// iosFlatToLensPane implements the iOS 26 resting-flat -> lifted-lens pattern:
+// at rest it draws a borderless, zero-blur translucent capsule (0 backdrop
+// passes, no glass-on-glass rim clutter), and on press/slide lifted.Paint
+// unwraps NativeGlass() to wake it up into a clear magnifying Lens droplet.
+type iosFlatToLensPane struct {
+	fill sty.Color
+	tint sty.Color
+}
+
+func (m iosFlatToLensPane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
+	p.FillRadii(r, radii, m.fill)
+}
+
+func (m iosFlatToLensPane) PaintStrength(p *ui.Painter, r ui.Rect, radii [4]float32, strength float32) {
+	if strength <= 0 {
+		return
+	}
+	p.FillRadii(r, radii, m.fill.Alpha(strength*float32(m.fill.A)/255))
+}
+
+func (m iosFlatToLensPane) NativeGlass() glass.Glass {
+	return glass.Glass{Style: glass.Clear, Tint: m.tint}
+}
+
+func iosFlatPaneFor(t theme.Theme, tint sty.Color) iosFlatToLensPane {
+	fill := sty.RGB(255, 255, 255).Alpha(0.76)
+	if t.Dark {
+		fill = sty.RGB(18, 18, 22).Alpha(0.56)
+	}
+	if tint.A > 0 {
+		ta := float32(tint.A) / 255
+		mixAmt := float32(0.42) * ta
+		targetAlpha := float32(0.82)
+		if t.Dark {
+			mixAmt = 0.56 * ta
+			targetAlpha = 0.68
+		}
+		tinted := sty.RGBA(tint.R, tint.G, tint.B, targetAlpha)
+		fill = fill.MixOklab(tinted, mixAmt)
+	}
+	return iosFlatToLensPane{fill: fill, tint: segmentedTint(t, tint)}
+}
+
+// segmentedIOSLensFlat pairs a Lens outer bar with an iOS 26 flat resting
+// capsule that wakes into a Clear Lens droplet while pressed or sliding.
+func (app *demo) segmentedIOSLensFlat(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
+	bar := liquid.Material{
+		SoftwareLens: app.softwareLens, Style: liquid.Regular,
+		Refraction: 30, Bezel: 16, Specular: true,
+	}
+	return bar, iosFlatPaneFor(t, tint)
+}
+
+// segmentedIOSLiquidFlat pairs a Liquid frosted outer bar with an iOS 26 flat
+// resting capsule that wakes into a Clear Lens droplet while pressed or sliding.
+func (app *demo) segmentedIOSLiquidFlat(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
+	bar := glass.Glass{Style: glass.Regular, Interactive: true}
+	return bar, iosFlatPaneFor(t, tint)
+}
+
 func (app *demo) segmentedOptions() []segmented.Option {
-	opts := []segmented.Option{segmented.Feedback(app.feedbackPolicy)}
-	if !app.softwareLens {
-		return append(opts, segmented.Skin(app.themeSkin))
-	}
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return append(opts, segmented.Liquid(true))
-	case skinLens:
-		return append(opts, segmented.LiquidWith(func(t theme.Theme, tint sty.Color) (ui.Material, ui.Material) {
-			var gt sty.Color
-			if tint.A > 0 {
-				a := float32(0.24)
-				if t.Dark {
-					a = 0.32
-				}
-				gt = tint.Alpha(a * float32(tint.A) / 255)
-			}
-			bar := liquid.Material{
-				SoftwareLens: app.softwareLens, Style: liquid.Regular,
-				Refraction: 30, Bezel: 16, Specular: true,
-			}
-			pane := liquid.Material{
-				SoftwareLens: app.softwareLens, Style: liquid.Clear, Tint: gt,
-				Refraction: 24, Bezel: 14, Specular: true,
-			}
-			return bar, pane
-		}))
-	default:
-		return append(opts, segmented.Solid(true))
-	}
+	return []segmented.Option{segmented.Feedback(app.feedbackPolicy), segmented.Skin(app.themeSkin), segmented.Highlight(app.highlight)}
 }
 
 func (app *demo) segmentedShowcase(c *ui.Context) {
 	var cancel func()
+	section(c, app.note(), "Hybrid layering experiment", "Drag to compare the built-in selection with custom materials.", func() {
+		expItems := []segmented.Item{
+			{Label: "Overview"},
+			{Label: "Analytics", Tint: sty.RGB(16, 185, 129)},
+			{Label: "Reports", Tint: sty.RGB(99, 102, 241)},
+			{Label: "Settings"},
+		}
+		onPick := segmented.OnSelect(func(sel int) { app.segSizes[1].Set(sel) })
+		row := func(label string, opts ...segmented.Option) segmented.Segmented {
+			var seg segmented.Segmented
+			ui.Row().Style(sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+				ui.Text(label).Style(sty.FontSize(12), sty.Width(148), sty.TextColor(app.note()), sty.SingleLine(true))
+				allOpts := append([]segmented.Option{segmented.MD, segmented.Feedback(app.feedbackPolicy), onPick}, opts...)
+				seg = segmented.New(app.segSizes[1], expItems, allOpts...)
+			})
+			return seg
+		}
+		readTheme := theme.Track(c)
+		ui.Column().Style(sty.Gap(10)).Children(func() {
+			app.highlightPicker(c)
+			row("Lens (built-in)", segmented.Name("Built-in lens selection"), segmented.Lens(true), segmented.Highlight(app.highlight))
+			row("iOS: Lens + Flat→Lens", segmented.Name("Hybrid iOS lens flat"), segmented.LiquidWith(app.segmentedIOSLensFlat))
+			row("iOS: Liquid + Flat→Lens", segmented.Name("Hybrid iOS liquid flat"), segmented.LiquidWith(app.segmentedIOSLiquidFlat))
+			hybridSolid := row("Solid + Lens", segmented.Name("Hybrid solid lens"), segmented.LiquidWith(app.segmentedHybridSolidLens))
+			hybridSolid.Style(sty.Dynamic(func() sty.Attr {
+				t := readTheme()
+				return sty.Shadow(
+					sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact},
+					sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade},
+				)
+			}))
+			row("Liquid + Lens", segmented.Name("Hybrid liquid lens"), segmented.LiquidWith(app.segmentedHybridLiquidLens))
+			row("Full Lens (baseline)", segmented.Name("Baseline full lens"), segmented.LiquidWith(app.segmentedLensFace))
+			row("Solid (baseline)", segmented.Name("Baseline solid"), segmented.Solid(true))
+		})
+	})
+
 	section(c, app.note(), "Async controlled mode & semantic tint", "Click a mode to preview an async switch. Toggle failure to see the 220ms shake, red edge flash, toast and spring rebound.", func() {
 		ui.Column().Style(sty.Gap(12)).Children(func() {
 			items := []segmented.Item{
@@ -3558,7 +3692,7 @@ func (app *demo) segmentedShowcase(c *ui.Context) {
 }
 
 func (app *demo) sidebarOptions() []sidebar.Option {
-	opts := []sidebar.Option{sidebar.Feedback(app.feedbackPolicy)}
+	opts := []sidebar.Option{sidebar.Feedback(app.feedbackPolicy), sidebar.Highlight(app.highlight)}
 	if !app.softwareLens {
 		return append(opts, sidebar.Skin(app.themeSkin))
 	}
@@ -3574,7 +3708,8 @@ func (app *demo) sidebarOptions() []sidebar.Option {
 // sidebarShowcase shows sidebar features in the selected skin: badges and
 // externally controlled submenu open state, collapsed icon-only rail, and sizes.
 func (app *demo) sidebarShowcase(c *ui.Context) {
-	section(c, app.note(), "Badges, controlled submenu & collapsed rail", "Item.Badge, controlled Item.Open, and Collapsed(true) icon-only rail.", func() {
+	section(c, app.note(), "Sidebar layouts", "Compare the selection in a tree, an icon rail and a rounded list.", func() {
+		app.highlightPicker(c)
 		ui.Row().Style(sty.Wrap(true), sty.Gap(20), sty.Align(sty.Start)).Children(func() {
 			ui.Column().Style(sty.Gap(8), sty.Align(sty.Start)).Children(func() {
 				items := []sidebar.Item{
@@ -4349,7 +4484,7 @@ func (app *demo) tables(c *ui.Context) {
 		return fmt.Sprintf("%d checked", checkedCount)
 	}
 
-	section(c, app.note(), "Interactive data table", "Drag the grip handle (or Alt+↑/↓) to reorder rows, drag header dividers to resize columns, check rows, expand details, or filter live.", func() {
+	section(c, app.note(), "Interactive data table", "Drag a grip to reorder rows or a divider to resize columns.", func() {
 		ui.Column().Style(sty.Gap(10), sty.Width(sty.Fill)).Children(func() {
 			ui.Row().Style(sty.Wrap(true), sty.Gap(10), sty.Align(sty.Center)).Children(func() {
 				app.field(c, app.tableFilter,
@@ -4361,10 +4496,12 @@ func (app *demo) tables(c *ui.Context) {
 					input.SM,
 				).Style(sty.Width(240))
 				ui.Text(checkedCount).Style(sty.FontSize(12), sty.TextColor(app.note()))
+				app.highlightPicker(c)
 			})
 			var grid table.Table
 			grid = table.New(cols, rows,
 				table.Selected(app.tableRow),
+				table.Highlight(app.highlight),
 				table.Checked(app.tableChecked),
 				table.SortBy(app.tableSortCol, app.tableSortAsc),
 				table.OnSort(func(col int, asc bool) {
@@ -4484,7 +4621,7 @@ func (app *demo) listboxPage(c *ui.Context) {
 					input.Clearable(true),
 					input.Pill(true),
 				).Style(sty.Width(240))
-				tabOpts := append([]tabs.Option{tabs.SM}, app.tabOptions()...)
+				tabOpts := append([]tabs.Option{tabs.SM}, app.baseTabOptions()...)
 				tabs.New(app.listboxSize, []tabs.Item{
 					{Label: "SM"}, {Label: "MD"}, {Label: "LG"},
 				}, tabOpts...)
@@ -4535,9 +4672,10 @@ func (app *demo) listboxPage(c *ui.Context) {
 			idx := i
 			mini[i].Trailing = func() {
 
-				if idx == 0 {
+				switch idx {
+				case 0:
 					badge.New("IPLC", append(app.badgeOptions(), badge.SM, badge.Success)...)
-				} else if idx == 1 {
+				case 1:
 					badge.New("2x", append(app.badgeOptions(), badge.SM, badge.Warning)...)
 				}
 				ui.DynamicOn(isFav.Get, func(active bool) {
@@ -4678,25 +4816,27 @@ func (app *demo) empties(c *ui.Context) {
 
 func (app *demo) paginations(c *ui.Context) {
 	faceOpt := app.paginationFace()
+	highlight := pagination.Highlight(app.highlight)
 	section(c, app.note(), "Ellipsis & interactive paging", "Smart collapsing for larger page counts with live page readout.", func() {
 		ui.Column().Style(sty.Gap(10), sty.Align(sty.Start)).Children(func() {
-			pagination.New(app.pageNum, 16, pagination.MD, faceOpt)
+			app.highlightPicker(c)
+			pagination.New(app.pageNum, 16, pagination.MD, faceOpt, highlight)
 			ui.Text(func() string { return fmt.Sprintf("Showing page %d of 16", app.pageNum.Get()) }).Style(sty.FontSize(12.5), sty.TextColor(app.note()))
 		})
 	})
 
 	section(c, app.note(), "Sizes", "Small, medium and large glass pagination bars.", func() {
 		ui.Column().Style(sty.Gap(10), sty.Align(sty.Start)).Children(func() {
-			pagination.New(app.pageCompact, 7, pagination.SM, faceOpt)
-			pagination.New(app.pageCompact, 7, pagination.MD, faceOpt)
-			pagination.New(app.pageCompact, 7, pagination.LG, faceOpt)
+			pagination.New(app.pageCompact, 7, pagination.SM, faceOpt, highlight)
+			pagination.New(app.pageCompact, 7, pagination.MD, faceOpt, highlight)
+			pagination.New(app.pageCompact, 7, pagination.LG, faceOpt, highlight)
 		})
 	})
 
 	section(c, app.note(), "Pill & rounded shapes", "Pill(true) is the default capsule bar; Pill(false) switches to concentric rounded rectangles.", func() {
 		ui.Column().Style(sty.Gap(10), sty.Align(sty.Start)).Children(func() {
-			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(true), faceOpt)
-			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(false), faceOpt)
+			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(true), faceOpt, highlight)
+			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(false), faceOpt, highlight)
 		})
 	})
 }

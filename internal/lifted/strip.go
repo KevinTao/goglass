@@ -124,10 +124,10 @@ func (s *Strip) AnimateAt(now time.Time, p *Pane, host ui.Element, rows []ui.Ele
 			// Use half-width and full height so both centered (Floating) and
 			// edge-docked (Top/Bottom) scale origins stay within 0.02 physical px.
 			radiusPx := math.Hypot(float64(lb.W)/2, float64(lb.H)) * scale
-			s.Feedback.LiftReturn = motion.TrayReturn(motion.BarLiftBack, radiusPx)
+			s.LiftReturn = motion.TrayReturn(motion.BarLiftBack, radiusPx)
 		}
 	}
-	s.Feedback.Update(p, host, rows, !reduce && (held || pulse), !reduce && open, motion.StripScale)
+	s.Update(p, host, rows, !reduce && (held || pulse), !reduce && open, motion.StripScale)
 	return s.Moving() || !reduce && (waiting || pulse)
 }
 
@@ -136,7 +136,7 @@ type highlight struct {
 	tracking  bool
 }
 
-// Label groups the icon, text and badge on one cached layer, so magnification
+// Label groups the icon, text and badge under one transform, so magnification
 // changes neither the hit target nor the coordinates of a captured drag.
 func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled func() bool, active, stacked bool, gap float32, content func()) {
 	pose := ui.NewSignal(highlight{ink: motion.Bool(active)})
@@ -161,9 +161,13 @@ func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled fun
 			return 1 + pose.Get().zoom
 		}))
 		if stacked {
+			// A cached column can retain a clipped icon when it first paints
+			// across a scroll boundary. Keep the icon and caption live.
 			group.Style(sty.Direction(sty.Vertical))
+		} else {
+			group.Cache()
 		}
-		group.Cache().Children(content)
+		group.Children(content)
 	})
 }
 
@@ -196,19 +200,20 @@ func coverage(row, pane ui.Rect) float32 {
 // StripBox is shared by the underlay, the refractive overlay and the labels.
 // A lifted pane is already wide, so reserve less horizontal stretch for speed.
 func StripBox(bar ui.Rect, rows []ui.Rect, base ui.Rect, stretch, bloom, glass float32, held bool) ui.Rect {
-	grow := 2 * min(max(6, base.H*.2), 9) * bloom
+	grow := 2 * min(max(9, base.H*.32), 14) * bloom
 	w, h := motion.StretchSize(base.W+grow, base.H+grow, stretch*(1-.4*motion.Clamp01(bloom)))
 	center := base.X + base.W/2
+	edgeSlip := float32(6) * motion.Clamp01(glass)
 	if len(rows) > 0 {
 		first, last := rows[0], rows[len(rows)-1]
 		a, b := first.X+first.W/2, last.X+last.W/2
-		center = min(max(center, min(a, b)), max(a, b))
+		center = min(max(center, min(a, b)-edgeSlip), max(a, b)+edgeSlip)
 	}
 	box := ui.Rect{X: bar.X + center - w/2, Y: bar.Y + base.Y + (base.H-h)/2, W: w, H: h}
 	// Let the remaining lift subside at the end stops. Clamping the full
 	// width on pointer-up would kick the lens inward for one frame.
 	if !held && bar.W > 0 {
-		overhang := max(0, (w-base.W)/2) * motion.Clamp01(glass)
+		overhang := max(0, (w-base.W)/2)*motion.Clamp01(glass) + edgeSlip
 		box.W = min(w, bar.W+2*overhang)
 		box.X = min(max(box.X, bar.X-overhang), bar.X+bar.W+overhang-box.W)
 	}

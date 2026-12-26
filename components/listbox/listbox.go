@@ -679,6 +679,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			}
 		}
 
+		// A jump over disabled rows can land outside the virtual window.
+		cells := make(map[int]ui.Element)
+		pendingFocus := -1
+		var reveal func(vi int)
 		buildCell := func(vi, orig int) {
 			item := st.items.Peek()[orig]
 			isSelected := func() bool { return selected != nil && selected.Get() == orig }
@@ -762,11 +766,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 					drawCheckSlot(m.checkSize, sel, readTheme, accentFor)
 				}
 
-				if item.Leading != nil {
+				switch {
+				case item.Leading != nil:
 					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
 						item.Leading()
 					})
-				} else if item.Icon != nil {
+				case item.Icon != nil:
 					if item.RawIcon {
 						ui.Image(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0)).Role(ui.RoleNone)
 					} else {
@@ -782,7 +787,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						}
 						ui.Icon(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.TextColor(ic), sty.Shrink(0))
 					}
-				} else if item.Badge != "" {
+				case item.Badge != "":
 					ui.Text(item.Badge).Style(sty.FontSize(m.badgeSize), sty.Shrink(0)).Role(ui.RoleNone)
 				}
 
@@ -832,12 +837,33 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 
 			// Click and 2D keyboard arrow navigation.
 			if !item.Disabled {
+				cells[orig] = cell
+				ui.OnCleanup(func() {
+					if cells[orig] == cell {
+						delete(cells, orig)
+					}
+				})
+				if pendingFocus == orig {
+					pendingFocus = -1
+					cell.Focus()
+				}
 				cell.OnClick(func() { selectIndex(orig) })
 				move := func(step int) func() {
 					return func() {
 						v := view.Peek()
-						if next, ok := navTarget(step, vi, len(v.indexes), func(i int) int { return v.indexes[i] }, v.items); ok {
-							selectIndex(next)
+						for next := vi + step; next >= 0 && next < len(v.indexes); next += step {
+							target := v.indexes[next]
+							if v.items[target].Disabled {
+								continue
+							}
+							pendingFocus = target
+							reveal(next)
+							if el := cells[target]; el.Valid() {
+								pendingFocus = -1
+								el.Focus()
+							}
+							selectIndex(target)
+							return
 						}
 					}
 				}
@@ -873,6 +899,30 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			}
 			return result
 		}, slices.Equal[[]geometry])
+		reveal = func(vi int) {
+			if ui.Untrack(cfg.getMaxHeight) <= 0 {
+				return
+			}
+			v := view.Peek()
+			for i, sec := range v.sections {
+				if vi >= sec.end {
+					continue
+				}
+				g := layout.Peek()[i]
+				top := g.top + float32((vi-sec.start)/columns.Peek())*g.stride
+				var inset float32
+				if v.hasHeaders {
+					offset := ui.Untrack(cfg.getSectionHeaderOffset)
+					top += offset
+					if cfg.stickyHeaders && sec.title != "" {
+						inset = offset + ui.Untrack(cfg.getSectionHeaderH)
+					}
+				}
+				y := max(st.scroll.Y(), top+ui.Untrack(rowHFunc)-ui.Untrack(viewHFunc))
+				st.scroll.ScrollTo(0, max(0, min(top-inset, y)))
+				return
+			}
+		}
 		buildSections := func() {
 			hdrRadiusFor := func(t theme.Theme) float32 {
 				if cfg.pill {
@@ -1308,17 +1358,6 @@ func itemMatches(it Item, query string) bool {
 		return true
 	}
 	return false
-}
-
-func navTarget(step, vi, visibleCount int, originalIndex func(int) int, items []Item) (int, bool) {
-	next := vi + step
-	for next >= 0 && next < visibleCount {
-		if index := originalIndex(next); !items[index].Disabled {
-			return index, true
-		}
-		next += step
-	}
-	return -1, false
 }
 
 func pruneSeenIDs(st *listboxState, items []Item) {

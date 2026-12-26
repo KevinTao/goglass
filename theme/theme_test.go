@@ -14,10 +14,10 @@ func TestAppearances(t *testing.T) {
 		t.Fatalf("Light().Dark = %v, Dark().Dark = %v", l.Dark, d.Dark)
 	}
 	// Daylight is a pale page with ink on it; the dark theme turns them over.
-	if !(l.Background.R > l.Foreground.R) {
+	if l.Background.R <= l.Foreground.R {
 		t.Errorf("light page %v is not paler than its ink %v", l.Background, l.Foreground)
 	}
-	if !(d.Background.R < d.Foreground.R) {
+	if d.Background.R >= d.Foreground.R {
 		t.Errorf("dark page %v is not darker than its ink %v", d.Background, d.Foreground)
 	}
 	// Clear glass is 55% white in daylight and 10% in the dark; the ink is a
@@ -182,7 +182,7 @@ func TestProgressColor(t *testing.T) {
 		if p.A != 255 {
 			t.Errorf("%s: progress color is %v; want it opaque", name, p)
 		}
-		if !(p.B > p.G && p.G > p.R) {
+		if p.B <= p.G || p.G <= p.R {
 			t.Errorf("%s: progress color %v is not azure: want blue over green over red", name, p)
 		}
 		if p == tk.Primary {

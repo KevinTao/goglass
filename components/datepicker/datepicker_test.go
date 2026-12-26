@@ -134,3 +134,30 @@ func TestDisableOpenPickerBlocksCommit(t *testing.T) {
 		t.Fatalf("disabled picker changed date to %v", value.Peek())
 	}
 }
+
+func TestExternalDateWhileOpen(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2025, 1, d, 0, 0, 0, 0, time.UTC) }
+	v := ui.NewSignal(day(1))
+	tt := ui.NewTesterWith(func() { datepicker.New(v, datepicker.Name("Date")) }, 410, 430, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.SetLocale("en-US")
+	if err := tt.Click("Date"); err != nil {
+		t.Fatal(err)
+	}
+	v.Set(day(2))
+	tt.Frame()
+	a, ok := tt.AccessByRole(ui.RoleButton, dayLabel(day(1)))
+	if !ok {
+		t.Fatal("missing date")
+	}
+	if a.Checked {
+		t.Error("old day still checked")
+	}
+	if current, ok := tt.AccessByRole(ui.RoleButton, dayLabel(day(2))); !ok || !current.Checked {
+		t.Error("new day not checked")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if v.Peek() != day(2) {
+		t.Errorf("new date overwritten: %v", v.Peek())
+	}
+}

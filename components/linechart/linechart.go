@@ -339,7 +339,8 @@ func OnHover(fn func(index int)) Option {
 }
 
 // OnPointClick runs fn when the user clicks on the plot area, reporting the
-// closest visible series index, X index, and value.
+// closest visible series index, X index, and value. Plot margins are ignored.
+// Keyboard activation without a hover uses the first X index.
 func OnPointClick(fn func(seriesIdx, pointIdx int, value float64)) Option {
 	return optionFunc(func(cfg *config) { cfg.onPointClick = fn })
 }
@@ -811,7 +812,7 @@ func New(series []Series, opts ...Option) Chart {
 							if bounds.W > padLeft+padRight && bounds.H > padTop+padBottom {
 								plotW := bounds.W - padLeft - padRight
 								relX := px - padLeft
-								if relX >= -12 && relX <= plotW+12 && py >= 0 && py <= bounds.H {
+								if relX >= 0 && relX <= plotW && py >= padTop && py <= bounds.H-padBottom {
 									pointerOver = true
 									hoverPY = py
 									if pointCount == 1 {
@@ -851,11 +852,10 @@ func New(series []Series, opts ...Option) Chart {
 								cfg.onHover(hoveredIdx)
 							}
 						}
-					}, func() {
+					}, func(fromPointer bool) {
 						hoveredIdx := ch.hoveredIndex.Peek()
 						clickIdx := hoveredIdx
-						if clickIdx < 0 && pointCount > 0 {
-							// Keyboard activation or click outside mapped region falls back to 0.
+						if !fromPointer && clickIdx < 0 && pointCount > 0 {
 							clickIdx = 0
 						}
 						if clickIdx >= 0 {
@@ -1375,7 +1375,7 @@ func drawMarker(p *ui.Painter, x, y, r float32, c sty.Color, hollow bool, t them
 	var circle ui.Path
 	circle.Circle(x, y, r)
 	if hollow {
-		core := t.Background
+		var core sty.Color
 		if t.Dark {
 			core = t.Card.Alpha(1)
 		} else {

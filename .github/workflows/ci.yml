@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
   push:
     branches: [main]
     tags: ["v*"]
@@ -22,5 +25,14 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Check extreme chart angles with a short timeout
+        run: go test -count=1 -timeout=10s -run '^TestLargeStartAngleHitTest$' ./components/piechart
+
       - name: Test
+        env:
+          GOGLASS_RENDER_MATRIX: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: go test -count=1 ./...
+
+      - name: Race detector
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: go test -race -timeout=30m -count=1 ./...

@@ -85,7 +85,8 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		restRefractReason = "short-side cap (28%)"
 	}
 
-	if m.lift > 0 {
+	switch {
+	case m.lift > 0:
 		res.Lifted = true
 		lift := m.lift
 
@@ -108,7 +109,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		res.BezelLimit = bezelReason
 		res.Refraction = restRefract + (liftedRefract-restRefract)*lift
 		res.RefractionLimit = refractReason
-	} else if m.Magnify > 1.001 {
+	case m.Magnify > 1.001:
 		// Magnification alone is not a lift animation. Keep explicit optics.
 		res.Lifted = true
 		res.Bezel, res.BezelLimit = m.Bezel, "requested"
@@ -125,7 +126,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		if cap := max(1, 0.22*shortSide); res.Refraction > cap {
 			res.Refraction, res.RefractionLimit = cap, "lifted cap (22% short side)"
 		}
-	} else {
+	default:
 		res.Bezel, res.BezelLimit = restBezel, restBezelReason
 		res.Refraction, res.RefractionLimit = restRefract, restRefractReason
 	}
@@ -137,7 +138,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		tone.ShadowLift = (tone.ShadowLift + (clearTone.ShadowLift-tone.ShadowLift)*m.lift) * keep
 		tone.Rolloff = (tone.Rolloff + (clearTone.Rolloff-tone.Rolloff)*m.lift) * keep
 		tone.TintWeight = (tone.TintWeight + (clearTone.TintWeight-tone.TintWeight)*m.lift) * keep
-		tone.Body = tone.Body + (clearTone.Body-tone.Body)*m.lift
+		tone.Body += (clearTone.Body - tone.Body) * m.lift
 	}
 	res.tone = tone
 

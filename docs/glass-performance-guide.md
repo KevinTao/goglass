@@ -54,7 +54,7 @@ Materials and configurations are ranked from lowest to highest GPU cost:
 - Keep **total visible backdrop-sampling surfaces ≤ 8–12**. Beyond that threshold, demote secondary containers to `Solid` or zero-blur themes.
 
 ### 2. Always Pair Large Lists & Photo Grids with Virtualization + Zero-Blur Cards
-For large collections in `listbox` or `table`, combine `MaxHeight` virtualization, `Highlight(false)`, and `photocard.Solid(true)` (`Solid` PhotoCards draw both body and corner badges with zero `glass.Blur` passes, and `listbox` automatically tightens overscan for tall rows via `overscanForRow`):
+For large collections in `listbox`, combine `MaxHeight` virtualization, `listbox.Highlight(false)`, and `photocard.Solid(true)` (`Solid` PhotoCards draw both body and corner badges with zero `glass.Blur` passes, and `listbox` automatically tightens overscan for tall rows via `overscanForRow`):
 
 ```go
 // ✅ Recommended: 60–120 fps scrollable photo grid
@@ -76,6 +76,15 @@ photocard.New(img,
 ```
 
 ### 3. Avoid Glass-on-Glass by Using Lightweight Inner Variants
+
+The default frosted, Liquid and Lens skins of `tabs` and `segmented` keep glass on the tray. At rest the indicator uses a single flat fill, including any segment tint. A temporary lens can rise above the labels on hold, drag or a tap to another item. Solid and custom `LiquidWith` materials keep their own rendering paths.
+
+For a glass selection at rest, use `tabs.Highlight(tabs.Glass)` or `segmented.Highlight(segmented.Glass)`. This can add a backdrop read. Prefer Flat on scrolling content. High contrast and reduced transparency override either explicit mode with an opaque fill.
+
+For `table`, use `MaxHeight` with `FixedRowHeight` for simple uniform rows. Choose `table.Highlight(table.Flat)` to draw the selected row with one tint fill. Glass can sample the full row width. On Liquid and Lens, Sidebar and Pagination also default to Flat. Opt into a glass selection with `sidebar.Highlight(sidebar.Glass)` or `pagination.Highlight(pagination.Glass)`.
+
+Use `slider.Highlight(slider.Flat)` and `toggle.Highlight(toggle.Flat)` to skip the resting knob material. A thin outline and contact shadow keep both endpoints visible. The track and progress fill still use their own materials. Glass enables the resting knob material.
+
 Inside an already-glassy container (`card`, `dialog`, `popover`, `sidebar`), prefer child controls that do not add extra backdrop passes:
 - Use `button.Ghost`, `button.Link`, `button.Destructive` (none allocate `glass.Blur`), or default `Solid`;
 - Use `separator` (0.5 DIP hairline) instead of nested bordered cards;

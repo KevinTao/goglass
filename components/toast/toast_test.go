@@ -70,3 +70,24 @@ func TestPill(t *testing.T) {
 		}
 	}
 }
+
+func TestPushingAnotherToastPreservesDeadline(t *testing.T) {
+	for _, action := range []bool{true, false} {
+		var stack toast.Stack
+		item := toast.Item{Title: "First", Duration: time.Second}
+		if action {
+			item.ActionLabel = "Undo"
+			item.OnAction = func() {}
+		}
+		stack.Push(item)
+		tt := ui.NewTester(func() { toast.Show(&stack) }, 550, 350)
+		defer tt.Close()
+		tt.Advance(750 * time.Millisecond)
+		stack.Push(toast.Item{Title: "Second", Duration: -1})
+		tt.Frame()
+		tt.Advance(600 * time.Millisecond)
+		if stack.Len() != 1 {
+			t.Errorf("action=%v after 1.35s len=%v texts=%v", action, stack.Len(), tt.Texts())
+		}
+	}
+}

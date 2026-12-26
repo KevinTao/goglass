@@ -324,7 +324,9 @@ func TestDisabledItemAndControl(t *testing.T) {
 	if a, ok := tt.AccessByRole(ui.RoleRadio, "TUN"); !ok || !a.Disabled {
 		t.Fatalf("expected disabled TUN radio, got %+v", a)
 	}
-	tt.Click("TUN")
+	if err := tt.Click("TUN"); err != nil {
+		t.Fatal(err)
+	}
 	if calls != 0 {
 		t.Errorf("clicking disabled item fired OnSelect %d times", calls)
 	}

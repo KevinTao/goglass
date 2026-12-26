@@ -162,3 +162,42 @@ func TestReactiveEditsKeepTableCellsMounted(t *testing.T) {
 		t.Fatalf("sort=%d, mounted %d cells, want sort 0 and %d cells", sortCol.Peek(), calls, len(rows))
 	}
 }
+
+// Include rasterization in both cases. The selected row stays in the viewport
+// while four rows scroll in and out, so both runs paint the same cells.
+func BenchmarkWideTableHighlight(b *testing.B) {
+	rows := make([]table.Row, 5000)
+	for i := range rows {
+		rows[i] = table.Row{Cells: []string{"Server", "Ready", "Average", "West", "Running", "15 ms"}}
+	}
+	cols := make([]table.Column, 6)
+	for i := range cols {
+		cols[i].Title = "Column"
+	}
+	for _, mode := range []table.HighlightMode{table.Flat, table.Glass} {
+		b.Run(string(mode), func(b *testing.B) {
+			selected := ui.NewSignal(6)
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+					table.New(cols, rows, table.Selected(selected), table.MaxHeight(360),
+						table.FixedRowHeight(40), table.Lens(true), table.Highlight(mode))
+				})
+			}, 1440, 440)
+			defer tt.Close()
+			tt.SetScale(1)
+			tt.Advance(time.Second)
+			tt.Image()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for n := range b.N {
+				dy := float32(40)
+				if n%8 >= 4 {
+					dy = -40
+				}
+				tt.Scroll(ui.Point{X: 250, Y: 280}, 0, dy)
+				tt.Frame()
+				tt.Image()
+			}
+		})
+	}
+}

@@ -497,7 +497,8 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 		return ui.Rect{X: r.X + hairline, Y: r.Y + hairline,
 			W: max(r.W-2*hairline, 0), H: max(r.H-2*hairline, 0)}
 	}
-	if cfg.skin == skinCustom || cfg.skinFunc != nil {
+	switch {
+	case cfg.skin == skinCustom || cfg.skinFunc != nil:
 		var prevTrig ui.Material
 		type skinTheme struct {
 			t theme.Theme
@@ -509,11 +510,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			trig, _, _ := materials(next.t, cfg)
 			trig = liquid.PreserveInteraction(trig, prevTrig)
 			prevTrig = trig
-			if trig != nil {
+			switch {
+			case trig != nil:
 				el.Material(trig)
-			} else if next.t.ControlBlur > 0 {
+			case next.t.ControlBlur > 0:
 				el.Material(glass.Blur{Radius: next.t.ControlBlur})
-			} else {
+			default:
 				el.Material(nil)
 			}
 			hasTrigMat.Set(trig != nil)
@@ -548,7 +550,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
 		})
-	} else if triggerMat != nil {
+	case triggerMat != nil:
 		el.Material(triggerMat)
 		el.Style(sty.Dynamic(func() sty.Attr { return sty.BorderWidth(readTheme().Hairline) }), sty.BorderColor(border.Get))
 		el.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -557,7 +559,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			gs, gx, gy := light()
 			glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 		})
-	} else {
+	default:
 		ui.Effect(func() {
 			t := readTheme()
 			if t.ControlBlur > 0 {

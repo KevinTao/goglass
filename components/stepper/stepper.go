@@ -12,7 +12,6 @@ package stepper
 import (
 	"math"
 	"strconv"
-	"strings"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -286,8 +285,10 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		sc := motion.PressScale(btn, .9)
 		btn.Children(func() { ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.Scale(sc.Get)) })
 		btn.OnClick(func() {
-			next := clamp(roundToStep(cur()+float64(delta)*cfg.step, cfg.step), lo, hi)
-			if math.Abs(next-cur()) <= 1e-12 {
+			v := cur()
+			places := max(values.Precision(v), values.Precision(cfg.step))
+			next := clamp(values.RoundDecimal(v+float64(delta)*cfg.step, places), lo, hi)
+			if next == v {
 				return
 			}
 			value.Set(next)
@@ -298,7 +299,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		})
 	}
 	el.Children(func() {
-		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.isDisabled() || cur() <= lo+1e-9 })
+		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.isDisabled() || cur() <= lo })
 		pop := ui.NewAnimated(1, motion.Toggle)
 		ui.Watch(cur, func(v, prev float64) {
 			if v != prev {
@@ -309,7 +310,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 		ui.Row().Style(sty.MinWidth(valMinW), sty.Padding(0, 10), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
 			ui.Text(func() string { return formatValue(cur(), cfg.step, cfg.format) }).Style(sty.FontSize(fontSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.Scale(pop.Get))
 		})
-		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.isDisabled() || cur() >= hi-1e-9 })
+		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.isDisabled() || cur() >= hi })
 	})
 	return Stepper{Element: el}
 }
@@ -338,28 +339,11 @@ func clamp(v, lo, hi float64) float64 {
 	return v
 }
 
-func roundToStep(v, step float64) float64 {
-	prec := stepPrecision(step)
-	pow := math.Pow10(prec)
-	return math.Round(v*pow) / pow
-}
-
-func stepPrecision(step float64) int {
-	s := strconv.FormatFloat(step, 'f', -1, 64)
-	if idx := strings.IndexByte(s, '.'); idx >= 0 {
-		return len(s) - idx - 1
-	}
-	return 0
-}
-
 func formatValue(v, step float64, custom func(float64) string) string {
 	if custom != nil {
 		return custom(v)
 	}
-	prec := stepPrecision(step)
-	if prec == 0 {
-		return strconv.FormatFloat(v, 'f', 0, 64)
-	}
+	prec := max(values.Precision(v), values.Precision(step))
 	return strconv.FormatFloat(v, 'f', prec, 64)
 }
 

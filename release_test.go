@@ -38,9 +38,24 @@ func TestReleaseGlassSettlesOnce(t *testing.T) {
 }
 
 func testGlassRelease(t *testing.T, th theme.Theme, scale float32) {
-	for name, skin := range map[string]theme.Skin{"Solid": theme.SkinSolid, "Liquid": theme.SkinLiquid, "Lens": theme.SkinLens} {
-		for _, widget := range []string{"tabs", "segmented", "sidebar", "pagination", "slider", "toggle"} {
-			t.Run(widget+"/"+name, func(t *testing.T) {
+	for name, skin := range map[string]theme.Skin{"Frost": theme.SkinDefault, "Solid": theme.SkinSolid, "Liquid": theme.SkinLiquid, "Lens": theme.SkinLens} {
+		for _, tc := range []struct {
+			widget    string
+			highlight theme.HighlightMode
+		}{
+			{"tabs", ""}, {"segmented", ""}, {"sidebar", ""}, {"pagination", ""},
+			{"slider", ""}, {"toggle", ""},
+			{"slider", theme.HighlightGlass}, {"toggle", theme.HighlightGlass},
+		} {
+			widget := tc.widget
+			if skin == theme.SkinDefault && widget != "tabs" && widget != "segmented" {
+				continue
+			}
+			testName := widget + "/" + name
+			if tc.highlight == theme.HighlightGlass {
+				testName += "Glass"
+			}
+			t.Run(testName, func(t *testing.T) {
 				index := 0
 				if widget == "pagination" {
 					index = 1
@@ -66,10 +81,10 @@ func testGlassRelease(t *testing.T, th theme.Theme, scale float32) {
 							pagination.New(selected, 3, pagination.Skin(skin))
 						case "toggle":
 							role, first, last = ui.RoleSwitch, "Power", "Power"
-							toggle.New(on, toggle.Label(first), toggle.Skin(skin))
+							toggle.New(on, toggle.Label(first), toggle.Skin(skin), toggle.Highlight(tc.highlight))
 						case "slider":
 							role, first, last = ui.RoleSlider, "Volume", "Volume"
-							slider.New(value, 0, 1, slider.Label(first), slider.Skin(skin)).Style(sty.Width(164))
+							slider.New(value, 0, 1, slider.Label(first), slider.Skin(skin), slider.Highlight(tc.highlight)).Style(sty.Width(164))
 						}
 					})
 				}, 240, 150)
@@ -85,9 +100,10 @@ func testGlassRelease(t *testing.T, th theme.Theme, scale float32) {
 					return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
 				}
 				start, end := point(first), point(last)
-				if widget == "slider" {
+				switch widget {
+				case "slider":
 					start.X -= 36
-				} else if widget == "toggle" {
+				case "toggle":
 					start.X -= 11
 					end.X += 11
 				}
@@ -98,7 +114,7 @@ func testGlassRelease(t *testing.T, th theme.Theme, scale float32) {
 				tt.Release(end)
 				end.X *= scale
 				end.Y *= scale
-				// Start after the 150 ms optical fade, while the elastic
+				// Sample the tail of the optical fade while the elastic
 				// geometry is still moving. Tester.Frame advances 16 ms.
 				const firstFrame = 12
 				var prev []byte

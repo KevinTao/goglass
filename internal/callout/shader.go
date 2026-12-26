@@ -35,11 +35,12 @@ func paintShader(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts Surface
 	if mat.Style == liquid.Clear {
 		blur = 0
 	}
-	if opts.Skin == SkinSolid {
+	switch opts.Skin {
+	case SkinSolid:
 		blur = t.Blur
 		refraction = 0
 		bezel = min(8, max(2, 0.14*shortSide))
-	} else if opts.Skin == SkinLiquid {
+	case SkinLiquid:
 		blur = 18
 		refraction = min(refraction, 16)
 	}

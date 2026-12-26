@@ -65,3 +65,19 @@ func TestIntFloat32ListSkin(t *testing.T) {
 		t.Fatalf("BoolSkin(true) = %v, want SkinLiquid", got)
 	}
 }
+
+func TestSnapStep(t *testing.T) {
+	for _, tc := range []struct{ v, lo, hi, step, want float64 }{
+		{0.3, 0, 0.3, 0.1, 0.3},
+		{0.29999999999, 0, 0.29999999999, 0.1, 0.2},
+		{1, 0, 1, .3, .9},
+		{.75, .5, 5.5, 1, .5},
+		{1.1, .5, 5.5, 1, 1.5},
+		{-.1, -.3, .3, .1, -.1},
+		{3e-16, 0, 3e-16, 1e-16, 3e-16},
+	} {
+		if got := SnapStep(tc.v, tc.lo, tc.hi, tc.step); got != tc.want {
+			t.Errorf("SnapStep(%g, %g, %g, %g) = %g, want %g", tc.v, tc.lo, tc.hi, tc.step, got, tc.want)
+		}
+	}
+}

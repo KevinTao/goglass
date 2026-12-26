@@ -27,8 +27,8 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -716,12 +716,13 @@ func (b *Button) build(m metrics) {
 			return rawHover.Get() && resolvedFeedback.Get().Hover != feedback.None
 		})
 	}
-	if b.cfg.skinFunc != nil {
+	switch {
+	case b.cfg.skinFunc != nil:
 		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
-	} else if b.cfg.skin == skinSolid {
+	case b.cfg.skin == skinSolid:
 		b.paintSolid(readTheme, hover, focused, a, getGlow, &opts)
 		opts.NoGrow = b.cfg.pressScale < 1
-	} else {
+	default:
 		opts.NoGrow = b.paintLiquid(readTheme, hover, getGlow)
 	}
 	el.Children(func() { b.content(m, hover) })

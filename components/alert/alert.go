@@ -227,11 +227,12 @@ func New[V ui.StringValue](title V, opts ...Option) Alert {
 		t := readTheme()
 		sk := cfg.resolveSkin()
 		accent, _ := variantStyle(t, cfg.variant)
-		if sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil) {
+		switch {
+		case sk == skinLiquid || sk == skinLens || (sk == skinCustom && cfg.face != nil):
 			el.Material(materialFor(cfg, sk, accent))
-		} else if t.ControlBlur > 0 {
+		case t.ControlBlur > 0:
 			el.Material(glass.Blur{Radius: t.ControlBlur})
-		} else {
+		default:
 			el.Material(nil)
 		}
 		el.Repaint()

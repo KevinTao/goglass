@@ -48,19 +48,6 @@ func absInt(v int) int {
 	return v
 }
 
-// dockSamples returns the pixels a docked bar's fusion is read from: the tray
-// just under the border, the corner on the border, the wing beside the bar, and
-// the page past the wing's corner radius.
-func dockSamples(tt *ui.Tester, side tabs.Side, b ui.Rect) (tray, corner, wing, past color.RGBA) {
-	edge, depth := b.Y, float32(1)
-	if side == tabs.Bottom {
-		edge, depth = b.Y+b.H, -1
-	}
-	inside := edge + depth*2 // two DIPs in, clear of the edge's antialiasing
-	return rgb(tt, b.X+8, inside), rgb(tt, b.X+1, inside),
-		rgb(tt, b.X-2, inside), rgb(tt, b.X-4, edge+depth*20)
-}
-
 // TestFloatingBarKeepsItsRoundedCorners checks that nothing fuses when the bar
 // is not docked: its corners are rounded, so the page shows through them, and
 // nothing spreads beside it.

@@ -4,7 +4,7 @@
 // glass, mygo's glass plugin and goglass's own Liquid Glass.
 //
 //	go run .              # the window
-//	go run . -shot shots  # PNG snapshots, without a window
+//	go run . -shot shots  # JPEG snapshots, without a window
 package main
 
 import (
@@ -29,7 +29,7 @@ const (
 )
 
 func main() {
-	shot := flag.String("shot", "", "write PNG snapshots of the gallery to `dir`, without a window")
+	shot := flag.String("shot", "", "write JPEG snapshots of the gallery to `dir`, without a window")
 	clips := flag.String("clips", "", "write animated WebP motion clips of the gallery to `dir`, without a window")
 	backdrop := flag.String("backdrop", "", "backdrop to start on: mesh, grid, photo or prism (default photo)")
 	skin := flag.String("skin", "", "face to start on: solid, liquid or lens (default solid)")

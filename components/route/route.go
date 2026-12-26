@@ -24,8 +24,8 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -669,11 +669,12 @@ func New(nodes []Node, opts ...Option) Route {
 			}
 			useHScroll := !vertical && len(nodes) >= 3 && (limit == 0 || hasSplit)
 			var container ui.Element
-			if vertical {
+			switch {
+			case vertical:
 				container = ui.Column().Style(sty.Width(sty.Fill), sty.Align(sty.Center))
-			} else if useHScroll {
+			case useHScroll:
 				container = ui.Row().Style(sty.Overflow(sty.ScrollX), sty.Width(sty.Fill), sty.Align(sty.Center))
-			} else {
+			default:
 				container = ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center))
 			}
 
@@ -1070,11 +1071,9 @@ func drawNodeCapsule(
 
 		if !hasGlass || rt {
 			face.Control(p, r, rad, borderW, fill, border, []face.Line{{Y: t.Hairline, C: rim}}, t)
-		} else {
+		} else if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
 			// Subtle accent/status outline over Liquid/Lens glass.
-			if selected || isTerminal || nd.Status == StatusError || nd.Status == StatusWarning || hov > 0.01 {
-				face.Draw(p, r, rad, borderW, sty.Transparent, border, nil, 1)
-			}
+			face.Draw(p, r, rad, borderW, sty.Transparent, border, nil, 1)
 		}
 
 		if gs > 0.004 {
@@ -1186,7 +1185,8 @@ func drawStatusDot(readTheme func() theme.Theme, m metrics, cfg config, kind Kin
 
 		alpha := float32(1)
 		haloAlpha := float32(0)
-		if st == StatusPending {
+		switch st {
+		case StatusPending:
 			if cfg.animated && !p.Preferences().ReduceMotion {
 				p.RepaintNext()
 				phase := float64(p.Now().UnixMilli()%breathPeriodMs) / float64(breathPeriodMs)
@@ -1196,7 +1196,7 @@ func drawStatusDot(readTheme func() theme.Theme, m metrics, cfg config, kind Kin
 			} else {
 				alpha = 0.65
 			}
-		} else if st == StatusActive {
+		case StatusActive:
 			haloAlpha = 0.22
 			if t.Dark {
 				haloAlpha = 0.30

@@ -282,7 +282,7 @@ func (app *demo) showcaseTodayView(c *ui.Context) {
 			})
 			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(8)).Children(func() {
 				for i := range st.days {
-					i := i
+
 					d := st.days[i]
 
 					variant := button.Glass
@@ -504,15 +504,16 @@ func (app *demo) showcasePracticesView(c *ui.Context) {
 									}
 								})
 								ui.Text(item.summary).Style(sty.FontSize(12), sty.TextColor(app.note()))
-								if item.progress > 0 && item.progress < 1 {
+								switch {
+								case item.progress > 0 && item.progress < 1:
 									progress.New(item.progress, append(app.progressOptions(),
 										progress.SM,
 										progress.Tint(sty.Oklch(0.72, 0.14, 58)),
 										progress.Label(item.title+" progress"),
 									)...).Style(sty.Width(sty.Fill))
-								} else if item.progress >= 1 {
+								case item.progress >= 1:
 									badge.New("Completed", append(app.badgeOptions(), badge.Success, badge.Dot(true), badge.SM)...)
-								} else if item.locked {
+								case item.locked:
 									badge.New("Locked", append(app.badgeOptions(), badge.Secondary, badge.SM)...)
 								}
 							})

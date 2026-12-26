@@ -15,6 +15,8 @@
 package form
 
 import (
+	"slices"
+
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -29,7 +31,7 @@ type Form struct {
 	readTheme func() theme.Theme
 	readUI    func() *ui.Theme
 	wide      func() bool
-	invalid   []validationTarget
+	targets   *[]*validationTarget
 }
 
 type validationTarget struct {
@@ -77,15 +79,16 @@ func New(build func(*Form), opts ...Option) Form {
 	readTheme := theme.Track(c)
 	readUI := theme.TrackUI(c)
 	f := Form{
+		targets:   new([]*validationTarget),
 		Element:   ui.Column().Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.Gap(func() float32 { return readUI().Space(4) })).Role(ui.RoleGroup).Label(cfg.name),
 		c:         c,
 		readTheme: readTheme,
 		readUI:    readUI,
 	}
-	size := f.Element.Size()
+	size := f.Size()
 	f.wide = func() bool { return cfg.stackBelow > 0 && size.Get().Width >= cfg.stackBelow }
 	if build != nil {
-		f.Element.Children(func() { build(&f) })
+		f.Children(func() { build(&f) })
 	}
 
 	return f
@@ -194,7 +197,13 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 			if cfg.error != nil {
 				invalid := func() bool { return cfg.error() != "" }
 				control.Invalid(invalid)
-				f.invalid = append(f.invalid, validationTarget{control, invalid})
+				target := &validationTarget{control, invalid}
+				*f.targets = append(*f.targets, target)
+				ui.OnCleanup(func() {
+					if i := slices.Index(*f.targets, target); i >= 0 {
+						*f.targets = slices.Delete(*f.targets, i, i+1)
+					}
+				})
 				ui.Show(invalid, func() {
 					message := ui.Text(cfg.error).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.FontSize(12), sty.TextColor(func() sty.Color { return f.readTheme().Destructive }))
 					control.ErrorMessage(message)
@@ -209,7 +218,10 @@ func (f *Form) Field(label string, build func() ui.Element, opts ...FieldOption)
 // FocusFirstInvalid focuses the first enabled field with an error in build
 // order and scrolls it into view. Call it after a failed submission. Returns false if no field can take focus.
 func (f Form) FocusFirstInvalid() bool {
-	for _, field := range f.invalid {
+	if f.targets == nil {
+		return false
+	}
+	for _, field := range *f.targets {
 		if field.Valid() && field.invalid() {
 			field.Focus()
 			if field.Focused() {

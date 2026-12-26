@@ -60,7 +60,7 @@ func (app *demo) sidebarRail(c *ui.Context) {
 		case skinLiquid:
 			opts = append(opts, sidebar.Liquid(true))
 		case skinLens:
-			opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace))
+			opts = append(opts, sidebar.LiquidWith(app.sidebarLensFace), sidebar.Highlight(sidebar.Flat))
 		}
 	}
 	// The sidebar selects a row in display order. The page ID is shared by

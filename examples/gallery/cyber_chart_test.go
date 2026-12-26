@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"image/png"
 	"os"
 	"strings"
@@ -48,8 +49,7 @@ func TestCyberLineChartInGlassLab(t *testing.T) {
 			t.Fatalf("create snapshot: %v", err)
 		}
 		if err := png.Encode(f, img); err != nil {
-			f.Close()
-			t.Fatalf("encode snapshot: %v", err)
+			t.Fatalf("encode snapshot: %v", errors.Join(err, f.Close()))
 		}
 		if err := f.Close(); err != nil {
 			t.Fatalf("close snapshot: %v", err)

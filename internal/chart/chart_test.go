@@ -60,7 +60,7 @@ func TestFormatNumber(t *testing.T) {
 		want string
 	}{
 		{0, "0"},
-		{-0.0, "0"},
+		{math.Copysign(0, -1), "0"},
 		{42, "42"},
 		{12.5, "12.5"},
 		{12500, "12.5k"},

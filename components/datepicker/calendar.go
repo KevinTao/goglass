@@ -60,14 +60,18 @@ func moveMonth(day time.Time, delta int) time.Time {
 	return month.AddDate(0, 0, min(day.Day(), monthEnd(month).Day())-1)
 }
 
-func buildCalendar(c *ui.Context, selected time.Time, limits bounds, loc *time.Location, choose func(time.Time)) {
+func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, loc *time.Location, choose func(time.Time)) {
 	readTheme := theme.Track(c)
 	grid := ui.Column().Style(sty.Width(sty.Fill), sty.Gap(2)).Role(ui.RoleGrid).Focusable().AutoFocus()
-	startDay := selected
-	if startDay.IsZero() {
-		startDay = civilDay(c.Now(), loc)
-	}
-	current := ui.NewSignal(limits.clamp(startDay))
+	// A new committed day supersedes the browsing cursor. A time change
+	// within the same civil day leaves the current preview intact.
+	current := ui.NewSignal(time.Time{})
+	ui.Watch(selected.Get, func(day, _ time.Time) {
+		if day.IsZero() {
+			day = civilDay(c.Now(), loc)
+		}
+		current.Set(limits.clamp(day))
+	})
 	grid.OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Mods != 0 {
 			return false
@@ -138,9 +142,9 @@ func buildCalendar(c *ui.Context, selected time.Time, limits bounds, loc *time.L
 						_, exists := localDay(day, loc)
 						enabled := exists && limits.contains(day)
 						cell := ui.Box().Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0), sty.Height(28), sty.Align(sty.Center), sty.Justify(sty.Center)).KeepFocus().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).Role(ui.RoleButton).Label(formatDate(c, day, "yMMMMd")).
-							Checked(day.Equal(selected)).Disabled(!enabled)
+							Checked(func() bool { return day.Equal(selected.Get()) }).Disabled(!enabled)
 						hovered := ui.NewSignal(false)
-						if enabled && !day.Equal(selected) {
+						if enabled {
 							cell.OnHover(hovered.Set)
 						}
 						cell.Style(sty.Background(func() sty.Color {
@@ -148,7 +152,7 @@ func buildCalendar(c *ui.Context, selected time.Time, limits bounds, loc *time.L
 							if !enabled {
 								return sty.Transparent
 							}
-							if day.Equal(selected) {
+							if day.Equal(selected.Get()) {
 								return t.Primary
 							}
 							if hovered.Get() || current.Get().Equal(day) {
@@ -174,7 +178,7 @@ func buildCalendar(c *ui.Context, selected time.Time, limits bounds, loc *time.L
 								switch {
 								case !enabled:
 									return t.MutedText.Alpha(.5)
-								case day.Equal(selected):
+								case day.Equal(selected.Get()):
 									return t.PrimaryText
 								case day.Month() != month.Month():
 									return t.MutedText

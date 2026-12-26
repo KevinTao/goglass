@@ -63,3 +63,30 @@ func TestFaces(t *testing.T) {
 		})
 	}
 }
+
+func TestMaxLengthPreservesUnselectedSuffix(t *testing.T) {
+	v := ui.NewSignal("ABCD")
+	changed := ""
+	tt := ui.NewTester(func() {
+		textarea.New(v, textarea.Name("Notes"), textarea.MaxLength(4), textarea.OnChange(func(s string) { changed = s })).Style(sty.Width(260))
+	}, 340, 180)
+	defer tt.Close()
+	if err := tt.Focus("Notes"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Type("X")
+	tt.Frame()
+	if v.Peek() != "ABCD" || changed != "" {
+		t.Errorf("full field insertion dropped existing text, got=%q callback=%q", v.Peek(), changed)
+	}
+	tt.Key(0, ui.KeyHome)
+	tt.Key(ui.Shift, ui.KeyRight)
+	tt.Key(ui.Shift, ui.KeyRight)
+	tt.SetClipboard("你🙂好")
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if v.Peek() != "你🙂CD" || changed != v.Peek() {
+		t.Fatalf("replacement=%q, callback=%q", v.Peek(), changed)
+	}
+}

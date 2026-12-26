@@ -347,7 +347,9 @@ func TestTooltipFollowsSignal(t *testing.T) {
 	for _, s := range []string{"One", "Two"} {
 		message.Set(s)
 		tt.Frame()
-		tt.Hover("Quota")
+		if err := tt.Hover("Quota"); err != nil {
+			t.Fatal(err)
+		}
 		tt.Advance(time.Second)
 		if !tt.HasText("Remaining " + s) {
 			t.Fatalf("tooltip for %q missing in %v", s, tt.Texts())

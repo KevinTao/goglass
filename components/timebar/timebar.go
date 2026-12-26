@@ -466,7 +466,6 @@ type state struct {
 	swell       float32 // how far the wave around the pointer stands, 1 on it, 0 once it goes
 	spread      float32 // how far the marks spread toward the ends while the pointer is on them
 	anchor      float32 // last pointer position along the rail, kept across leave so spread settles smoothly
-	shown       float32 // how far the rail has faded in, for AutoHide
 	idleAt      time.Time
 	lastScroll  float32
 	haveScroll  bool
@@ -546,7 +545,7 @@ func New(value *ui.Signal[time.Time], r Range, opts ...Option) TimeBar {
 	b := TimeBar{cfg: cfg, value: value, start: start, end: end, days: days}
 	b.mount(c)
 	if b.st != nil {
-		b.Element.Range(0, float64(days-1), float64(dayIndex(start, value.Peek())))
+		b.Range(0, float64(days-1), float64(dayIndex(start, value.Peek())))
 		b.listen(c)
 	}
 	return b
@@ -643,7 +642,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 	// position and text of its label change during an interaction.
 	loop := ui.OnFrame(func(ui.Frame) bool {
 		b.paint(c, ui.Untrack(b.readTheme))
-		return !(a.wave.Settled() && a.seek.Settled() && a.spread.Settled() && a.swell.Settled() && a.focus.Settled() && a.label.Settled() && a.roll.Settled() && a.active.Settled())
+		return !a.wave.Settled() || !a.seek.Settled() || !a.spread.Settled() || !a.swell.Settled() || !a.focus.Settled() || !a.label.Settled() || !a.roll.Settled() || !a.active.Settled()
 	})
 	el.OnHover(func(over bool) { s.hover = over; loop.Start() }).OnFocus(func(bool) { loop.Start() })
 	el.OnPointerMove(func(x, y float32) { s.pointer = ui.Point{X: x, Y: y}; loop.Start() })
@@ -1210,7 +1209,7 @@ func (b *TimeBar) dayText(cachedDay *time.Time, cachedText *string, day time.Tim
 // side, clamped to the window's edge and never past it.
 func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
 	a := &b.st.anim
-	size := b.Element.Size()
+	size := b.Size()
 	pill := ui.Box().Style(sty.Position(sty.Absolute), sty.Padding(4, 8), sty.Radius(8), sty.Shadow(sty.BoxShadow{Y: 4, Blur: 12, Spread: -4, Color: t.Shade}), sty.Opacity(a.label.Get)).IgnoreInput(true).AccessHidden(true)
 	activeSkin := b.cfg.resolveSkin()
 	switch {
@@ -1273,8 +1272,8 @@ func (b *TimeBar) fillTicks(s *state, m metrics) {
 	if !s.start.Equal(b.start) || !s.end.Equal(b.end) {
 		s.start, s.end = b.start, b.end
 		s.months = s.months[:0]
-		for month := time.Date(b.start.Year(), b.start.Month(), 1, 0, 0, 0, 0, b.start.Location()); !month.After(b.end); month = month.AddDate(0, 1, 0) {
-			if month.Before(b.start) {
+		for month := time.Date(b.start.Year(), b.start.Month(), 1, 0, 0, 0, 0, time.UTC); dayNumber(month) <= dayNumber(b.end); month = month.AddDate(0, 1, 0) {
+			if dayNumber(month) < dayNumber(b.start) {
 				continue
 			}
 			s.months = append(s.months, int(dayNumber(month)-dayNumber(b.start)))
@@ -1621,26 +1620,33 @@ func writeScroll(cfg config, at float32, days int, animation ...ui.Animation) (f
 	return target, true
 }
 
-// startOfDay is the day t falls on, at the window's midnight.
-func startOfDay(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+// localStart resolves a civil day even where a zone transition skips midnight.
+// Date can return a time on the preceding evening in that case. The instant
+// of the transition is the first valid time on the requested date.
+func localStart(day time.Time, loc *time.Location) time.Time {
+	y, m, d := day.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if !sameDay(t, day) {
+		if _, next := t.ZoneBounds(); !next.IsZero() && sameDay(next, day) {
+			return next
+		}
+		return time.Date(y, m, d, 12, 0, 0, 0, loc)
+	}
+	return t
 }
 
-// addDays steps n calendar days, so that a day stays the same date across a
-// daylight-saving change, where 24 hours would not.
+func startOfDay(t time.Time) time.Time { return localStart(t, t.Location()) }
+
+// Do calendar arithmetic in UTC before resolving local clock transitions.
 func addDays(t time.Time, n int) time.Time {
 	y, m, d := t.Date()
-	return time.Date(y, m, d+n, 0, 0, 0, 0, t.Location())
+	return localStart(time.Date(y, m, d+n, 0, 0, 0, 0, time.UTC), t.Location())
 }
 
-// addMonths steps n months, keeping the day of the month where the month it
-// lands in has it, and its last day where it does not.
 func addMonths(t time.Time, n int) time.Time {
 	y, m, d := t.Date()
-	first := time.Date(y, m+time.Month(n), 1, 0, 0, 0, 0, t.Location())
-	last := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, t.Location())
-	return time.Date(first.Year(), first.Month(), min(d, last.Day()), 0, 0, 0, 0, t.Location())
+	last := time.Date(y, m+time.Month(n)+1, 0, 0, 0, 0, 0, time.UTC)
+	return localStart(time.Date(last.Year(), last.Month(), min(d, last.Day()), 0, 0, 0, 0, time.UTC), t.Location())
 }
 
 // dayNumber is t's day as a count of days since the epoch, by the proleptic
@@ -1684,9 +1690,7 @@ func dayAt(start time.Time, days int, at float32) time.Time {
 
 // clampDay keeps day inside the range, on the range's own midnight.
 func clampDay(day, start, end time.Time) time.Time {
-	loc := start.Location()
-	y, m, d := day.In(loc).Date()
-	day = time.Date(y, m, d, 0, 0, 0, 0, loc)
+	day = startOfDay(day.In(start.Location()))
 	if day.Before(start) {
 		return start
 	}

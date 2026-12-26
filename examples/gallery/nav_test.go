@@ -9,9 +9,13 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/pagination"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/sidebar"
+	"github.com/kevintao/goglass/components/slider"
+	"github.com/kevintao/goglass/components/table"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/components/toggle"
 )
 
 func TestNavTimeBar(t *testing.T) {
@@ -111,4 +115,77 @@ func navigationLabelFrames(t *testing.T, role ui.AccessRole, label string, scale
 		t.Errorf("selected = %d after cancel and release, want 0", selected.Peek())
 	}
 	return frames
+}
+
+// A stacked tab that starts just outside the scroll viewport must show the
+// whole grid icon once scrolled into view, including its lower-right tile.
+func TestStackedSelectionAfterScroll(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageTabBars)
+	app.appearance.Set(appearanceDark)
+	app.skin.Set(skinLens)
+	app.backdrop.Set(backdropMesh)
+	app.softwareLens = true
+	tt := ui.NewTesterWith(app.view, width, height, ui.TesterOptions{Now: shotEpoch})
+	defer tt.Close()
+	tt.SetScale(2)
+	tt.Advance(250*time.Millisecond - testerRefresh)
+	scrollToText(tt, "Selection on glass")
+	tt.Advance(250*time.Millisecond - testerRefresh)
+	bar, ok := tt.AccessByRole(ui.RoleTabList, "Flat stacked tabs")
+	if !ok {
+		t.Fatal("missing flat selection example")
+	}
+	for _, tab := range tt.AccessAll() {
+		if tab.Role != ui.RoleTab || tab.Name != "Overview" || !bar.Bounds.Contains(tab.Bounds.Center()) {
+			continue
+		}
+		img := tt.Image()
+		x, y := int(tab.Bounds.Center().X*2), int(tab.Bounds.Y*2)
+		bright := 0
+		for dx := 1; dx < 16; dx++ {
+			for dy := 18; dy < 34; dy++ {
+				if img.RGBAAt(x+dx, y+dy).R > 190 {
+					bright++
+				}
+			}
+		}
+		if bright < 20 {
+			t.Fatalf("stacked grid icon clipped after scrolling: %d bright pixels", bright)
+		}
+		return
+	}
+	t.Fatal("missing selected tab")
+}
+
+func TestGalleryHighlightPicker(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageTabBars)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	for _, step := range []struct {
+		page int
+		name string
+		want tabs.HighlightMode
+	}{
+		{pageTabBars, "Glass", tabs.Glass},
+		{pageSegmented, "Flat", segmented.Flat},
+		{pageSidebar, "Glass", sidebar.Glass},
+		{pagePagination, "Flat", pagination.Flat},
+		{pageTable, "Glass", table.Glass},
+		{pageSlider, "Flat", slider.Flat},
+		{pageSwitch, "Glass", toggle.Glass},
+	} {
+		app.page.Set(step.page)
+		tt.Advance(300 * time.Millisecond)
+		btn, ok := tt.AccessByRole(ui.RoleButton, step.name)
+		if !ok || btn.Offscreen {
+			t.Fatal("missing highlight button", step.name)
+		}
+		tt.ClickAt(btn.Bounds.Center())
+		tt.Frame()
+		if got := app.highlight.Peek(); got != step.want {
+			t.Fatalf("clicked %s, got %q", step.name, got)
+		}
+	}
 }

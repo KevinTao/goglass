@@ -82,13 +82,13 @@ type Item struct {
 	OnAction    func()
 	// Duration is how long the toast stays visible before auto-dismissing.
 	// Zero defaults to 4 seconds; a negative duration stays until dismissed.
-	Duration  time.Duration
-	createdAt time.Time
+	Duration time.Duration
 }
 
 // Stack holds active toast notifications for Show.
 type Stack struct {
-	items    []Item
+	// Stable pointers keep callback-bearing rows and their timers alive across pushes.
+	items    []*Item
 	nextID   int
 	revision *ui.Signal[int]
 }
@@ -100,7 +100,7 @@ func (s *Stack) Push(item Item) int {
 	if item.Duration == 0 {
 		item.Duration = 4 * time.Second
 	}
-	s.items = append(s.items, item)
+	s.items = append(s.items, &item)
 	s.changed()
 	return item.ID
 }
@@ -341,7 +341,10 @@ func Show(stack *Stack, opts ...Option) {
 			col.Style(sty.Bottom(0), sty.Right(0), sty.Align(sty.End))
 		}
 		col.Children(func() {
-			ui.For(func() []Item { stack.revision.Get(); return slices.Clone(stack.items) }, func(it Item) int { return it.ID }, func(it Item) {
+			ui.For(func() []*Item {
+				stack.revision.Get()
+				return slices.Clone(stack.items)
+			}, func(it *Item) int { return it.ID }, func(it *Item) {
 				if it.Duration > 0 {
 					ui.OnCleanup(c.After(it.Duration, func() { stack.Dismiss(it.ID) }))
 				}

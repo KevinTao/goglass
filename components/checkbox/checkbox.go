@@ -173,16 +173,16 @@ const (
 )
 
 type config struct {
-	size          Size
-	label         func() string
-	description   func() string
-	name          string
-	indeterminate func() bool
-	tint          sty.Color
-	disabled      func() bool
-	invalid       func() bool
-	skin          skin
-	skinFunc      func() theme.Skin
+	size           Size
+	label          func() string
+	description    func() string
+	name           string
+	indeterminate  func() bool
+	tint           sty.Color
+	disabled       func() bool
+	invalid        func() bool
+	skin           skin
+	skinFunc       func() theme.Skin
 	face           Face
 	feedbackSource feedback.Source
 	onChange       func(bool)

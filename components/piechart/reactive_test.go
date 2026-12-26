@@ -31,7 +31,7 @@ func TestPieChartReactivePropsPreserveChart(t *testing.T) {
 	}, 480, 320)
 	defer tester.Close()
 
-	id := ch.Element.ID()
+	id := ch.ID()
 	tester.Advance(50 * time.Millisecond)
 	title.Set("Cloud Spend")
 	centerVal.Set("$120")
@@ -39,7 +39,7 @@ func TestPieChartReactivePropsPreserveChart(t *testing.T) {
 	skin.Set(theme.SkinLens)
 	tester.Advance(50 * time.Millisecond)
 
-	if ch.Element.ID() != id {
-		t.Fatalf("piechart root rebuilt on reactive updates: got %v want %v", ch.Element.ID(), id)
+	if ch.ID() != id {
+		t.Fatalf("piechart root rebuilt on reactive updates: got %v want %v", ch.ID(), id)
 	}
 }

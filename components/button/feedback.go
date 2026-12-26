@@ -99,16 +99,17 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 		if over {
 			lastRes = res
 		}
-		if res.Hover == feedback.None || c.Preferences().ReduceMotion {
+		switch {
+		case res.Hover == feedback.None || c.Preferences().ReduceMotion:
 			dwell.Clear()
 			hoverAmt.Jump(0)
-		} else if over {
+		case over:
 			if res.Static {
 				hoverAmt.Jump(1)
 			} else {
 				hoverAmt.Animate(1, res.Fade(true, false))
 			}
-		} else {
+		default:
 			if lastRes.Static {
 				hoverAmt.Jump(0)
 			} else {
@@ -119,7 +120,8 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 		// An attached morph positions its panel from the displayed bounds.
 		// Let it own the surface without a second hover scale on the anchor.
 		eligible := over && !isDown && !b.surface.custom.Get() && res.Hover == feedback.Strong && !res.Static && b.cfg.pressScale >= 1
-		if eligible {
+		switch {
+		case eligible:
 			lb := el.LayoutBounds()
 			tx := float32(1.04)
 			ty := float32(1.04)
@@ -131,10 +133,10 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 			}
 			sx.Animate(tx, btnHoverSwellX)
 			sy.Animate(ty, btnHoverSwellY)
-		} else if res.Static {
+		case res.Static:
 			sx.Jump(1)
 			sy.Jump(1)
-		} else {
+		default:
 			sx.Animate(1, btnHoverSwellOut)
 			sy.Animate(1, btnHoverSwellOut)
 		}

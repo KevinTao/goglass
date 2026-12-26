@@ -28,17 +28,16 @@ func paneState(press int) (*state, ui.Rect) {
 	}, bar
 }
 
-// TestDefaultFaceIsGlass checks the bar's default materials: a frosted bar and
-// a frosted resting pane so the chosen tab stands out clearly at rest.
+// The second material seeds the lifted lens even when the base is flat.
 func TestDefaultFaceIsGlass(t *testing.T) {
 	bar, pane := materials(theme.Theme{}, config{})
 	frost, ok := face.GlassValue(bar)
 	if !ok || frost.Style != glass.Regular {
 		t.Errorf("the default bar is %T %v; want glass.Glass Regular", bar, bar)
 	}
-	rest, ok := face.GlassValue(pane)
-	if !ok || rest.Style != glass.Regular {
-		t.Errorf("the default pane is %T %v; want glass.Glass Regular", pane, pane)
+	seed, ok := face.GlassValue(pane)
+	if !ok || seed.Style != glass.Regular {
+		t.Errorf("the default lens seed is %T %v; want glass.Glass Regular", pane, pane)
 	}
 }
 

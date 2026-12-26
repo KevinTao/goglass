@@ -27,14 +27,14 @@ func TestDialogReactiveTitleWidthAndSkinPreservePanel(t *testing.T) {
 	}, 640, 480)
 	defer tester.Close()
 
-	panelID := dlg.Element.ID()
+	panelID := dlg.ID()
 	tester.Advance(50 * time.Millisecond)
 	title.Set("Confirm Delete")
 	width.Set(440)
 	skin.Set(theme.SkinLiquid)
 	tester.Advance(50 * time.Millisecond)
 
-	if dlg.Element.ID() != panelID {
-		t.Fatalf("dialog panel rebuilt on reactive updates: got %v want %v", dlg.Element.ID(), panelID)
+	if dlg.ID() != panelID {
+		t.Fatalf("dialog panel rebuilt on reactive updates: got %v want %v", dlg.ID(), panelID)
 	}
 }

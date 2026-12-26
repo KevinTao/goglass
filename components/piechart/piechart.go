@@ -458,11 +458,16 @@ func New(slices []Slice, opts ...Option) Chart {
 			}
 
 			// Precompute target angles for hit-testing and animation.
-			startRadBase := float32(float64(cfg.startAngle) * math.Pi / 180)
+			angle := math.Mod(float64(cfg.startAngle), 360)
+			if math.IsNaN(angle) {
+				angle = -90
+			}
+			startRadBase := float32(angle * math.Pi / 180)
 			targetStarts := make([]float32, len(slices))
 			targetEnds := make([]float32, len(slices))
 			pcts := make([]float64, len(slices))
 			var total, maxVal float64
+			var activeCount int
 			var anyPositive bool
 			refresh := func() {
 				clear(pcts)
@@ -470,6 +475,7 @@ func New(slices []Slice, opts ...Option) Chart {
 				total = 0.0
 				maxVal = 0.0
 				anyPositive = false
+				activeCount = 0
 				for i, s := range slices {
 					if math.IsNaN(s.Value) || math.IsInf(s.Value, 0) || s.Value <= 0 {
 						continue
@@ -487,6 +493,7 @@ func New(slices []Slice, opts ...Option) Chart {
 					for i, s := range slices {
 						targetStarts[i] = acc
 						if !isHidden(i) && total > 0 && s.Value > 0 && !math.IsNaN(s.Value) && !math.IsInf(s.Value, 0) {
+							activeCount++
 							share := s.Value / total
 							pcts[i] = share * 100
 							acc += float32(share * 2 * math.Pi)
@@ -496,6 +503,12 @@ func New(slices []Slice, opts ...Option) Chart {
 				}
 			}
 			refresh()
+			radialScale := func(s Slice) float32 {
+				if cfg.rose && maxVal > 0 && s.Value > 0 {
+					return 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
+				}
+				return 1
+			}
 			legendHover := ui.NewSignal(-1)
 			showLegend := cfg.showLegend
 			if !cfg.hasShowLegend {
@@ -651,34 +664,45 @@ func New(slices []Slice, opts ...Option) Chart {
 						bounds := plotEl.LayoutBounds()
 						if ok && bounds.W > 16 && bounds.H > 16 {
 							cx, cy := bounds.W/2, bounds.H/2
-							outerR := max(10, min(bounds.W, bounds.H)/2-cfg.explodeOffset-8)
+							outerR := max(12, min(bounds.W, bounds.H)/2-cfg.explodeOffset-8)
 							innerR := outerR * cfg.innerRatio
 							dx, dy := px-cx, py-cy
 							dist := float32(math.Hypot(float64(dx), float64(dy)))
-							if dist >= innerR*0.92 && dist <= outerR+cfg.explodeOffset+4 {
-								ang := float32(math.Atan2(float64(dy), float64(dx)))
-								// Normalize ang into [startRadBase, startRadBase + 2*pi)
-								twoPi := float32(2 * math.Pi)
-								for ang < startRadBase {
-									ang += twoPi
+							if dist <= outerR+cfg.explodeOffset+4 {
+								offset := math.Mod(math.Atan2(float64(dy), float64(dx))-float64(startRadBase), 2*math.Pi)
+								if offset < 0 {
+									offset += 2 * math.Pi
 								}
-								for ang >= startRadBase+twoPi {
-									ang -= twoPi
-								}
+								ang := startRadBase + float32(offset)
 								for i := range slices {
-									if !isHidden(i) && targetEnds[i] > targetStarts[i] && ang >= targetStarts[i] && ang <= targetEnds[i] {
-										pointerHover = i
-										break
+									span := targetEnds[i] - targetStarts[i]
+									if isHidden(i) || span <= 0.003 {
+										continue
 									}
+									pad := slicePadding(cfg.padAngle, activeCount, span)
+									if ang < targetStarts[i]+pad || ang > targetEnds[i]-pad {
+										continue
+									}
+									outer := outerR * radialScale(slices[i])
+									inner := min(innerR, max(0, outer-4))
+									// Keep the popped rim interactive without extending
+									// the hit area of every resting slice.
+									if pointer.Peek() == i || (cfg.selected != nil && cfg.selected.Peek() == i) {
+										outer += cfg.explodeOffset + 2.5
+									}
+									if dist >= inner && dist <= outer {
+										pointerHover = i
+									}
+									break
 								}
 							}
 						}
 
 						pointer.Set(pointerHover)
-					}, func() {
+					}, func(fromPointer bool) {
 						hoveredIdx := pointer.Peek()
 						clickIdx := hoveredIdx
-						if clickIdx < 0 {
+						if clickIdx < 0 && !fromPointer {
 							// Keyboard activation falls back to first visible slice.
 							for i := range slices {
 								if !isHidden(i) && targetEnds[i] > targetStarts[i] {
@@ -826,18 +850,13 @@ func New(slices []Slice, opts ...Option) Chart {
 						sSwept := startRadBase + (sRad-startRadBase)*sweep
 						eSwept := startRadBase + (eRad-startRadBase)*sweep
 
-						roseScale := float32(1)
-						if cfg.rose && maxVal > 0 && s.Value > 0 {
-							roseScale = 0.56 + 0.44*float32(math.Sqrt(s.Value/maxVal))
-						}
-
 						anims[i] = sliceAnim{
 							startRad:  sSwept,
 							endRad:    eSwept,
 							explode:   explode,
 							focus:     focus,
 							visAlpha:  visAlpha,
-							roseScale: roseScale,
+							roseScale: radialScale(s),
 							pct:       pcts[i],
 						}
 					}
@@ -865,6 +884,15 @@ func New(slices []Slice, opts ...Option) Chart {
 	})
 	return ch
 }
+
+func slicePadding(degrees float32, count int, span float32) float32 {
+	gap := float32(float64(degrees) * math.Pi / 180)
+	if count <= 1 || span <= gap*1.8 {
+		return 0
+	}
+	return gap / 2
+}
+
 func drawPie(
 	p *ui.Painter,
 	r ui.Rect,
@@ -887,7 +915,6 @@ func drawPie(
 	cy := r.Y + r.H/2
 	outerR := max(12, min(r.W, r.H)/2-cfg.explodeOffset-8)
 	innerR := outerR * cfg.innerRatio
-	padRad := float32(float64(cfg.padAngle) * math.Pi / 180)
 
 	// Count how many slices are visibly drawn to decide whether to apply padAngle.
 	activeCount := 0
@@ -919,12 +946,9 @@ func drawPie(
 		if a.visAlpha <= 0.01 || span <= 0.003 {
 			continue
 		}
-		gap := padRad
-		if activeCount <= 1 || span <= gap*1.8 {
-			gap = 0
-		}
-		a0 := a.startRad + gap/2
-		a1 := a.endRad - gap/2
+		pad := slicePadding(cfg.padAngle, activeCount, span)
+		a0 := a.startRad + pad
+		a1 := a.endRad - pad
 		if a1 <= a0 {
 			continue
 		}
@@ -1005,11 +1029,12 @@ func drawPie(
 			lx := scx + float32(math.Cos(float64(mid)))*lblR
 			ly := scy + float32(math.Sin(float64(mid)))*lblR
 			var txt string
-			if cfg.labelFormatter != nil {
+			switch {
+			case cfg.labelFormatter != nil:
 				txt = cfg.labelFormatter(slices[i], a.pct)
-			} else if cfg.showPercent {
+			case cfg.showPercent:
 				txt = fmt.Sprintf("%.0f%%", a.pct)
-			} else {
+			default:
 				txt = fmtVal(slices[i].Value)
 			}
 			sz := float32(11)

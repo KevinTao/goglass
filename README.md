@@ -212,7 +212,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 ### Navigation & Structure
 | Package | Description |
 | --- | --- |
-| `components/tabs` | Floating or edge-docked (`Top`/`Bottom`) tab bar with sliding glass pill |
+| `components/tabs` | Floating or edge-docked (`Top`/`Bottom`) tab bar with a sliding Flat or Glass selection |
 | `components/segmented` | Controlled 2–4 mode segmented control with async pending preview & rejection shake |
 | `components/sidebar` | Collapsible navigation rail with sections, badges, submenus & sliding active pane |
 | `components/navigator` | Fold-to-spine module deck navigator with spring width transitions |
@@ -267,7 +267,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 
 ## Switching Glass Faces
 
-Every component defaults to **Solid** and can be switched individually or app-wide:
+Each component has a default skin. Buttons default to **Solid**. Tabs and Segmented use a frosted tray.
 
 ```go
 // Solid (default)
@@ -288,6 +288,41 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 		Specular:   true,
 	}
 }))
+```
+
+### Tabs and Segmented highlights
+
+Use `tabs.Highlight(tabs.Flat)` or `segmented.Highlight(segmented.Glass)` to set the resting selection independently of the tray and press animation. Both options accept `"flat"`, `"glass"` or a shared signal. Built-in glass trays default to Flat. Omit the option to preserve Solid or custom `LiquidWith` styling.
+
+```go
+mode := ui.NewSignal(tabs.Flat)
+page, period := ui.NewSignal(0), ui.NewSignal(0)
+
+tabs.New(page, tabs.Labels("Inbox", "Sent"), tabs.Lens(true), tabs.Highlight(mode))
+segmented.New(period, segmented.Labels("Day", "Week"), segmented.Highlight(mode),
+	segmented.OnSelect(period.Set))
+
+button.New("Glass").OnClick(func() { mode.Set(tabs.Glass) })
+button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
+```
+
+### Sidebar, Pagination and Table highlights
+
+[Sidebar](docs/sidebar-lens.jpg), [Pagination](docs/pagination.jpg) and [Table](docs/table.jpg) accept the same `mode` signal. Use `sidebar.Highlight(mode)`, `pagination.Highlight(mode)` or `table.Highlight(mode)`. Liquid and Lens default to Flat. Solid and `LiquidWith` keep their original styling when omitted. Flat rows use `Row.Tint` or the theme accent. Only dragging a reorder handle raises a row lens.
+
+### Slider and Toggle knobs
+
+The [slider](docs/sliders.jpg) and [switch](docs/switches-dark.jpg) accept the same signal, typed constants or the strings `"flat"` and `"glass"`. Liquid and Lens default to Flat. The slider knob follows the progress tint. The switch keeps a white knob and shows its state on the track. Omit `Highlight` to preserve the Solid or custom `LiquidWith` style.
+
+```go
+mode := ui.NewSignal(theme.HighlightFlat)
+level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
+
+slider.New(level, 0, 1, slider.Lens(true), slider.Highlight(mode), slider.Label("Volume"))
+toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Audio"))
+
+button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
+button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
 ```
 
 ---

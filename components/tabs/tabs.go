@@ -9,12 +9,10 @@
 //		{Label: "Settings", Disabled: true},
 //	}, tabs.LG)
 //
-// The bar is glass by default: a pane of mygo's glass, frosted, so that what is
-// behind it reads through toned and softened, with a pane of clear glass lying
-// on it that the tab chosen shows through. tabs.Solid(true) draws the design
-// system's muted tray instead, tabs.Liquid(true) clears the bar and
-// tabs.Lens(true) draws both on goglass's own Liquid Glass, while LiquidWith
-// puts a material of the caller's on the bar and on its pane. tabs.Stacked(true)
+// The frosted bar, Liquid and Lens default to a flat selection beneath
+// the labels. A lifted lens takes over above them during a press or drag.
+// Solid uses the stylesheet's tray and LiquidWith lets callers supply both
+// the tray and the resting pane. tabs.Stacked(true)
 // sets each tab's icon above its label, as a phone's tab bar does, with the bar
 // taller to hold them.
 //
@@ -174,10 +172,8 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the bar and its pane with mygo's glass plugin, its bar left
-// clear rather than frosted: what is behind them shows through, bent near their
-// edges, with the plugin's rim. Behaviour, sizes, type and accessibility are
-// unchanged. Supports reactive ui.BoolValue.
+// Liquid draws a clear mygo glass tray with a flat resting selection.
+// Supports reactive ui.BoolValue.
 //
 //	tabs.New(t, items, tabs.Liquid(true))
 func Liquid[V ui.BoolValue](liquid V) Option {
@@ -188,9 +184,8 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the bar and its pane with goglass's own Liquid Glass, the
-// reference implementation's optics: a frosted bar, and a clearer pane that
-// slides on it. Supports reactive ui.BoolValue.
+// Lens draws a frosted Liquid Glass tray and a clear lens while lifted.
+// Supports reactive ui.BoolValue.
 //
 //	tabs.New(t, items, tabs.Lens(true))
 func Lens[V ui.BoolValue](lens V) Option {
@@ -199,6 +194,26 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinDefault)
 		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
+}
+
+// HighlightMode is shared with the other navigation controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws a borderless fill beneath the selected label.
+	Flat = theme.HighlightFlat
+	// Glass draws a glass pane beneath the selected label.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight sets the resting selection independently of the tray and press
+// animation. Built-in glass trays default to Flat. Omit Highlight to keep
+// the original Solid or LiquidWith treatment. A signal changes it in place.
+//
+//	tabs.Highlight(tabs.Glass)
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlight = read })
 }
 
 // Skin selects the tab bar's surface material family (Default/Frosted, Solid,
@@ -279,8 +294,7 @@ func Feedback(read feedback.Source) Option {
 type skin int
 
 const (
-	// skinFrost is the default: a frosted bar of mygo's glass, and a pane of
-	// clear glass on it.
+	// skinFrost is the default frosted tray.
 	skinFrost skin = iota
 	// skinSolid is the stylesheet's tray, drawn without a backdrop filter.
 	skinSolid
@@ -290,14 +304,15 @@ const (
 )
 
 type config struct {
-	size     Size
-	name     string
-	side     Side
-	skin     skin
-	skinFunc func() theme.Skin
-	face     Face
-	stacked  bool
-	equal    bool
+	size           Size
+	name           string
+	side           Side
+	skin           skin
+	skinFunc       func() theme.Skin
+	highlight      func() theme.HighlightMode
+	face           Face
+	stacked        bool
+	equal          bool
 	pill           bool
 	pillSet        bool
 	feedbackSource feedback.Source
@@ -516,13 +531,28 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		}
 		return sty.Of(sty.Background(sty.Color{}), sty.Shadow(sty.BoxShadow{}))
 	}))
+	s := &state{
+		motion:   lifted.NewPane(),
+		press:    -1,
+		focusIdx: -1,
+	}
 	type skinTheme struct {
-		t theme.Theme
-		s skin
+		t         theme.Theme
+		s         skin
+		highlight theme.HighlightMode
 	}
 	ui.Watch(func() skinTheme {
-		return skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		v := skinTheme{t: readTheme(), s: cfg.resolveSkin()}
+		if cfg.highlight != nil {
+			v.highlight = cfg.highlight()
+		}
+		return v
 	}, func(next, prev skinTheme) {
+		s.highlight = next.highlight
+		if next.s == prev.s && next.t == prev.t {
+			list.Repaint()
+			return
+		}
 		curSkin = next.s
 		b, p := materialsFor(next.t, next.s, cfg.face)
 		pane = p
@@ -539,11 +569,6 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		list.Repaint()
 	})
 
-	s := &state{
-		motion:   lifted.NewPane(),
-		press:    -1,
-		focusIdx: -1,
-	}
 	s.side = cfg.side
 	s.disabled = make([]func() bool, len(items))
 	for i, item := range items {
@@ -616,13 +641,19 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 	}
 
 	list.Style(sty.Scale(strip.Lift.Get))
-	active := func(p *ui.Painter) bool {
-		return !p.Preferences().ReduceTransparency && curSkin != skinSolid && pane != nil && s.ready && s.w > 0 && s.h > 0 && s.glass > 0
+	weight := func(p *ui.Painter) float32 {
+		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+			return 0
+		}
+		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
+			return 0
+		}
+		return lifted.Weight(p, pane, s.glass)
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		mt := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
-		b.draw(p, r, t, mt, s, pane, active(p))
+		b.draw(p, r, t, mt, s, pane, weight(p))
 	})
 	s.motion.Mount(list, elems, func() { selected.Get() }, func(now time.Time) bool {
 		rects := s.rects
@@ -674,7 +705,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		s.focus = s.motion.Focus.Peek()
 		return moving || !s.flex.Settled()
 	}, func(p *ui.Painter) {
-		if active(p) {
+		if weight(p) > 0 {
 			t := ui.Untrack(readTheme)
 			mt := metricsFor(cfg.size, t, cfg.isCapsule(), cfg.stacked)
 			b.paintLiftedLens(p, list, t, mt, s, pane)
@@ -718,13 +749,10 @@ func materials(t theme.Theme, cfg config) (ui.Material, ui.Material) {
 	return materialsFor(t, cfg.resolveSkin(), cfg.face)
 }
 
-// materialsFor returns the bar's material and the pane's for a resolved skin.
-// A nil bar is the stylesheet's tray, which New paints itself.
+// The second material seeds the lifted lens and the optional glass highlight.
 func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material) {
 	switch s {
 	case skinFrost:
-		// The default: a frosted bar and a brighter frosted resting pane so the
-		// active tab contrasts clearly; on press it lifts into a crystal-clear lens.
 		paneTint := sty.RGB(255, 255, 255).Alpha(0.36)
 		if t.Dark {
 			paneTint = sty.RGB(255, 255, 255).Alpha(0.18)
@@ -733,12 +761,10 @@ func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material)
 	case skinLiquid:
 		return face.Liquid{Style: glass.Clear, Interactive: true}, face.Liquid{Style: glass.Regular}
 	case skinLens:
-		// A regular bar, and a frosted nested pane at rest so the chosen tab
-		// stands out clearly; on press it lifts into a crystal-clear LiftedLens.
 		return liquid.Material{
 			Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true,
 		}, liquid.Material{
-			Style: liquid.Regular, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
+			Style: liquid.Clear, Refraction: 22, Bezel: 14, Specular: true, Nested: true,
 		}
 	case skinCustom:
 		if custom != nil {
@@ -752,7 +778,8 @@ func materialsFor(t theme.Theme, s skin, custom Face) (ui.Material, ui.Material)
 // how far it is stretched, and the drag of a press on a tab. It lives in the
 // list element's local state.
 type state struct {
-	motion *lifted.Pane
+	motion    *lifted.Pane
+	highlight theme.HighlightMode
 
 	ready    bool // the tabs have been laid out once
 	started  bool // the pane has taken its first target
@@ -792,7 +819,8 @@ type state struct {
 func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect, now time.Time, reduceMotion bool) {
 	pressed := s.motion.Held
 
-	if s.press < 0 {
+	switch {
+	case s.press < 0:
 		if pressed >= 0 {
 			// A press begins on a tab: remember where, and what of the pane
 			// it holds, so that dragging it from the chosen tab keeps the
@@ -813,18 +841,19 @@ func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect, now time.Tim
 			}
 			s.dragging = false
 		}
-	} else if s.press >= len(elems) {
+	case s.press >= len(elems):
 		// The items shrank while a tab was held: drop the stale press safely.
 		s.press = -1
 		s.dragging = false
-	} else if s.motion.Canceled {
+	case s.motion.Canceled:
 		// The system took the press: choose nothing.
 		s.press = -1
 		s.dragging = false
-	} else if s.motion.Held < 0 {
+	case s.motion.Held < 0:
 		// The press ended: a drag chooses the tab under the pointer, where
 		// the pane was heading, and a click is TabsBase's to choose.
 		if s.dragging {
+			s.pointerX = rects[s.press].X + s.motion.Point.X
 			if i, ok := nearest(rects, s.disabled, s.pointerX-s.grab); ok {
 				if i != b.selected.Get() {
 					b.selected.Set(i)
@@ -835,7 +864,7 @@ func (b *Tabs) track(s *state, elems []ui.Element, rects []ui.Rect, now time.Tim
 		}
 		s.press = -1
 		s.dragging = false
-	} else {
+	default:
 		// The pointer, in the tab's axes, wherever on the list it goes.
 		px := s.motion.Point.X
 		s.pointerX = rects[s.press].X + px
@@ -927,26 +956,6 @@ func paneBox(r ui.Rect, s *state) ui.Rect {
 	return box
 }
 
-// drawTrayLines paints the line the stylesheet's tray keeps on the inner edge of
-// a docked bar, around the bar's square corners: the lit lower rim on a bar
-// docked at the top, and the shade under the upper lip on one docked at the
-// bottom. The border the bar fuses with takes the other line, so none is drawn
-// along it.
-func (b *Tabs) drawTrayLines(p *ui.Painter, r ui.Rect, t theme.Theme, barR [4]float32) {
-	if ui.Untrack(b.cfg.resolveSkin) != skinSolid || b.cfg.side == Floating {
-		return
-	}
-	corner.Clip(p, r, barR, func() {
-		h := max(t.Hairline, 1/p.Scale())
-		switch b.cfg.side {
-		case Top:
-			face.Glint(p, ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, 0, t.WellRim, 1)
-		case Bottom:
-			face.Glint(p, ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h}, 0, t.WellShade, 1)
-		}
-	})
-}
-
 func paneRadii(box, bar ui.Rect, m metrics, s *state, side Side, capsule bool, scale float32) [4]float32 {
 	inner := ui.Rect{X: box.X - bar.X, Y: box.Y - bar.Y, W: box.W, H: box.H}
 	var own [4]float32
@@ -965,12 +974,9 @@ func paneRadii(box, bar ui.Rect, m metrics, s *state, side Side, capsule bool, s
 	return radii
 }
 
-// draw paints the tray's docked lines, the pane and the focus mark. The
-// pane is drawn here, in the list's draw pass, so that the labels paint over it
-// and a glass pane reads the tray under it. At rest it is the tab's own size;
-// held down, it blooms a few DIPs past the tab on every side, so that it stands
-// past the tray's edge — though never past the border a docked bar meets.
-func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, floating bool) {
+// draw paints the selection below the labels. The lens above them shares
+// the same geometry, including the flat edge of a docked bar.
+func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state, pane ui.Material, weight float32) {
 	barR := barRadii(b.cfg.side, m.radius)
 	if ui.Untrack(b.cfg.resolveSkin) == skinSolid && b.cfg.side == Floating {
 		face.TrayEdge(p, r, barR, t)
@@ -984,15 +990,10 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	shadowRadius := max(radii[0], radii[1], radii[2], radii[3])
 
 	activeSkin := ui.Untrack(b.cfg.resolveSkin)
-	opaqueSelection := p.Preferences().ReduceTransparency && pane != nil && activeSkin != skinCustom
-	weight := float32(0)
-	if floating {
-		weight = lifted.Weight(p, pane, s.glass)
-	}
 	if weight < 1 {
 		paint := func() {
-			switch activeSkin {
-			case skinSolid:
+			switch {
+			case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
 				// Solid skin keeps its tactile frosted-glass character (no
 				// backdrop refraction shader): a semi-translucent lifted body,
 				// top dome highlight + bottom bounce light, and a crisp rim.
@@ -1011,12 +1012,17 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 				fillAlpha := 1 - 0.52*bloom
 				pillFill, pillRim := face.SelectionColors(t)
 				face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, bloom)
+			case activeSkin == skinCustom && s.highlight == theme.HighlightDefault:
+				lifted.PaintBase(p, pane, box, radii, weight)
 			default:
-				if opaqueSelection {
-					face.OpaqueSelection(p, box, radii)
-				} else if pane != nil {
-					lifted.PaintBase(p, pane, box, radii, weight)
+				// Use the frosted Lens recipe at rest, keeping the raised lens clear.
+				if s.highlight == Glass && activeSkin == skinLens {
+					if m, ok := pane.(liquid.Material); ok {
+						m.Style = liquid.Regular
+						pane = m
+					}
 				}
+				lifted.PaintHighlight(p, box, radii, s.highlight, pane, sty.Transparent, weight)
 			}
 		}
 		// A pane being pulled leans along its way: a shear of the whole pane, so

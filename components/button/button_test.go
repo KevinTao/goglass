@@ -71,7 +71,9 @@ func TestDisabledTakesNoClick(t *testing.T) {
 	app := &app{}
 	tt := newTester(app, 420, 140)
 	// The click lands on the button, and the button does nothing with it.
-	tt.Click("Later")
+	if err := tt.Click("Later"); err != nil {
+		t.Fatal(err)
+	}
 	if app.late != 0 {
 		t.Errorf("a disabled button ran its action %d times", app.late)
 	}
@@ -658,13 +660,15 @@ func TestDisabledFades(t *testing.T) {
 		return r
 	}
 	full := face()
-	tt.Click("Toggle")
+	if err := tt.Click("Toggle"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Advance(40 * time.Millisecond)
 	mid := face()
 	tt.Advance(300 * time.Millisecond)
 	done := face()
 
-	if !(full < mid && mid < done) {
+	if full >= mid || mid >= done {
 		t.Fatalf("the button dimmed in one step: %d, %d, %d", full, mid, done)
 	}
 	// Half its opacity over the page, as the stylesheet has it.
@@ -696,7 +700,7 @@ func TestFocusRingEases(t *testing.T) {
 	if atOnce > none || atOnce <= mid {
 		t.Errorf("unexpected first frame of ring fade: %d, was %d, next %d", atOnce, none, mid)
 	}
-	if !(settled < mid && mid < none) {
+	if settled >= mid || mid >= none {
 		t.Errorf("the ring did not fade in: %d, %d, %d", none, mid, settled)
 	}
 }

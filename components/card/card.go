@@ -22,8 +22,8 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -562,11 +562,12 @@ func sections(readTheme func() theme.Theme, el ui.Element, cfg config, spacing f
 	hasHeaderText := func() bool {
 		return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "")
 	}
-	if !hasStaticHeader && cfg.content == nil && cfg.footer == nil {
+	switch {
+	case !hasStaticHeader && cfg.content == nil && cfg.footer == nil:
 		el.Style(sty.When(hasHeaderText, sty.Padding(spacing, 0)))
-	} else if cfg.footer != nil {
+	case cfg.footer != nil:
 		el.Style(sty.Padding(spacing, 0, 0, 0))
-	} else {
+	default:
 		el.Style(sty.Padding(spacing, 0, spacing, 0))
 	}
 	el.Children(func() {

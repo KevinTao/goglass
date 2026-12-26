@@ -197,23 +197,25 @@ type content struct {
 }
 
 // SetItems replaces the section list and preserves open state by ID.
+// Removing an Open binding retains its last value and detaches the signal.
 // A removed item starts from DefaultOpen if it is later inserted again.
 func (a Accordion) SetItems(items []Item, ids []string) {
 	a.content.Set(newContent(items, ids, a.content.Peek()))
 }
 func newContent(items []Item, ids []string, prior *content) *content {
-	previous := map[any]*ui.Signal[bool]{}
+	previous := map[any]bool{}
 	if prior != nil {
 		for _, flag := range prior.states {
-			previous[flag.Key] = flag.Value
+			previous[flag.Key] = flag.Value.Peek()
 		}
 	}
 	states := itemstate.Flags(items, ids, func(item Item) bool { return item.DefaultOpen })
 	for i, item := range items {
 		if item.Open != nil {
 			states[i].Value = item.Open
-		} else if old := previous[states[i].Key]; old != nil {
-			states[i].Value = old
+		} else if old, ok := previous[states[i].Key]; ok {
+			// Retain the value without keeping a removed external binding alive.
+			states[i].Value.Set(old)
 		}
 	}
 	return &content{items: items, states: states}

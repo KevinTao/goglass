@@ -207,14 +207,18 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 	if value == nil {
 		value = ui.NewSignal("")
 	}
-	// The component counts runes (the editor's MaxLength counts UTF-16 units).
-	trim := func(s string) {
-		if cfg.maxLength > 0 && utf8.RuneCountInString(s) > cfg.maxLength {
-			value.Set(string([]rune(s)[:cfg.maxLength]))
-		}
-	}
+	// Keep the editor's draft separate so an overlong paste never reaches
+	// observers of the public value. The editor's own limit counts UTF-16 units.
+	draft := value
 	if cfg.maxLength > 0 {
-		ui.Watch(value.Get, func(s, prev string) { trim(s) })
+		draft = ui.NewSignal(value.Peek())
+		ui.Watch(value.Get, func(s, _ string) {
+			if utf8.RuneCountInString(s) > cfg.maxLength {
+				s = string([]rune(s)[:cfg.maxLength])
+				value.Set(s)
+			}
+			draft.Set(s)
+		})
 	}
 	readTheme := theme.Track(c)
 	height := float32(cfg.rows)*lineHeight + 2*padY
@@ -226,13 +230,36 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 	}
 	var field ui.Element
 	el.Children(func() {
-		ed := ui.TextAreaBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.isReadOnly)
-		field = ed.Element.Style(sty.Grow(1), sty.Width(sty.Fill), sty.FontSize(fontSize), sty.Dynamic(func() sty.Attr {
+		ed := ui.TextAreaBase(draft).Placeholder(cfg.placeholder).ReadOnly(cfg.isReadOnly)
+		field = ed.Style(sty.Grow(1), sty.Width(sty.Fill), sty.FontSize(fontSize), sty.Dynamic(func() sty.Attr {
 			t := readTheme()
 			return sty.Of(sty.TextColor(t.Foreground), sty.PlaceholderColor(t.MutedText), sty.CaretColor(t.Foreground))
 		}))
+		ed.OnChange(func() {
+			if cfg.maxLength > 0 {
+				next := draft.Peek()
+				if excess := utf8.RuneCountInString(next) - cfg.maxLength; excess > 0 {
+					// User edits leave the caret just past the inserted runes.
+					// Reject only the overflowing portion before that caret.
+					runes := []rune(next)
+					_, end := ed.TextSelection()
+					end = min(len(runes), max(excess, end))
+					pos := end - excess
+					next = string(append(runes[:pos], runes[end:]...))
+					draft.Set(next)
+					ed.SetTextSelection(pos, pos)
+				}
+				if next == value.Peek() {
+					return
+				}
+				value.Set(next)
+			}
+			el.SetChanged()
+			if cfg.onChange != nil {
+				cfg.onChange(value.Peek())
+			}
+		})
 		if cfg.maxLength > 0 {
-			ed.OnChange(func() { trim(value.Peek()) })
 			count := func() int { return utf8.RuneCountInString(value.Get()) }
 			ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.End)).Children(func() {
 				ui.Text(func() string { return fmt.Sprintf("%d / %d", count(), cfg.maxLength) }).Style(sty.FontSize(11), sty.TextColor(func() sty.Color {
@@ -250,12 +277,6 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 	if cfg.name != "" {
 		field.Label(cfg.name)
 	}
-	field.OnChange(func() {
-		el.SetChanged()
-		if cfg.onChange != nil {
-			cfg.onChange(value.Peek())
-		}
-	})
 	border := ui.AnimateColorTo(func() sty.Color {
 		t := readTheme()
 		switch {

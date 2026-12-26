@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"os"
@@ -47,8 +48,8 @@ func writeShots(dir string, base *demo) error {
 		{name: "focus", lens: true, do: func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }},
 		{name: "tabs", lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
 		{name: "tabs-dark", dark: true, lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Tab bar") }},
-		{name: "tabs-docked", lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
-		{name: "tabs-docked-dark", dark: true, lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Docked") }},
+		{name: "tabs-docked", lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Selection on glass") }},
+		{name: "tabs-docked-dark", dark: true, lens: true, page: pageTabBars, do: func(tt *ui.Tester) { scrollToText(tt, "Selection on glass") }},
 		{name: "rounds", lens: true, page: pageButtons, do: func(tt *ui.Tester) { scrollToText(tt, "Round buttons") }},
 		{name: "rounds-pressed", lens: true, page: pageButtons, do: func(tt *ui.Tester) {
 			scrollToText(tt, "Round buttons")
@@ -65,6 +66,8 @@ func writeShots(dir string, base *demo) error {
 		}},
 		{name: "progress", lens: true, page: pageProgress, do: centerUnknown},
 		{name: "progress-dark", dark: true, lens: true, page: pageProgress, do: centerUnknown},
+		{name: "switches", lens: true, page: pageSwitch},
+		{name: "switches-dark", dark: true, lens: true, page: pageSwitch},
 		{name: "sliders", lens: true, page: pageSlider},
 		{name: "sliders-dark", dark: true, lens: true, page: pageSlider},
 		{name: "sliders-pressed", lens: true, page: pageSlider, do: func(tt *ui.Tester) {
@@ -89,6 +92,7 @@ func writeShots(dir string, base *demo) error {
 		{name: "barchart", lens: true, page: pageBarChart, do: settleChart},
 		{name: "piechart", lens: true, page: pagePieChart, do: settleChart},
 		{name: "table", lens: true, page: pageTable},
+		{name: "pagination", lens: true, page: pagePagination},
 	}
 
 	for _, s := range shots {
@@ -124,10 +128,11 @@ func writeShots(dir string, base *demo) error {
 		}
 
 		path := filepath.Join(dir, s.name+".jpg")
-		if err := writeJPEG(path, tt); err != nil {
+		err := writeJPEG(path, tt)
+		tt.Close()
+		if err != nil {
 			return err
 		}
-		tt.Close()
 		fmt.Println(path)
 	}
 	return nil
@@ -145,8 +150,7 @@ func writeJPEG(path string, tt *ui.Tester) error {
 		return err
 	}
 	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: 92}); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	return f.Close()
 }

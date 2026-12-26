@@ -221,3 +221,32 @@ func TestProgrammaticUpdateDoesNotFireOnChange(t *testing.T) {
 		t.Errorf("programmatic update fired OnChange %d times; want 0", changes)
 	}
 }
+
+func TestKeyboardActivationAfterDragOutside(t *testing.T) {
+	v := ui.NewSignal(false)
+	tt := ui.NewTester(func() { ui.Row().Style(sty.Padding(30)).Children(func() { toggle.New(v, toggle.Label("Power")) }) }, 350, 160)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	a, ok := tt.AccessByRole(ui.RoleSwitch, "Power")
+	if !ok {
+		t.Fatal("no switch")
+	}
+	b := a.Bounds
+	x := ui.Point{X: b.X + 8, Y: b.Y + b.H/2}
+	y := ui.Point{X: b.X + b.W + 30, Y: x.Y}
+	tt.Press(x, 0)
+	tt.MoveTo(y)
+	tt.Release(y)
+	tt.Advance(time.Second)
+	if !v.Peek() {
+		t.Fatal("drag failed")
+	}
+	if err := tt.Focus("Power"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Advance(time.Second)
+	if v.Peek() {
+		t.Error("space after drag did not toggle off")
+	}
+}

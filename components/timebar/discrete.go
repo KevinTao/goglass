@@ -141,7 +141,7 @@ func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
 	if ui.Untrack(b.cfg.isDisabled) {
 		d.waitRelease = s.cancelDiscrete() || d.waitRelease
 	}
-	if !ui.Untrack(b.Element.Focused) || ui.Untrack(b.cfg.isDisabled) {
+	if !ui.Untrack(b.Focused) || ui.Untrack(b.cfg.isDisabled) {
 		d.keyIndex = -1
 	}
 	active := d.active
@@ -151,9 +151,9 @@ func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
 	d.activeMoved = !replaced && active != d.active
 	d.active = active
 	if b.cfg.dock.vertical() {
-		b.Element.Orientation(ui.Vertical)
+		b.Orientation(ui.Vertical)
 	} else {
-		b.Element.Orientation(ui.Horizontal)
+		b.Orientation(ui.Horizontal)
 	}
 	if active >= 0 {
 		b.Element.Range(0, float64(b.days-1), float64(active)).Step(1).Value(d.items[active].Label)
@@ -286,11 +286,12 @@ func (b *TimeBar) seekDiscreteKey(ev ui.KeyEvent) bool {
 	default:
 		return false
 	}
-	if next < 0 && step < 0 {
+	switch {
+	case next < 0 && step < 0:
 		next = last
-	} else if next < 0 {
+	case next < 0:
 		next = 0
-	} else {
+	default:
 		next = min(max(next+step, 0), last)
 	}
 	d.keyIndex = next
