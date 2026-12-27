@@ -1422,18 +1422,13 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 		return
 	}
 	sk := ui.Untrack(cfg.resolveSkin)
-	if sk != skinSolid && p.Accelerated() {
+	if sk != skinSolid {
 		lifted.PaintLens(p, box, radii, materialForSkin(sk, cfg.face), bloom, t.Shade)
 		return
 	}
 	lifted.FloatingShadow(p, box, radii, t.Shade, bloom, lifted.OpticalGap*bloom)
-	if sk == skinSolid {
-		face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
-			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)
-		return
-	}
-	corner.Fill(p, box, radii, t.Control.Alpha(0.16*bloom))
-	corner.Stroke(p, box, radii, max(t.Hairline, 1), t.Rim.Alpha(0.75*bloom))
+	face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
+		[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)
 }
 
 func abs32(v float32) float32 {

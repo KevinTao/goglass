@@ -770,32 +770,42 @@ func TestClickGrowsTheBar(t *testing.T) {
 func TestPressGrowthCarriesTheLabels(t *testing.T) {
 	selected := ui.NewSignal(0)
 	tt := ui.NewTester(bar(selected), 420, 100)
-	tt.SetScale(1)
+	// The 1.05 label zoom, 1.012 tray scale and 0.96 central lens scale
+	// give about 2% net growth, less than a pixel on a 10 DIP glyph.
+	// Measure the spread of the ink on each axis including antialiased
+	// pixels, independent of the movement of the label centre.
+	const scale = 4
+	tt.SetScale(scale)
+	defer tt.Close()
 	tt.Advance(300 * time.Millisecond)
 	tab, _ := tt.AccessByRole(ui.RoleTab, "Overview")
-	glyphs := func(r ui.Rect) (int, int) {
+	glyphs := func(r ui.Rect) (float64, float64) {
 		img := tt.Image()
-		x0, y0, x1, y1 := 10000, 10000, -1, -1
-		for y := int(r.Y); y < int(r.Y+r.H); y++ {
-			for x := int(r.X); x < int(r.X+r.W); x++ {
-				if img.RGBAAt(x, y).R < 80 {
-					x0, y0 = min(x0, x), min(y0, y)
-					x1, y1 = max(x1, x), max(y1, y)
-				}
+		var weight, sx, sy, xx, yy float64
+		for y := int(r.Y * scale); y < int((r.Y+r.H)*scale); y++ {
+			for x := int(r.X * scale); x < int((r.X+r.W)*scale); x++ {
+				w := math.Max(0, 180-float64(img.RGBAAt(x, y).R))
+				weight += w
+				sx += w * float64(x)
+				sy += w * float64(y)
+				xx += w * float64(x*x)
+				yy += w * float64(y*y)
 			}
 		}
-		return x1 - x0 + 1, y1 - y0 + 1
+		if weight == 0 {
+			t.Fatal("missing tab label")
+		}
+		return math.Sqrt(xx/weight - (sx/weight)*(sx/weight)), math.Sqrt(yy/weight - (sy/weight)*(sy/weight))
 	}
 	w0, h0 := glyphs(tab.Bounds)
 	tt.Press(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2}, 0)
 	tt.Advance(300 * time.Millisecond)
 	tab, _ = tt.AccessByRole(ui.RoleTab, "Overview")
 	w1, h1 := glyphs(tab.Bounds)
-	if w1 <= w0+1 {
-		t.Errorf("the tab's label is %d wide pressed, was %d; want it to grow with the bar", w1, w0)
-	}
-	if h1 <= h0 {
-		t.Errorf("the tab's label is %d tall pressed, was %d; want it to grow with the bar", h1, h0)
+	for axis, ratio := range map[string]float64{"width": w1 / w0, "height": h1 / h0} {
+		if !(ratio > 1.005 && ratio < 1.04) {
+			t.Errorf("label %s scale %.4f, want about 1.02", axis, ratio)
+		}
 	}
 }
 

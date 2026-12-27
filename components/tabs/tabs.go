@@ -752,6 +752,7 @@ func (b *Tabs) paintLiftedLens(p *ui.Painter, list ui.Element, t theme.Theme, m 
 				Radii: paneRadii(box, bar, m, s, b.cfg.side, b.cfg.isCapsule(), 1),
 			}, true
 		},
+		Strip:  true,
 		Bloom:  s.glass,
 		Lean:   clamp(-s.lead*1.5, -18, 18),
 		Pane:   pane,

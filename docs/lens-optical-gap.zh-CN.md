@@ -1,57 +1,86 @@
-# 抬升高亮的 First 预设
+# 抬升高亮的非球面透镜
 
-在 Gallery 中打开 **Tab bars → Lens comparison**。下排 Experimental 默认展示组件正式参数，上排 Original 保留早期 1.08× 的放大效果。临时调节只影响预览，点击 **Reset preset** 恢复下表的值。选择 Surface Flat 或启用高对比度、减少透明度时，对照面板暂停透镜预览。
+Tabs、Segmented、Slider、Toggle、Sidebar、Pagination 和 Table 玻璃排序行共用[抬升透镜](../internal/lifted/lens.go)和[双界面折射计算](../liquid/aspheric.go)。抬升时使用当前轮廓和下方真实像素，保留原有静止材质、命中区域和选择行为。独立调用底层 `liquid.LiftedLens` 的默认行为保持不变。
 
-```sh
-go run ./examples/gallery -page "Tab bars" -skin lens
-```
+| 完全抬升时的参数 | 取值 |
+| --- | --- |
+| 材质和曲面 | Clear，正面三次曲面，背面平面 |
+| 基准折射率、色散 | 1.50、0.32 |
+| 中央倍率、悬浮距离 | 0.96×、3.0 DIP |
+| 倒角宽度 | 短边的 20% |
+| 边缘厚度 | Tabs、Segmented 和 Toggle 取短边的 14%，其他组件取 55%，均不超过 17.6 DIP |
+| 阴影 | Floating，沿当前轮廓投影 |
 
-| Lift | Optical gap | Shadow | Profile | Height | Width |
-| --- | --- | --- | --- | --- | --- |
-| 100% | 3.0 DIP | Floating | First | 65.6 DIP | Auto |
+倍率、色散和悬浮距离跟随抬升权重。厚度上限防止大透镜将文字和图标重复投射到边缘。实际厚度和基准光线在轮廓处的位移分别可从 `ResolveOptics` 的 `EdgeThickness` 和 `Refraction` 读取。
 
-![默认参数与原效果对照](lens-comparison-light.png)
+## 组件预览
 
-## 正式组件如何适配
+- Tabs 和 Segmented 按[当前槽位](../internal/lifted/strip.go)自动确定宽度，每边扩展槽高的 32%，最少 9 DIP、最多 14 DIP。84 × 40 DIP 槽位抬起后为 109.6 × 65.6 DIP。标签按覆盖程度最多预放大 5%，额外宽度最多 6 DIP。贴边 Tabs 关闭浮影。
+- Slider 和 Toggle 保留旋钮跟手形变。Sidebar、Pagination 和 Table 保留各自的行宽、槽宽和圆角。Table 的 Solid 排序行仍用底色和描边。
+- 减少透明度和高对比度模式跳过抬升折射。软件简化路径与完整着色器共享曲面和光线公式，省略分色采样。
 
-[共享的交互透镜](../internal/lifted/lens.go) 用 Clear 圆弧倒角，满抬升时中央倍率为 0.96×，色散为 0.32，倒角宽度和折射位移分别取短边的 20% 和 16%。按下和回落时，光学距离、倍率与色散跟随当前抬升权重。静止材质和底层通用函数 `liquid.LiftedLens` 保留原来的默认行为。
+下面分别展示按住控件和拖动排序行时的离屏效果。另见[深色标签与旋钮](lens-components-dark.png)和[深色导航与表格](lens-navigation-dark.png)。
 
-- Tabs、Segmented 沿用[槽位中心](../internal/lifted/strip.go)，宽度采用 Auto。以运动中的实际槽宽为基准，满抬升时上下左右各扩展槽高的 32%，每侧最少 9 DIP、最多 14 DIP。84 × 40 DIP 槽位抬起后为 109.6 × 65.6 DIP，128 × 40 DIP 槽位则为 153.6 × 65.6 DIP。Gallery 中的 72 和 88 DIP 仅供对照。标签按覆盖程度最多预放大 5%，额外宽度最多 6 DIP。数值为局部尺寸，父级缩放和拖动拉伸仍然生效。
-- Sidebar、Pagination、Slider、Toggle 和 Table 排序行保留各自的布局、形变与圆角。阴影使用当帧高亮轮廓。贴边 Tabs 关闭浮影，避免超出贴边边界。静止选择、键盘焦点和悬停保持各自的原有反馈。
-- 完整折射依赖着色器。简化软件绘制使用轮廓和亮度反馈，Table 的 Solid 或软件排序预览保留原来的行底色或描边。减少透明度和高对比度时跳过抬升折射。
+![Tabs、Segmented、Slider 和 Toggle](lens-components-light.png)
 
-下图使用软件着色器，在控件按住 450 ms 时截取。另见[深色组件](lens-components-dark.png)和[深色面板](lens-comparison-dark.png)。
+![Sidebar、Pagination 和 Table](lens-navigation-light.png)
 
-![四种控件按住时的高亮](lens-components-light.png)
+## Tabs 和 Segmented 的薄截面
 
-## 保持尺寸不变时，边线能内移多少
+托盘的上下边线靠近透镜边缘。沿用 Slider 的厚截面时，光线会越过边线，采到托盘内部的颜色，边线在高亮内只剩一小段。两个组件通过 `OverlaySpec.Strip` 选择 `BezelAsphericThin`，玻璃边缘更薄，曲面在倒角中段改变倾斜方向。这样可以在上下两侧保留连续的托盘边线，并让它们在两端沿轮廓转弯。
 
-选择 First、Width Auto 和 100% 抬升，使用 84 × 40 DIP 槽位（透镜为 109.6 × 65.6 DIP），关闭阴影。用 4 倍分辨率的软件着色器在黑底上绘制 46 DIP 高的白色导航栏，在玻璃中轴线上测量灰度跨过一半的位置。正值表示向导航栏中心移动。
+下图从左至右依次为原始拟合曲线、统一厚截面、当前薄截面。上下两组分别为深色和浅色，每组依次为 Tabs 和 Segmented。
 
-| 光学距离（DIP） | 上边线内移（DIP） | 下边线内移（DIP） | 上边线内移占玻璃高度 |
-| ---: | ---: | ---: | ---: |
-| 0 | 0.72 | 0.73 | 1.1% |
-| **3（正式值）** | **1.45** | **1.44** | **2.2%** |
-| 5 | 1.77 | 1.76 | 2.7% |
-| 9.5 | 2.45 | 2.38 | 3.7% |
-| 14 | 2.79 | 2.75 | 4.3% |
+![两种主题下 Tabs 和 Segmented 的三版折射对照](lens-strip-comparison.png)
 
-在同一采样点，着色器沿外法线增加的取样距离为 `z × slope`。其中 `z = Optical gap × 抬升权重`，上限为玻璃短边的四分之一。`slope` 用边缘曲线近似出射角的正切，在中央平坦区为零。边线向内移动后，落到斜率更小的区域，可见位移的增幅逐渐减小。
+[托盘折射测试](../internal/lifted/lens_test.go) 使用 66 DIP 和 44 DIP 高的透镜，检查上下边线在中轴上各自只出现一次，向内移动 0.5–2 DIP。完整着色器和简化软件渲染均须通过。
 
-![不同光学距离，开启联动投影](lens-optical-gap-dark.png)
+## Switch / Toggle 的抬升高亮
 
-## 固定光学距离，比较阴影
+[开关](../components/toggle/toggle.go) 使用 `lifted.PaintThinLens`，与 Tabs 和 Segmented 共用薄截面。按住或拖动时，玻璃随旋钮中心移动，折射轨道的上下边线和圆形端部。默认反馈强度下，完全抬升的旋钮在静止尺寸基础上左右各扩展轨道高度的 46%，上下各扩展 32%。以 MD 为例，玻璃胶囊为 42.08 × 33.36 DIP。SM、MD 和 LG 的玻璃轮廓分别高出轨道约 3.4、4.7 和 6.0 DIP。切换值、拖动阈值和可点击范围沿用原有逻辑。
 
-Fixed 保留原有固定阴影，Off 关闭阴影。Floating 在玻璃下层绘制整圈中性灰渐变，使用高亮的实际宽高和四个圆角。整圈下移 `0.52 × z` DIP，沿轮廓向内外同时渐淡，模糊参数为 `6 + 0.65 × z` DIP。默认距离下，偏移为 1.56 DIP，模糊参数为 7.95 DIP，中心透明。
+在 Gallery 的 Switch 页面按住任一尺寸即可观察。下图从上到下是 SM、MD、LG，每行从左到右分别是浅色关闭、浅色开启、深色关闭和深色开启。[回归测试](../components/toggle/refraction_test.go) 检查轨道外的标记在按住和拖动时发生折射，取消后回到原位。
+
+![三种尺寸开关的抬升高亮](lens-toggle.png)
+
+## 用轨道和网格观察折射
+
+下图固定透镜为 38 × 27 DIP，三列的悬浮距离依次为 **0、1.5、3 DIP**。上排使用 6 DIP 轨道，下排换成 5 DIP 网格。悬浮距离增加时，离开玻璃的光线在空气中传播得更远，边缘弧带随之展开。中心光线垂直穿过平面，采样位置不随距离改变。
+
+![同一透镜下的轨道和网格随悬浮距离变化](slider-optical-gap.png)
+
+### 从曲面到背景采样点
+
+模型假设正视、平底、空气折射率为 1。正面沿轮廓向内采用三次曲线。设短边为 `H`，倒角宽度为 `B`，像素到轮廓的内距为 `t`，令 `u = max(0, 1 − t/B)`。两种截面共用同一光线计算，局部玻璃厚度 `h` 和沿内法线的斜率 `s = dh/dt` 由几何决定。
+
+| 截面 | 厚度 h（DIP） | 斜率 s |
+| --- | --- | --- |
+| `BezelAspheric` | `min(0.55H, 17.6) + (2B/3)(1 − u³)` | `2u²` |
+| `BezelAsphericThin` | `min(0.14H, 17.6) + (2B/3)(1 − u³) − (B/2)(1 − u²)` | `2u² − u` |
+
+1. 由斜率求入射角 `θ = atan(s)`。按斯涅尔定律，玻璃内光线与竖直方向的夹角为 `g = θ − asin(sin(θ)/n)`，平底出射角为 `a = asin(n sin(g))`。
+2. 沿轮廓内法线移动 `h tan(g) + OpticalGap tan(a)`，得到背景平面交点。两轴共用同一条光线。采样时保留设计预设的中央倍率 0.96×，跳过原先固定的折射位移和距离补偿。
+3. 完整着色器取绿色通道折射率 `n = 1.50`，红、蓝分别减、加 `0.015 × Dispersion`。简化软件渲染用同一公式追踪单条光线。模型只计算透射路径，未模拟多次内反射。
+
+[光学测试](../liquid/aspheric_test.go) 用灰度编码背景位置，在 0、3、6 DIP 间距下检验着色器交点。[Slider 测试](../components/slider/refraction_test.go) 覆盖三种尺寸、左右布局和拖动过程。
+
+下图左列为上一版按轨道高度补偿的效果，右列为曲面折射，由上至下分别是 SM、MD 和 LG。运行 `go run ./examples/gallery -page Slider -skin lens`，在 Sizes 中按住或拖动滑块即可观察。
+
+![三种尺寸的 Slider 轨道折射对照](slider-refraction.png)
+
+## 悬浮阴影
+
+使用当前高亮的宽高及四个圆角，在玻璃下层绘制整圈中性灰渐变。设有效悬浮距离为 `z`，阴影下移 `0.52 × z` DIP，沿轮廓向内外渐淡，模糊参数为 `6 + 0.65 × z` DIP。默认满抬升时下移 1.56 DIP，模糊参数为 7.95 DIP，中心透明。
 
 下图从左到右单独显示宽度为 72、88、109.6 DIP 的投影，最后一项叠加 109.6 DIP 的玻璃轮廓线。
 
 ![三种宽度的投影和轮廓对照](lens-shadow-contour.png)
 
-![相同光学距离，三种阴影](lens-shadow-light.png)
+## 复现与测试
 
-运行下列测试可复测正式几何、边线位移、阴影轮廓和预览复位。
+在 Gallery 中按住或拖动标签，切换到 Sidebar、Pagination、Slider、Switch 和 Table 页面可检查其他轮廓。测试覆盖曲面交点、厚度上限、标签倒影和滑块拖动。
 
 ```sh
-go test -count=1 -v -run '^Test(FirstProfile|FirstStripGeometry|OpticalGapProjection|ProjectedShadow|LensComparisonControls)$' ./internal/lifted ./examples/gallery
+go run ./examples/gallery -page "Tab bars" -skin lens
+go test -count=1 -run '^Test(SharedAsphericLens|StackedTabKeepsInkOutOfRim|StripTrayRefraction|FirstStripGeometry|AsphericRayIntersection|TrackRefractsUnderThumb|LiftRefractsBeyondTrack)$' ./internal/lifted ./liquid ./components/slider ./components/toggle
 ```

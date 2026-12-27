@@ -328,7 +328,7 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 [Slider](docs/sliders.jpg) と [Toggle](docs/switches-dark.jpg) でも同じシグナル、定数、文字列 `"flat"` と `"glass"` を使えます。Liquid と Lens の既定値は Flat です。スライダーのつまみは進捗の色に合わせ、スイッチは白いつまみとトラックの色で状態を示します。`Highlight` を省略すると Solid と独自の `LiquidWith` の表示を維持します。
 
-押下時に浮き上がるハイライトには [First プリセット](docs/lens-components-light.png) を使います。光学距離は 3.0 DIP、中央の倍率は 0.96 倍で、輪郭に沿って柔らかい影が付きます。Tabs と Segmented のハイライトは各項目の幅に合わせて上下左右に同じだけ広がります。つまみと行はそれぞれの形状を保ちます。Gallery の **Tab bars → Lens comparison** で[設定を確認](docs/lens-comparison-light.png)できます。
+押下時に浮き上がるハイライトには[共通の非球面レンズ](docs/lens-components-light.png)を使います。光学距離は 3.0 DIP、中央の倍率は 0.96 倍で、輪郭に沿って柔らかい影が付きます。Tabs と Segmented のハイライトは各項目の幅に合わせて上下左右に同じだけ広がります。つまみや[ナビゲーション、並べ替え中の行](docs/lens-navigation-light.png)はそれぞれの形状を保ちます。
 
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)

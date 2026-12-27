@@ -330,7 +330,7 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 The [slider](docs/sliders.jpg) and [switch](docs/switches-dark.jpg) accept the same signal, typed constants or the strings `"flat"` and `"glass"`. Liquid and Lens default to Flat. The slider knob follows the progress tint. The switch keeps a white knob and shows its state on the track. Omit `Highlight` to preserve the Solid or custom `LiquidWith` style.
 
-Raised highlights share the [First preset](docs/lens-components-light.png) with a 3.0 DIP optical gap, 0.96× centre magnification and a soft shadow that follows the outline. Tabs and Segmented follow the current slot width and expand equally on all four sides. Knobs and rows retain their own geometry. Open **Tab bars → Lens comparison** in Gallery to [preview the settings](docs/lens-comparison-light.png).
+Raised highlights use a [shared aspheric lens](docs/lens-components-light.png) with a 3.0 DIP optical gap, 0.96× centre magnification and a soft shadow that follows the outline. Tabs and Segmented expand equally on all four sides of the current slot. Knobs, [navigation controls and draggable rows](docs/lens-navigation-light.png) retain their own geometry.
 
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)

@@ -1,6 +1,8 @@
 package liquid
 
 import (
+	"math"
+
 	"github.com/kevintao/goglass/internal/optics"
 )
 
@@ -12,7 +14,10 @@ type ResolvedOptics struct {
 	Bezel               float32
 	BezelLimit          string
 	RequestedRefraction float32
+	// For aspheric profiles, Refraction reports the central wavelength's
+	// displacement at the rim, before the uniform magnification.
 	Refraction          float32
+	EdgeThickness       float32
 	RefractionLimit     string
 	Blur                float32
 	RequestedDispersion float32
@@ -220,6 +225,21 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 	res.Magnify = magnify
 	// Limit the additional travel independently of the material's bezel.
 	res.OpticalGap = min(max(m.OpticalGap, 0), shortSide*.25)
+	if m.BezelProfile.aspheric() {
+		// The thin strip keeps the tray line in view. Both profiles limit
+		// edge thickness to avoid folding foreground ink into the rim.
+		slope := 2.0
+		res.EdgeThickness = .55 * min(shortSide, 32)
+		if m.BezelProfile == BezelAsphericThin {
+			slope = 1
+			res.EdgeThickness = min(.14*shortSide, 17.6)
+		}
+		// Green ray at the rim, using the same slope and index as rayOffset.
+		exitSin := 1.25 * slope / (math.Sqrt(1+1.25*(1+slope*slope)) + 1)
+		res.Refraction = res.EdgeThickness*float32(exitSin/math.Sqrt(2.25-exitSin*exitSin)) +
+			res.OpticalGap*float32(exitSin/math.Sqrt(1-exitSin*exitSin))
+		res.RefractionLimit = "aspheric rim (Snell's law)"
+	}
 	return res
 }
 

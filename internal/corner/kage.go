@@ -39,16 +39,18 @@ func transition(s, psi float) vec2 {
 }
 
 func shapeField(rel, h vec2, radii vec4, smoothing, bezel float) vec3 {
-	splitLeft := h.y * (2*radii.x/max(radii.x+radii.w, 0.001) - 1)
-	splitRight := h.y * (2*radii.y/max(radii.y+radii.z, 0.001) - 1)
+	// A pair of square corners splits at the centre so both edges
+	// retain their outward normals even when the radius sum is zero.
+	splitLeft := h.y * ((radii.x-radii.w)/max(radii.x+radii.w, 0.001))
+	splitRight := h.y * ((radii.y-radii.z)/max(radii.y+radii.z, 0.001))
 	splitY := splitRight
 	if rel.x < 0 {
 		splitY = splitLeft
 	}
 	top := rel.y < splitY
 
-	splitTop := h.x * (2*radii.x/max(radii.x+radii.y, 0.001) - 1)
-	splitBottom := h.x * (2*radii.w/max(radii.w+radii.z, 0.001) - 1)
+	splitTop := h.x * ((radii.x-radii.y)/max(radii.x+radii.y, 0.001))
+	splitBottom := h.x * ((radii.w-radii.z)/max(radii.w+radii.z, 0.001))
 	splitX := splitBottom
 	if top {
 		splitX = splitTop

@@ -794,15 +794,20 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	travel := max(r.W-2*m.inset-m.knobW, 0)
 	centerX := r.X + m.inset + m.knobW/2 + travel*clamp(s.pos, 0, 1)
 	centerY := r.Y + r.H/2
-	grow := 2 * bloomGrow * s.bloom
+	sk := ui.Untrack(sw.cfg.resolveSkin)
+	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, lifted.LensSeed(knobMat), s.opaque)
+	// The opaque thumb stays inside the track. As the lens takes over,
+	// expand past the track without changing the thumb's centre or travel.
+	growY := 2 * (bloomGrow + (.32*m.height-bloomGrow)*lift) * s.bloom
+	growX := growY + .28*m.height*lift*s.bloom
 	hs := s.hoverS
 	if hs <= 0 {
 		hs = 1
 	}
 	hoverFactor := 1 + (hs-1)*(1-clamp(s.bloom, 0, 1))
 	stretch := max(float32(0.5), 1+s.stretch)
-	kw := (m.knobW*hoverFactor + grow) * stretch
-	kh := (m.knobH*hoverFactor + grow) / max(float32(0.5), 1+0.55*s.stretch)
+	kw := (m.knobW*hoverFactor + growX) * stretch
+	kh := (m.knobH*hoverFactor + growY) / max(float32(0.5), 1+0.55*s.stretch)
 	knobBox := ui.Rect{
 		X: centerX - kw/2,
 		Y: centerY - kh/2,
@@ -812,8 +817,6 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	knobRadius := min(kw, kh) / 2
 	knobRadii := [4]float32{knobRadius, knobRadius, knobRadius, knobRadius}
 
-	sk := ui.Untrack(sw.cfg.resolveSkin)
-	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, lifted.LensSeed(knobMat), s.opaque)
 	if lift < 1 {
 		p.Shadow(knobBox, knobRadius, 0, 1, 2, 0, t.Contact.Alpha(1-lift))
 	}
@@ -834,7 +837,7 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 				t.Edge.Alpha(rest), []face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(rest)}}, t)
 		}
 	}
-	lifted.PaintLens(p, knobBox, knobRadii, knobMat, lift, t.Shade)
+	lifted.PaintThinLens(p, knobBox, knobRadii, knobMat, lift, t.Shade)
 
 	if s.focus <= 0.01 {
 		return

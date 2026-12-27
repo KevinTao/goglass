@@ -1,0 +1,77 @@
+package liquid
+
+import (
+	"github.com/egoist/mygo/ui/shader"
+
+	"github.com/kevintao/goglass/internal/corner"
+)
+
+// The front surface is a cubic shoulder above a plane back. The height
+// and its inward derivative give the glass path depth and the slope of
+// the normal in the cross-section perpendicular to the outline.
+const kageAspheric = `
+var BezelMode float
+var EdgeThickness float
+const thinAspheric = 5
+
+func asphericRay(t, width float) vec2 {
+	u := max(0, 1-t/width)
+	height := (2.0/3.0)*(1-u*u*u)
+	slope := 2*u*u
+	if BezelMode == thinAspheric {
+		// The inner half turns outward slightly. Differentiate the
+		// same surface used for the path length to obtain its normal.
+		height -= 0.5*(1-u*u)
+		slope -= u
+	}
+	return vec2(EdgeThickness + width*height, slope)
+}
+
+// For normal viewing, theta = atan(slope) is the incidence angle.
+// The ray turns inward by g = theta - asin(sin(theta)/index).
+// At the flat back sin(exit) = index*sin(g). Rationalizing this
+// expression avoids inverse trig. Slope <= 2 and index <= 1.515
+// keep the ray below the critical angle.
+func rayOffset(ray vec2, gap, index float) float {
+	s := ray.y
+	k := index*index - 1
+	e := k*s / (sqrt(1 + k*(1+s*s)) + 1)
+	return ray.x*e/sqrt(index*index-e*e) + gap*e/sqrt(1-e*e)
+}
+`
+
+var asphericLens = shader.MustCompile(`package main
+var Radii vec4
+var Smoothing float
+var Bezel float
+var OpticalGap float
+var Magnify float
+var Strength float
+` + corner.KageShapeField + kageAspheric + `
+func Fragment(dst vec4, pos vec2) vec4 {
+	half := rectSize()*0.5
+	p := pos - half
+	field := shapeField(p, half, Radii, Smoothing, Bezel)
+	alpha := clamp(0.5-field.z*pixelScale(), 0, 1)
+	if alpha <= 0 {
+		return vec4(0)
+	}
+	t := max(0, -field.z)
+	if t < Bezel {
+		ray := asphericRay(t, Bezel)
+		p -= field.xy*rayOffset(ray, OpticalGap, 1.5)
+	}
+	return backdropSample(half+p/max(Magnify, 0.001))*(alpha*Strength)
+}
+`)
+
+var (
+	asphericRadii     = asphericLens.Uniform("Radii")
+	asphericSmoothing = asphericLens.Uniform("Smoothing")
+	asphericBezel     = asphericLens.Uniform("Bezel")
+	asphericThickness = asphericLens.Uniform("EdgeThickness")
+	asphericMode      = asphericLens.Uniform("BezelMode")
+	asphericGap       = asphericLens.Uniform("OpticalGap")
+	asphericMagnify   = asphericLens.Uniform("Magnify")
+	asphericStrength  = asphericLens.Uniform("Strength")
+)

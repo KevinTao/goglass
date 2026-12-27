@@ -97,6 +97,7 @@ type OverlaySpec struct {
 	Bloom   float32
 	Lean    float32
 	Pane    ui.Material
+	Strip   bool // use the thin cross-section over a tab or segmented tray
 	Shadow  bool
 	Shade   sty.Color
 }
@@ -125,11 +126,9 @@ func LensSeed(base ui.Material) liquid.Material {
 		return m
 	}
 	m := liquid.Material{
-		Style:        liquid.Clear,
-		Refraction:   10,
-		Bezel:        7,
-		BezelProfile: liquid.BezelCircle,
-		Specular:     true,
+		Style:    liquid.Clear,
+		Bezel:    7,
+		Specular: true,
 	}
 	if g, ok := base.(interface{ NativeGlass() glass.Glass }); ok {
 		m.Tint = g.NativeGlass().Tint
@@ -190,7 +189,7 @@ func Paint(p *ui.Painter, spec OverlaySpec) {
 		shade = sty.Transparent
 	}
 	paint := func() {
-		PaintLens(p, geo.Box, geo.Radii, seed, bloom, shade)
+		paintLens(p, geo.Box, geo.Radii, seed, bloom, shade, spec.Strip)
 	}
 	draw := func() { p.Transform(place.Transform.Around(0, 0), paint) }
 	if spec.Lean != 0 {

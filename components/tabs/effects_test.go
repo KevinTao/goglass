@@ -195,9 +195,24 @@ func TestBarStaysPutOnADrag(t *testing.T) {
 // size and lies inside the tray, and only a press blooms it a few DIPs past the
 // tray's edge. Let go, it settles back inside.
 func TestPaneBloomsPastTheBar(t *testing.T) {
-	selected := ui.NewSignal(0)
-	tt := ui.NewTester(bar(selected), 420, 100)
-	tt.SetScale(1)
+	// Place a one-pixel marker on the page outside each edge. A clear
+	// lens can leave a uniform page nearly unchanged, but its refracted
+	// image must displace these markers beyond the growing tray.
+	const scale = 2
+	const padding = 20
+	const marker = padding - 4
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(page), sty.Padding(padding)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				ink := sty.RGB(20, 20, 20)
+				p.Fill(ui.Rect{X: marker, W: 1.0 / scale, H: r.H}, ink, 0)
+				p.Fill(ui.Rect{Y: marker, W: r.W, H: 1.0 / scale}, ink, 0)
+			}).Children(func() {
+			tabs.New(ui.NewSignal(0), tabs.Labels("Overview", "Analytics", "Reports"))
+		})
+	}, 420, 100)
+	defer tt.Close()
+	tt.SetScale(scale)
 	tt.Advance(500 * time.Millisecond)
 	list, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
 	if !ok {
@@ -207,39 +222,28 @@ func TestPaneBloomsPastTheBar(t *testing.T) {
 	if !ok {
 		t.Fatal("no tab")
 	}
-	at := func(x, y int) uint8 {
-		return tt.Image().RGBAAt(x, y).R
+	if list.Bounds.X != padding || list.Bounds.Y != padding {
+		t.Fatalf("unexpected tray origin: %v", list.Bounds)
 	}
-	cx := int(tab.Bounds.X + tab.Bounds.W/2)
-	cy := int(tab.Bounds.Y + tab.Bounds.H/2)
-	above, left := int(list.Bounds.Y)-2, int(list.Bounds.X)-2
-	// At rest the pane is inside the tray, so the page shows past its edge.
-	if r := at(cx, above); r > page.R+8 {
-		t.Errorf("above the bar at rest the pane reads %d; want the page %d", r, page.R)
+	center := tab.Bounds.Center()
+	check := func(phase string, lifted bool) {
+		t.Helper()
+		img := tt.Image()
+		above := img.RGBAAt(int(center.X*scale), marker*scale).R
+		left := img.RGBAAt(marker*scale, int(center.Y*scale)).R
+		if lifted && (above < 100 || left < 100) || !lifted && (above > 40 || left > 40) {
+			t.Errorf("%s: marker brightness above=%d left=%d, lifted=%t", phase, above, left, lifted)
+		}
 	}
-	if r := at(left, cy); r > page.R+8 {
-		t.Errorf("left of the bar at rest the pane reads %d; want the page %d", r, page.R)
-	}
-	// Held down, it blooms past the tray on every side after a short delay;
-	// a quick tap does not grow it at once.
-	tt.Press(ui.Point{X: float32(cx), Y: float32(cy)}, 0)
+	check("rest", false)
+	tt.Press(center, 0)
 	tt.Advance(20 * time.Millisecond)
-	if r := at(cx, above); r > page.R+8 {
-		t.Errorf("20ms into the press the pane already reads %d above the bar; want the page %d until the bloom starts", r, page.R)
-	}
+	check("before bloom", false)
 	tt.Advance(280 * time.Millisecond)
-	if r := at(cx, above); r <= page.R+8 {
-		t.Errorf("above the pressed bar the pane reads %d; want it brighter than the page %d", r, page.R)
-	}
-	if r := at(left, cy); r <= page.R+8 {
-		t.Errorf("left of the pressed bar the pane reads %d; want it brighter than the page %d", r, page.R)
-	}
-	// Let go: it shrinks back inside.
-	tt.Release(ui.Point{X: float32(cx), Y: float32(cy)})
+	check("held", true)
+	tt.Release(center)
 	tt.Advance(700 * time.Millisecond)
-	if r := at(cx, above); r > page.R+8 {
-		t.Errorf("after the press the pane still reads %d above the bar; want the page %d", r, page.R)
-	}
+	check("released", false)
 }
 
 // TestPaneFollowsThePointer checks that the pane, unlike the bar, follows the

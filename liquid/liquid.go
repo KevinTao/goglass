@@ -89,7 +89,9 @@ func LiftedLens(base ui.Material, lift float32) Material {
 		m.Style = Clear
 	}
 	m.Specular = true
-	m.BezelProfile = BezelCircle
+	if !m.BezelProfile.aspheric() {
+		m.BezelProfile = BezelCircle
+	}
 	// Interpolate tint opacity continuously with lift: at lift=1 the lens is
 	// ultra-transparent (10% tint) so labels beneath stay crystal clear; as
 	// lift->0 it converges smoothly back to the resting pane's tint.
@@ -161,7 +163,18 @@ const (
 	// BezelInset keeps the backdrop aligned at the outer contour, then
 	// eases it inward before joining the lens's central magnification.
 	BezelInset
+	// BezelAspheric traces light through a convex cubic shoulder and a
+	// flat back. Bezel sets the shoulder width, OpticalGap the air gap.
+	// Refraction is ignored because both displacements follow Snell's law.
+	BezelAspheric
+	// BezelAsphericThin uses the same ray model with a thinner edge and
+	// a shallow inflection that keeps tray boundaries visible under a strip.
+	BezelAsphericThin
 )
+
+func (p BezelProfile) aspheric() bool {
+	return p == BezelAspheric || p == BezelAsphericThin
+}
 
 // String names the bezel refraction profile.
 func (p BezelProfile) String() string {
@@ -172,6 +185,10 @@ func (p BezelProfile) String() string {
 		return "Concave"
 	case BezelInset:
 		return "Inset"
+	case BezelAspheric:
+		return "Aspheric"
+	case BezelAsphericThin:
+		return "AsphericThin"
 	default:
 		return "Circle"
 	}
@@ -193,15 +210,17 @@ type Material struct {
 	Bezel float32
 	// BezelProfile selects the refractive cross-section curve across Bezel
 	// (BezelCircle by default, BezelSoft for gentle panel bevels, BezelConcave
-	// for recessed grooves, BezelInset for a gradual inward bend).
+	// for recessed grooves, BezelInset for a gradual inward bend,
+	// BezelAspheric for a ray-traced convex edge, or
+	// BezelAsphericThin for a thin lens over a tray).
 	BezelProfile BezelProfile
 	// Magnify scales what shows through the lens around its center, as a raised
 	// tab or thumb lens does (e.g. 1.08 for an 8% magnification). Zero defaults
 	// to 1 (no magnification).
 	Magnify float32
 	// OpticalGap is the distance in DIPs over which the exiting ray travels
-	// to the backdrop. Positive gaps project outward near the rim. Zero
-	// keeps the original sampling coordinates. Only used by the lens shader.
+	// to the backdrop. Aspheric profiles project along the transmitted ray.
+	// The other profiles use a fitted outward slope near the rim.
 	OpticalGap float32
 	// Specular lights the top and bottom edges with a one-pixel crest
 	// and a short inward reflection. It does not follow the pointer.
@@ -510,6 +529,7 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	values.Float(lensStrength, 1-m.fade)
 	values.Float(lensMagnify, opt.Magnify)
 	values.Float(lensOpticalGap, opt.OpticalGap)
+	values.Float(lensThickness, opt.EdgeThickness)
 	values.Vec4(lensRadii, fitted[0], fitted[1], fitted[2], fitted[3])
 	values.Float(lensSmoothing, opt.smoothing)
 	values.Float(lensHighContrast, boolFloat(p.Preferences().HighContrast))
@@ -533,7 +553,8 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	lensShader.Draw(p, box, shader.Options{BackdropBlur: opt.Blur, Values: values})
 }
 
-// paintSoftware avoids running the Kage interpreter for every device pixel.
+// paintSoftware skips the full lens shader. The aspheric profile uses
+// one ray per pixel without spectral dispersion or adaptive lighting.
 // Blur reads premultiplied RGBA, including transparent parts of the backdrop.
 func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	sm := m.smoothing()
@@ -548,9 +569,22 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 			glass.Blur{Radius: blur}.PaintMaterial(p, box, radii)
 		}
 	}
+	if m.BezelProfile.aspheric() {
+		opt := m.ResolveOptics(box.W, box.H, p.Theme().Dark)
+		r := fitRadii(box, radii)
+		v := asphericLens.NewValues()
+		v.Vec4(asphericRadii, r[0], r[1], r[2], r[3])
+		v.Float(asphericSmoothing, sm)
+		v.Float(asphericBezel, opt.Bezel)
+		v.Float(asphericGap, opt.OpticalGap)
+		v.Float(asphericThickness, opt.EdgeThickness)
+		v.Float(asphericMode, float32(m.BezelProfile))
+		v.Float(asphericMagnify, opt.Magnify)
+		v.Float(asphericStrength, strength)
+		asphericLens.Draw(p, box, shader.Options{Values: v})
+	}
 	if m.lift > 0 {
 		sheen := float32(0.18) * m.lift
-		// The simplified renderer cannot redirect light from the tray.
 		// Keep the top edge readable through the floating contour shadow.
 		if m.OpticalGap > 0 {
 			sheen = .26 * m.lift
@@ -720,7 +754,6 @@ func baseRim(c, specCol vec3, n vec2, px, contactEdge float) vec3 {
 var lensShader = shader.MustCompile(`package main
 
 var Bezel float
-var BezelMode float
 var DepthInv float
 var Refraction float
 var Dispersion float
@@ -751,7 +784,7 @@ var Shade float
 var Light vec2
 var Tint vec4
 var TintBody float
-` + corner.KageShapeField + kageBaseRim + optics.KageToneFuncs + `
+` + kageAspheric + corner.KageShapeField + kageBaseRim + optics.KageToneFuncs + `
 
 func bezelEdge(depth, mode float) float {
 	if mode > 1.5 {
@@ -788,16 +821,18 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	t := max(-d, 0)
 	depth := clamp(t*DepthInv, 0, 1)
 	var edge float
-	qBase := p / max(Magnify, 0.001)
-	if BezelMode > 2.5 {
+	magnify := max(Magnify, 0.001)
+	qBase := p / magnify
+	aspheric := BezelMode == 4 || BezelMode == thinAspheric
+	if BezelMode == 3 {
 		// BezelInset starts both offsets at zero with zero slope. Applying
 		// Magnify at the contour would still break a line crossing the rim.
 		qBase = mix(p, qBase, smoothstep(0, 1, depth))
 		edge = -0.22 * smoothstep(0, 0.48, depth) * (1-smoothstep(0.77, 1, depth))
-	} else {
+	} else if !aspheric {
 		edge = bezelEdge(depth, BezelMode)
 	}
-	if OpticalGap > 0 {
+	if OpticalGap > 0 && !aspheric {
 		// Extra travel in air = gap * tan(exit angle). This is a fitted
 		// screen-space slope, independent of the in-glass displacement.
 		// Keep a shallow shoulder at the bezel and a flat central field.
@@ -810,7 +845,19 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	var sample vec4
 	var c vec3
-	if t < Bezel && Dispersion > 0.001 {
+	if t < Bezel && aspheric {
+		ray := asphericRay(t, Bezel)
+		q := qBase - n*(rayOffset(ray, OpticalGap, 1.5)/magnify)
+		sample = backdropSample(q + half)
+		c = sample.rgb / max(sample.a, 0.000001)
+		if Dispersion > 0.001 {
+			dn := 0.015*Dispersion
+			red := backdropSample(qBase - n*(rayOffset(ray, OpticalGap, 1.5-dn)/magnify) + half)
+			blue := backdropSample(qBase - n*(rayOffset(ray, OpticalGap, 1.5+dn)/magnify) + half)
+			c.r = red.r / max(red.a, 0.000001)
+			c.b = blue.b / max(blue.a, 0.000001)
+		}
+	} else if t < Bezel && Dispersion > 0.001 {
 		// 5-band spectral chromatic dispersion in the curved bezel:
 		// wavelengths fan out along the bezel normal (Red -> Amber -> Green ->
 		// Cyan -> Blue) proportionally to refraction displacement so curved
@@ -913,6 +960,7 @@ var (
 	lensSpecTint      = lensShader.Uniform("SpecTint")
 	lensMagnify       = lensShader.Uniform("Magnify")
 	lensOpticalGap    = lensShader.Uniform("OpticalGap")
+	lensThickness     = lensShader.Uniform("EdgeThickness")
 	lensRadii         = lensShader.Uniform("Radii")
 	lensSmoothing     = lensShader.Uniform("Smoothing")
 	lensHighContrast  = lensShader.Uniform("HighContrast")

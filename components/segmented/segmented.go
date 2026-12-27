@@ -784,6 +784,7 @@ func (b *Segmented) paintLiftedLens(p *ui.Painter, list ui.Element, t theme.Them
 				Radii: paneRadii(box, bar, m, s, b.cfg.isCapsule(), 1),
 			}, true
 		},
+		Strip:  true,
 		Bloom:  s.glass,
 		Lean:   clamp(-s.lead*1.5, -18, 18),
 		Pane:   pane,

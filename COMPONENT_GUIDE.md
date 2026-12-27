@@ -147,17 +147,20 @@ var Sizes = []Size{SM, MD, LG}
 - 各包的 `Flat`、`Glass` 共用 [`theme.HighlightMode`](theme/highlight.go)。`Highlight` 也接受 `"flat"`、`"glass"` 或[共享信号](README.zh-CN.md#切换-tabs-和-segmented-的高亮样式)。显式选择 Glass 时，[选中块绘制函数](internal/lifted/highlight.go)优先复用已有材质，缺少材质时使用 Regular 玻璃。评审时需计入这层材质的采样成本。
 - 切换时只重绘受影响的控件，保持选择、焦点、滚动位置、指针捕获和当前动画，不触发业务回调。Listbox 使用 `listbox.SelectionHighlight(mode)`。原有 `listbox.Highlight(false)` 关闭内置高亮，优先于模式设置。
 
-**交互透镜采用 First 预设。** 内置悬浮高亮共用 [`lifted.Lens` 和 `lifted.PaintLens`](internal/lifted/lens.go)。以下参数描述完全抬起、静止按住时的局部几何和光学效果。抬升进度由手势驱动，释放后恢复静止样式。
+**抬升高亮统一使用非球面透镜。** 内置悬浮高亮共用[抬升透镜](internal/lifted/lens.go)和[双界面折射计算](liquid/aspheric.go)。以下参数描述完全抬起、静止按住时的局部几何和光学效果。抬升进度由手势驱动，释放后恢复静止样式。
 
 | 参数 | 正式值与适配规则 |
 | --- | --- |
-| Lift、Profile | 100% 时使用 First，Clear 材质和圆弧倒角。中央倍率 0.96×，色散 0.32，倒角宽度和折射位移分别取短边的 20% 和 16%。 |
+| Lift、Profile | 满抬升使用 Clear，中央倍率 0.96×，色散 0.32，倒角宽度取短边的 20%。默认截面为 `BezelAspheric`，边缘厚度取短边的 55%。Tabs、Segmented 和 Toggle 使用薄截面，边缘厚度取短边的 14%。两种截面的厚度上限均为 17.6 DIP。 |
+| 折射 | 正面为三次曲面，背面为平面，基准折射率为 1.50。由光线穿过两个界面后的背景交点确定采样位置。组件选择截面并提供轮廓和抬升进度，不单独设置位移或按内容补偿。 |
 | Optical gap | 满抬升为 3.0 DIP。有效距离随光学交接权重从零增加到 3.0 DIP。调整距离不改变布局和命中区域。 |
 | Shadow | Floating。使用当帧高亮的宽高及四角半径，向内外渐淡，中心透明。满抬升下移 1.56 DIP，模糊参数 7.95 DIP。贴边 Tabs 保留贴边裁切并关闭浮影。 |
-| Tabs、Segmented | [`StripBox`](internal/lifted/strip.go) 采用 **Width Auto**。以当前动画槽位为基准，四边各扩槽高的 32%，每侧扩展量限制在 9–14 DIP。高亮宽度随槽宽变化，拖动时继续叠加拉伸。以 84 × 40 DIP 为例，满抬升时为 109.6 × 65.6 DIP。完全覆盖的标签预放大 5%，额外宽度上限 6 DIP。 |
-| Sidebar、Pagination、Slider、Toggle、Table 排序行 | 复用光学参数和轮廓投影，保留各自的行宽、旋钮大小、圆角及跟手形变。Table 仅在拖动排序时使用，沿用 Solid 和软件渲染的降级路径。 |
+| Tabs、Segmented | `OverlaySpec.Strip` 选择 [`BezelAsphericThin`](docs/lens-strip-comparison.png)，让托盘上下边线在玻璃中保持连续，靠近两端时平滑转弯。[`StripBox`](internal/lifted/strip.go) 采用 **Width Auto**。以当前动画槽位为基准，四边各扩槽高的 32%，每侧扩展量限制在 9–14 DIP。高亮宽度随槽宽变化，拖动时继续叠加拉伸。以 84 × 40 DIP 为例，满抬升时为 109.6 × 65.6 DIP。完全覆盖的标签预放大 5%，额外宽度上限 6 DIP。 |
+| [Switch / Toggle](docs/lens-toggle.png) | 通过 `lifted.PaintThinLens` 复用薄截面和轮廓投影。默认反馈下完全抬升时，旋钮左右各扩展轨道高度的 46%，上下各扩展 32%，两端保持半圆。旋钮中心、命中区域和拖动行程保持不变。 |
+| Sidebar、Pagination、Slider、Table 排序行 | 复用光学参数和轮廓投影，保留各自的行宽、旋钮大小、圆角及跟手形变。Table 仅在拖动排序时抬升玻璃行，Solid 排序行保留底色和描边。软件简化路径共用单光线折射。 |
+| [Slider 轨道折射](docs/slider-refraction.png) | 轨道沿圆弧展开，中间保持平直。采样计算与轨道粗细、进度值无关。 |
 
-[浅色渲染](docs/lens-components-light.png) · [深色渲染](docs/lens-components-dark.png) · [参数、测量与复现步骤](docs/lens-optical-gap.zh-CN.md)。Gallery 中的 Lens comparison 仅用于预览，Reset preset 恢复正式值。新增组件应复用共享预设，避免重复叠加投影和高光。
+[浅色渲染](docs/lens-components-light.png) · [深色渲染](docs/lens-components-dark.png) · [参数、测量与复现步骤](docs/lens-optical-gap.zh-CN.md)。新增组件应复用共享预设，避免重复叠加投影和高光。
 
 **组合组件的边缘光。** 同一轮廓由一处绘制镜面高光。玻璃提示框和步骤节点直接使用材质的边缘，照片卡片保留选中色和焦点提示。图表有玻璃外框时，柱体、仪表分区与指针默认用颜色表达数值。独立表盘可保留一层玻璃。显式光效和自定义材质按调用方设置处理。详见[其余 42 个组件的审查记录](docs/component-glass-audit.zh-CN.md)。
 

@@ -330,7 +330,7 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 [Slider](docs/sliders.jpg) 和 [Toggle](docs/switches-dark.jpg) 支持同一个信号、组件常量或字符串 `"flat"` 和 `"glass"`。Liquid 和 Lens 默认使用 Flat，滑块旋钮沿用进度色，开关用白色旋钮和轨道颜色表达状态。省略 `Highlight` 时，Solid 和自定义 `LiquidWith` 保留原有样式。
 
-抬升高亮共用 [First 预设](docs/lens-optical-gap.zh-CN.md)，光学距离为 3.0 DIP，中央倍率为 0.96×，整圈灰影跟随轮廓。Tabs 和 Segmented 的高亮随当前槽位宽度自适应，抬升时四边等量扩展。旋钮和列表行保留自身形状。可在 Gallery 的 **Tab bars → Lens comparison** [预览参数](docs/lens-comparison-light.png)。
+抬升高亮共用[非球面透镜](docs/lens-optical-gap.zh-CN.md)，光学距离为 3.0 DIP，中央倍率为 0.96×，整圈灰影跟随轮廓。Tabs 和 Segmented 的高亮随当前槽位宽度自适应，抬升时四边等量扩展。旋钮、[导航控件和表格排序行](docs/lens-navigation-light.png)保留自身形状。
 
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)

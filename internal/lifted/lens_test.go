@@ -1,26 +1,116 @@
 package lifted
 
 import (
+	"math"
 	"testing"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/liquid"
 )
 
-func TestFirstProfile(t *testing.T) {
-	base := liquid.Material{Style: liquid.Regular, Nested: true, SoftwareLens: true, Magnify: 1.2}
+func TestSharedAsphericLens(t *testing.T) {
+	base := liquid.Material{Style: liquid.Regular, Nested: true, SoftwareLens: true, Magnify: 1.2,
+		BezelProfile: liquid.BezelConcave, Refraction: 1}
 	for _, lift := range []float32{0, .5, 1} {
 		m := Lens(base, lift)
-		if m.Style != liquid.Clear || m.Nested || !m.SoftwareLens || m.BezelProfile != liquid.BezelCircle ||
+		if m.Style != liquid.Clear || m.Nested || !m.SoftwareLens || m.BezelProfile != liquid.BezelAspheric ||
 			m.Magnify != 1-.04*lift || m.Dispersion != .32*lift || m.OpticalGap != 3*lift {
-			t.Fatalf("unexpected First profile at lift %v: %+v", lift, m)
+			t.Fatalf("unexpected raised lens at lift %v: %+v", lift, m)
 		}
 	}
-	for _, h := range []float32{24, 40, 65.6} {
-		opt := Lens(nil, 1).ResolveOptics(109.6, h, false)
-		if absDiff(opt.Bezel, h*.20) > .001 || absDiff(opt.Refraction, h*.16) > .001 || opt.OpticalGap != 3 {
-			t.Fatalf("unexpected optics at height %.1f: %+v", h, opt)
+	// Check the rim at the smaller thumb size, the thickness limit and
+	// a two-line tab. Neither the resting material nor the orientation
+	// should change the fully raised ray.
+	theta := math.Atan(2)
+	g := theta - math.Asin(math.Sin(theta)/1.5)
+	a := math.Asin(1.5 * math.Sin(g))
+	for _, h := range []float32{24, 32, 40, 65.6} {
+		thickness := .55 * min(h, 32)
+		shift := float32(float64(thickness)*math.Tan(g) + 3*math.Tan(a))
+		for _, opt := range []liquid.ResolvedOptics{
+			Lens(nil, 1).ResolveOptics(109.6, h, false),
+			Lens(base, 1).ResolveOptics(h, 109.6, true),
+		} {
+			if absDiff(opt.Bezel, h*.20) > .001 || opt.EdgeThickness != thickness ||
+				absDiff(opt.Refraction, shift) > .001 || opt.OpticalGap != 3 {
+				t.Fatalf("unexpected optics at short side %.1f: %+v", h, opt)
+			}
+		}
+	}
+}
+
+// A full-height stacked tab used to project the icon and label a second
+// time, upside down at the opposite ends of the vertical cross-section.
+func TestStackedTabKeepsInkOutOfRim(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(110), sty.Height(66)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(240, 240, 240), 0)
+				for _, y := range []float32{16, 40} {
+					p.Fill(ui.Rect{X: 40, Y: y, W: 30, H: 10}, sty.RGB(12, 12, 12), 0)
+				}
+				paintLens(p, r, [4]float32{33, 33, 33, 33}, liquid.Material{SoftwareLens: full}, 1, sty.Transparent, true)
+			})
+		}, 110, 66)
+		tt.SetScale(2)
+		img := tt.Image()
+		for y := range 24 {
+			if img.RGBAAt(110, y).G < 150 || img.RGBAAt(110, 131-y).G < 150 {
+				t.Errorf("full=%v: duplicate ink at rim depth %d px", full, y)
+				break
+			}
+		}
+		if img.RGBAAt(110, 42).G > 100 || img.RGBAAt(110, 90).G > 100 {
+			t.Errorf("full=%v: original ink missing", full)
+		}
+		tt.Close()
+	}
+}
+
+// Match the old strip's visible tray intersection on both edges without
+// prescribing the colour of a particular device pixel or specular rim.
+func TestStripTrayRefraction(t *testing.T) {
+	const scale = 4
+	for _, full := range []bool{false, true} {
+		for _, size := range []struct{ height, tray int }{{66, 46}, {44, 32}} {
+			h := size.height
+			inset := (h - size.tray) / 2
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(110), sty.Height(h)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, sty.RGB(12, 12, 12), 0)
+					p.Fill(ui.Rect{Y: float32(inset), W: r.W, H: float32(size.tray)}, sty.RGB(240, 240, 240), 0)
+					radius := r.H / 2
+					paintLens(p, r, [4]float32{radius, radius, radius, radius}, liquid.Material{SoftwareLens: full}, 1, sty.Transparent, true)
+				})
+			}, 110, float32(h))
+			tt.SetScale(scale)
+			img := tt.Image()
+			for _, top := range []bool{true, false} {
+				// Skip the outer specular stroke. The page should remain
+				// visible up to the single transition into the tray.
+				crossing := -1
+				for depth := scale; depth < h*scale/2; depth++ {
+					y := depth
+					if !top {
+						y = h*scale - 1 - depth
+					}
+					if img.RGBAAt(55*scale, y).G >= 128 {
+						if crossing < 0 {
+							crossing = depth
+						}
+					} else if crossing >= 0 {
+						t.Errorf("height=%d full=%t top=%t: duplicate boundary at pixel %d", h, full, top, depth)
+						break
+					}
+				}
+				shift := float32(crossing)/scale - float32(inset)
+				if shift < .5 || shift > 2 {
+					t.Errorf("height=%d full=%t top=%t: tray moved %.2f DIP, want 0.5–2", h, full, top, shift)
+				}
+			}
+			tt.Close()
 		}
 	}
 }
