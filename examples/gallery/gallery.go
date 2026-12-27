@@ -99,6 +99,7 @@ const (
 	pageOverview = iota
 	pageShowcase
 	pageButtons
+	pageGlassPair
 	pageCards
 	pagePhotoCard
 	pageSiteChecks
@@ -150,7 +151,7 @@ const (
 )
 
 var pageNames = []string{
-	"Overview", "Daily Ritual", "Buttons", "Cards", "Photo Card", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
+	"Overview", "Daily Ritual", "Buttons", "Glass Pair", "Cards", "Photo Card", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
 	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Context Menu", "Popover", "Bubble", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
@@ -164,6 +165,7 @@ var pageNotes = []string{
 	"Side-by-side comparison of Solid, Liquid and Lens across every component.",
 	"Reference-inspired wellness app built with goglass cards, arc gauges, badges and tabs.",
 	"Variants, edge finish, sizes, icons, round buttons, loading and press feedback.",
+	"Two closely placed Liquid Glass buttons unified by a smooth-minimum meniscus bridge with sympathetic drag physics.",
 	"Standard, compact with header action, and interactive clickable cards.",
 	"Concentric darkroom micro-glass photo frames with pointer frame glow, lit-glass selection and Clear lens corner badges.",
 	"Sample data for a public egress connection and four site checks.",
@@ -215,7 +217,7 @@ var pageNotes = []string{
 }
 
 var pageIcons = []*ui.SVG{
-	iconGrid, iconSun, iconPointer, iconCard, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
+	iconGrid, iconSun, iconPointer, iconSparkle, iconCard, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
 	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconMenu, iconPopover, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
@@ -432,6 +434,7 @@ type demo struct {
 	// showcase holds the interactive state for the Daily Ritual app demo page.
 	showcase   showcaseState
 	photoCards photoCardDemo
+	glassPair  glassPairDemo
 
 	softwareLens bool // full optics for offline snapshots
 	feedbackIdx  *ui.Signal[int]
@@ -601,6 +604,7 @@ func newDemo() *demo {
 		d.prismDark = prism
 	}
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
+	d.glassPair = newGlassPairDemo()
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
 	d.light = theme.WithSurface(d.light, d.surfaceMode)
 	d.dark = theme.WithSurface(d.dark, d.surfaceMode)
@@ -758,6 +762,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		ui.Show(func() bool { return app.skin.Get() == skinSolid }, func() {
 			app.pressExample(c)
 		})
+	case pageGlassPair:
+		app.glassPairPage(c)
 	case pageCards:
 		app.panels(c)
 	case pagePhotoCard:

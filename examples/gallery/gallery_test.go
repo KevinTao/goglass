@@ -899,6 +899,67 @@ func TestNewComponentsPages(t *testing.T) {
 			})
 		}
 	})
+	t.Run("glass pair", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.skin.Set(skin)
+				app.page.Set(pageGlassPair)
+				tt := ui.NewTester(app.view, width, height)
+				defer tt.Close()
+				if tt.Image() == nil {
+					t.Fatal("glass pair page rendered nil image")
+				}
+				for _, want := range []string{"Drop Morph Dropdown", "Filter", "Sort", "Liquid Fusion Playground", "Share", "Delete"} {
+					if !tt.HasText(want) {
+						t.Errorf("missing %q on glass pair page", want)
+					}
+				}
+				// Click Filter pill button to open Drop Morph dropdown, then pick Favorites.
+				if err := tt.Click("Filter"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(600 * time.Millisecond)
+				if !tt.HasText("Filter items") || !tt.HasText("Favorites") {
+					t.Fatalf("expected Drop Morph filter dropdown to open, texts=%v", tt.Texts())
+				}
+				if err := tt.Click("Favorites"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(600 * time.Millisecond)
+				if app.glassPair.dropFilterOpen.Peek() {
+					t.Error("expected filter dropdown to close after selection")
+				}
+				if app.glassPair.dropFilterSel.Peek() != 1 {
+					t.Errorf("filter selection = %d, want 1 (Favorites)", app.glassPair.dropFilterSel.Peek())
+				}
+				// Click Sort pill button to open the second Drop Morph dropdown.
+				if err := tt.Click("Sort"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(600 * time.Millisecond)
+				if !tt.HasText("Sort by") || !tt.HasText("File size") {
+					t.Fatalf("expected Drop Morph sort dropdown to open, texts=%v", tt.Texts())
+				}
+				if err := tt.Click("File size"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(600 * time.Millisecond)
+				if app.glassPair.dropSortSel.Peek() != 2 {
+					t.Errorf("sort selection = %d, want 2 (File size)", app.glassPair.dropSortSel.Peek())
+				}
+				if reads := tt.Untracked(); len(reads) > 0 {
+					t.Errorf("untracked signal reads: %v", reads)
+				}
+				if writes := tt.OwnedWrites(); len(writes) > 0 {
+					t.Errorf("writes in read-only scopes: %v", writes)
+				}
+				if effects := tt.StaticEffects(); len(effects) > 0 {
+					t.Errorf("effects without dependencies: %v", effects)
+				}
+			})
+		}
+	})
 	t.Run("photo card", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {

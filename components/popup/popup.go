@@ -469,6 +469,7 @@ type Anchor struct {
 	SurfaceTint      sty.Color
 	SurfaceTintFunc  func() sty.Color
 	ReplaceSurface   func(func(*ui.Painter, ui.Rect))
+	ContentOpacity   func(float32)
 }
 
 func (a Anchor) cornerRadius(fallback float32) float32 {
@@ -509,7 +510,7 @@ func New(trigger button.Button, open *ui.Signal[bool], content func(), opts ...O
 func NewAnchor(anchor Anchor, open *ui.Signal[bool], content func(), opts ...Option) *Popup {
 	c := ui.Current()
 
-	return newPopup(c, anchor, open, content, nil, opts...)
+	return newPopup(c, anchor, open, content, anchor.ContentOpacity, opts...)
 }
 
 func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(), fadeTrigger func(float32), opts ...Option) *Popup {
