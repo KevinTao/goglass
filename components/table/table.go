@@ -27,6 +27,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
@@ -269,7 +270,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	highlight      func() theme.HighlightMode
 	selected       *ui.Signal[int]
 	checked        *ui.Signal[[]bool]
@@ -297,6 +306,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -378,14 +390,14 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
 	radiusFor := func(t theme.Theme) float32 { return t.Radius * 1.2 }
 	headH, rowH, padX, fontSize, headSize := float32(36), float32(40), float32(14), float32(13.5), float32(12)
 	if cfg.small {
 		headH, rowH, padX, fontSize, headSize = 30, 32, 10, 12.5, 11.5
 	}
 
-	el := ui.Column().Style(sty.Width(sty.Fill), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Role(ui.RoleTable)
+	el := cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Width(sty.Fill), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Role(ui.RoleTable)
 	if !el.Valid() {
 		return Table{Element: el}
 	}
@@ -402,7 +414,7 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 		} else {
 			isSolid = true
 			prevMat = nil
-			face.ApplyThemedPane(el, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+			face.ApplySurfacePane(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
 		}
 		el.Repaint()
 	})
@@ -1405,16 +1417,16 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 	rad := min(t.ControlRadius+4*bloom, box.H/2)
 	radii := corner.Uniform(rad)
 
-	p.Shadow(box, rad, 0, 8*bloom, 24*bloom, -4, t.Shade.Alpha(0.36*bloom))
 	if prefs := p.Preferences(); prefs.ReduceTransparency || prefs.HighContrast {
 		corner.Stroke(p, box, radii, max(t.Hairline, 2), t.Foreground.Alpha(bloom))
 		return
 	}
 	sk := ui.Untrack(cfg.resolveSkin)
 	if sk != skinSolid && p.Accelerated() {
-		liquid.LiftedLens(materialForSkin(sk, cfg.face), bloom).PaintMaterial(p, box, radii)
+		lifted.PaintLens(p, box, radii, materialForSkin(sk, cfg.face), bloom, t.Shade)
 		return
 	}
+	lifted.FloatingShadow(p, box, radii, t.Shade, bloom, lifted.OpticalGap*bloom)
 	if sk == skinSolid {
 		face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
 			[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)

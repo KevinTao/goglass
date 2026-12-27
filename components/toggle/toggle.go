@@ -189,7 +189,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	size           Size
 	label          func() string
 	tint           sty.Color
@@ -203,6 +211,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -360,7 +371,7 @@ func New(on *ui.Signal[bool], opts ...Option) Switch {
 		return Switch{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	el := ui.ButtonBase().Role(ui.RoleSwitch).Checked(on)
 	if !el.Valid() {
 		return Switch{Element: el, cfg: cfg, on: on}
@@ -801,30 +812,29 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 	knobRadius := min(kw, kh) / 2
 	knobRadii := [4]float32{knobRadius, knobRadius, knobRadius, knobRadius}
 
-	p.Shadow(knobBox, knobRadius, 0, 1, 2, 0, t.Contact)
 	sk := ui.Untrack(sw.cfg.resolveSkin)
-	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, knobMat, s.opaque)
+	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, lifted.LensSeed(knobMat), s.opaque)
+	if lift < 1 {
+		p.Shadow(knobBox, knobRadius, 0, 1, 2, 0, t.Contact.Alpha(1-lift))
+	}
 	white := sty.RGB(255, 255, 255)
 	if mode == Flat {
-		// The track carries the state color. Keep the thumb neutral on both
-		// ends and reveal the existing knob material only during interaction.
+		// The track carries the state color. Keep the thumb neutral at rest and
+		// lift into a clear refractive Lens during mouse press or drag.
 		face.FlatKnob(p, knobBox, knobRadius, white, 1-lift)
-		if lift > 0 {
-			p.Fill(knobBox, white.Alpha(.06*lift), knobRadius)
-			lifted.PaintBase(p, knobMat, knobBox, knobRadii, 1-lift)
-		}
-	} else {
-		p.Fill(knobBox, white.Alpha(.98-.92*lift), knobRadius)
+	} else if rest := 1 - lift; rest > 0.01 {
+		p.Fill(knobBox, white.Alpha((.98-.92*lift)*rest), knobRadius)
 		switch {
 		case knobMat != nil:
-			knobMat.PaintMaterial(p, knobBox, knobRadii)
+			lifted.PaintBase(p, knobMat, knobBox, knobRadii, lift)
 		case mode == Glass:
-			face.Liquid{Style: glass.Clear}.PaintMaterial(p, knobBox, knobRadii)
+			lifted.PaintBase(p, face.Liquid{Style: glass.Clear}, knobBox, knobRadii, lift)
 		default:
-			face.Control(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(1-.65*lift),
-				t.Edge, []face.Line{{Y: t.Hairline, C: t.ControlRim}}, t)
+			face.Control(p, knobBox, knobRadius, t.Hairline, t.Control.Alpha(rest),
+				t.Edge.Alpha(rest), []face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(rest)}}, t)
 		}
 	}
+	lifted.PaintLens(p, knobBox, knobRadii, knobMat, lift, t.Shade)
 
 	if s.focus <= 0.01 {
 		return

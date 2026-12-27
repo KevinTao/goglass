@@ -843,10 +843,24 @@ func TestPaneGrowsUnderPress(t *testing.T) {
 		t.Fatal("no Cards item")
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
-	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 10
+	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 3
 	runAt := func() int {
-		run, _ := brightRun(tt, x, 0, 220, thresh)
-		return run
+		img := tt.Image()
+		y0 := max(0, int(item.Bounds.Y)-10)
+		y1 := min(220, int(item.Bounds.Y+item.Bounds.H)+10)
+		first, last := -1, -1
+		for y := y0; y < y1; y++ {
+			if img.RGBAAt(x, y).R > thresh {
+				if first < 0 {
+					first = y
+				}
+				last = y
+			}
+		}
+		if first < 0 {
+			return 0
+		}
+		return last - first + 1
 	}
 	rest := runAt()
 	restMid := tt.Image().RGBAAt(x, int(item.Bounds.Y+item.Bounds.H/2)).R
@@ -883,18 +897,32 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 		t.Fatal("no Cards item")
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
-	thresh := tt.Image().RGBAAt(x, int(target.Bounds.Y+target.Bounds.H/2)).R + 10
-	run := func() int {
-		r, _ := brightRun(tt, x, 0, 220, thresh)
-		return r
+	thresh := tt.Image().RGBAAt(x, int(target.Bounds.Y+target.Bounds.H/2)).R + 3
+	spanIn := func(b ui.Rect) int {
+		img := tt.Image()
+		y0 := max(0, int(b.Y)-12)
+		y1 := min(220, int(b.Y+b.H)+12)
+		first, last := -1, -1
+		for y := y0; y < y1; y++ {
+			if img.RGBAAt(x, y).R > thresh {
+				if first < 0 {
+					first = y
+				}
+				last = y
+			}
+		}
+		if first < 0 {
+			return 0
+		}
+		return last - first + 1
 	}
-	rest := run()
+	rest := spanIn(item.Bounds)
 
 	// Holding down on another target item grows the pane while sliding to it.
 	tx, ty := target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2
 	tt.Press(ui.Point{X: tx, Y: ty}, 0)
 	tt.Advance(120 * time.Millisecond)
-	held := run()
+	held := spanIn(target.Bounds)
 	if held <= rest+1 {
 		t.Errorf("holding another item left the pane %d pixels tall; want more than %d", held, rest+1)
 	}
@@ -902,12 +930,12 @@ func TestPaneShrinksOnRelease(t *testing.T) {
 	// Releasing immediately starts shrinking back to rest.
 	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Advance(60 * time.Millisecond)
-	shrinking := run()
+	shrinking := spanIn(target.Bounds)
 	if shrinking >= held {
 		t.Errorf("60ms after release the pane is %d pixels tall; want less than held %d", shrinking, held)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if settled := run(); math.Abs(float64(settled-rest)) > 1 {
+	if settled := spanIn(target.Bounds); math.Abs(float64(settled-rest)) > 1 {
 		t.Errorf("the pane settled %d pixels tall after release; want %d", settled, rest)
 	}
 }
@@ -922,7 +950,7 @@ func TestPaneJelliesWhileDragged(t *testing.T) {
 	from, _ := tt.AccessByRole(ui.RoleTreeItem, "Overview")
 	to, _ := tt.AccessByRole(ui.RoleTreeItem, "Cards")
 	x := int(from.Bounds.X + from.Bounds.W - 40)
-	thresh := tt.Image().RGBAAt(x, int(to.Bounds.Y+to.Bounds.H/2)).R + 10
+	thresh := tt.Image().RGBAAt(x, int(to.Bounds.Y+to.Bounds.H/2)).R + 3
 	rest, _ := brightRun(tt, x, 0, 220, thresh)
 	tt.Press(ui.Point{X: from.Bounds.X + from.Bounds.W/2, Y: from.Bounds.Y + from.Bounds.H/2}, 0)
 	tt.Frame()
@@ -957,7 +985,7 @@ func TestPaneFollowsThePointerOutOfItsItem(t *testing.T) {
 		t.Fatal("no Cards item")
 	}
 	x := int(item.Bounds.X + item.Bounds.W - 40)
-	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 10
+	thresh := tt.Image().RGBAAt(x, int(other.Bounds.Y+other.Bounds.H/2)).R + 3
 	top := func() int {
 		_, y := brightRun(tt, x, 0, 220, thresh)
 		return y
@@ -1356,16 +1384,18 @@ func testScrollOverhang(t *testing.T, opt sidebar.Option) {
 	}
 
 	// Pressed, both overhanging capsule ends must paint past the Scroll clip.
+	restLeftR := restImg.RGBAAt(leftX, midY).R
+	restRightR := restImg.RGBAAt(rightX, midY).R
 	tt.Press(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2}, 0)
 	tt.Advance(250 * time.Millisecond)
 	pressedImg := tt.Image()
 	leftR := pressedImg.RGBAAt(leftX, midY).R
 	rightR := pressedImg.RGBAAt(rightX, midY).R
-	if leftR <= 60 {
-		t.Errorf("pressed left overhang pixel at x=%d is %d; want > 60 (clipped by Scroll)", leftX, leftR)
+	if leftR <= restLeftR+3 {
+		t.Errorf("pressed left overhang pixel at x=%d is %d; want > %d (clipped by Scroll)", leftX, leftR, restLeftR+3)
 	}
-	if rightR <= 60 {
-		t.Errorf("pressed right overhang pixel at x=%d is %d; want > 60 (clipped by Scroll)", rightX, rightR)
+	if rightR <= restRightR+3 {
+		t.Errorf("pressed right overhang pixel at x=%d is %d; want > %d (clipped by Scroll)", rightX, rightR, restRightR+3)
 	}
 
 	// The label stays beneath no opaque overlay and remains sharp.

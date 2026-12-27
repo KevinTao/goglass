@@ -89,21 +89,22 @@ func LiftedLens(base ui.Material, lift float32) Material {
 		m.Style = Clear
 	}
 	m.Specular = true
+	m.BezelProfile = BezelCircle
 	// Interpolate tint opacity continuously with lift: at lift=1 the lens is
-	// crystal clear (25% tint) so labels beneath stay sharp; as lift->0 it
-	// converges smoothly back to the resting pane's full tint with no flash.
+	// ultra-transparent (10% tint) so labels beneath stay crystal clear; as
+	// lift->0 it converges smoothly back to the resting pane's tint.
 	if m.Tint.A > 0 {
-		m.Tint.A = uint8(float32(m.Tint.A) * (1 - 0.75*lift))
+		m.Tint.A = uint8(float32(m.Tint.A) * (1 - 0.90*lift))
 	}
 	if m.Magnify <= 0 {
-		m.Magnify = 1 + 0.06*lift
+		m.Magnify = 1 + 0.08*lift
 	} else {
-		m.Magnify *= 1 + 0.06*lift
+		m.Magnify *= 1 + 0.08*lift
 	}
-	if f := 0.55 * lift; m.Fresnel < f {
+	if f := 0.78 * lift; m.Fresnel < f {
 		m.Fresnel = f
 	}
-	if d := 0.65 * lift; m.Dispersion < d {
+	if d := 0.85 * lift; m.Dispersion < d {
 		m.Dispersion = d
 	}
 	m.AdaptiveRim = true
@@ -157,6 +158,9 @@ const (
 	// BezelConcave bends light outward like a recessed glass groove or track
 	// (such as slider rails and gauge channels).
 	BezelConcave
+	// BezelInset keeps the backdrop aligned at the outer contour, then
+	// eases it inward before joining the lens's central magnification.
+	BezelInset
 )
 
 // String names the bezel refraction profile.
@@ -166,6 +170,8 @@ func (p BezelProfile) String() string {
 		return "Soft"
 	case BezelConcave:
 		return "Concave"
+	case BezelInset:
+		return "Inset"
 	default:
 		return "Circle"
 	}
@@ -187,12 +193,16 @@ type Material struct {
 	Bezel float32
 	// BezelProfile selects the refractive cross-section curve across Bezel
 	// (BezelCircle by default, BezelSoft for gentle panel bevels, BezelConcave
-	// for recessed grooves).
+	// for recessed grooves, BezelInset for a gradual inward bend).
 	BezelProfile BezelProfile
 	// Magnify scales what shows through the lens around its center, as a raised
 	// tab or thumb lens does (e.g. 1.08 for an 8% magnification). Zero defaults
 	// to 1 (no magnification).
 	Magnify float32
+	// OpticalGap is the distance in DIPs over which the exiting ray travels
+	// to the backdrop. Positive gaps project outward near the rim. Zero
+	// keeps the original sampling coordinates. Only used by the lens shader.
+	OpticalGap float32
 	// Specular lights the top and bottom edges with a one-pixel crest
 	// and a short inward reflection. It does not follow the pointer.
 	Specular bool
@@ -239,9 +249,18 @@ type Material struct {
 	Circular bool
 
 	// hover, press and lift are the eased state of an interactive or raised pane.
-	hover, press, lift float32
-	fade               float32 // amount of this pass faded out during a glass handoff
-	interaction        *interaction
+	hover, press, lift        float32
+	liftBezel, liftRefraction float32
+	fade                      float32 // amount of this pass faded out during a glass handoff
+	interaction               *interaction
+}
+
+// WithLiftGeometry sets the fully raised bezel width and refraction distance
+// as fractions of the short side. Nonpositive values keep the usual geometry.
+// The resting material and all other lenses are unaffected.
+func (m Material) WithLiftGeometry(bezel, refraction float32) Material {
+	m.liftBezel, m.liftRefraction = bezel, refraction
+	return m
 }
 
 func (m Material) smoothing() float32 {
@@ -490,6 +509,7 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	values.Vec4(lensSpecTint, opt.specTint[0], opt.specTint[1], opt.specTint[2], opt.specTint[3])
 	values.Float(lensStrength, 1-m.fade)
 	values.Float(lensMagnify, opt.Magnify)
+	values.Float(lensOpticalGap, opt.OpticalGap)
 	values.Vec4(lensRadii, fitted[0], fitted[1], fitted[2], fitted[3])
 	values.Float(lensSmoothing, opt.smoothing)
 	values.Float(lensHighContrast, boolFloat(p.Preferences().HighContrast))
@@ -530,6 +550,11 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	}
 	if m.lift > 0 {
 		sheen := float32(0.18) * m.lift
+		// The simplified renderer cannot redirect light from the tray.
+		// Keep the top edge readable through the floating contour shadow.
+		if m.OpticalGap > 0 {
+			sheen = .26 * m.lift
+		}
 		if p.Theme().Dark {
 			sheen = 0.14 * m.lift
 		}
@@ -705,6 +730,7 @@ var NestedLift float
 var SpecTint vec4
 var Strength float
 var Magnify float
+var OpticalGap float
 var Radii vec4
 var Smoothing float
 var HighContrast float
@@ -761,8 +787,27 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	t := max(-d, 0)
 	depth := clamp(t*DepthInv, 0, 1)
-	edge := bezelEdge(depth, BezelMode)
+	var edge float
 	qBase := p / max(Magnify, 0.001)
+	if BezelMode > 2.5 {
+		// BezelInset starts both offsets at zero with zero slope. Applying
+		// Magnify at the contour would still break a line crossing the rim.
+		qBase = mix(p, qBase, smoothstep(0, 1, depth))
+		edge = -0.22 * smoothstep(0, 0.48, depth) * (1-smoothstep(0.77, 1, depth))
+	} else {
+		edge = bezelEdge(depth, BezelMode)
+	}
+	if OpticalGap > 0 {
+		// Extra travel in air = gap * tan(exit angle). This is a fitted
+		// screen-space slope, independent of the in-glass displacement.
+		// Keep a shallow shoulder at the bezel and a flat central field.
+		shoulder := 1 - smoothstep(0.75, 1.25, t*DepthInv)
+		if BezelMode > 2.5 {
+			shoulder *= smoothstep(0, 0.48, depth)
+		}
+		slope := 0.23*shoulder + 0.77*max(edge, 0)
+		qBase += n*(OpticalGap*slope)
+	}
 	var sample vec4
 	var c vec3
 	if t < Bezel && Dispersion > 0.001 {
@@ -867,6 +912,7 @@ var (
 	lensNestedLift    = lensShader.Uniform("NestedLift")
 	lensSpecTint      = lensShader.Uniform("SpecTint")
 	lensMagnify       = lensShader.Uniform("Magnify")
+	lensOpticalGap    = lensShader.Uniform("OpticalGap")
 	lensRadii         = lensShader.Uniform("Radii")
 	lensSmoothing     = lensShader.Uniform("Smoothing")
 	lensHighContrast  = lensShader.Uniform("HighContrast")

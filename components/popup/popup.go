@@ -331,7 +331,15 @@ func LiquidMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = liq
 // before the panel settles. Opening and closing each take 560 ms by default.
 func DropMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = dropMode }) }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	mode           animation
 	morphStyle     morph.Style
 	morphBlur      float32
@@ -559,7 +567,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 			pop.elapsed.Set(c.Now().Sub(pop.start))
 		}
 	})
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.skin == skinCustom)
 	// Use the resting layout to identify circles. The visual bounds can
 	// already be stretched by the trigger's press animation.
 	ui.Show(func() bool {
@@ -605,7 +613,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 				mat := materialFor(cfg, t)
 				pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
 				replaceFace := channels.adhesion > 0.06 && channels.adhesion < cfg.pinchEnd &&
-					!in.reduceTrans && anchor.ReplaceSurface != nil
+					!t.FlatSurface && !in.reduceTrans && anchor.ReplaceSurface != nil
 				var paintedAt time.Time
 				var sharedSurface liquid.Morph
 				var overlayClip ui.Rect
@@ -706,6 +714,10 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 					}
 					frame := morphGeometry(anchorRect, targetRect, targetRadius, cfg, channels, false)
 					curRect, curR, mergeK := frame.rect, frame.radius, frame.merge
+					if t.FlatSurface {
+						face.FlatSurfaceFill(p, curRect, curR, t, t.Popover, t.PopoverEdge)
+						return
+					}
 
 					// The shadow follows the glass itself and arrives after pinch-off.
 					if shadow := smoothstep(0.80, 1, channels.size); shadow > 0 {
@@ -802,7 +814,7 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 			}
 		})
 	}
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.skin == skinCustom)
 	ui.Show(func() bool { v := sample.Get(); return v.Progress() > 0 || v.Running() }, func() {
 		mountPanel(c, readTheme, anchor, open, content, cfg, pop, func(canvas, panel ui.Element) {
 			ui.OnCleanup(func() {
@@ -954,7 +966,7 @@ func mountPanel(c *ui.Context, readTheme func() theme.Theme, anchor Anchor, open
 	// its element ignores input. A scrubbed preview must leave all the
 	// neighboring controls usable, including those under its final bounds.
 	ui.Overlay(func() {
-		panel := ui.Column().Style(sty.Position(sty.Absolute))
+		panel := cfg.policy.Column(func() bool { return true }).Style(sty.Position(sty.Absolute))
 		panel.Style(sty.Dynamic(func() sty.Attr {
 			trigger.Size().Get()
 			a := trigger.LayoutBounds()

@@ -103,7 +103,13 @@ type pane struct {
 }
 
 func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	m.blur.PaintMaterial(p, r, radii)
+	if m.blur.Radius > 0 {
+		m.blur.PaintMaterial(p, r, radii)
+	} else if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+		bg := p.Theme().Background
+		bg.A = 255
+		m.fill = m.fill.Over(bg)
+	}
 	p.FillRadii(r, radii, m.fill)
 }
 

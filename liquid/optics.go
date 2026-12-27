@@ -20,6 +20,7 @@ type ResolvedOptics struct {
 	DispersionSource    string
 	Fresnel             float32
 	Magnify             float32
+	OpticalGap          float32
 	Rim                 float32
 	Shade               float32
 	LightX, LightY      float32
@@ -90,17 +91,25 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		res.Lifted = true
 		lift := m.lift
 
-		liftedBezel := max(1, 0.16*shortSide)
-		bezelReason := "lifted default (16% short side)"
-		if cap := max(1, 0.18*shortSide); liftedBezel > cap {
+		liftedBezel := max(1, 0.14*shortSide)
+		bezelReason := "lifted default (14% short side)"
+		if cap := max(1, 0.16*shortSide); liftedBezel > cap {
 			liftedBezel = cap
-			bezelReason = "lifted cap (18% short side)"
+			bezelReason = "lifted cap (16% short side)"
 		}
-		liftedRefract := max(1, 0.19*shortSide)
-		refractReason := "lifted default (19% short side)"
-		if cap := max(1, 0.22*shortSide); liftedRefract > cap {
+		liftedRefract := max(1, 0.26*shortSide)
+		refractReason := "lifted default (26% short side)"
+		if cap := max(1, 0.28*shortSide); liftedRefract > cap {
 			liftedRefract = cap
-			refractReason = "lifted cap (22% short side)"
+			refractReason = "lifted cap (28% short side)"
+		}
+		if m.liftBezel > 0 {
+			liftedBezel = max(1, min(m.liftBezel, .22)*shortSide)
+			bezelReason = "custom lift (up to 22% short side)"
+		}
+		if m.liftRefraction > 0 {
+			liftedRefract = max(1, min(m.liftRefraction, .28)*shortSide)
+			refractReason = "custom lift (up to 28% short side)"
 		}
 		// Blend continuously from resting bezel/refraction (lift=0) to lifted
 		// lens proportions (lift=1) so the handoff back to the resting pane
@@ -138,7 +147,7 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		tone.ShadowLift = (tone.ShadowLift + (clearTone.ShadowLift-tone.ShadowLift)*m.lift) * keep
 		tone.Rolloff = (tone.Rolloff + (clearTone.Rolloff-tone.Rolloff)*m.lift) * keep
 		tone.TintWeight = (tone.TintWeight + (clearTone.TintWeight-tone.TintWeight)*m.lift) * keep
-		tone.Body += (clearTone.Body - tone.Body) * m.lift
+		tone.Body = (tone.Body + (clearTone.Body-tone.Body)*m.lift) * (1 - 0.68*m.lift)
 	}
 	res.tone = tone
 
@@ -151,9 +160,9 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		rim = min(rim+hoverBoost*m.hover, 1)
 	}
 	if rim > 0 && m.lift > 0 {
-		liftBoost := float32(0.16)
+		liftBoost := float32(0.22)
 		if dark {
-			liftBoost = 0.14
+			liftBoost = 0.18
 		}
 		rim = min(rim+liftBoost*m.lift, 1)
 	}
@@ -209,6 +218,8 @@ func (m Material) ResolveOptics(w, h float32, dark bool) ResolvedOptics {
 		magnify = 1
 	}
 	res.Magnify = magnify
+	// Limit the additional travel independently of the material's bezel.
+	res.OpticalGap = min(max(m.OpticalGap, 0), shortSide*.25)
 	return res
 }
 
@@ -231,6 +242,7 @@ func (m Morph) ResolveOptics(dark bool) ResolvedOptics {
 	baseMat.Nested = false
 	baseMat.lift = 0
 	baseMat.Magnify = 0
+	baseMat.OpticalGap = 0
 	baseMat.Fresnel = 0
 	baseMat.LightAngle = 0
 	res := baseMat.ResolveOptics(m.To.W, m.To.H, dark)

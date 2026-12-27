@@ -7,6 +7,7 @@ package lifted
 import (
 	"math"
 
+	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -98,11 +99,6 @@ type OverlaySpec struct {
 	Pane    ui.Material
 	Shadow  bool
 	Shade   sty.Color
-	// ShadowY, ShadowBlur and ShadowAlpha override values derived from Bloom
-	// when they are nonzero.
-	ShadowY     float32
-	ShadowBlur  float32
-	ShadowAlpha float32
 }
 
 // PaintOverlay installs a pointer-pass-through ui.Overlay that paints a
@@ -118,10 +114,35 @@ func overlayCanvas() ui.Element {
 	return ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(sty.Fill), sty.Height(sty.Fill)).PassThrough(true)
 }
 
+// LensSeed normalizes any resting pane material (including nil on Solid or
+// face.Liquid on Liquid) into a clear Lens liquid.Material seed so that
+// pressed/dragged highlights always lift as a unified refractive Lens.
+func LensSeed(base ui.Material) liquid.Material {
+	if m, ok := base.(liquid.Material); ok {
+		m.Style = liquid.Clear
+		m.Nested = false
+		m.Specular = true
+		return m
+	}
+	m := liquid.Material{
+		Style:        liquid.Clear,
+		Refraction:   10,
+		Bezel:        7,
+		BezelProfile: liquid.BezelCircle,
+		Specular:     true,
+	}
+	if g, ok := base.(interface{ NativeGlass() glass.Glass }); ok {
+		m.Tint = g.NativeGlass().Tint
+	} else if g, ok := base.(glass.Glass); ok {
+		m.Tint = g.Tint
+	}
+	return m
+}
+
 // Weight returns the fraction drawn above the content. Both passes must
 // agree, including on software renderers that only draw the resting pane.
 func Weight(p *ui.Painter, pane ui.Material, glass float32) float32 {
-	if glass <= 0 || pane == nil || p.Preferences().ReduceTransparency {
+	if glass <= 0 || pane == nil || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
 		return 0
 	}
 	if _, ok := pane.(liquid.Material); !ok && !p.Accelerated() {
@@ -148,24 +169,11 @@ func PaintBase(p *ui.Painter, pane ui.Material, box ui.Rect, radii [4]float32, l
 }
 
 func Paint(p *ui.Painter, spec OverlaySpec) {
-	bloom := Weight(p, spec.Pane, spec.Bloom)
+	seed := LensSeed(spec.Pane)
+	bloom := Weight(p, seed, spec.Bloom)
 	if bloom <= 0 {
 		return
 	}
-	lm := liquid.LiftedLens(spec.Pane, bloom)
-	shadowY := spec.ShadowY
-	if shadowY == 0 {
-		shadowY = 4 * bloom
-	}
-	shadowBlur := spec.ShadowBlur
-	if shadowBlur == 0 {
-		shadowBlur = 12 * bloom
-	}
-	shadowAlpha := spec.ShadowAlpha
-	if shadowAlpha == 0 {
-		shadowAlpha = 0.32 * bloom
-	}
-
 	if spec.Resolve == nil {
 		return
 	}
@@ -177,12 +185,12 @@ func Paint(p *ui.Painter, spec OverlaySpec) {
 	if !ok {
 		return
 	}
-	shadowRadius := max(geo.Radii[0], geo.Radii[1], geo.Radii[2], geo.Radii[3])
+	shade := spec.Shade
+	if !spec.Shadow {
+		shade = sty.Transparent
+	}
 	paint := func() {
-		if spec.Shadow {
-			p.Shadow(geo.Box, shadowRadius, 0, shadowY, shadowBlur, -2, spec.Shade.Alpha(shadowAlpha))
-		}
-		lm.PaintStrength(p, geo.Box, geo.Radii, bloom)
+		PaintLens(p, geo.Box, geo.Radii, seed, bloom, shade)
 	}
 	draw := func() { p.Transform(place.Transform.Around(0, 0), paint) }
 	if spec.Lean != 0 {

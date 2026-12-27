@@ -444,8 +444,14 @@ func Paint(p *ui.Painter, t theme.Theme, side Side, fr Frame, opts SurfaceOption
 	}
 
 	reduceTrans := p.Preferences().ReduceTransparency
-	if reduceTrans {
+	if reduceTrans || p.Preferences().HighContrast {
 		paintOpaque(p, t, side, fr, opts.Tint, alpha)
+		return
+	}
+
+	if t.FlatSurface {
+		opts.Skin = SkinSolid
+		paintSoftware(p, t, side, fr, opts, alpha)
 		return
 	}
 

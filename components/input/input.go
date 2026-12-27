@@ -233,7 +233,15 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(c *config) { c.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy                   face.SurfacePolicy
 	size                     Size
 	placeholder              func() string
 	name                     string
@@ -253,6 +261,9 @@ type config struct {
 }
 
 func (c config) resolveSkin() skin {
+	if c.policy.Flat() {
+		return skinSolid
+	}
 	if c.skinFunc != nil {
 		switch c.skinFunc() {
 		case theme.SkinLiquid:
@@ -309,7 +320,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	m := metricsFor(cfg.size, ui.Untrack(readTheme).ControlRadius)
 	if cfg.pill {
 		m.radius = m.height / 2
@@ -488,7 +499,7 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Control(p, r, rad, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
+		face.Control(p, r, rad, t.Hairline, color, face.FieldBorder(t, border, ui.Untrack(cfg.isDisabled)), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 		drawGlow(p, t, rad, r, inside(t, r))
 	})
 	invalid := func() float32 {

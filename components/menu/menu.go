@@ -169,7 +169,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy     face.SurfacePolicy
 	size       Size
 	leading    *ui.SVG
 	name       string
@@ -183,6 +191,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -240,12 +251,12 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	openPtr := cfg.open
 	if openPtr == nil {
 		openPtr = ui.NewSignal(false)
 	}
-	ui.Watch(func() bool { return cfg.isDisabled() && openPtr.Get() }, func(close, _ bool) {
+	ui.Watch(func() bool { return openPtr.Get() && cfg.isDisabled() }, func(close, _ bool) {
 		if close {
 			openPtr.Set(false)
 		}
@@ -306,7 +317,7 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	light := glow.Track(surface)
 	hasTrigMat := ui.NewSignal(trigMat != nil)
 	switch {
-	case cfg.skin == skinCustom || cfg.skinFunc != nil:
+	case cfg.policy.Enabled() || cfg.skin == skinCustom || cfg.skinFunc != nil:
 		var prevTrig ui.Material
 		type skinTheme struct {
 			t theme.Theme
@@ -342,7 +353,7 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 			}
 		})
 	}
-	if trigMat == nil || cfg.skin == skinCustom || cfg.skinFunc != nil {
+	if trigMat == nil || cfg.policy.Enabled() || cfg.skin == skinCustom || cfg.skinFunc != nil {
 		color := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
 			fill := t.Control
@@ -399,7 +410,9 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	})
 
 	parts.Popup(func(panel ui.Element) {
-		buildPopup(readTheme, mt, cfg, panel, parts, items)
+		layer := cfg
+		layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+		buildPopup(layerTheme, mt, layer, panel, parts, items)
 	})
 
 	follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
@@ -429,7 +442,7 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		if pop != nil {
 			panel.Material(pop)
 		} else {
-			face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			face.ApplySurfacePane(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 		}
 		hasPopMat = pop != nil
 		panel.Repaint()

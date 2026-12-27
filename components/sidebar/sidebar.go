@@ -308,7 +308,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	highlight      func() theme.HighlightMode
 	size           Size
 	name           string
@@ -324,6 +332,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skin == skinCustom {
 		return skinCustom
 	}
@@ -479,7 +490,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 	}
 
 	tr := buildTree(sections, cfg.itemIDs)
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	resolvedMetrics := func(t theme.Theme) metrics {
 		m := metricsFor(cfg.size, t)
 		if cfg.pill {
@@ -610,13 +621,13 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 	jelly := ui.NewAnimated(0, motion.Jelly)
 	growing := func() bool { return s.ready && s.w > 0 && s.h > 0 && s.grow > 0.004 }
 	weight := func(p *ui.Painter) float32 {
-		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+		if !s.ready || s.w <= 0 || s.h <= 0 {
 			return 0
 		}
 		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
 			return 0
 		}
-		return lifted.Weight(p, pane, s.glass)
+		return lifted.Weight(p, lifted.LensSeed(pane), s.glass)
 	}
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -1390,13 +1401,10 @@ func (b *Sidebar) paintLiftedLens(p *ui.Painter, rail ui.Element, t theme.Theme,
 				Radii: paneRadii(box, bar, m, s, b.cfg.pill, 1),
 			}, true
 		},
-		Bloom:       grow,
-		Pane:        pane,
-		Shadow:      true,
-		Shade:       t.Shade,
-		ShadowY:     2 + 4*grow,
-		ShadowBlur:  6 + 10*grow,
-		ShadowAlpha: 0.30 * grow,
+		Bloom:  grow,
+		Pane:   pane,
+		Shadow: true,
+		Shade:  t.Shade,
 	})
 	return true
 }
@@ -1494,20 +1502,16 @@ func (b *Sidebar) paintPane(p *ui.Painter, box ui.Rect, radii [4]float32, t them
 	activeSkin := ui.Untrack(b.cfg.resolveSkin)
 	custom := activeSkin == skinCustom && s.highlight == theme.HighlightDefault
 	if weight < 1 {
-		if weight == 0 && s.glass > 0.01 {
-			// Lifted off the tray, the pane gathers a deeper shadow under it.
-			p.Shadow(box, radius, 0, 2+4*s.glass, 6+10*s.glass, 0, t.Shade.Alpha(0.30*s.glass))
-		}
 		switch {
-		case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
-			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact)
+		case activeSkin == skinSolid && !t.FlatSurface && s.highlight != Glass:
+			rest := 1 - weight
+			p.Shadow(box, radius, 0, 1, 2, 0, t.Contact.Alpha(rest))
 			g := s.glass
-			// Solid skin keeps its tactile frosted-glass character (no
-			// backdrop refraction shader): a semi-translucent lifted body,
-			// top dome highlight + bottom bounce light, and a crisp rim.
-			fillAlpha := 1 - 0.52*g
+			// Solid skin keeps its tactile frosted-glass character at rest and
+			// fades smoothly as the lifted Lens overlay takes over.
+			fillAlpha := (1 - 0.52*g) * rest
 			pillFill, pillRim := face.SelectionColors(t)
-			face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, g)
+			face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge.Alpha(rest), pillRim.Alpha(rest), g)
 		case custom:
 			lifted.PaintBase(p, pane, box, radii, weight)
 		default:

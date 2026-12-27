@@ -397,7 +397,7 @@ func (app *demo) iridescentLab(c *ui.Context) {
 
 func (app *demo) iridescentHeroCard(c *ui.Context, mat iridescentMaterial, st *iridescentState) {
 	el := ui.Column().Style(sty.Width(286), sty.Height(296), sty.Radius(28)).
-		Material(mat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 22, Blur: 44, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.55)}), sty.Padding(22, 24, 20, 24), sty.Justify(sty.SpaceBetween))
+		MaterialFunc(labSurface(c, mat, false, sty.Hex("#18223b"))).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 22, Blur: 44, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.55)}), sty.Padding(22, 24, 20, 24), sty.Justify(sty.SpaceBetween))
 
 	if st.tilt3D.Get() {
 		rx := float32(7)
@@ -446,7 +446,7 @@ func (app *demo) iridescentHeroCard(c *ui.Context, mat iridescentMaterial, st *i
 				Pad:         10,
 			}
 			ui.Column().Style(sty.Width(56), sty.Height(56), sty.Radius(16)).
-				Material(badgeMat).Style(sty.Align(sty.Center), sty.Justify(sty.Center)).
+				MaterialFunc(labSurface(c, badgeMat, true, sty.Hex("#18223b"))).Style(sty.Align(sty.Center), sty.Justify(sty.Center)).
 				Children(func() {
 					ui.Icon(iconSparkle).Style(sty.Width(28), sty.Height(28), sty.TextColor(sty.RGB(246, 250, 255)))
 				})
@@ -476,7 +476,7 @@ func (app *demo) iridescentFlatPreview(c *ui.Context, mat iridescentMaterial) {
 
 	ui.Column().Style(sty.Gap(16), sty.Align(sty.Start)).Children(func() {
 		ui.Column().Style(sty.Width(230), sty.Height(132), sty.Radius(22)).
-			Material(flatMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 14, Blur: 30, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.48)}), sty.Padding(18, 20), sty.Justify(sty.SpaceBetween)).
+			MaterialFunc(labSurface(c, flatMat, false, sty.Hex("#18223b"))).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 14, Blur: 30, Spread: -6, Color: sty.RGBA(0, 0, 0, 0.48)}), sty.Padding(18, 20), sty.Justify(sty.SpaceBetween)).
 			Children(func() {
 				ui.Row().Style(sty.Width(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Align(sty.Center)).Children(func() {
 					ui.Text("Highlights").Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(sty.RGB(255, 255, 255)))
@@ -492,7 +492,7 @@ func (app *demo) iridescentFlatPreview(c *ui.Context, mat iridescentMaterial) {
 		pillMat.Pad = 14
 		pillMat.BevelDouble = 0
 		ui.Row().Style(sty.Width(230), sty.Height(44), sty.Radius(22)).
-			Material(pillMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 10, Blur: 22, Spread: -4, Color: sty.RGBA(0, 0, 0, 0.45)}), sty.Padding(0, 18), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).
+			MaterialFunc(labSurface(c, pillMat, false, sty.Hex("#18223b"))).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 10, Blur: 22, Spread: -4, Color: sty.RGBA(0, 0, 0, 0.45)}), sty.Padding(0, 18), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).
 			Children(func() {
 				ui.Row().Style(sty.Gap(8), sty.Align(sty.Center)).Children(func() {
 					ui.Icon(iconSparkle).Style(sty.Width(15), sty.Height(15), sty.TextColor(sty.RGB(145, 232, 255)))

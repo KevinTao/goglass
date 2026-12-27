@@ -224,7 +224,7 @@ func TestTransitionAnimationsAndRipple(t *testing.T) {
 	}, 640, 220)
 
 	// Advance to Step 3: triggers completed checkmark draw on Step 2 and active
-	// checkmark draw + ripple + glass outer ring on Step 3.
+	// checkmark draw and a ripple on Step 3.
 	if err := tt.Click("Step 3: Preferences"); err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +332,34 @@ func TestPendingSolidRimAboveBlur(t *testing.T) {
 			fill := int(img.RGBAAt(x, edge-10*dir).R)
 			if crest <= fill+4 {
 				t.Errorf("dark=%v direction=%d: reflection=%d fill=%d", th.Dark, dir, crest, fill)
+			}
+		}
+		tt.Close()
+	}
+}
+
+// An opaque glass fallback drawn after the node would cover its status tint.
+func TestGlassStepFallbackKeepsStatus(t *testing.T) {
+	for _, pref := range []ui.Preferences{{ReduceTransparency: true}, {HighContrast: true}} {
+		skin := ui.NewSignal(theme.SkinSolid)
+		tt := ui.NewTester(func() {
+			steps.New(ui.NewSignal(1), sampleItems(), steps.Skin(skin))
+		}, 640, 180)
+		tt.SetScale(2)
+		tt.SetPreferences(pref)
+		tt.Advance(time.Second)
+		item, ok := tt.AccessByRole(ui.RoleGroup, "Step 2: Experience (current)")
+		if !ok {
+			t.Fatal("missing current step")
+		}
+		c := item.Bounds.Center()
+		x, y := int((c.X+12)*2), int(c.Y*2)
+		want := tt.Image().RGBAAt(x, y)
+		for _, sk := range []theme.Skin{theme.SkinLiquid, theme.SkinLens} {
+			skin.Set(sk)
+			tt.Advance(time.Second)
+			if got := tt.Image().RGBAAt(x, y); got != want {
+				t.Errorf("%v: got %v, want status color %v under %+v", sk, got, want, pref)
 			}
 		}
 		tt.Close()

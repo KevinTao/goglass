@@ -206,3 +206,17 @@ func Highlight[V theme.HighlightValue](v V) func() theme.HighlightMode {
 		}
 	}
 }
+
+// RestingHighlight keeps the existing Solid and custom treatments when no
+// override is supplied. Built-in glass containers own the backdrop by default.
+func RestingHighlight(read func() theme.HighlightMode, glassSkin bool) theme.HighlightMode {
+	if read != nil {
+		if mode := read(); mode != theme.HighlightDefault {
+			return mode
+		}
+	}
+	if glassSkin {
+		return theme.HighlightFlat
+	}
+	return theme.HighlightDefault
+}

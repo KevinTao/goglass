@@ -251,7 +251,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy      face.SurfacePolicy
 	variant     Variant
 	position    Position
 	description func() string
@@ -266,6 +274,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -305,7 +316,7 @@ func New[V ui.StringValue](title V, opts ...Option) Toast {
 			o.apply(&cfg)
 		}
 	}
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	return Toast{Element: buildBanner(readTheme, titleFn, cfg)}
 }
 
@@ -327,7 +338,7 @@ func Show(stack *Stack, opts ...Option) {
 	if stack.revision == nil {
 		stack.revision = ui.NewSignal(0)
 	}
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
 	ui.Overlay(func() {
 		col := ui.Column().Style(sty.Position(sty.Absolute), sty.Gap(10), sty.Padding(20))
 		switch cfg.position {

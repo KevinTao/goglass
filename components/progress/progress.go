@@ -4,11 +4,9 @@
 //	p := progress.New(app.done/app.total, progress.Label("Uploading"))
 //	progress.New(-1, progress.Liquid(true)) // of unknown length
 //
-// The bar has the three faces the tab bar and the sidebar have: the
-// stylesheet's groove with a pane of ink lying in it, the default;
-// progress.Liquid(true) draws the track and the fill with mygo's glass plugin;
-// progress.Lens(true) draws them with goglass's own Liquid Glass. LiquidWith
-// puts materials of the caller's on the track and the fill.
+// Solid uses the stylesheet's groove. Liquid and Lens use a glass track
+// with a flat fill. Highlight(Glass) enables an independent glass fill.
+// LiquidWith supplies custom materials for the track and the fill.
 //
 // A value from 0 to 1 fills that share of the track; 0 draws none of it and 1
 // fills it. A negative value is activity of unknown length: a segment slides
@@ -86,10 +84,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the track and the fill with mygo's glass plugin instead of the
-// design system's groove: what is behind the bar shows through, frosted, with
-// the fill tinted in the bar's color. Sizes, the value and accessibility are
-// unchanged. Supports reactive ui.BoolValue.
+// Liquid draws the track with mygo's glass plugin. Supports reactive ui.BoolValue.
 //
 //	progress.New(app.done/app.total, progress.Liquid(true))
 func Liquid[V ui.BoolValue](liquid V) Option {
@@ -100,9 +95,7 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the track and the fill with goglass's own Liquid Glass, the
-// reference implementation's optics: a frosted track, and a clearer fill
-// tinted in the bar's color lying on it. Supports reactive ui.BoolValue.
+// Lens draws the track with goglass's Liquid Glass. Supports reactive ui.BoolValue.
 //
 //	progress.New(app.done/app.total, progress.Lens(true))
 func Lens[V ui.BoolValue](lens V) Option {
@@ -111,6 +104,23 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
 		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
+}
+
+// HighlightMode is shared with other GoGlass controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the progress fill without reading the backdrop.
+	Flat = theme.HighlightFlat
+	// Glass gives the progress fill its own glass material.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight changes the progress fill in place. Liquid and Lens default
+// to Flat. Omitting this option preserves Solid and custom styling.
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlightMode = read })
 }
 
 // Skin selects the progress bar's surface material family (Solid, Liquid, or
@@ -179,18 +189,30 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
-	size     Size
-	label    func() string
-	tint     sty.Color
-	reverse  func() bool
-	animated bool
-	skin     skin
-	skinFunc func() theme.Skin
-	face     Face
+	policy        face.SurfacePolicy
+	highlightMode func() theme.HighlightMode
+	size          Size
+	label         func() string
+	tint          sty.Color
+	reverse       func() bool
+	animated      bool
+	skin          skin
+	skinFunc      func() theme.Skin
+	face          Face
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -255,7 +277,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	m := metricsFor(cfg.size)
 	tintFor := func(t theme.Theme) sty.Color {
 		if cfg.tint.A != 0 {
@@ -294,7 +316,10 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 		el.Repaint()
 	})
 	var fromRight bool
+	var mode HighlightMode
 	ui.Effect(func() {
+		sk := cfg.resolveSkin()
+		mode = values.RestingHighlight(cfg.highlightMode, sk == skinLiquid || sk == skinLens)
 		rev := cfg.reverse != nil && cfg.reverse()
 		fromRight = rev != (c.Direction() == ui.RightToLeft)
 		c.Preferences()
@@ -305,8 +330,6 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 		el.Repaint()
 	})
 
-	// The fill is painted in the bar's draw pass, after the track's material
-	// and under nothing else, so that a glass fill reads the track under it.
 	// The right-to-left layout takes the start to the right, and Reverse
 	// puts it on the other side.
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -315,7 +338,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Bar {
 		if known && level != nil {
 			displayFrac = max(0, min(1, float64(level.Peek())))
 		}
-		draw(p, r, t, m, tintFor(t), trackMat != nil, fillMat, fromRight, known, indeterminate, displayFrac)
+		draw(p, r, t, m, tintFor(t), trackMat != nil, mode, fillMat, fromRight, known, indeterminate, displayFrac)
 	})
 	return Bar{Element: el}
 }
@@ -360,7 +383,7 @@ func materials(t theme.Theme, cfg config, m metrics, tint sty.Color) (track, fil
 
 // draw paints the track, unless its material already did, and the fill.
 func draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, tint sty.Color, trackPainted bool,
-	fill ui.Material, fromRight, known, indeterminate bool, frac float64,
+	mode HighlightMode, fill ui.Material, fromRight, known, indeterminate bool, frac float64,
 ) {
 	if r.W <= 0 || r.H <= 0 {
 		return
@@ -402,7 +425,7 @@ func draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, tint sty.Color, tr
 		}
 		box := ui.Rect{X: x, Y: inner.Y, W: w, H: inner.H}
 		p.Clip(inner, radius, func() {
-			paintFill(p, box, t, tint, fill, radius)
+			paintFill(p, box, t, tint, mode, fill, radius)
 		})
 		return
 	}
@@ -414,17 +437,27 @@ func draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, tint sty.Color, tr
 	if fromRight {
 		x = inner.X + inner.W - w
 	}
-	paintFill(p, ui.Rect{X: x, Y: inner.Y, W: w, H: inner.H}, t, tint, fill, radius)
+	paintFill(p, ui.Rect{X: x, Y: inner.Y, W: w, H: inner.H}, t, tint, mode, fill, radius)
 }
 
-// paintFill paints the fill in box: with its material where it has one, or as
-// the progress color's solid pane in the stylesheet's face, lit along its top
-// edge and shaded along its bottom one.
-func paintFill(p *ui.Painter, box ui.Rect, t theme.Theme, tint sty.Color, fill ui.Material, radius float32) {
+// paintFill keeps the track unchanged when the fill mode switches.
+func paintFill(p *ui.Painter, box ui.Rect, t theme.Theme, tint sty.Color, mode HighlightMode, fill ui.Material, radius float32) {
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
 	radius = min(radius, min(box.W, box.H)/2)
+	opaque := p.Preferences().ReduceTransparency || p.Preferences().HighContrast
+	if mode == Flat || mode == Glass && opaque {
+		if opaque {
+			tint = p.Theme().Resolve(tint)
+			tint.A = 255
+		}
+		p.Fill(box, tint, radius)
+		return
+	}
+	if mode == Glass && fill == nil {
+		fill = face.Liquid{Style: glass.Clear, Tint: tint}
+	}
 	if fill != nil {
 		fill.PaintMaterial(p, box, [4]float32{radius, radius, radius, radius})
 		return

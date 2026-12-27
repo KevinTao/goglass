@@ -237,9 +237,9 @@ func BarGradient(grad bool) Option {
 }
 
 // GlassBars renders individual bars with frosted/refractive glass materials
-// when using Liquid or Lens skins (default true).
+// on Liquid or Lens. Defaults to true only for a frameless chart.
 func GlassBars(glassBars bool) Option {
-	return optionFunc(func(cfg *config) { cfg.glassBars = glassBars })
+	return optionFunc(func(cfg *config) { cfg.glassBars, cfg.glassBarsSet = glassBars, true })
 }
 
 // Palette overrides the default OKLCH series color palette.
@@ -419,7 +419,15 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy             face.SurfacePolicy
 	title, description func() string
 	headerAction       func()
 	frameless          bool
@@ -441,14 +449,15 @@ type config struct {
 	refLines    []ReferenceLine
 	emptyText   func() string
 
-	barWidth    float32
-	barMaxWidth float32
-	barRadius   float32
-	barGap      float32
-	categoryGap float32
-	barGradient bool
-	glassBars   bool
-	palette     []sty.Color
+	barWidth     float32
+	barMaxWidth  float32
+	barRadius    float32
+	barGap       float32
+	categoryGap  float32
+	barGradient  bool
+	glassBars    bool
+	glassBarsSet bool
+	palette      []sty.Color
 
 	showGrid     bool
 	gridDashed   bool
@@ -481,6 +490,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() chart.Skin {
+	if cfg.policy.Flat() {
+		return chart.SkinSolid
+	}
 	if cfg.customFace != nil {
 		return chart.SkinCustom
 	}
@@ -538,7 +550,6 @@ func New(series []Series, opts ...Option) Chart {
 		barGap:       4,
 		categoryGap:  0.28,
 		barGradient:  true,
-		glassBars:    true,
 		showGrid:     true,
 		gridDashed:   true,
 		showXAxis:    true,
@@ -554,9 +565,12 @@ func New(series []Series, opts ...Option) Chart {
 			o.apply(&cfg)
 		}
 	}
+	if !cfg.glassBarsSet {
+		cfg.glassBars = cfg.frameless
+	}
 	cfg.categoryGap = max(0.05, min(0.8, cfg.categoryGap))
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == chart.SkinCustom)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -579,7 +593,9 @@ func New(series []Series, opts ...Option) Chart {
 		return t.Radius * 1.4
 	}
 
-	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	el := cfg.policy.Column(func() bool {
+		return !cfg.frameless && (cfg.resolveSkin() != chart.SkinSolid || readTheme().Blur > 0)
+	}).Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
 		chart.ApplyFrameReactive(el, readTheme, radius, cfg.resolveSkin, cfg.customFace)
 		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
@@ -967,6 +983,7 @@ func New(series []Series, opts ...Option) Chart {
 				})
 				ui.Effect(func() {
 					readTheme()
+					cfg.resolveSkin()
 					revision.Get()
 					growth.Get()
 					alpha.Get()
@@ -1746,7 +1763,11 @@ func paintBar(p *ui.Painter, b barGeom, t theme.Theme, cfg config, focus float32
 	}
 
 	// Liquid & Lens glass bar materials when GlassBars is enabled.
-	if cfg.glassBars && !p.Preferences().ReduceTransparency {
+	if sk == chart.SkinLiquid || sk == chart.SkinLens {
+		if !cfg.glassBars || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+			corner.Fill(p, b.rect, b.radii, col.Alpha(alpha))
+			return
+		}
 		switch sk {
 		case chart.SkinLiquid:
 			face.Liquid{Tint: col.Alpha(alpha * 0.85)}.PaintMaterial(p, b.rect, b.radii)

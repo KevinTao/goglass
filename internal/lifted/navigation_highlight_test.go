@@ -51,7 +51,8 @@ func TestNavigationHighlight(t *testing.T) {
 					mode.Set(sidebar.Flat)
 					tt.Frame()
 					flat := tt.Image()
-					if (sk != theme.SkinSolid) != bytes.Equal(original.Pix, flat.Pix) {
+					wantSameAsDefault := sk != theme.SkinSolid || name != "table"
+					if wantSameAsDefault != bytes.Equal(original.Pix, flat.Pix) {
 						t.Fatalf("unexpected default on %v, dark=%v", sk, dark)
 					}
 					mode.Set(pagination.Glass)

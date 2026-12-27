@@ -146,7 +146,7 @@ type DropSurface struct {
 
 func NewDropSurface(c *ui.Context, t theme.Theme, skin Skin, lens liquid.Material) DropSurface {
 	s := DropSurface{t: t, solid: skin == Solid}
-	if c.Preferences().ReduceTransparency {
+	if t.FlatSurface || c.Preferences().ReduceTransparency {
 		s.t.Card = face.FlatFill(c, t.Card)
 		return s
 	}

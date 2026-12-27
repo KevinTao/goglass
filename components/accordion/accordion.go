@@ -159,7 +159,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy   face.SurfacePolicy
 	multiple bool
 	small    bool
 	onToggle func(int, bool)
@@ -170,6 +178,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -233,14 +244,14 @@ func New(items []Item, opts ...Option) Accordion {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
 	radius := func() float32 { return readTheme().Radius }
 	padX, padY, font := float32(16), float32(12), float32(14)
 	if cfg.small {
 		padX, padY, font = 12, 9, 13
 	}
 
-	el := ui.Column().Style(sty.Shrink(0), sty.Radius(radius), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	el := cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Shrink(0), sty.Radius(radius), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !el.Valid() {
 		return Accordion{Element: el}
 	}

@@ -290,6 +290,22 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 }))
 ```
 
+### 共享玻璃表面
+
+在 [Gallery](docs/surface-gallery.png) 右上角的皮肤选择器下方切换 **Surface**。**Auto** 让玻璃容器内的内置表面自动使用 Flat。**Flat** 关闭该面的背景采样，包括自定义材质。**Glass** 即使在玻璃容器内也保留所选皮肤。选中高亮独立控制。
+
+用 `theme.WithSurface` 共享默认策略。组件显式设置优先。下面的示例中，切到 Glass 时“保存”恢复 Lens，“取消”仍保持 Flat。
+
+```go
+mode := ui.NewSignal(theme.SurfaceAuto)
+ui.Themed(theme.WithSurface(theme.Light().UI(), mode.Get)).Children(func() {
+    card.New(card.Lens(true), card.Content(func() {
+        button.New("保存", button.Secondary, button.Lens(true))
+        button.New("取消", button.Surface(theme.SurfaceFlat))
+    }))
+})
+```
+
 ### 切换 Tabs 和 Segmented 的高亮样式
 
 用 `tabs.Highlight(tabs.Flat)` 或 `segmented.Highlight(segmented.Glass)` 指定静止选中块的样式，外框和按压动效仍由皮肤决定。两个选项都接受 `"flat"`、`"glass"` 或共享信号。内置玻璃皮肤默认使用 Flat。省略选项时，Solid 和自定义 `LiquidWith` 保留原样。
@@ -314,6 +330,8 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 [Slider](docs/sliders.jpg) 和 [Toggle](docs/switches-dark.jpg) 支持同一个信号、组件常量或字符串 `"flat"` 和 `"glass"`。Liquid 和 Lens 默认使用 Flat，滑块旋钮沿用进度色，开关用白色旋钮和轨道颜色表达状态。省略 `Highlight` 时，Solid 和自定义 `LiquidWith` 保留原有样式。
 
+抬升高亮共用 [First 预设](docs/lens-optical-gap.zh-CN.md)，光学距离为 3.0 DIP，中央倍率为 0.96×，整圈灰影跟随轮廓。Tabs 和 Segmented 的高亮随当前槽位宽度自适应，抬升时四边等量扩展。旋钮和列表行保留自身形状。可在 Gallery 的 **Tab bars → Lens comparison** [预览参数](docs/lens-comparison-light.png)。
+
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)
 level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
@@ -324,6 +342,12 @@ toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Aud
 button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
 button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
 ```
+
+### 切换弹层、列表和仪表的高亮样式
+
+Dropdown、Command、Progress 和 Capsule 使用 `Highlight(mode)`，Listbox 使用 `SelectionHighlight(mode)`。它们接受同一个 `theme.HighlightMode` 信号。Liquid 和 Lens 默认使用 Flat。`listbox.Highlight(false)` 会隐藏内置高亮。
+
+带外框的柱状图和仪表默认共用外框玻璃。需要独立折射时，可显式设置 `barchart.GlassBars(true)` 或 `gauge.GlassDetails(true)`。详见[组件审查记录](docs/component-glass-audit.zh-CN.md)。
 
 ---
 

@@ -119,7 +119,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy      face.SurfacePolicy
 	description func() string
 	icon        *ui.SVG
 	customIcon  bool
@@ -132,6 +140,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -166,7 +177,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
 	radiusFor := func(t theme.Theme) float32 { return t.Radius * 1.2 }
 	padY, padX, gap := float32(36), float32(28), float32(10)
 	badgeSize, iconSize := float32(44), float32(22)
@@ -177,7 +188,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 		titleSize, descSize = 14, 12.5
 	}
 
-	el := ui.Column().Style(sty.Width(sty.Fill), sty.Padding(padY, padX), sty.Gap(gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	el := cfg.policy.Column(func() bool { return cfg.framed && (cfg.resolveSkin() != skinSolid || readTheme().Blur > 0) }).Style(sty.Width(sty.Fill), sty.Padding(padY, padX), sty.Gap(gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	enter := motion.Enter(el, motion.Pop)
 	el.Style(sty.Opacity(func() float32 { return motion.Clamp01(enter.Get()) }), sty.Y(func() float32 { return (1 - enter.Get()) * 8 }))
 

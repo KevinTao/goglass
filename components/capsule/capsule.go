@@ -87,7 +87,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the shell and wave with mygo's glass plugin. Supports reactive
+// Liquid draws the shell with mygo's glass plugin. Supports reactive
 // ui.BoolValue.
 func Liquid[V ui.BoolValue](on V) Option {
 	read := values.Bool(on)
@@ -97,7 +97,7 @@ func Liquid[V ui.BoolValue](on V) Option {
 	})
 }
 
-// Lens draws the shell and wave with goglass's own Liquid Glass optics.
+// Lens draws the shell with goglass's own Liquid Glass optics.
 // Supports reactive ui.BoolValue.
 func Lens[V ui.BoolValue](on V) Option {
 	read := values.Bool(on)
@@ -105,6 +105,23 @@ func Lens[V ui.BoolValue](on V) Option {
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
 		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
+}
+
+// HighlightMode is shared with other GoGlass controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the wave fill without reading the backdrop.
+	Flat = theme.HighlightFlat
+	// Glass gives the wave fill its own glass material.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight changes the wave fill in place. Liquid and Lens default
+// to Flat. Omitting this option preserves Solid and custom styling.
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlightMode = read })
 }
 
 // Skin selects the capsule's surface material family (Solid, Liquid, or Lens)
@@ -209,7 +226,16 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
+	highlightMode  func() theme.HighlightMode
 	size           Size
 	width          float32
 	height         float32
@@ -230,6 +256,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -290,7 +319,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	w, h := dimensionsFor(cfg)
 	radius := min(w, h) * 0.5
 	read := values.Float(value)
@@ -307,7 +336,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 	}
 
 	var interactiveLens *liquid.Material
-	initialShell := shellMaterial(ui.Untrack(readTheme), cfg, radius)
+	initialShell := ui.Untrack(func() ui.Material { return shellMaterial(readTheme(), cfg, radius) })
 	if mat, ok := initialShell.(liquid.Material); ok && mat.Interactive {
 		m := mat.WithInteraction()
 		interactiveLens = &m
@@ -397,7 +426,10 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 				display := ui.AnimateTo(fraction, levelSpring)
 				level = func() float32 { return motion.Clamp01(display.Get()) }
 			}
+			var mode HighlightMode
 			ui.Effect(func() {
+				sk := cfg.resolveSkin()
+				mode = values.RestingHighlight(cfg.highlightMode, sk == skinLiquid || sk == skinLens)
 				level()
 				read()
 				hover.Get()
@@ -418,7 +450,13 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 				slosh := math.Abs(float64(displayFrac)-frac) + float64(max(0, drag.Peek())) + float64(hoverGlow)*.08
 
 				tint := resolveTint(t, displayFrac, cfg)
-				fillMat := fillMaterial(shellMat, tint)
+				var fillMat ui.Material
+				if mode != Flat {
+					fillMat = fillMaterial(shellMat, tint)
+					if mode == Glass && fillMat == nil {
+						fillMat = face.Liquid{Style: glass.Clear, Tint: tint.Alpha(.38)}
+					}
+				}
 
 				// If a custom shell material grows itself on press (Interactive: true),
 				// expand the inner draw rect by the same margin so the liquid wave and
@@ -454,7 +492,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 					}
 				}
 				drawCapsule(p, drawRect, t, lvl, phase, slosh, float64(dragTilt), hoverGlow,
-					glowStrength, r.X+glowX, r.Y+glowY, tint, shellMat != nil, fillMat)
+					glowStrength, r.X+glowX, r.Y+glowY, tint, shellMat != nil, mode, fillMat)
 			})
 
 			valueText := func() string {
@@ -605,7 +643,7 @@ func drawCapsule(
 	p *ui.Painter, r ui.Rect, t theme.Theme,
 	level, phase, slosh, dragTilt float64, hoverGlow float32,
 	glowStrength, glowAbsX, glowAbsY float32,
-	tint sty.Color, hasMaterial bool, fillMat ui.Material,
+	tint sty.Color, hasMaterial bool, mode HighlightMode, fillMat ui.Material,
 ) {
 	if r.W <= 0 || r.H <= 0 {
 		return
@@ -631,6 +669,15 @@ func drawCapsule(
 
 		corner.Clip(p, inner, innerRadii, func() {
 			paintFill := func() {
+				if mode == Flat || mode == Glass && (prefs.HighContrast || prefs.ReduceTransparency) {
+					fill := tint.Alpha(.38)
+					if prefs.HighContrast || prefs.ReduceTransparency {
+						fill = p.Theme().Resolve(fill).Over(p.Theme().Background)
+						fill.A = 255
+					}
+					p.Fill(inner, fill, 0)
+					return
+				}
 				if fillMat != nil && !prefs.ReduceTransparency {
 					fillMat.PaintMaterial(p, inner, innerRadii)
 					return

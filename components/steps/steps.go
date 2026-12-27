@@ -44,7 +44,7 @@ const (
 	StatusAuto Status = iota
 	// StatusPending draws the step as upcoming.
 	StatusPending
-	// StatusActive draws the step as the current step with a luminous glass ring.
+	// StatusActive marks the current step with a ripple when motion is enabled.
 	StatusActive
 	// StatusCompleted draws the step as completed with a check badge.
 	StatusCompleted
@@ -311,7 +311,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy             face.SurfacePolicy
 	size               Size
 	tint               sty.Color
 	clickable          bool
@@ -337,6 +345,9 @@ func (cfg config) isDisabled() bool {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -448,7 +459,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
 	m := sizeMetrics(cfg.size)
 	accentFor := func(t theme.Theme) sty.Color {
 		if cfg.tint.A != 0 {
@@ -645,6 +656,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 						ui.Effect(func() {
 							readTheme()
 							cfg.resolveSkin()
+							c.Preferences()
 							status.Get()
 							activeAmount.Get()
 							completeAmount.Get()
@@ -662,7 +674,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 								gs, gx, gy = light()
 							}
 
-							reduceTrans := p.Preferences().ReduceTransparency
+							reduceTrans := p.Preferences().ReduceTransparency || p.Preferences().HighContrast
 							cx := r.X + r.W/2
 							cy := r.Y + r.H/2
 							circleRect := ui.Rect{
@@ -683,7 +695,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 							inner = ui.Box().Style(sty.Width(m.circle), sty.Height(m.circle), sty.Radius(innerRadius), sty.Align(sty.Center), sty.Justify(sty.Center))
 							ui.Effect(func() {
 								t := readTheme()
-								inner.Material(nodeMaterial(cfg, cfg.resolveSkin(), t, status.Get(), accentFor(t)))
+								inner.Material(nodeMaterial(cfg, cfg.resolveSkin(), c.Preferences(), t, status.Get(), accentFor(t)))
 							})
 							inner.Children(func() {
 								ui.DynamicOn(status.Get, func(st Status) {
@@ -796,7 +808,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 										inner.Material(stepSurface(paint))
 									} else {
 										t := ui.Untrack(readTheme)
-										inner.Material(nodeMaterial(cfg, ui.Untrack(cfg.resolveSkin), t, status.Peek(), accentFor(t)))
+										inner.Material(nodeMaterial(cfg, ui.Untrack(cfg.resolveSkin), ui.Untrack(c.Preferences), t, status.Peek(), accentFor(t)))
 									}
 								},
 							}, open, itemBody, popup.BottomCenter, popup.Width(cardW), popup.Padding(cfg.cardPadding), popup.Gap(34), popupFaceOption(cfg), popup.OnDismiss(func() {
@@ -912,6 +924,9 @@ func paintStepNode(
 	cy := circle.Y + circle.H/2
 	hl := t.Hairline
 	sk := ui.Untrack(cfg.resolveSkin)
+	if reduceTrans && (sk == skinLiquid || sk == skinLens) {
+		sk = skinSolid
+	}
 
 	switch st {
 	case StatusActive:
@@ -960,7 +975,7 @@ func paintStepNode(
 				},
 			}, radius)
 		}
-		if sk == skinSolid {
+		if sk != skinCustom {
 			break
 		}
 		var coreRim ui.Path
@@ -998,7 +1013,7 @@ func paintStepNode(
 					{Y: hl, C: sty.RGB(255, 255, 255).Alpha(0.40)},
 				}, t)
 			}
-		} else {
+		} else if sk == skinCustom {
 			p.Border(circle, sty.RGB(255, 255, 255).Alpha(0.32), hl, radius)
 		}
 		if hov > 0.01 {
@@ -1052,7 +1067,9 @@ func paintStepNode(
 			if hov > 0.01 {
 				p.Fill(circle, t.Hover.Alpha(hov), radius)
 			}
-			p.Border(circle, t.Edge.Alpha(0.75), max(hl, 1), radius)
+			if sk == skinCustom {
+				p.Border(circle, t.Edge.Alpha(0.75), max(hl, 1), radius)
+			}
 		}
 	}
 
@@ -1088,7 +1105,12 @@ func popupFaceOption(cfg config) popup.Option {
 	}
 }
 
-func nodeMaterial(cfg config, sk skin, t theme.Theme, st Status, accent sty.Color) ui.Material {
+func nodeMaterial(cfg config, sk skin, prefs ui.Preferences, t theme.Theme, st Status, accent sty.Color) ui.Material {
+	// The parent paints the opaque node. An opaque material above it would
+	// hide the status color and its accessibility outline.
+	if (sk == skinLiquid || sk == skinLens) && (prefs.ReduceTransparency || prefs.HighContrast) {
+		return nil
+	}
 	switch sk {
 	case skinLiquid:
 		switch st {
@@ -1136,7 +1158,7 @@ func buildCalloutCard(
 	}
 
 	wrap.Children(func() {
-		cardEl := ui.Column().Style(sty.Width(sty.Fill), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Padding(cfg.cardPadding, cfg.cardPadding, cfg.cardPadding, cfg.cardPadding), sty.Dynamic(func() sty.Attr {
+		cardEl := cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Width(sty.Fill), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Padding(cfg.cardPadding, cfg.cardPadding, cfg.cardPadding, cfg.cardPadding), sty.Dynamic(func() sty.Attr {
 			t := readTheme()
 			return sty.Shadow(sty.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -10, Color: t.Shade})
 		}))
@@ -1193,7 +1215,9 @@ func buildCalloutCard(
 					beakFill = sty.Oklch(0.985, 0.003, 265).Alpha(0.72)
 				}
 				p.FillPath(caret, beakFill)
-				p.StrokePath(bubble, t.Hairline, t.Edge.Alpha(0.85))
+				if sk == skinCustom {
+					p.StrokePath(bubble, t.Hairline, t.Edge.Alpha(0.85))
+				}
 				return
 			}
 

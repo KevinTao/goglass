@@ -9,6 +9,15 @@ import (
 	"github.com/kevintao/goglass/liquid"
 )
 
+func TestOpticalGapBounds(t *testing.T) {
+	for _, tc := range []struct{ gap, want float32 }{{-1, 0}, {0, 0}, {9.5, 9.5}, {14, 10}} {
+		m := liquid.Material{OpticalGap: tc.gap}
+		if got := m.ResolveOptics(40, 120, false).OpticalGap; got != tc.want {
+			t.Errorf("gap %v resolved to %v, want %v", tc.gap, got, tc.want)
+		}
+	}
+}
+
 func TestResolveOpticsBaseline(t *testing.T) {
 	// Zero/default Material on a 40 DIP tall panel: 16/36 DIP defaults are
 	// capped to 22%/28% of shortSide (8.8 / 11.2 DIP).

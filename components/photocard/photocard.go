@@ -81,9 +81,8 @@ func (s Size) String() string {
 func (s Size) apply(cfg *config) { cfg.size = s }
 
 // LightEffect selects an explicit edge lighting effect from internal/light for
-// the card's perimeter. When left at LightAuto, the card chooses skin-aware
-// darkroom lighting (Pointer edge light on hover, Glow rim on selected, and
-// adaptive Specular catch-lights on Liquid/Lens skins).
+// the card's perimeter. LightAuto uses a selection line on Solid and
+// Liquid, and tints the existing specular reflection on Lens.
 type LightEffect uint8
 
 const (
@@ -343,9 +342,7 @@ func Fit(fit ui.Fit) Option {
 	return optionFunc(func(cfg *config) { cfg.fit = fit })
 }
 
-// Selected marks the card as selected, lighting the outer glass frame with a
-// neutral luminous highlight edge (via internal/light Glow) and showing the
-// top-left selection badge.
+// Selected marks the card with a tinted frame and top-left selection badge.
 func Selected[V ui.BoolValue](selected V) Option {
 	_, static := any(selected).(bool)
 	return optionFunc(func(cfg *config) {
@@ -491,7 +488,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 }
 
 // Liquid renders the card frame and corner badges with mygo's Clear glass
-// plugin and adaptive Fresnel edge lighting. Supports reactive ui.BoolValue.
+// plugin and a tinted selection line. Supports reactive ui.BoolValue.
 func Liquid[V ui.BoolValue](liquid V) Option {
 	read := values.Bool(liquid)
 	return optionFunc(func(cfg *config) {
@@ -540,7 +537,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy          face.SurfacePolicy
 	size            Size
 	title           func() string
 	subtitle        func() string
@@ -680,7 +685,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
 	m := metricsFor(cfg.size)
 	outerRadius := m.outerRadius
 	if cfg.outerRadius != nil {
@@ -711,9 +716,9 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 	interactive := cfg.interactive && (cfg.dynamicDisabled || !initiallyDisabled)
 	hasOverlayButtons := cfg.onSelect != nil || cfg.onFavorite != nil ||
 		cfg.topLeft != nil || cfg.topRight != nil || cfg.bottomLeft != nil || cfg.bottomRight != nil || cfg.overlay != nil
-	var el ui.Element
+	el := cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid })
 	if interactive {
-		el = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).FocusRing(false).
+		el.Focusable().Role(ui.RoleButton).Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).FocusRing(false).
 			Style(sty.Dynamic(func() sty.Attr {
 				if cfg.disabled() {
 					return sty.Of(sty.Opacity(0.5), sty.Cursor(sty.CursorDefault))
@@ -729,7 +734,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 			el.Role(ui.RoleCell)
 		}
 	} else {
-		el = ui.Column().Style(sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).Role(ui.RoleGroup).Label(labelFn)
+		el.Style(sty.Shrink(0), sty.Radius(outerRadius), sty.Align(sty.Stretch)).Role(ui.RoleGroup).Label(labelFn)
 		if initiallyDisabled || cfg.disabled != nil {
 			el.Disabled(cfg.disabled).Style(sty.Opacity(func() float32 {
 				if cfg.disabled() {
@@ -810,7 +815,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 			opt := resolveOptics(cfg)
 			var fresnel float32
 			var specTint sty.Color
-			if cfg.lighting() && sel > 0.01 {
+			if !t.FlatSurface && cfg.lighting() && cfg.lightEffect == LightAuto && sel > 0.01 {
 				fresnel = opt.Fresnel * sel
 				specTint = selectedLightColor(t, cfg).Alpha(sel)
 			}
@@ -867,7 +872,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		fill, _, _ := frameColors(p, t, hov, sel, reduceTrans)
 		if ui.Untrack(cfg.resolveSkin) == skinSolid {
 			p.Fill(r, fill, outerRadius)
-			if !reduceTrans {
+			if !reduceTrans && !t.FlatSurface {
 				sheenTop := sty.RGB(255, 255, 255).Alpha(0.032 + 0.025*hov + 0.035*sel)
 				if !t.Dark {
 					sheenTop = sty.RGB(255, 255, 255).Alpha(0.24 + 0.10*hov + 0.12*sel)
@@ -903,8 +908,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 	//   - LightAuto (default):
 	//       * Lens skin renders its restrained Fresnel + SpecularTint lighting
 	//         natively inside liquid.Material when selected.
-	//       * Solid uses a tinted hairline and Liquid a 2 DIP Specular rim when
-	//         selected so all skins share the same restrained selected-only look.
+	//       * Solid and Liquid use a tinted hairline on the existing contour.
 	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		th := p.Theme()
 		t := ui.Untrack(readTheme)
@@ -917,7 +921,7 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		outerFocus := t.FocusLine.Alpha(foc)
 		lightPtr := ptr
 		lightPtr.Strength = hover()
-		if cfg.lighting() && cfg.lightEffect != LightNone && (cfg.lightEffect != LightAuto || (ui.Untrack(cfg.resolveSkin) != skinLens && sel > .01)) {
+		if !t.FlatSurface && cfg.lighting() && cfg.lightEffect != LightNone && (cfg.lightEffect != LightAuto || (ui.Untrack(cfg.resolveSkin) != skinLens && sel > .01)) {
 			paintPerimeterLight(p, r, outerRadius, t, cfg, lightPtr, sel)
 		}
 		if foc > 0.01 {
@@ -1094,9 +1098,9 @@ func paintPerimeterLight(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme
 		return
 	}
 
-	// Automatic selection stays on the existing contour. Solid photo
-	// grids must not allocate a backdrop pass for each selected frame.
-	if sel <= 0.01 || ui.Untrack(cfg.resolveSkin) == skinLens {
+	// Avoid a second specular pass for the selected frame in a photo grid.
+	sk := ui.Untrack(cfg.resolveSkin)
+	if sel <= 0.01 || sk == skinLens {
 		return
 	}
 	selColor := selectedLightColor(t, cfg)
@@ -1104,7 +1108,8 @@ func paintPerimeterLight(p *ui.Painter, r ui.Rect, radius float32, t theme.Theme
 	if cfg.lightIntensity > 0 {
 		intensity = cfg.lightIntensity * sel
 	}
-	if ui.Untrack(cfg.resolveSkin) == skinSolid && cfg.lightAngle == 0 && cfg.lightSpread == 0 {
+	simple := cfg.lightAngle == 0 && cfg.lightSpread == 0
+	if simple && (sk == skinSolid || sk == skinLiquid && cfg.lightIncidence == nil && cfg.lightSecondary.A == 0) {
 		p.Border(r, selColor.Alpha(min(intensity, 1)), max(t.Hairline, 1/p.Scale()), radius)
 		return
 	}
@@ -1210,6 +1215,9 @@ func photoMatColor(t theme.Theme) sty.Color {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinSolid:

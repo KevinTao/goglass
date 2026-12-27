@@ -149,8 +149,10 @@ func TestPaginationHighlightSoftwareFallback(t *testing.T) {
 	glass := tt.Image()
 	mode.Set("flat")
 	tt.Frame()
-	if bytes.Equal(flat.Pix, glass.Pix) || !bytes.Equal(flat.Pix, tt.Image().Pix) {
-		t.Fatal("missing or unstable selection beneath an unavailable lens")
+	// At full bloom the lifted highlight is forced to Lens and cannot switch
+	// between Flat and Glass while held.
+	if !bytes.Equal(flat.Pix, glass.Pix) || !bytes.Equal(flat.Pix, tt.Image().Pix) {
+		t.Fatal("lifted lens should not switch highlight mode while held")
 	}
 	tt.CancelPress()
 	tt.MoveTo(ui.Point{})

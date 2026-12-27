@@ -257,6 +257,7 @@ type demo struct {
 	appearance *ui.Signal[int]
 	backdrop   *ui.Signal[int]
 	skin       *ui.Signal[int]
+	surface    *ui.Signal[int]
 	page       *ui.Signal[int]
 	clicks     *ui.Signal[int]
 	// demo state for interactive controls across pages.
@@ -442,6 +443,7 @@ func newDemo() *demo {
 	day := time.Date(2026, 6, 15, 0, 0, 0, 0, time.Local)
 	d := &demo{
 		skin:            ui.NewSignal(skinSolid),
+		surface:         ui.NewSignal(int(theme.SurfaceAuto)),
 		page:            ui.NewSignal(pageOverview),
 		clicks:          ui.NewSignal(0),
 		email:           ui.NewSignal(""),
@@ -600,7 +602,13 @@ func newDemo() *demo {
 	}
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
+	d.light = theme.WithSurface(d.light, d.surfaceMode)
+	d.dark = theme.WithSurface(d.dark, d.surfaceMode)
 	return d
+}
+
+func (app *demo) surfaceMode() theme.SurfaceMode {
+	return theme.SurfaceMode(app.surface.Get())
 }
 
 // activePhoto returns the backdrop bitmap for the resolved theme appearance.
@@ -895,7 +903,16 @@ func (app *demo) header(c *ui.Context) {
 				ui.DynamicOn(app.feedbackIdx.Get, func(chosen int) { app.switcher(c, feedbackNames, chosen, app.feedbackIdx.Set) })
 			})
 		})
-		app.modeTabs(c)
+		ui.Column().Style(sty.Align(sty.End), sty.Gap(12), sty.Shrink(0)).Children(func() {
+			app.modeTabs(c)
+			ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
+				ui.Text("Surface").Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+				segmented.New(app.surface, segmented.Labels("Auto", "Flat", "Glass"),
+					segmented.Name("Surface"), segmented.SM, segmented.Equal(true),
+					segmented.Skin(app.themeSkin), segmented.Feedback(app.feedbackPolicy),
+					segmented.OnSelect(func(i int) { app.surface.Set(i) })).Style(sty.Width(171))
+			})
+		})
 	})
 }
 
@@ -1712,6 +1729,10 @@ var groupedSelectItems = []dropdown.Item{
 }
 
 func (app *demo) selectOptions() []dropdown.Option {
+	return append(app.baseSelectOptions(), dropdown.Highlight(app.highlight))
+}
+
+func (app *demo) baseSelectOptions() []dropdown.Option {
 	if !app.softwareLens {
 		return []dropdown.Option{dropdown.Skin(app.themeSkin)}
 	}
@@ -1728,6 +1749,7 @@ func (app *demo) selectOptions() []dropdown.Option {
 // searchable with groups & dividers, custom max height), sizes and states.
 func (app *demo) selects(c *ui.Context) {
 	section(c, app.note(), "Features", "Clearable selection, searchable popup with groups & dividers, and custom max height.", func() {
+		app.highlightPicker(c)
 		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Start)).Children(func() {
 			ui.Column().Style(sty.Gap(6)).Children(func() {
 				ui.Text("Clearable").Style(sty.FontSize(12), sty.TextColor(app.note()))
@@ -1823,6 +1845,10 @@ func (app *demo) progressFaces() []progressFace {
 }
 
 func (app *demo) progressOptions() []progress.Option {
+	return append(app.baseProgressOptions(), progress.Highlight(app.highlight))
+}
+
+func (app *demo) baseProgressOptions() []progress.Option {
 	if !app.softwareLens {
 		return []progress.Option{progress.Skin(app.themeSkin)}
 	}
@@ -1839,6 +1865,7 @@ func (app *demo) progressOptions() []progress.Option {
 // interactive bar, sizes, reverse & tint options, and unknown length.
 func (app *demo) progressBars(c *ui.Context) {
 	section(c, app.note(), "Animated", "Smooth spring transition when the determinate value updates.", func() {
+		app.highlightPicker(c)
 		ui.Column().Style(sty.Gap(10)).Children(func() {
 			progressRow(app.note(), "Animated", "Animated progress", app.progressVal, func() string { return fmt.Sprintf("%.0f%%", app.progressVal.Get()*100) }, append(app.progressOptions(), progress.Animated(true)))
 			ui.Row().Style(sty.Gap(8)).Children(func() {
@@ -1898,7 +1925,7 @@ func (app *demo) progressLensFace(t theme.Theme) (ui.Material, ui.Material) {
 }
 
 func (app *demo) capsuleOptions() []capsule.Option {
-	opts := []capsule.Option{capsule.Feedback(app.feedbackPolicy)}
+	opts := []capsule.Option{capsule.Feedback(app.feedbackPolicy), capsule.Highlight(app.highlight)}
 	if !app.softwareLens {
 		return append(opts, capsule.Skin(app.themeSkin))
 	}
@@ -1929,6 +1956,7 @@ func (app *demo) capsules(c *ui.Context) {
 	phases := [5]float64{0.2, 1.4, 2.7, 4.0, 5.2}
 
 	section(c, app.note(), "Weekly activity", "Single-layer undulating liquid fill with glass meniscus lighting and spring level transitions.", func() {
+		app.highlightPicker(c)
 		ui.Column().Style(sty.Gap(14)).Children(func() {
 			ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.End)).Children(func() {
 				for i, day := range days {
@@ -3510,7 +3538,7 @@ func (app *demo) segmentedHybridLiquidLens(t theme.Theme, tint sty.Color) (ui.Ma
 // iosFlatToLensPane implements the iOS 26 resting-flat -> lifted-lens pattern:
 // at rest it draws a borderless, zero-blur translucent capsule (0 backdrop
 // passes, no glass-on-glass rim clutter), and on press/slide lifted.Paint
-// unwraps NativeGlass() to wake it up into a clear magnifying Lens droplet.
+// unwraps NativeGlass() to wake it up into a clear refractive lens.
 type iosFlatToLensPane struct {
 	fill sty.Color
 	tint sty.Color
@@ -3607,6 +3635,37 @@ func (app *demo) segmentedShowcase(c *ui.Context) {
 			row("Liquid + Lens", segmented.Name("Hybrid liquid lens"), segmented.LiquidWith(app.segmentedHybridLiquidLens))
 			row("Full Lens (baseline)", segmented.Name("Baseline full lens"), segmented.LiquidWith(app.segmentedLensFace))
 			row("Solid (baseline)", segmented.Name("Baseline solid"), segmented.Solid(true))
+		})
+	})
+
+	section(c, app.note(), "Selection on glass", "Hold or drag a segment to compare Flat and Glass selections side by side.", func() {
+		cmpItems := []segmented.Item{
+			{Label: "Overview"},
+			{Label: "Analytics", Tint: sty.RGB(16, 185, 129)},
+			{Label: "Reports", Tint: sty.RGB(99, 102, 241)},
+			{Label: "Settings"},
+		}
+		onPick := segmented.OnSelect(func(sel int) { app.segSizes[1].Set(sel) })
+		ui.Column().Style(sty.Gap(12)).Children(func() {
+			for _, mode := range []struct {
+				label string
+				hl    segmented.HighlightMode
+			}{
+				{"Flat", segmented.Flat},
+				{"Glass", segmented.Glass},
+			} {
+				ui.Row().Style(sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+					ui.Text(mode.label).Style(sty.FontSize(12), sty.Width(52), sty.TextColor(app.note()))
+					segmented.New(app.segSizes[1], cmpItems,
+						segmented.MD,
+						segmented.Lens(true),
+						segmented.Highlight(mode.hl),
+						segmented.Feedback(app.feedbackPolicy),
+						segmented.Name("Segmented "+mode.label),
+						onPick,
+					)
+				})
+			}
 		})
 	})
 
@@ -3753,6 +3812,35 @@ func (app *demo) sidebarShowcase(c *ui.Context) {
 				sidebar.New(app.sideChoices[1], roundedItems, opts...).Style(sty.Width(176))
 				ui.Text("Pill(false)").Style(sty.FontSize(12), sty.TextColor(app.note()))
 			})
+		})
+	})
+
+	section(c, app.note(), "Selection on glass", "Hold or drag an item to compare Flat and Glass selections side by side.", func() {
+		cmpItems := []sidebar.Item{
+			{Label: "Inbox", Leading: iconGrid, Badge: "3"},
+			{Label: "Projects", Leading: iconCard},
+			{Label: "Analytics", Leading: iconChart},
+			{Label: "Settings", Leading: iconSettings},
+		}
+		ui.Row().Style(sty.Wrap(true), sty.Gap(20), sty.Align(sty.Start)).Children(func() {
+			for _, mode := range []struct {
+				label string
+				hl    sidebar.HighlightMode
+			}{
+				{"Flat", sidebar.Flat},
+				{"Glass", sidebar.Glass},
+			} {
+				ui.Column().Style(sty.Gap(7), sty.Align(sty.Start)).Children(func() {
+					sidebar.New(app.sideChoices[1], cmpItems,
+						sidebar.MD,
+						sidebar.Lens(true),
+						sidebar.Highlight(mode.hl),
+						sidebar.Feedback(app.feedbackPolicy),
+						sidebar.Name("Sidebar "+mode.label),
+					).Style(sty.Width(176))
+					ui.Text(mode.label).Style(sty.FontSize(12), sty.TextColor(app.note()))
+				})
+			}
 		})
 	})
 
@@ -4045,6 +4133,7 @@ func (app *demo) drawers(c *ui.Context) {
 
 func (app *demo) commands(c *ui.Context) {
 	section(c, app.note(), "Command palette", "Launch the ⌘K glass modal to search and run actions.", func() {
+		app.highlightPicker(c)
 		ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
 			app.button(c, "Open command palette", button.Primary, button.MD, button.Leading(iconCommand)).OnClick(func() {
 				app.cmdOpen.Set(true)
@@ -4069,7 +4158,7 @@ func (app *demo) commands(c *ui.Context) {
 
 	command.New(app.cmdOpen, items,
 		command.Placeholder("Search commands, pages or themes…"),
-		app.commandFace(),
+		app.commandFace(), command.Highlight(app.highlight),
 	)
 }
 
@@ -4620,16 +4709,16 @@ func (app *demo) listboxPage(c *ui.Context) {
 					input.Name("Filter nodes"),
 					input.Clearable(true),
 					input.Pill(true),
-				).Style(sty.Width(240))
+				).Style(sty.Width(200))
 				tabOpts := append([]tabs.Option{tabs.SM}, app.baseTabOptions()...)
 				tabs.New(app.listboxSize, []tabs.Item{
 					{Label: "SM"}, {Label: "MD"}, {Label: "LG"},
 				}, tabOpts...)
-				ui.Spacer()
+				app.highlightPicker(c)
 				ui.DynamicOn(app.listboxSel.Get, func(_ int) {
 					if app.listboxSel.Peek() >= 0 && app.listboxSel.Peek() < len(items) {
 						cur := items[app.listboxSel.Peek()]
-						ui.Text(fmt.Sprintf("Selected: %s (%s)", cur.Label, cur.Meta)).Style(sty.FontSize(12.5), sty.TextColor(app.note()))
+						ui.Text(fmt.Sprintf("%s (%s)", cur.Label, cur.Meta)).Style(sty.FontSize(12.5), sty.TextColor(app.note()), sty.SingleLine(true), sty.Ellipsis("…"), sty.MinWidth(0))
 					}
 
 				})
@@ -4645,6 +4734,7 @@ func (app *demo) listboxPage(c *ui.Context) {
 				}
 
 				listbox.New(app.listboxSel, items,
+					listbox.SelectionHighlight(app.highlight),
 					faceOpt,
 					sz,
 					listbox.Name("Proxy nodes"),
@@ -4721,6 +4811,7 @@ func (app *demo) listboxPage(c *ui.Context) {
 		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(8)).Children(func() {
 			ui.Text(func() string { return fmt.Sprintf("Favorites: %d", favCount.Get()) }).Style(sty.FontSize(12), sty.TextColor(app.note()))
 			listbox.New(quickPick, mini,
+				listbox.SelectionHighlight(app.highlight),
 				faceOpt,
 				listbox.MD,
 				listbox.Columns(2),
@@ -4837,6 +4928,23 @@ func (app *demo) paginations(c *ui.Context) {
 		ui.Column().Style(sty.Gap(10), sty.Align(sty.Start)).Children(func() {
 			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(true), faceOpt, highlight)
 			pagination.New(app.pageCompact, 7, pagination.MD, pagination.Pill(false), faceOpt, highlight)
+		})
+	})
+
+	section(c, app.note(), "Selection on glass", "Hold or drag a page number to compare Flat and Glass selections side by side.", func() {
+		ui.Column().Style(sty.Gap(12), sty.Align(sty.Start)).Children(func() {
+			for _, mode := range []struct {
+				label string
+				hl    pagination.HighlightMode
+			}{
+				{"Flat", pagination.Flat},
+				{"Glass", pagination.Glass},
+			} {
+				ui.Row().Style(sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+					ui.Text(mode.label).Style(sty.FontSize(12), sty.Width(52), sty.TextColor(app.note()))
+					pagination.New(app.pageCompact, 7, pagination.MD, pagination.Lens(true), pagination.Highlight(mode.hl))
+				})
+			}
 		})
 	})
 }

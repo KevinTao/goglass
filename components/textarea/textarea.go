@@ -144,7 +144,15 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(c *config) { c.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy             face.SurfacePolicy
 	placeholder        func() string
 	name               string
 	rows               int
@@ -160,6 +168,9 @@ type config struct {
 }
 
 func (c config) resolveSkin() skin {
+	if c.policy.Flat() {
+		return skinSolid
+	}
 	if c.skinFunc != nil {
 		switch c.skinFunc() {
 		case theme.SkinLiquid:
@@ -220,7 +231,15 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 			draft.Set(s)
 		})
 	}
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
+	// Dim flat ink directly. Keeping a translucent group around the editor
+	// can retain pixels from the previous refractive material.
+	ink := func(color sty.Color) sty.Color {
+		if cfg.policy.Flat() && cfg.isDisabled() {
+			return color.Alpha(opacity)
+		}
+		return color
+	}
 	height := float32(cfg.rows)*lineHeight + 2*padY
 	el := ui.Column().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).FocusRing(false).DimDisabled(false)
 	if cfg.maxLength > 0 {
@@ -233,7 +252,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 		ed := ui.TextAreaBase(draft).Placeholder(cfg.placeholder).ReadOnly(cfg.isReadOnly)
 		field = ed.Style(sty.Grow(1), sty.Width(sty.Fill), sty.FontSize(fontSize), sty.Dynamic(func() sty.Attr {
 			t := readTheme()
-			return sty.Of(sty.TextColor(t.Foreground), sty.PlaceholderColor(t.MutedText), sty.CaretColor(t.Foreground))
+			return sty.Of(sty.TextColor(ink(t.Foreground)), sty.PlaceholderColor(ink(t.MutedText)), sty.CaretColor(t.Foreground))
 		}))
 		ed.OnChange(func() {
 			if cfg.maxLength > 0 {
@@ -265,9 +284,9 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 				ui.Text(func() string { return fmt.Sprintf("%d / %d", count(), cfg.maxLength) }).Style(sty.FontSize(11), sty.TextColor(func() sty.Color {
 					t := readTheme()
 					if count() >= cfg.maxLength {
-						return t.Destructive
+						return ink(t.Destructive)
 					}
-					return t.MutedText
+					return ink(t.MutedText)
 				}), sty.SingleLine(true))
 			})
 		}
@@ -291,7 +310,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 		}
 	}, motion.Color)
 	el.Style(sty.Opacity(func() float32 {
-		if cfg.isDisabled() {
+		if cfg.isDisabled() && !cfg.policy.Flat() {
 			return opacity
 		}
 		return 1
@@ -367,7 +386,11 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 			bg.A = 255
 			color = color.Over(bg)
 		}
-		face.Control(p, r, t.ControlRadius, t.Hairline, color, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
+		edge := face.FieldBorder(t, border, ui.Untrack(cfg.isDisabled))
+		if t.FlatSurface && ui.Untrack(cfg.isDisabled) {
+			color, edge = color.Alpha(opacity), edge.Alpha(opacity)
+		}
+		face.Control(p, r, t.ControlRadius, t.Hairline, color, edge, []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 		drawGlow(p, t, r, inside(t, r))
 	})
 	invalid := func() float32 {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -77,6 +78,23 @@ func OnSelect(fn func(index int)) Option {
 // OnDismiss runs fn whenever the palette is dismissed.
 func OnDismiss(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
+}
+
+// HighlightMode is shared with other GoGlass controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the active command without reading the backdrop.
+	Flat = theme.HighlightFlat
+	// Glass gives the active command its own glass material.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight changes the active command in place. Liquid and Lens default
+// to Flat. Omitting this option preserves Solid and custom styling.
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlightMode = read })
 }
 
 // Skin selects the palette surface skin (Solid, Liquid, or Lens) and updates
@@ -141,19 +159,31 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
-	placeholder func() string
-	emptyText   func() string
-	width       func() float32
-	maxHeight   func() float32
-	onSelect    func(int)
-	onDismiss   func()
-	skin        skin
-	skinFn      func() theme.Skin
-	face        ui.Material
+	policy        face.SurfacePolicy
+	highlightMode func() theme.HighlightMode
+	placeholder   func() string
+	emptyText     func() string
+	width         func() float32
+	maxHeight     func() float32
+	onSelect      func(int)
+	onDismiss     func()
+	skin          skin
+	skinFn        func() theme.Skin
+	face          ui.Material
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -207,7 +237,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 		return &Command{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
 	radius := func() float32 { return readTheme().Radius * 1.4 }
 	view := &Command{selected: ui.NewSignal(-1)}
 	ui.Watch(open.Get, func(on, _ bool) {
@@ -397,9 +427,12 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 						return true
 					}
 
+					var mode HighlightMode
+					var sk skin
 					ui.Effect(func() {
 						readTheme()
-						cfg.resolveSkin()
+						sk = cfg.resolveSkin()
+						mode = values.RestingHighlight(cfg.highlightMode, sk == skinLiquid || sk == skinLens)
 						pillY.Get()
 						pillH.Get()
 						list.Repaint()
@@ -441,25 +474,29 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 							}
 							radii = corner.ConcentricRadii(inner, pb.W, pb.H, panelRadii, ownRadii)
 						}
-						fillAlpha := float32(0.24)
-						borderAlpha := float32(0.45)
-						rimAlpha := float32(0.28)
-						if t.Dark {
-							fillAlpha = 0.34
-							borderAlpha = 0.52
-							rimAlpha = 0.16
-						}
-						if ui.Untrack(cfg.resolveSkin) == skinSolid {
-							face.ControlRadii(p, box, radii, t.Hairline, t.Accent.Alpha(fillAlpha), t.Accent.Alpha(borderAlpha),
-								[]face.Line{{Y: t.Hairline, C: sty.RGB(255, 255, 255).Alpha(rimAlpha)}}, t)
+						if mode != theme.HighlightDefault {
+							lifted.PaintHighlight(p, box, radii, mode, nil, t.Progress, 0)
 						} else {
-							corner.Fill(p, box, radii, t.Accent.Alpha(fillAlpha))
-							corner.Stroke(p, box, radii, max(1, t.Hairline), t.Accent.Alpha(borderAlpha))
+							fillAlpha := float32(0.24)
+							borderAlpha := float32(0.45)
+							rimAlpha := float32(0.28)
+							if t.Dark {
+								fillAlpha = 0.34
+								borderAlpha = 0.52
+								rimAlpha = 0.16
+							}
+							if sk == skinSolid {
+								face.ControlRadii(p, box, radii, t.Hairline, t.Accent.Alpha(fillAlpha), t.Accent.Alpha(borderAlpha),
+									[]face.Line{{Y: t.Hairline, C: sty.RGB(255, 255, 255).Alpha(rimAlpha)}}, t)
+							} else {
+								corner.Fill(p, box, radii, t.Accent.Alpha(fillAlpha))
+								corner.Stroke(p, box, radii, max(1, t.Hairline), t.Accent.Alpha(borderAlpha))
+							}
 						}
 						// Crisp left accent bar sliding with the highlight pill.
 						if barH := box.H - 12; barH > 4 {
 							bar := ui.Rect{X: box.X + 3, Y: box.Y + 6, W: 3, H: barH}
-							corner.Fill(p, bar, corner.Uniform(1.5), t.Accent)
+							corner.Fill(p, bar, corner.Uniform(1.5), t.Progress)
 						}
 					})
 
@@ -495,7 +532,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 									icColor := func() sty.Color {
 										t := readTheme()
 										if active() {
-											return t.Accent
+											return t.Progress
 										}
 										return t.MutedText
 									}

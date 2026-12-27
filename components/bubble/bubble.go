@@ -28,6 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/callout"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -299,7 +300,15 @@ func SoftwareLens(enable bool) Option {
 	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy           face.SurfacePolicy
 	title            func() string
 	description      func() string
 	footer           func()
@@ -391,7 +400,7 @@ func NewAt(open *ui.Signal[bool], x, y float32, content func(), opts ...Option) 
 	return buildBubble(c, open, func() ui.Rect { return ui.Rect{X: x, Y: y} }, ui.Element{}, content, cfg)
 }
 func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, anchorEl ui.Element, content func(), cfg config) *Bubble {
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.hasCustomMat)
 	targetRadiusFor := func(t theme.Theme) float32 {
 		if cfg.hasRadius {
 			return cfg.radius
@@ -417,7 +426,7 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 		ui.Overlay(func() {
 			canvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
 
-			panel := ui.Column().Style(sty.Position(sty.Absolute), sty.Padding(cfg.padding), sty.Gap(10), sty.Radius(func() float32 { return targetRadiusFor(readTheme()) }), sty.TextColor(func() sty.Color { return readTheme().Foreground })).
+			panel := cfg.policy.Column(func() bool { return cfg.surface().Skin != callout.SkinSolid || readTheme().Blur > 0 }).Style(sty.Position(sty.Absolute), sty.Padding(cfg.padding), sty.Gap(10), sty.Radius(func() float32 { return targetRadiusFor(readTheme()) }), sty.TextColor(func() sty.Color { return readTheme().Foreground })).
 				FocusRing(false).
 				Role(ui.RoleDialog)
 

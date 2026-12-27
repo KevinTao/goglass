@@ -231,7 +231,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	size           Size
 	label          func() string
 	tint           sty.Color
@@ -249,6 +257,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -389,7 +400,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Slider {
 		})
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	el := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: max(0, step)})
 	if !el.Valid() {
 		return Slider{Element: el, cfg: cfg, value: value, lo: lo, hi: hi}
@@ -849,7 +860,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	// The spring may overshoot zero repeatedly. Only the monotonic ink
 	// fade controls the optical handoff; bloom still drives the full bounce.
 	sk := ui.Untrack(b.cfg.resolveSkin)
-	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, knob, s.opaque)
+	mode, lift := face.KnobHighlight(p, s.highlight, sk == skinLiquid || sk == skinLens, lifted.LensSeed(knob), s.opaque)
 	restMix := 1 - clamp(s.bloom, 0, 1)
 	hx, hy := s.hoverSX, s.hoverSY
 	if hx <= 0 {
@@ -871,15 +882,9 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 	radii := [4]float32{knobRadius, knobRadius, knobRadius, knobRadius}
 	family := effectiveKnobSkin(sk, knob)
 	paint := func() {
-		// Contact shadow at rest transitions into a deeper elevated shadow as
-		// the capsule lifts off the track.
 		if restAlpha := 1 - lift; restAlpha > 0.01 {
 			p.Shadow(box, knobRadius, 0, 1, 2, 0, t.Contact.Alpha(restAlpha))
 		}
-		if lift > 0.01 {
-			p.Shadow(box, knobRadius, 0, 1+4*lift, 3+10*lift, -lift, t.Shade.Alpha(0.30*lift))
-		}
-
 		if mode == Flat {
 			face.FlatKnob(p, box, knobRadius, tint, 1-lift)
 		} else if lift < 1 {
@@ -891,46 +896,19 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 			}
 		}
 		if mode == theme.HighlightDefault && family == skinSolid {
-			fill := s.fill
-			if lift > 0 {
-				fill = knobInk(t, tint).Alpha(1 - .84*lift)
+			if rest := 1 - lift; rest > 0.01 {
+				fill := s.fill
+				if lift > 0 {
+					fill = knobInk(t, tint).Alpha((1 - .84*lift) * rest)
+				}
+				face.LiftedControl(p, box, radii, t, fill, t.Edge.Alpha(rest), t.ControlRim.Alpha(rest), lift)
 			}
-			face.LiftedControl(p, box, radii, t, fill, t.Edge, t.ControlRim, lift)
-			return
 		}
-		if lift <= 0 {
-			return
+		if lift > 0 {
+			seed := lifted.LensSeed(knob)
+			seed.Tint = sty.Transparent
+			lifted.PaintLens(p, box, radii, seed, lift, t.Shade)
 		}
-		lm := liftedKnobMaterial(family, knob, lift, box.H)
-		lm.PaintStrength(p, box, radii, lift)
-		if family == skinLiquid {
-			sheen := float32(0.18) * lift
-			if t.Dark {
-				sheen = 0.12 * lift
-			}
-			p.FillGradient(box, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: sty.RGB(255, 255, 255).Alpha(sheen), At: 0},
-					{Color: sty.RGB(255, 255, 255).Alpha(sheen * 0.20), At: 0.40},
-					{Color: sty.Transparent, At: 0.78},
-				},
-			}, knobRadius)
-			return
-		}
-		topSheen, botBounce := float32(0.28)*lift, float32(0.15)*lift
-		if t.Dark {
-			topSheen, botBounce = 0.18*lift, 0.11*lift
-		}
-		p.FillGradient(box, ui.LinearGradient{
-			Angle: 180,
-			Stops: []ui.GradientStop{
-				{Color: sty.RGB(255, 255, 255).Alpha(topSheen), At: 0},
-				{Color: sty.RGB(255, 255, 255).Alpha(topSheen * 0.22), At: 0.36},
-				{Color: sty.Transparent, At: 0.68},
-				{Color: sty.RGB(255, 255, 255).Alpha(botBounce), At: 1},
-			},
-		}, knobRadius)
 	}
 
 	lean := clamp(-s.lead*1.5, -3, 3)
@@ -974,50 +952,6 @@ func effectiveKnobSkin(s skin, knob ui.Material) skin {
 	default:
 		return skinLens
 	}
-}
-
-// liftedKnobMaterial returns the crystal-clear optical glass material for the
-// elongated capsule knob while a Liquid or Lens slider is clicked or dragged.
-func liftedKnobMaterial(s skin, base ui.Material, lift, knobH float32) liquid.Material {
-	softLens := false
-	if bm, ok := base.(liquid.Material); ok {
-		softLens = bm.SoftwareLens
-	}
-	if s == skinLiquid {
-		// Liquid skin: smooth soft-bevel glass with gentle chromatic dispersion
-		// and subtle Fresnel catch-light.
-		lm := liquid.LiftedLens(liquid.Material{
-			Style:        liquid.Clear,
-			BezelProfile: liquid.BezelSoft,
-			Specular:     true,
-			Fresnel:      0.55 * lift,
-			Dispersion:   0.50 * lift,
-			LightAngle:   -135,
-			AdaptiveRim:  true,
-			SoftwareLens: softLens,
-		}, lift)
-		lm.Tint = sty.Transparent
-		lm.Bezel = max(2, knobH*0.20)
-		lm.Refraction = max(1.5, knobH*0.20*lift)
-		return lm
-	}
-	// Lens skin: crisp convex circular-arc magnifying lens with vivid chromatic
-	// dispersion and strong diagonal Fresnel rim lighting.
-	lm := liquid.LiftedLens(liquid.Material{
-		Style:        liquid.Clear,
-		BezelProfile: liquid.BezelCircle,
-		Magnify:      1 + 0.08*lift,
-		Specular:     true,
-		Fresnel:      0.80 * lift,
-		Dispersion:   0.85 * lift,
-		LightAngle:   -135,
-		AdaptiveRim:  true,
-		SoftwareLens: softLens,
-	}, lift)
-	lm.Tint = sty.Transparent
-	lm.Bezel = max(2, knobH*0.24)
-	lm.Refraction = max(2, knobH*0.26*lift)
-	return lm
 }
 
 // thinned returns c with its alpha scaled by f, for a pane that turns clearer.

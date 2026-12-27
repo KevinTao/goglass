@@ -290,6 +290,22 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 }))
 ```
 
+### Sharing a glass surface
+
+Use **Surface** below the skin picker in [Gallery](docs/surface-gallery.png). **Auto** flattens built-in faces inside a glass container. **Flat** skips backdrop sampling on the face, including custom materials. **Glass** keeps the chosen skin even inside glass. The selection highlight remains independent.
+
+Set a shared default with `theme.WithSurface`. An explicit component option takes priority. Here, Cancel stays flat when Save switches back to Lens.
+
+```go
+mode := ui.NewSignal(theme.SurfaceAuto)
+ui.Themed(theme.WithSurface(theme.Light().UI(), mode.Get)).Children(func() {
+    card.New(card.Lens(true), card.Content(func() {
+        button.New("Save", button.Secondary, button.Lens(true))
+        button.New("Cancel", button.Surface(theme.SurfaceFlat))
+    }))
+})
+```
+
 ### Tabs and Segmented highlights
 
 Use `tabs.Highlight(tabs.Flat)` or `segmented.Highlight(segmented.Glass)` to set the resting selection independently of the tray and press animation. Both options accept `"flat"`, `"glass"` or a shared signal. Built-in glass trays default to Flat. Omit the option to preserve Solid or custom `LiquidWith` styling.
@@ -314,6 +330,8 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 The [slider](docs/sliders.jpg) and [switch](docs/switches-dark.jpg) accept the same signal, typed constants or the strings `"flat"` and `"glass"`. Liquid and Lens default to Flat. The slider knob follows the progress tint. The switch keeps a white knob and shows its state on the track. Omit `Highlight` to preserve the Solid or custom `LiquidWith` style.
 
+Raised highlights share the [First preset](docs/lens-components-light.png) with a 3.0 DIP optical gap, 0.96× centre magnification and a soft shadow that follows the outline. Tabs and Segmented follow the current slot width and expand equally on all four sides. Knobs and rows retain their own geometry. Open **Tab bars → Lens comparison** in Gallery to [preview the settings](docs/lens-comparison-light.png).
+
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)
 level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
@@ -324,6 +342,12 @@ toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Aud
 button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
 button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
 ```
+
+### Popup, list and meter highlights
+
+Dropdown, Command, Progress and Capsule take `Highlight(mode)`. Listbox takes `SelectionHighlight(mode)` and keeps `Highlight(false)` for hiding its built-in highlight. All five accept the same `theme.HighlightMode` signal and default to Flat on Liquid and Lens.
+
+Framed bar charts and gauges share the glass card by default. Use `barchart.GlassBars(true)` or `gauge.GlassDetails(true)` for separate optical layers.
 
 ---
 

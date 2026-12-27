@@ -122,6 +122,14 @@ func Skin[V theme.SkinValue](s V) Option {
 	})
 }
 
+// Surface controls this card’s surface and the glass shared by descendants.
+// Auto shares the nearest glass background. A custom
+// material counts as a glass background unless explicitly flattened.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(c *config) { c.policy.Mode = read })
+}
+
 // LiquidWith draws the card's pane with m instead of the glass plugin's, for a
 // material of the caller's: goglass's liquid package, for instance.
 func LiquidWith(m ui.Material) Option {
@@ -284,6 +292,7 @@ type config struct {
 	onClick         func()
 	skin            skin
 	skinFunc        func() theme.Skin
+	policy          face.SurfacePolicy
 	liquidWith      ui.Material
 	feedbackSource  feedback.Source
 	lightEffect     LightEffect
@@ -329,28 +338,38 @@ func New(opts ...Option) Card {
 	if cfg.small {
 		spacing = 12
 	}
-	readTheme := theme.Track(c)
-	radius := func() float32 { return readTheme().Radius * 1.4 } // rounded-xl
-
-	var el ui.Element
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
+	el := cfg.policy.Column(func() bool {
+		return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0
+	})
 	if cfg.interactive {
-		el = ui.ButtonBase().Style(sty.Direction(sty.Vertical), sty.Shrink(0), sty.Radius(radius), sty.Align(sty.Stretch)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
+		el.Focusable().Role(ui.RoleButton)
+	}
+	radius := func() float32 { return readTheme().Radius * 1.4 } // rounded-xl
+	el.Style(sty.Shrink(0), sty.Radius(radius))
+	if cfg.interactive {
+		el.Style(sty.Direction(sty.Vertical), sty.Align(sty.Stretch)).FocusRing(false).Style(sty.Cursor(sty.CursorPointer))
 		if cfg.title != nil {
 			el.Label(cfg.title)
 		}
 		if cfg.onClick != nil {
 			el.OnClick(cfg.onClick)
 		}
-	} else {
-		el = ui.Column().Style(sty.Shrink(0), sty.Radius(radius))
 	}
-	var drawEdge bool
+	var drawEdge, drawFlat bool
 	var mat ui.Material
 	var prevMat ui.Material
 	ui.Effect(func() {
 		readTheme()
 		sk := cfg.resolveSkin()
 		mat = nil
+		drawFlat = cfg.policy.Flat()
+		if drawFlat {
+			drawEdge = false
+			prevMat = nil
+			el.Material(nil).Repaint()
+			return
+		}
 		switch sk {
 		case skinLiquid:
 			mat = face.Liquid{}
@@ -379,6 +398,9 @@ func New(opts ...Option) Card {
 		el.Repaint()
 	})
 	el.Style(sty.Dynamic(func() sty.Attr {
+		if cfg.policy.Flat() {
+			return sty.Shadow(sty.BoxShadow{})
+		}
 		t := readTheme()
 		return sty.Shadow(sty.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: t.Contact}, sty.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -14, Color: t.Shade})
 	}))
@@ -428,8 +450,14 @@ func New(opts ...Option) Card {
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		rad := t.Radius * 1.4
+		if drawFlat {
+			face.FlatSurfaceFill(p, r, rad, t, t.Card, t.Border)
+		}
 		if hover > .004 {
 			p.Fill(r, t.Hover.Alpha(.5*hover), rad)
+		}
+		if drawFlat {
+			return
 		}
 		if drawEdge {
 			face.PanelEdge(p, r, corner.Uniform(rad), t, !cfg.lightSet, lightPtr())
@@ -462,7 +490,7 @@ func New(opts ...Option) Card {
 			outer := t.FocusLine.Alpha(focus)
 			gap := t.Background.Alpha(focus)
 
-			if lightMode != light.None {
+			if !drawFlat && lightMode != light.None {
 				light.DrawRect(p, r, rad, light.Spec{
 					Mode:            lightMode,
 					Color:           lightColor,

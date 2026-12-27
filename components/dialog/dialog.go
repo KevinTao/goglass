@@ -144,7 +144,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy      face.SurfacePolicy
 	title       func() string
 	description func() string
 	content     func()
@@ -159,6 +167,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -197,7 +208,7 @@ func New(open *ui.Signal[bool], opts ...Option) *Dialog {
 		return &Dialog{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.skin == skinCustom)
 	radius := func() float32 { return readTheme().Radius * 1.4 }
 
 	view := &Dialog{}
@@ -323,10 +334,10 @@ func New(open *ui.Signal[bool], opts ...Option) *Dialog {
 				})
 			}
 			if cfg.content != nil {
-				ui.Column().Style(sty.Padding(0, pad, 0, pad), sty.Gap(10)).Children(cfg.content)
+				cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Padding(0, pad, 0, pad), sty.Gap(10)).Children(cfg.content)
 			}
 			if cfg.footer != nil {
-				ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.End), sty.Gap(8), sty.Padding(14, pad), sty.Dynamic(func() sty.Attr {
+				cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Justify(sty.End), sty.Gap(8), sty.Padding(14, pad), sty.Dynamic(func() sty.Attr {
 					t := readTheme()
 					return sty.Of(sty.BorderWidth(t.Hairline, 0, 0, 0), sty.BorderColor(t.Border), sty.Background(t.Muted.Alpha(0.5)))
 				})).Children(cfg.footer)

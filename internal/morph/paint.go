@@ -65,6 +65,16 @@ func (f Frame) SurfaceOpacity(tint sty.Color) float32 {
 // Paint draws the single moving surface. While joined, both lobes share
 // one refractive rim. Backdrop frost follows the focus of the new content.
 func (f Frame) Paint(p *ui.Painter, t theme.Theme, surface Surface, blur float32) {
+	if t.FlatSurface {
+		if f.Merge > 0 {
+			path := corner.Path(f.Body, corner.Uniform(f.Radius), corner.DefaultSmoothing)
+			corner.Trace(path, f.Tail, corner.Capsule(f.Tail.W, f.Tail.H), corner.DefaultSmoothing)
+			p.FillPath(path, t.Popover.Over(t.Background))
+		} else {
+			face.FlatSurfaceFill(p, f.Bounds, f.Radius, t, t.Popover, t.PopoverEdge)
+		}
+		return
+	}
 	shadow := t.Lift
 	mat := surface.Material
 	if f.Merge > 0 {

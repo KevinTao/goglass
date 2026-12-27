@@ -130,7 +130,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy      face.SurfacePolicy
 	title       func() string
 	description func() string
 	width       func() float32
@@ -143,6 +151,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -173,7 +184,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 		return &Popover{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.skin == skinCustom)
 	radius := func() float32 { return readTheme().Radius }
 
 	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: 6}
@@ -226,7 +237,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 			} else {
 				isSolid = true
 				prevMat = nil
-				face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+				face.ApplySurfacePane(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 			}
 			panel.Repaint()
 		})
@@ -282,7 +293,7 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 				})
 			}
 			if content != nil {
-				content()
+				cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid || readTheme().Blur > 0 }).Style(sty.Gap(10)).Children(content)
 			}
 		})
 	}, place)

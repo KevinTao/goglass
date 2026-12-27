@@ -172,7 +172,7 @@ func (app *demo) lightingPage(c *ui.Context) {
 									}).Style(sty.FontSize(11), sty.TextColor(sty.Palette.TextMuted))
 									// Nested glass pill demonstrating glass-on-glass elevation.
 									nestedMat := liquidMat.AsNested()
-									ui.Row().Style(sty.Padding(6, 12), sty.Radius(12)).Material(nestedMat).Style(sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
+									ui.Row().Style(sty.Padding(6, 12), sty.Radius(12)).MaterialFunc(labSurface(c, nestedMat, false, galleryPanel)).Style(sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
 										ui.Text("Nested Glass Pill").Style(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
 										ui.Text("Lifted").Style(sty.FontSize(11), sty.TextColor(sty.Palette.TextMuted))
 									})

@@ -66,6 +66,8 @@ var Sizes = []Size{SM, MD, LG}
 | 类别 | 统一命名 | 说明 |
 | --- | --- | --- |
 | 材质皮肤 | `Solid[V ui.BoolValue]`、`Liquid[V ui.BoolValue]`、`Lens[V ui.BoolValue]`、`Skin[V theme.SkinValue]`、`LiquidWith(...)` | 所有有玻璃表面的组件必备，支持原地切换不重建子树 |
+| 表面策略 | `Surface[V theme.SurfaceValue](mode V)` | 控制组件自身是否采样背景。有独立表面的组件均提供此选项，继承规则见[第 3.5 节](#35-表面形态与容器继承) |
+| 静止高亮 | `Highlight[V theme.HighlightValue](mode V)` | 独立设置选中块或旋钮的外观。适用组件和默认值见[第 3.4 节](#34-静止选中块与交互透镜) |
 | 胶囊形态 | `Pill(bool)` | 控制控件及其同心容器/高亮是否采用全胶囊圆角（`button`、`input`、`dropdown`、`menu`、`stepper`、`segmented`、`tabs`、`sidebar`、`pagination`、`badge`、`breadcrumb`、`toast`） |
 | 颜色强调 | `Tint(ui.Color)` / `Accent(ui.Color)` | 零值回退相应的主题语义色。进度高亮用 `t.Progress`，`timebar.Tint` 控制日期刻度的墨色，默认用 `t.Foreground` |
 | 动效开关 | `Animated(bool)` | 默认 `true`；受 `ReduceMotion` 约束 |
@@ -109,13 +111,99 @@ var Sizes = []Size{SM, MD, LG}
 | --- | --- | --- |
 | 卡片、图表容器、常规浮层 | `card.Edge`、`face.PanelEdge`、`face.PopoverEdge` | 根据背景亮度调节反光和接触阴影 |
 | 导航托盘、列表和表格外框 | `face.TrayEdge`、`face.FrameEdge` | GPU 上随背景调节，软件绘制时使用矢量描边。滚动框的描边收在裁剪区域内 |
-| 按钮、输入框、状态标记、滑轨、选中项 | `face.Control`、`face.ControlRadii`、`face.LiftedControl` | 首条内线决定反光色，输入框使用 `face.FieldRim`。凹槽使用上暗下亮的顺序，按下或拖动时光泽留在描边内 |
+| 按钮、输入框、状态标记、滑轨、沿用 Solid 样式的选中项 | `face.Control`、`face.ControlRadii`、`face.LiftedControl` | 首条内线决定反光色，输入框使用 `face.FieldRim`。凹槽使用上暗下亮的顺序，按下或拖动时光泽留在描边内 |
 | 渐变表盘、动画填充、步骤节点 | `face.ControlEdge` | 先画内容，再沿轮廓绘制一次反光。保留水波、进度光晕等内容自身的光效 |
 | 快捷键、图标底座、下拉搜索框 | `face.ApplyMutedControl` | Solid 保留边框占位，由控件统一绘制细边和反光 |
 | 箭头气泡、相连的弹层、饼图扇区 | `face.PathEdge` 或着色器内的 `rimProfile` | 沿完整轮廓绘制，连接处不单独描边 |
 | 照片网格、分隔线、刻度 | `face.FlatEdge`、`face.Glint` | 仅绘制细线，无额外背景采样 |
 
 `Blur = 0` 时关闭面板的背景自适应反光。提高对比度或减少透明度时，关闭额外的方向反光。交互卡片在指针附近局部提亮，减少动态效果时保持静态。指定 `card.LightNone` 可只保留原有细边，其他显式光效会替换默认反光。显式设置 `button.EdgeEnds` 可改用线性衰减，设为 `1` 得到等亮细线。
+
+### 3.4 静止选中块与交互透镜
+
+**外框表达材质，色块表达状态，透镜表达交互。** 玻璃托盘内的选中项默认使用 Flat。让外框承担折射和镜面高光，避免内外两圈亮边争夺注意力。即使文字、头像或照片从背景滚过，用户也应能一眼辨认当前项。
+
+| 层级 | 设计与绘制要求 |
+| --- | --- |
+| 外框或轨道 | 保持所选皮肤的圆角、模糊和边缘反光。切换高亮模式时保持外框材质与布局稳定。 |
+| 静止选中块 | 在文字和图标下方画一次均匀填充。Flat 不采样背景，不叠加内圈高光、渐变、独立阴影或折射。焦点环、角标和异步提示独立绘制。 |
+| 交互透镜 | 按住、拖动或跨项切换时，允许一枚局部透镜随目标移动。保持中心文字清晰，折射集中在边缘。落位后恢复调用方指定的静止样式。 |
+
+**组件适用范围**
+
+| 组件 | Flat 静止态 | 需要保留的行为 |
+| --- | --- | --- |
+| P0 · [Tabs](components/tabs/tabs.go)、[Segmented](components/segmented/segmented.go) | 用 [`face.FlatSelection`](internal/face/face.go) 绘制胶囊。当前浅色使用 72% 白，深色使用 42% 黑，分段语义色先合入底色。 | Tabs 保留贴边裁切、异宽项、角标和自动写回。Segmented 只通过 `OnSelect` 请求变更，`Pending` 仅预览，`Rejected` 回到受控值。 |
+| P1 · [Sidebar](components/sidebar/sidebar.go)、[Pagination](components/pagination/pagination.go) | 复用扁平填充，去掉额外的白色覆盖、渐变和亮边。 | Sidebar 保留树缩进、纵向跟手、滚动裁切和抬升后的两端越界。Pagination 保留首尾页、跳页省略号和页数变化后的定位。 |
+| P1 · [Table](components/table/table.go) | 选中行用 `Row.Tint` 平铺，缺省取 `t.Progress`。 | 普通点选只移动选中底色。仅拖动排序时抬起整行透镜。 |
+| P2 · [Slider](components/slider/slider.go)、[Toggle](components/toggle/toggle.go) | 用 [`face.FlatKnob`](internal/face/knob.go) 绘制旋钮。为方便抓取，保留定位细线和接触阴影。滑块沿用进度色，开关用白色旋钮，轨道表达开关状态。 | 保留端点可见性、步进、抓取偏移、甩动和取消行为。旋钮的透明度与尺寸弹簧分开控制。 |
+| [Dropdown](components/dropdown/dropdown.go)、[Command](components/command/command.go) | 焦点行或当前命令复用扁平选中块。 | 保留滑动定位、键盘导航和裁切。勾选标记与命令侧条独立表达状态。 |
+| [Listbox](components/listbox/listbox.go) | 选中单元格合入强调色，框内内置分组标题共享外框材质。 | 固定标题用实色遮住滚动内容。无框模式保留独立标题材质。 |
+| [Progress](components/progress/progress.go)、[Capsule](components/capsule/capsule.go) | 轨道或外壳承担折射，内部用进度色或半透明波形填充。 | 保留不定进度的裁切、反向布局、波峰细线和跟手形变。 |
+
+**高亮与皮肤独立设置。** 例如，`tabs.Lens(true)` 选择外框皮肤，`tabs.Highlight(tabs.Glass)` 选择静止高亮。
+
+- 省略高亮选项时，上表组件的 Liquid、Lens 皮肤以及 Tabs、Segmented 的默认磨砂皮肤采用 Flat。Solid 和自定义 `LiquidWith` 保留原有绘制路径。`theme.HighlightDefault`、空字符串和未知字符串均恢复皮肤默认值。
+- 各包的 `Flat`、`Glass` 共用 [`theme.HighlightMode`](theme/highlight.go)。`Highlight` 也接受 `"flat"`、`"glass"` 或[共享信号](README.zh-CN.md#切换-tabs-和-segmented-的高亮样式)。显式选择 Glass 时，[选中块绘制函数](internal/lifted/highlight.go)优先复用已有材质，缺少材质时使用 Regular 玻璃。评审时需计入这层材质的采样成本。
+- 切换时只重绘受影响的控件，保持选择、焦点、滚动位置、指针捕获和当前动画，不触发业务回调。Listbox 使用 `listbox.SelectionHighlight(mode)`。原有 `listbox.Highlight(false)` 关闭内置高亮，优先于模式设置。
+
+**交互透镜采用 First 预设。** 内置悬浮高亮共用 [`lifted.Lens` 和 `lifted.PaintLens`](internal/lifted/lens.go)。以下参数描述完全抬起、静止按住时的局部几何和光学效果。抬升进度由手势驱动，释放后恢复静止样式。
+
+| 参数 | 正式值与适配规则 |
+| --- | --- |
+| Lift、Profile | 100% 时使用 First，Clear 材质和圆弧倒角。中央倍率 0.96×，色散 0.32，倒角宽度和折射位移分别取短边的 20% 和 16%。 |
+| Optical gap | 满抬升为 3.0 DIP。有效距离随光学交接权重从零增加到 3.0 DIP。调整距离不改变布局和命中区域。 |
+| Shadow | Floating。使用当帧高亮的宽高及四角半径，向内外渐淡，中心透明。满抬升下移 1.56 DIP，模糊参数 7.95 DIP。贴边 Tabs 保留贴边裁切并关闭浮影。 |
+| Tabs、Segmented | [`StripBox`](internal/lifted/strip.go) 采用 **Width Auto**。以当前动画槽位为基准，四边各扩槽高的 32%，每侧扩展量限制在 9–14 DIP。高亮宽度随槽宽变化，拖动时继续叠加拉伸。以 84 × 40 DIP 为例，满抬升时为 109.6 × 65.6 DIP。完全覆盖的标签预放大 5%，额外宽度上限 6 DIP。 |
+| Sidebar、Pagination、Slider、Toggle、Table 排序行 | 复用光学参数和轮廓投影，保留各自的行宽、旋钮大小、圆角及跟手形变。Table 仅在拖动排序时使用，沿用 Solid 和软件渲染的降级路径。 |
+
+[浅色渲染](docs/lens-components-light.png) · [深色渲染](docs/lens-components-dark.png) · [参数、测量与复现步骤](docs/lens-optical-gap.zh-CN.md)。Gallery 中的 Lens comparison 仅用于预览，Reset preset 恢复正式值。新增组件应复用共享预设，避免重复叠加投影和高光。
+
+**组合组件的边缘光。** 同一轮廓由一处绘制镜面高光。玻璃提示框和步骤节点直接使用材质的边缘，照片卡片保留选中色和焦点提示。图表有玻璃外框时，柱体、仪表分区与指针默认用颜色表达数值。独立表盘可保留一层玻璃。显式光效和自定义材质按调用方设置处理。详见[其余 42 个组件的审查记录](docs/component-glass-audit.zh-CN.md)。
+
+**视觉参考**　[深浅主题对照](docs/selection-rest.png) · [复杂滚动背景](docs/selection-backdrop.png) · [按住、拖动与落位](docs/selection-lift.png)。前两张图左侧为原型改造前的双层玻璃，右侧为 Flat。颜色数值由共享绘制函数维护，新增组件应复用函数，避免复制常量。
+
+---
+
+### 3.5 表面形态与容器继承
+
+**同一视觉容器内，同一区域默认只保留一层常驻玻璃。** 已有玻璃背景时，让内层控件用填充表达层级和状态。并排且互不覆盖的表面可各自使用玻璃，仍需遵守[整屏预算](docs/glass-performance-guide.zh-CN.md)。根据容器关系决定是否共享，不逐帧检测坐标重叠。跨分支的视觉重叠由调用方显式处理。
+
+- **Glass** 使用所选皮肤的绘制路径。Solid 的模糊半径大于零时也会采样背景。零模糊 Solid 和原本没有面板的变体不因选择 Glass 而强行增加采样。
+- **Flat** 仅用主题填充、必要的轮廓和语义色绘制表面，可保留透明度。移除该面的背景读取、模糊、折射、镜面高光和独立装饰阴影。保留圆角、焦点、错误、禁用、悬停和按压反馈。仅减弱反光或将玻璃透明度设为零仍可能采样背景。
+
+**两种形态，三种策略。** [`theme.SurfaceMode`](theme/surface.go) 控制外表面，`Skin` 记录材质风格，[第 3.4 节](#34-静止选中块与交互透镜)的 `Highlight` 控制内部选中块或旋钮。切换其中一项时保留另外两项的配置。独立高亮和临时透镜的采样开销另计。
+
+| 表面策略 | 祖先未采样背景 | 祖先已采样背景 |
+| --- | --- | --- |
+| `theme.SurfaceAuto`（默认值） | 沿用当前皮肤 | Flat |
+| `theme.SurfaceFlat` | Flat | Flat |
+| `theme.SurfaceGlass` | 沿用当前皮肤 | 显式保留玻璃，需单独核算成本 |
+
+1. 开启 `ReduceTransparency` 或 `HighContrast` 时，表面优先使用不透明填充和清晰轮廓，停止材质绘制。偏好恢复后重新计算。显式 Flat 可关闭自定义材质，Auto 尊重 `LiquidWith`，对未知的容器材质按有采样处理。
+2. 容器传给后代的状态为「祖先已采样 **或** 本层采样」。即使中间有多层 Flat，后代仍能共享外层玻璃。纯布局组件只传递状态，分隔线等无表面的组件无需增加选项。
+3. 独立弹层应重新建立作用域，内部再按自身表面决定是否共享。按住或拖动时允许一枚临时透镜，交互结束后回到静止策略。列表和密集表单应主动选择 Flat，Auto 不负责整屏预算。
+4. 通过 `values.Surface` 接收常量、getter、Signal、Memo 或 Async。策略、祖先材质或系统偏好变化时原地更新材质和绘制，禁止重建子树、改动布局或触发业务回调。
+
+**作用域与优先级。** 有独立表面的 45 个组件包提供 `Surface(...)`。Form、Toolbar、Diagnostics 组合已有控件，沿用所在作用域。Separator 只画分隔线。无障碍偏好优先，其次为组件显式设置、`theme.WithSurface` 的默认策略，最后为 Auto。显式 Auto 也能覆盖作用域的 Flat 或 Glass。容器自身的 `Surface` 只决定本层如何绘制，后代继承的是玻璃覆盖状态。要统一切换整棵子树，请在创建主题时传入共享 getter。
+
+```go
+mode := ui.NewSignal(theme.SurfaceAuto)
+ui.Themed(theme.WithSurface(theme.Light().UI(), mode.Get)).Children(func() {
+    card.New(card.Lens(true), card.Content(func() {
+        button.New("保存", button.Secondary, button.Lens(true))
+        button.New("取消", button.Surface(theme.SurfaceFlat))
+    }))
+})
+```
+
+在 Auto 下，Card 采样背景，两个按钮都使用 Flat。切到 Glass 后，“保存”恢复 Lens，“取消”仍为 Flat。切到 Flat 后，卡片和按钮均停止采样。通过 `mode.Set(theme.SurfaceGlass)` 更新策略，无需重新创建主题。
+
+**接入方式。** 使用 [`face.SurfacePolicy`](internal/face/surface.go) 绑定主题和策略，Flat 时将本地模糊半径归零，并绕开玻璃材质与折射绘制。普通控件使用 `InlineSurface`。开放内容的容器使用 `ContainerSurface` 和 `Column`，按实际采样情况向后代传递覆盖状态。弹层使用 `FloatingSurface` 或 `FloatingContainer`，保留共享策略并从本层重新判断覆盖。Dropdown、Menu、DatePicker 的触发器和浮层分别判断。Auto 依据组件树作用域工作，无法识别任意绝对定位的兄弟节点重叠。手动叠放时显式选 Flat。嵌套 `ui.Themed` 若使用全新主题，会开启新的作用域，需要的共享策略应随主题一起配置。
+
+运行 `go run ./examples/gallery -page Cards -skin Lens`，在 [Gallery 右上角](docs/surface-gallery.png)的 **Surface** 切换 Auto、Flat、Glass。切换页面或明暗主题时保留选择。Skin 和 Highlight 分别控制皮肤和内部高亮。
+
+运行 `go run ./examples/surface` 查看[双卡片示例](examples/surface/main.go)和[静态预览](docs/surface-pilot.png)。默认 Auto 下，左侧 Glass 卡片内的按钮使用 Flat，右侧 Flat 卡片内的按钮使用 Glass。改为强制策略后两侧按钮应一致。切换皮肤时检查计数是否保留。
 
 ---
 
@@ -148,7 +236,7 @@ const (
 - **材质原地切换规范（`theme.Skin`）**：
   - 组件不得在构建期通过一次性 `if cfg.skin == ...` 写死不可切换的渲染分支；应支持 `Skin[V theme.SkinValue]`（以及响应式的 `Solid` / `Liquid` / `Lens`）在 `ui.Effect` 中原地更新 `el.Material(...)` 与 `Draw` 路径。
   - 更新 Liquid 时对同一元素调用 `Material`，让 MyGo 的 `UpdateMaterial` 复用交互状态。Lens 仍使用 `liquid.PreserveInteraction(next, prev)`。只在需要读取颜色或交互属性时使用 `face.GlassValue`。
-  - 严禁在列表项/卡片内引入额外 backdrop blur，遵循 [docs/glass-performance-guide.md](docs/glass-performance-guide.md) 的 GPU 预算约束。
+  - 列表项和卡片默认共享已有玻璃，按[第 3.5 节](#35-表面形态与容器继承)避免重复采样。显式叠加也须遵循 [GPU 预算](docs/glass-performance-guide.md)。
 
 ---
 
@@ -212,23 +300,32 @@ ui.Text(title).Style(style.SingleLine(true), style.Ellipsis("…"), style.Shrink
 - `motion.Color`（150ms EaseOut，`NonMotion: true`）：悬停底色、边框、文字色、焦点环淡入淡出（在 `ReduceMotion` 下仍保持平滑颜色反馈）。
 - `motion.FastFade`（180ms EaseOut，`NonMotion: true`）：遮罩层与快速显隐。
 - `motion.Press` / `motion.PressBack`（240ms Spring, Bounce 0.20 / 360ms Spring, Bounce 0.42）：按压反馈与松手弹性回位。
-- `motion.Toggle`（300ms Spring, Bounce 0.22）：开关指示器、选中点、折叠箭头切换（`toggle.New` 本体滑块另用独立 `slideSpring` 340ms / 0.20）。
+- `motion.Toggle`（300ms Spring, Bounce 0.22）：开关指示器、选中点、折叠箭头切换（`toggle.New` 本体滑块另用独立 `slideSpring` 415ms / 0.30）。
 - `motion.Pop`（300ms Spring, Bounce 0.14）：弹层、菜单、卡片入场。
 - `motion.Slide`（340ms Spring, Bounce 0.10）：抽屉、Toast、滑移过渡。
-- `motion.SlideSpring(d)` / `motion.SlideSize` / `motion.FlexTracker`：滑块按中心轨迹（`CX`/`CY`）移动（340–452ms / Bounce 0.16），宽高采用临界阻尼（280ms / 0），并由加减速滤波驱动弹性拉伸与刹车压缩。
+- `motion.SlideSpring(d)` / `motion.SlideSize` / `motion.FlexTracker`：滑块按中心轨迹（`CX`/`CY`）移动（380–460ms / Bounce 0.24），宽高采用临界阻尼（280ms / 0），并由加减速滤波驱动弹性拉伸与刹车压缩。
 
 ### 6.2 招牌触感：按压放大 + 拖拽跟随 + 指针高光
 可交互玻璃面默认使用微幅按压放大、拖拽跟随和指针高光。`button.PressScale` 为 Solid 按钮提供显式的缩小反馈，开启 `ReduceMotion` 时保留颜色反馈。
 
-Tabs 和 Segmented 的默认磨砂、Liquid 和 Lens 皮肤使用 `face.FlatSelection` 绘制静止选中块。把语义色合入底色，不再叠加材质、亮边或阴影。交接时用 `lifted.Weight` 的有效权重淡出底色，无法绘制透镜时保留完整填充。高对比度或降低透明度时使用不透明底色。焦点和异步状态提示独立绘制。Solid 和自定义 `LiquidWith` 沿用各自的绘制方式。
+#### 选中块的交互时序
 
-`tabs.Highlight`、`segmented.Highlight`、`sidebar.Highlight`、`pagination.Highlight` 和 `table.Highlight` 共用 `theme.HighlightMode`，可绑定同一个信号。`theme.HighlightFlat` 强制使用无描边填充，`theme.HighlightGlass` 复用选中块材质，缺少材质时使用 Regular 玻璃。空值、未知字符串和 `theme.HighlightDefault` 均跟随皮肤。单独切换高亮只重绘选中块所在的控件，保留外框材质、焦点、选择和拖动状态。两种显式模式均遵循高对比度和降低透明度设置。
+按[第 3.4 节](#34-静止选中块与交互透镜)区分静止样式和临时透镜。下表采用 Tabs 和 Segmented 的 [`LiftGate`](internal/lifted/strip.go) 时序。Sidebar、Pagination 和旋钮沿用各自的手势节奏，Table 只在拖动排序时启用浮层。
 
-Sidebar 和 Pagination 使用 `lifted.Weight` 同步底色和抬升透镜。软件渲染无法绘制透镜时，保留完整底色和 Sidebar 两端的越界绘制。Table 的 Flat 选中行使用一次 `Row.Tint` 填充，缺省时取 `Theme.Progress`。只有 Glass 或自定义皮肤的默认选中行绘制嵌套材质，拖动排序的浮层独立处理。
+| 输入 | 视觉反馈 | 状态与事件 |
+| --- | --- | --- |
+| 首帧、静止、背景滚动、悬停 | 保持静止样式。悬停可轻微提亮目标，禁止仅因滚动或悬停启动透镜。 | 当前选择与命中区域保持稳定。 |
+| 按下、原地轻点 | 立即给出轻微缩放或亮度反馈。原地轻点短于 `motion.BloomDelay`（40 ms）时跳过透镜，防止闪烁。 | 按下只预览，不提前提交。 |
+| 长按、拖动、跨项轻点 | 达到延时或更早确认拖动时抬升。快速跨项轻点若释放时离目标仍远，让同一枚透镜滑向目标。反向拖动沿用当前位置与速度。 | 手势识别和焦点留在原生节点。透镜穿透指针，拖过中间项不逐项提交。 |
+| 松手落位 | 已抬起的透镜从按下起满 180 ms 且靠近目标时开始消退，松手后最多等 280 ms。光学强度随后约 200 ms 单向归零。 | 一次选择只提交一次，提交不等待动画结束。位置弹簧回弹不得重启折射。 |
+| 取消、禁用、受控请求被拒绝 | 关闭抬升，回到有效目标。拒绝提示独立绘制。 | 取消不提交，拒绝不覆盖外部值。 |
+| 键盘、辅助技术、程序更新 | 移动选中块或焦点，保留可见焦点环，避免模拟指针按压。 | 保留组件原有角色和回调语义。 |
 
-`slider.Highlight` 和 `toggle.Highlight` 也接受 `theme.HighlightMode`。Liquid 和 Lens 默认使用 `face.FlatKnob`，保留细轮廓和接触阴影。Slider 旋钮使用进度色，Toggle 旋钮使用白色，状态色留在轨道上。旋钮用独立的透明度动画控制材质交接，避免尺寸弹簧回弹时重新触发折射。高对比度或降低透明度时，两种显式模式都回到不透明旋钮。
+**绘制交接。** 复用 [`internal/lifted`](internal/lifted/lifted.go) 的位置、跟手和折射逻辑。`Bloom`、`Lift` 控制形变和缩放，`Glass`、`Light` 分别控制光学交接和亮度。选中块在文字与图标下方绘制，抬升透镜在它们上方绘制，标签只绘制一次。
 
-滑动选中块使用 `internal/lifted.Feedback`。用 `Bloom` 和 `Lift` 控制形变与缩放，用 `Glass` 和 `Light` 控制材质和高光。松手后光效单向衰减，弹簧越过零点时不能重新开启浮层。拖动提交选中项时，沿用本次按压的反馈，避免再次触发选中动画。运行 `GOGLASS_RENDER_MATRIX=1 go test . -run TestReleaseGlassSettlesOnce` 可逐帧检查三种皮肤在明暗主题和 1×、2×、3× 下的收尾。Tabs 和 Segmented 另测默认磨砂皮肤。
+Tabs、Segmented、Sidebar 和 Pagination 的选中块与透镜共用有效权重 `w`。先检查几何、系统偏好和材质，再由 `lifted.Weight` 判断后端能否绘制浮层。Flat 底色的不透明度为原始值乘以 `1 − w`，透镜强度为 `w`。当 `w = 0` 时保留完整底色并跳过浮层，当 `w = 1` 时跳过底色。Flat 静止时保留抬升所需的材质参数，跳过内层材质绘制。旋钮用 `face.KnobHighlight` 结合自身透明度动画完成交接。
+
+#### 通用按压反馈
 
 1. **按压指针高光（`internal/glow`）**：
    ```go
@@ -358,9 +455,10 @@ if cfg.disabled != nil {
   - 禁用项：`Disabled(true)` 或降级为非按钮角色 + 降低不透明度（`0.5`）
 - 键盘焦点需要有可见反馈。父容器裁剪外沿时，可用 `face.FocusInset` 在控件内侧绘制焦点环。表格应暴露表格、行、列标题和单元格角色，并通过 `Sort(...)` 和 `AccessSelected(...)` 传达排序和选择状态。
 - **Tooltip**：重要省略信息或状态详情通过 `.Tooltip(...)` 暴露。
-- **双偏好强制适配**：
-  - `ReduceMotion`：停用流光、呼吸、弹簧缩放与拖拽变形，保留 `NonMotion: true` 的平滑颜色反馈。
-  - `ReduceTransparency`：关闭模糊与液态折射，切换为高对比度不透明填充与清晰边框。
+- **系统偏好适配**
+  - `ReduceMotion` 下停用流光、呼吸、透镜抬升、弹簧缩放与拖拽变形，保留选中位置更新和 `NonMotion: true` 的平滑颜色反馈。
+  - `ReduceTransparency` 下关闭模糊与液态折射，以不透明底色保持状态可见。
+  - `HighContrast` 下强化选中轮廓并保留独立焦点环。内置玻璃皮肤和显式 Flat、Glass 高亮均应优先采用不透明回退，避免在标签上方绘制不透明浮层。自定义材质单独验证。
 
 ---
 
@@ -403,6 +501,46 @@ if effects := tt.StaticEffects(); len(effects) > 0 {
 go test -count=1 -run '^(TestOverviewReactivity|TestFeedbackChangesWhileHovered|TestDisableOpenDropdownBlocksSelection)$' ./examples/gallery ./components/button ./components/dropdown
 ```
 
+### 10.2 选中态与透镜验收
+
+- **可读性。** 在明暗主题下对照纯色、照片和滚动文字背景，检查长标签、图标、角标和禁用项。选中小字的局部对比度建议以 4.5∶1 为目标。拖动时检查文字中心，回落后检查内外圈是否出现重复亮边。
+- **交互。** 覆盖短按、长按、快速反拖、取消、键盘和受控拒绝。在静止和拖动中往返切换 Flat 与 Glass，确认没有重建节点、丢失指针捕获或额外提交。独立测试 `ReduceMotion`、`ReduceTransparency`、`HighContrast`。
+- **渲染。** Flat 在首帧、静止、仅背景滚动和回落完成时，选中层的玻璃材质绘制次数应为 0。填充和混合仍有成本。每次交互每帧最多绘制一枚抬升透镜。反馈结束后，选中层停止请求动画帧。轨道、进度填充、外框和显式 Glass 的成本单独记录。
+- **设备性能。** 固定设备、窗口、缩放和刷新率，对照相同外框并跳过内层的基线。记录静止、滚动、连续拖动和松手后的背景拷贝、折射次数、处理面积、P95 帧耗时与掉帧率。120 Hz 的整帧预算约为 8.33 ms。只有设备实测才能支持 GPU 采样次数和帧率结论。
+
+<details>
+<summary>设计依据与原型数据</summary>
+
+[原型试验](docs/selection-material-plan.zh-CN.md#试验结果与边界)基于 GoGlass `b95fd29` 的 Tabs，使用 2× 软件渲染和局部像素取样。前两组比较静止选中块，第三组只改变抬升时的透镜基材。
+
+| 场景 | 对照 | 试验结果 |
+| --- | --- | --- |
+| 深色列表背景 | 双层玻璃 4.75∶1 | Flat 10.60∶1 |
+| 浅色列表背景 | 双层玻璃 10.17∶1 | Flat 16.28∶1 |
+| 深色背景拖动 | Regular 3.44∶1 | Clear 6.53∶1 |
+
+原型阶段通过了 56 个 Tabs 顶层测试和 18 组回落组合。以上数字用于解释设计选择。当前组件需按实际背景、皮肤和后端复测。
+
+</details>
+
+用以下命令检查选中层绘制和 [Gallery 模式切换](examples/gallery/nav_test.go)，再逐帧检查明暗主题与 1×、2×、3× 缩放下的[回落过程](release_test.go)。
+
+```bash
+go test -count=1 ./internal/face ./internal/lifted ./components/{tabs,segmented,sidebar,pagination,table,slider,toggle}
+go test -count=1 ./components/{dropdown,command,listbox,progress,capsule,barchart,gauge,steps,photocard,linechart,piechart} ./internal/chart
+go test -count=1 -run '^(TestGalleryHighlightPicker|TestStackedSelectionAfterScroll)$' ./examples/gallery
+GOGLASS_RENDER_MATRIX=1 go test -count=1 -run '^TestReleaseGlassSettlesOnce$' .
+```
+
+---
+
+### 10.3 表面继承验收
+
+- 检查独立表面、玻璃祖先、Flat 中间层、零模糊 Solid 和显式覆盖。分别验证三种皮肤、明暗主题及无障碍偏好。Flat 首帧与切换后均不得绘制该面的玻璃材质。
+- 验证按下期间切换策略后仍能正确释放，焦点、几何、状态和节点保持稳定，点击只提交一次。运行 `go test -count=1 -run TestSurface ./components/button ./examples/surface`。
+- 运行 `go test -count=1 -run TestGallerySurface ./examples/gallery` 检查最小窗口、交互状态和全页面切换。用 `GOGLASS_RENDER_MATRIX=1 go test -count=1 -run TestGallerySurfaceMatrix ./examples/gallery` 对比三种皮肤下直接打开与切换后的 Flat、Glass 画面。
+- 软件渲染可验证分支、绘制次数和交互。评估性能时在同一设备上对照 Auto 与显式 Glass，分别记录采样面积、离屏绘制次数和 P95 帧耗时。不得按表面数量推算帧率。
+
 ---
 
 ## 11. 新组件交付 Checklist
@@ -414,6 +552,8 @@ go test -count=1 -run '^(TestOverviewReactivity|TestFeedbackChangesWhileHovered|
 - [ ] 接收 `*ui.Signal[T]` 的组件已在 `New` GoDoc 中明确标注是否自动写回 signal。
 - [ ] 已按第 7.4 和 10.1 节验证挂载与状态切换，`tt.Untracked()`、`tt.OwnedWrites()`、`tt.StaticEffects()` 均为空，动态参数变化后界面按预期更新。
 - [ ] 玻璃表面支持 `Solid` / `Liquid` / `Lens` / `Skin` / `LiquidWith` 原地切换（Liquid 由 MyGo 更新，Lens 复用 `liquid.PreserveInteraction`），遵循 `ReduceTransparency` 与 GPU 性能预算，并记录组件特有的默认材质和自定义接口。
+- [ ] 有选中块或旋钮时，按[第 3.4 节](#34-静止选中块与交互透镜)区分材质、状态与交互，并按[第 10.2 节](#102-选中态与透镜验收)验证静止开销、可读性和回落。
+- [ ] 按[第 3.5 节](#35-表面形态与容器继承)说明哪些表面采样背景、哪些共享祖先玻璃。接入 Surface 的组件通过[第 10.3 节](#103-表面继承验收)验收。
 - [ ] 使用 `theme.Resolve(c)` 与 `t.Progress`（而非 `t.Accent`）作为默认亮强调色。
 - [ ] 可交互玻璃面接入 `follow.Apply`（按压放大 + 拖拽变形）与 `glow.Apply`（指针高光）。
 - [ ] 连续动画在 `Draw` 内用 `p.RepaintNext()` 驱动，且严格遵循 `ReduceMotion`。

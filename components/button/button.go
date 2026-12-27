@@ -294,6 +294,14 @@ func Lens[V ui.BoolValue](lens V) Option {
 	})
 }
 
+// Surface controls backdrop sampling on this button's face. Inside a glass
+// container, built-in panes default to SurfaceAuto. Ghost and Link
+// remain pane-free. SurfaceFlat also suppresses custom materials.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(c *config) { c.surface = read })
+}
+
 // Skin selects the button's surface material family (Solid, Liquid, or Lens)
 // and updates it in place without rebuilding the button when given a reactive
 // theme.SkinValue.
@@ -387,6 +395,7 @@ type config struct {
 	pill            bool
 	skin            skin
 	skinFunc        func() theme.Skin
+	surface         func() theme.SurfaceMode
 	liquidFace      LiquidFace
 	feedbackSource  feedback.Source
 }
@@ -716,16 +725,20 @@ func (b *Button) build(m metrics) {
 			return rawHover.Get() && resolvedFeedback.Get().Hover != feedback.None
 		})
 	}
+	var flat func() bool
+	if paneVariant(b.cfg.variant) {
+		flat = face.FlatSurface(b.c, b.cfg.surface, face.GlassAncestor(b.c), b.cfg.skin == skinCustom)
+	}
 	switch {
-	case b.cfg.skinFunc != nil:
-		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts)
+	case b.cfg.skinFunc != nil || flat != nil:
+		b.paintDynamic(readTheme, hover, focused, a, getGlow, &opts, flat)
 	case b.cfg.skin == skinSolid:
 		b.paintSolid(readTheme, hover, focused, a, getGlow, &opts)
 		opts.NoGrow = b.cfg.pressScale < 1
 	default:
 		opts.NoGrow = b.paintLiquid(readTheme, hover, getGlow)
 	}
-	el.Children(func() { b.content(m, hover) })
+	el.Children(func() { b.content(m, hover, flat) })
 	follow.Apply(b.c, el, el, opts)
 }
 
@@ -924,7 +937,9 @@ func (b *Button) repaintSurface() {
 	}
 }
 
-func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options) {
+func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool], focused func() bool, a ui.Animation, getGlow func() glow.Sample, opts *follow.Options, flat func() bool) {
+	isFlat := func() bool { return flat != nil && flat() }
+	useFill := func() bool { return isFlat() || b.cfg.resolveSkin() == skinSolid }
 	el := b.Element
 	pressed := ui.NewSignal(false)
 	el.OnPress(pressed.Set)
@@ -934,21 +949,22 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 	border := ui.AnimateColorTo(func() sty.Color { return look().borderColor }, a)
 	ink := ui.AnimateColorTo(func() sty.Color { return look().text }, a)
 	b.tint = func() sty.Color {
-		if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
+		if ui.Untrack(useFill) {
 			return fill.Peek()
 		}
 		return b.materialTint(b.surface.restore, ui.Untrack(readTheme), hover.Peek())
 	}
 	b.tintTrack = func() sty.Color {
-		if b.cfg.resolveSkin() == skinSolid {
+		if useFill() {
 			return fill.Get()
 		}
 		t := readTheme()
 		if b.cfg.resolveSkin() == skinLens && paneVariant(b.cfg.variant) {
 			return b.lensTint(t)
 		}
-		lk := b.liquidLook(t, false)
-		return b.materialTint(lk.material, t, false)
+		over := b.cfg.resolveSkin() == skinCustom && hover.Get()
+		lk := b.liquidLook(t, over)
+		return b.materialTint(lk.material, t, over)
 	}
 
 	var lastBlur float32
@@ -957,9 +973,9 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 		t := readTheme()
 		sk := b.cfg.resolveSkin()
 		b.cfg.isStrong()
-		if sk == skinSolid {
+		if sk == skinSolid || isFlat() {
 			blur := float32(0)
-			if blurs(b.cfg.variant) {
+			if !isFlat() && blurs(b.cfg.variant) {
 				blur = t.ControlBlur
 			}
 			if hasLastBlur && lastBlur == blur {
@@ -978,7 +994,8 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 			return
 		}
 		hasLastBlur = false
-		b.surface.restore = liquidglass.PreserveInteraction(b.liquidLook(t, false).material, b.surface.restore)
+		over := sk == skinCustom && hover.Get()
+		b.surface.restore = liquidglass.PreserveInteraction(b.liquidLook(t, over).material, b.surface.restore)
 		if !b.surface.custom.Peek() {
 			el.Material(b.surface.restore)
 		}
@@ -986,14 +1003,14 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 	})
 
 	opts.OffsetY = func() float32 {
-		if b.cfg.resolveSkin() == skinSolid {
+		if useFill() {
 			return press.Get()
 		}
 		return 0
 	}
 	if b.cfg.pressScale < 1 {
 		shrink := ui.AnimateTo(func() float32 {
-			if b.cfg.resolveSkin() == skinSolid && pressed.Get() {
+			if useFill() && pressed.Get() {
 				return b.cfg.pressScale
 			}
 			return 1
@@ -1002,13 +1019,13 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 	}
 	el.Style(
 		sty.TextColor(func() sty.Color {
-			if b.cfg.resolveSkin() == skinSolid {
+			if useFill() {
 				return ink.Get()
 			}
 			return b.liquidLook(readTheme(), false).text
 		}),
 		sty.Dynamic(func() sty.Attr {
-			if b.surface.custom.Get() {
+			if b.surface.custom.Get() || isFlat() {
 				return sty.Shadow(sty.BoxShadow{})
 			}
 			if b.cfg.resolveSkin() == skinSolid {
@@ -1038,11 +1055,20 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 		border.Get()
 		press.Get()
 		b.cfg.resolveSkin()
+		isFlat()
 		b.repaintSurface()
 	})
 	b.surface.draw = func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		rad := b.radiusFor(t)
+		if ui.Untrack(isFlat) {
+			edge := border.Peek()
+			if b.cfg.variant == Glass {
+				edge = t.Edge
+			}
+			face.FlatSurfaceFill(p, r, rad, t, fill.Peek(), edge)
+			return
+		}
 		if ui.Untrack(b.cfg.resolveSkin) == skinSolid {
 			s := b.style(t, hover.Peek(), press.Peek(), focused())
 			if b.cfg.edge != 1 {
@@ -1253,8 +1279,19 @@ func (b *Button) focusRing(el ui.Element, focus *ui.Animated) {
 	})
 }
 
-func (b *Button) content(m metrics, hover ui.Reader[bool]) {
-	row := ui.Row().Style(sty.Gap(m.gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Opacity(b.opacity.Get))
+func (b *Button) content(m metrics, hover ui.Reader[bool], flat func() bool) {
+	var row ui.Element
+	if b.cfg.content != nil && paneVariant(b.cfg.variant) {
+		row = face.SurfaceColumn(theme.TrackUI(b.c), face.GlassAncestor(b.c), func() bool {
+			if flat != nil && flat() {
+				return false
+			}
+			return b.cfg.resolveSkin() != skinSolid || (blurs(b.cfg.variant) && b.readTheme().ControlBlur > 0)
+		}).Style(sty.Direction(sty.Horizontal))
+	} else {
+		row = ui.Row()
+	}
+	row.Style(sty.Gap(m.gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Opacity(b.opacity.Get))
 	b.contentRow = row
 	if !m.square {
 		row.Style(sty.Dynamic(func() sty.Attr {

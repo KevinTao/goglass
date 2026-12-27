@@ -175,6 +175,11 @@ func TestGalleryHighlightPicker(t *testing.T) {
 		{pageTable, "Glass", table.Glass},
 		{pageSlider, "Flat", slider.Flat},
 		{pageSwitch, "Glass", toggle.Glass},
+		{pageSelects, "Flat", tabs.Flat},
+		{pageCommand, "Glass", tabs.Glass},
+		{pageListbox, "Flat", tabs.Flat},
+		{pageProgress, "Glass", tabs.Glass},
+		{pageCapsule, "Flat", tabs.Flat},
 	} {
 		app.page.Set(step.page)
 		tt.Advance(300 * time.Millisecond)

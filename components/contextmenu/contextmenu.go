@@ -32,7 +32,9 @@ import (
 
 	"github.com/kevintao/goglass/internal/callout"
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -294,7 +296,15 @@ func SoftwareLens(enable bool) Option {
 	return optionFunc(func(cfg *config) { cfg.softwareLens = enable })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy        face.SurfacePolicy
 	size          Size
 	side          Side
 	align         Align
@@ -420,7 +430,7 @@ func defaultConfig() config {
 }
 
 func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, items []Item, cfg config) *ContextMenu {
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.hasCustomMat)
 	mt := metricsFor(cfg.size, ui.Untrack(readTheme))
 	targetRadiusFor := func(t theme.Theme) float32 {
 		if cfg.hasRadius {

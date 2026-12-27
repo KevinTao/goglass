@@ -18,7 +18,7 @@ import (
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/table"
 	"github.com/kevintao/goglass/components/toolbar"
-	"github.com/kevintao/goglass/theme"
+	"github.com/kevintao/goglass/internal/face"
 )
 
 type serviceSample struct {
@@ -143,7 +143,8 @@ func (b *dataBrowserDemo) confirmRemoval(id string) (serviceSample, bool) {
 }
 
 func (app *demo) dataBrowserPage(c *ui.Context) {
-	readTheme := theme.Track(c)
+	var policy face.SurfacePolicy
+	readTheme := policy.Track(c, face.ContainerSurface, false)
 	b := &app.dataBrowser
 	visible := ui.NewMemoFunc(b.visibleServices, slices.Equal[[]serviceSample])
 	var search input.Input
@@ -154,12 +155,12 @@ func (app *demo) dataBrowserPage(c *ui.Context) {
 		dateTrigger = app.button(c, "Filter by date", button.Outline, button.SM).Element
 		dateTrigger.OnClick(b.dates.begin)
 	})
-	bar := ui.Row().Style(sty.Width(sty.Fill), sty.Gap(8), sty.Align(sty.Center))
+	bar := policy.Column(func() bool { return b.scrollEdge.Get() == scrollEdgeBackdrop }).Style(sty.Direction(sty.Horizontal), sty.Width(sty.Fill), sty.Gap(8), sty.Align(sty.Center))
 	ui.Effect(func() {
 		backdrop := b.scrollEdge.Get() == scrollEdgeBackdrop
 		if backdrop {
 			bar.Style(sty.Padding(6, 10), sty.Radius(12))
-			if c.Preferences().ReduceTransparency {
+			if readTheme().FlatSurface || c.Preferences().ReduceTransparency {
 				bar.Material(nil).Style(sty.Background(galleryPopover), sty.BorderWidth(func() float32 { return readTheme().Hairline }), sty.BorderColor(galleryEdge))
 			} else {
 				bar.Material(glass.Glass{Style: glass.Regular}).Style(sty.Background(sty.Transparent), sty.BorderWidth(0))
@@ -243,7 +244,12 @@ func (app *demo) dataBrowserPage(c *ui.Context) {
 			// with PassThrough so wheel scroll, header sort, column resize, and
 			// first-row clicks remain unobstructed.
 			ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Right(0), sty.Top(0), sty.Height(18)).PassThrough(true).IgnoreInput(true).AccessHidden(true).
-				Material(glass.ScrollEdge{Background: sty.Palette.Background})
+				MaterialFunc(func() ui.Material {
+					if readTheme().FlatSurface {
+						return nil
+					}
+					return glass.ScrollEdge{Background: sty.Palette.Background}
+				})
 		})
 	})
 

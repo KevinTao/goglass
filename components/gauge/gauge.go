@@ -27,12 +27,9 @@
 //		gauge.Lens(true),
 //	)
 //
-// The gauge has the three faces the charts have: the stylesheet's pane and
-// its groove, mygo's glass plugin, or goglass's own Liquid Glass. On every
-// face the groove is cut into the dial, with a shadow under its outer lip and
-// a light on its inner wall; on the glass faces the band, the zones and the
-// needle are glass, and a circular cover of glass lies over the colored fills,
-// so that the page bends under the scale as it does under the card.
+// Liquid and Lens put glass on the chart card or, when frameless, on
+// the dial itself. The scale, zones, needle and readout share this surface.
+// GlassDetails(true) enables individual materials for the instrument parts.
 // gauge.Interactive(true) lets the pointer drag the needle round the dial, and
 // gives it the arrows, Home and End, and the value assistive technology reads;
 // without it the gauge only reads.
@@ -111,6 +108,12 @@ func Description[V ui.StringValue](text V) Option {
 // HeaderAction places custom controls on the top-right beside the title.
 func HeaderAction(build func()) Option {
 	return optionFunc(func(cfg *config) { cfg.headerAction = build })
+}
+
+// GlassDetails enables additional glass layers for the dial and its parts
+// on Liquid and Lens. By default only the outer surface samples the backdrop.
+func GlassDetails(enabled bool) Option {
+	return optionFunc(func(cfg *config) { cfg.glassDetails = enabled })
 }
 
 // Frameless removes the outer glass card, so the gauge can sit directly in
@@ -411,7 +414,7 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the card and the dial with mygo's glass plugin. Supports
+// Liquid draws the card or frameless dial with mygo's glass plugin. Supports
 // reactive ui.BoolValue.
 func Liquid[V ui.BoolValue](liq V) Option {
 	read := values.Bool(liq)
@@ -421,7 +424,7 @@ func Liquid[V ui.BoolValue](liq V) Option {
 	})
 }
 
-// Lens draws the card and the dial with goglass's own Liquid Glass, the
+// Lens draws the card or frameless dial with goglass's own Liquid Glass, the
 // reference's optics. Supports reactive ui.BoolValue.
 func Lens[V ui.BoolValue](lens V) Option {
 	read := values.Bool(lens)
@@ -451,8 +454,16 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 // config is everything the options can change.
 type config struct {
+	policy             face.SurfacePolicy
 	style              Style
 	title, description func() string
 	caption, unit      func() string
@@ -460,6 +471,7 @@ type config struct {
 	headerAction       func()
 	frameless          bool
 	framelessSet       bool
+	glassDetails       bool
 	height             float32
 	small              bool
 	radius             float32
@@ -502,6 +514,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() chart.Skin {
+	if cfg.policy.Flat() {
+		return chart.SkinSolid
+	}
 	if cfg.skinFunc != nil {
 		return chart.SkinFromTheme(cfg.skinFunc())
 	}
@@ -731,7 +746,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 	cfg.major = max(0, min(12, cfg.major))
 	cfg.minor = max(0, min(10, cfg.minor))
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == chart.SkinCustom)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -751,7 +766,9 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		return t.Radius * 1.4
 	}
 
-	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	el := cfg.policy.Column(func() bool {
+		return !cfg.frameless && (cfg.resolveSkin() != chart.SkinSolid || readTheme().Blur > 0)
+	}).Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
 		chart.ApplyFrameReactive(el, readTheme, radius, cfg.resolveSkin, cfg.custom)
 		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))
@@ -995,14 +1012,15 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 		dialEl.Draw(func(p *ui.Painter, r ui.Rect) {
 			t := ui.Untrack(readTheme)
 			lightPtr.Strength = lightAlpha.Peek()
+			paintCfg := cfg
+			paintCfg.skin = ui.Untrack(cfg.resolveSkin)
 			flatCard := t.Card
-			if p.Preferences().ReduceTransparency {
+			if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
 				bg := p.Theme().Background
 				bg.A = 255
 				flatCard = flatCard.Over(bg)
+				paintCfg.glassDetails = false
 			}
-			paintCfg := cfg
-			paintCfg.skin = ui.Untrack(cfg.resolveSkin)
 			drawGauge(p, r, t, flatCard, paintCfg, dialFor(r.W, r.H, cfg.small),
 				needle.Peek(), entry.Peek(), focus.Peek(), feedback.sample(), lightPtr,
 				clampValue(value.Peek(), lo, hi), tintFor(t), fmtVal, fromZone, showProgress)
@@ -1058,13 +1076,12 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard sty.Color, cfg 
 	case chart.SkinLens:
 		zoneAlpha = 0.94
 	}
-	glassBand := glassy(cfg)
+	glassBand := glassy(cfg) && cfg.glassDetails
 	dialBox := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
 	dialRadii := [4]float32{g.radius, g.radius, g.radius, g.radius}
 
 	// The groove: a band recessed in the pane, lit along its upper edge. On
-	// the glass faces the band itself is glass, so that the page bends under
-	// the scale as it does under the card.
+	// request, GlassDetails gives the band its own refraction.
 	trackEnd := start + sweep*entry
 	if trackEnd > start && g.bandOuter > g.bandInner {
 		paint := bandPaint{border: t.Edge.Alpha(0.45), borderWidth: max(t.Hairline, 0.5)}
@@ -1080,8 +1097,7 @@ func drawGauge(p *ui.Painter, r ui.Rect, t theme.Theme, flatCard sty.Color, cfg 
 	}
 
 	// The zones: bands of product color lying in the groove, cut apart by
-	// the page showing between them. On glass they are a tint over the glass
-	// band, so that the bend of the band still reads through their color.
+	// the page showing between them.
 	if fromZone {
 		drawZones(p, t, cfg, g, cx, cy, start, sweep, entry, zoneAlpha)
 	}
@@ -1332,7 +1348,7 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard sty.Color, cfg config,
 	prefs := p.Preferences()
 	p.Shadow(dialBox, rad, 0, max(4, rad*0.05), max(12, rad*0.18), -2, t.Shade.Alpha(0.30))
 
-	if prefs.ReduceTransparency || prefs.HighContrast {
+	if prefs.ReduceTransparency || prefs.HighContrast || (glassy(cfg) && !cfg.frameless && !cfg.glassDetails) {
 		p.Fill(dialBox, flatCard, rad)
 	} else {
 		switch cfg.skin {
@@ -1389,10 +1405,10 @@ func drawArcDisc(p *ui.Painter, t theme.Theme, flatCard sty.Color, cfg config,
 		})
 	}
 
-	// Outer machined glass rim and inner bezel framing ring around the tick band.
+	// Only the inner scale divider is needed when the material owns the rim.
 	if cfg.skin == chart.SkinSolid {
 		face.ControlEdge(p, dialBox, rad, t, t.Edge, t.Rim)
-	} else {
+	} else if cfg.skin == chart.SkinCustom {
 		rimW := clamp(rad*0.013, 1, 1.8)
 		paintBand(p, dialBox, rad-rimW, rad, 0, 2*math.Pi, bandPaint{
 			angle: 145, midAt: 0.35, extraAt: 0.62,
@@ -1657,7 +1673,7 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 			color = palette[i%len(palette)]
 		}
 		box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
-		if glassy(cfg) {
+		if glassy(cfg) && cfg.glassDetails {
 			// The zone is a pane of tinted glass lying on the band's glass,
 			// so that the page bends through its color as well.
 			path := annulusPath(cx, cy, g.bandInner, g.bandOuter, a0, a1)
@@ -1684,8 +1700,7 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 
 // drawCover lays the dial's glass cover over the band and the colored fills,
 // so that they are read through it as a car's instrument is read through its
-// lens. On the glass faces the cover is the face's material; on Solid it is
-// the stylesheet's clear pane, with its lit top edge and its sheen.
+// lens. A framed glass gauge normally shares the card's backdrop.
 func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 	dialBox ui.Rect, dialRadii [4]float32,
 ) {
@@ -1695,7 +1710,13 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 			[]face.Line{{Y: t.Hairline, C: t.Rim}}, t)
 		return
 	}
-	if glassy(cfg) && !p.Preferences().ReduceTransparency {
+	if glassy(cfg) {
+		if (!cfg.frameless && !cfg.glassDetails) || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+			// The card already supplies the glass. Do not cover the scale
+			// with an opaque fallback when transparency is disabled.
+			p.Border(dialBox, t.Edge, max(t.Hairline, 1/p.Scale()), g.radius)
+			return
+		}
 		var cover ui.Material = face.Liquid{Style: glass.Clear}
 		if cfg.skin == chart.SkinLens {
 			cover = liquid.Material{
@@ -1703,6 +1724,7 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 			}
 		}
 		cover.PaintMaterial(p, dialBox, dialRadii)
+		return
 	} else {
 		// Keep the scale visible when the material cannot sample the backdrop.
 		h := t.Hairline
@@ -1824,7 +1846,7 @@ func drawNeedle(p *ui.Painter, t theme.Theme, cfg config, g dial,
 	path := needlePath(cx, cy, g, angle, 0, 0)
 	p.FillPath(needlePath(cx, cy, g, angle, 1, 2), t.Shade.Alpha(0.28))
 
-	if glassy(cfg) {
+	if glassy(cfg) && cfg.glassDetails {
 		box := ui.Rect{X: cx - g.radius, Y: cy - g.radius, W: 2 * g.radius, H: 2 * g.radius}
 		radii := [4]float32{g.radius, g.radius, g.radius, g.radius}
 		paintGlass(p, path, box, radii, needleGlass(cfg, tint))
@@ -1885,6 +1907,14 @@ func drawHub(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32, t
 	}
 	radii := [4]float32{g.hubR, g.hubR, g.hubR, g.hubR}
 	p.Shadow(box, g.hubR, 0, 2, 6, -1, t.Shade.Alpha(0.35))
+	if glassy(cfg) && !cfg.glassDetails {
+		fill := t.Popover
+		fill.A = 255
+		p.Fill(box, fill, g.hubR)
+		dot := max(2.4, g.hubR*.3)
+		p.Fill(ui.Rect{X: cx - dot, Y: cy - dot, W: dot * 2, H: dot * 2}, tint, dot)
+		return
+	}
 	switch cfg.skin {
 	case chart.SkinLiquid:
 		face.Liquid{}.PaintMaterial(p, box, radii)
@@ -1928,7 +1958,7 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 		base.A = 255
 		p.Fill(box, base, radius)
 	} else {
-		if glassy(cfg) {
+		if glassy(cfg) && cfg.glassDetails {
 			glass.Blur{Radius: min(10, radius*0.16)}.PaintMaterial(p, box, radii)
 		}
 		light := theme.Mix(sty.RGB(245, 250, 255), tint, 80)
@@ -1943,14 +1973,16 @@ func drawReadout(p *ui.Painter, t theme.Theme, cfg config, radius, cx, cy float3
 		face.ControlEdge(p, box, radius, t, t.Edge, t.ControlRim)
 	} else {
 		p.Border(box, t.Edge.Alpha(0.42), max(0.8, t.Hairline), radius)
-		half := max(0.9, radius*0.022) * 0.5
-		paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
-			angle: 155, midAt: 0.48,
-			start: sty.RGBA(235, 246, 255, 0.62), mid: sty.RGBA(235, 246, 255, 0.24),
-			end: sty.RGBA(235, 246, 255, 0.09),
-		})
-	}
+		if cfg.skin == chart.SkinCustom {
+			half := max(0.9, radius*0.022) * 0.5
+			paintBand(p, box, radius-1-half, radius-1+half, 0, 2*math.Pi, bandPaint{
+				angle: 155, midAt: 0.48,
+				start: sty.RGBA(235, 246, 255, 0.62), mid: sty.RGBA(235, 246, 255, 0.24),
+				end: sty.RGBA(235, 246, 255, 0.09),
+			})
+		}
 
+	}
 	secondary := theme.Mix(t.Foreground, t.MutedText, 25)
 	var lines []ui.Span
 	if capText := ui.Untrack(cfg.getCaption); capText != "" && radius >= 22 {

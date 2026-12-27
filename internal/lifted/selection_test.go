@@ -63,13 +63,13 @@ func TestStripSelectionAtRest(t *testing.T) {
 					}
 					tt.Press(first.Center(), 0)
 					tt.Advance(350 * time.Millisecond)
-					// Only the built-in Lens has an optical overlay on the
-					// software renderer. Its upper edge extends past the tray.
+					// Pressed/dragged highlights always lift into a clear optical Lens
+					// above the tray across all built-in skins.
 					if dark {
 						held := tt.Image().RGBAAt(x, y-10)
 						bg := img.RGBAAt(x, y-10)
-						if sk == theme.SkinLens && held.G <= bg.G || sk != theme.SkinLens && held.G >= bg.G {
-							t.Fatalf("%s: expected a light lens or dark fallback above tray, got %v over %v", sk, held, bg)
+						if held.G <= bg.G {
+							t.Fatalf("%s: expected a light lifted lens above tray, got %v over %v", sk, held, bg)
 						}
 					}
 					tt.CancelPress()

@@ -101,7 +101,7 @@ func (app *demo) pullScene(c *ui.Context) {
 		return s.Running()
 	}
 	loop := ui.OnFrame(func(ui.Frame) bool { return advance() })
-	readTheme := theme.Track(c)
+	readTheme := previewTheme(c)
 	surface := ui.NewMemo(func() morph.DropSurface {
 		return morph.NewDropSurface(c, readTheme(), app.popupSkin(), app.cardLensFace())
 	})

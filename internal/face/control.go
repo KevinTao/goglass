@@ -17,6 +17,14 @@ func Control(p *ui.Painter, r ui.Rect, radius, border float32, fill, edge sty.Co
 
 // ControlRadii preserves the independent corners of docked or moving controls.
 func ControlRadii(p *ui.Painter, r ui.Rect, radii [4]float32, border float32, fill, edge sty.Color, insets []Line, t theme.Theme) {
+	if t.FlatSurface {
+		insets = nil
+		if fill.A > 0 && (p.Preferences().HighContrast || p.Preferences().ReduceTransparency) {
+			bg := p.Theme().Background
+			bg.A = 255
+			fill = fill.Over(bg)
+		}
+	}
 	// A half-DIP theme hairline straddles two pixels at 3x. Align
 	// the fill and the stroke before either path computes its inset.
 	if border == t.Hairline && min(r.W, r.H) > 2/p.Scale() {
@@ -71,6 +79,8 @@ func ApplyMutedControl(el ui.Element, read func() theme.Theme, solid func() bool
 		}
 		return sty.Of(sty.Radius(radius), sty.Background(t.Muted), sty.BorderWidth(t.Hairline), sty.BorderColor(edge))
 	}))
+	// Changing the rim can leave all layout and background tokens equal.
+	ui.Effect(func() { read(); solid(); el.Repaint() })
 	el.Draw(func(p *ui.Painter, box ui.Rect) {
 		if ui.Untrack(solid) {
 			t := ui.Untrack(read)
@@ -90,7 +100,7 @@ func FieldRim(t theme.Theme) sty.Color {
 
 func canReflect(p *ui.Painter, t theme.Theme) bool {
 	prefs := p.Preferences()
-	return t.Hairline > 0 && t.Rim.A > 0 && !prefs.HighContrast && !prefs.ReduceTransparency
+	return !t.FlatSurface && t.Hairline > 0 && t.Rim.A > 0 && !prefs.HighContrast && !prefs.ReduceTransparency
 }
 
 // PathEdge keeps a single, continuous rim around a non-rectangular Solid
@@ -173,4 +183,13 @@ func LiftedControl(p *ui.Painter, box ui.Rect, radii [4]float32, t theme.Theme, 
 			{Color: white.Alpha(bottom * lift), At: 1},
 		}}, 0)
 	})
+}
+
+// FieldBorder avoids caching the first, transparent frame of an animated
+// outline when the disabled editor is composited as an opacity group.
+func FieldBorder(t theme.Theme, border *ui.AnimatedColor, disabled bool) sty.Color {
+	if disabled && t.FlatSurface {
+		return border.Target()
+	}
+	return border.Peek()
 }

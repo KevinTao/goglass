@@ -138,7 +138,7 @@ type highlight struct {
 
 // Label groups the icon, text and badge under one transform, so magnification
 // changes neither the hit target nor the coordinates of a captured drag.
-func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled func() bool, active, stacked bool, gap float32, content func()) {
+func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled func() bool, active, stacked, hasIcon bool, gap float32, content func()) {
 	pose := ui.NewSignal(highlight{ink: motion.Bool(active)})
 	s.labels = append(s.labels, pose)
 	hover := ui.NewAnimated(0, motion.Color)
@@ -164,7 +164,9 @@ func (s *Strip) Label(row ui.Element, readTheme func() theme.Theme, disabled fun
 			// A cached column can retain a clipped icon when it first paints
 			// across a scroll boundary. Keep the icon and caption live.
 			group.Style(sty.Direction(sty.Vertical))
-		} else {
+		} else if !hasIcon {
+			// An SVG shares the painter's mask atlas with rounded surfaces.
+			// Repaint it when changing the tray replaces those masks.
 			group.Cache()
 		}
 		group.Children(content)
@@ -179,9 +181,14 @@ func (s *Strip) UpdateLabels(rows []ui.Rect, pane ui.Rect, p *Pane) {
 	for i, row := range rows {
 		ink := coverage(row, pane)
 		// Scale only the content under the lens. Keep room for long labels.
-		zoom := min(float32(.085), 6/max(1, row.W)) * bloom * ink
+		zoom := LabelZoom(row.W) * bloom * ink
 		s.labels[i].Set(highlight{ink, zoom, tracking})
 	}
+}
+
+// LabelZoom is the extra scale of a fully covered label at full lift.
+func LabelZoom(width float32) float32 {
+	return min(float32(.05), 6/max(1, width))
 }
 
 // Measure the central two thirds of a row. Crossing just the padding
@@ -198,7 +205,8 @@ func coverage(row, pane ui.Rect) float32 {
 }
 
 // StripBox is shared by the underlay, the refractive overlay and the labels.
-// A lifted pane is already wide, so reserve less horizontal stretch for speed.
+// Grow equally on all sides of the moving slot before applying drag stretch.
+// Only the margin is bounded, so wider labels keep their full width.
 func StripBox(bar ui.Rect, rows []ui.Rect, base ui.Rect, stretch, bloom, glass float32, held bool) ui.Rect {
 	grow := 2 * min(max(9, base.H*.32), 14) * bloom
 	w, h := motion.StretchSize(base.W+grow, base.H+grow, stretch*(1-.4*motion.Clamp01(bloom)))

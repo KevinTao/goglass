@@ -288,6 +288,22 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 }))
 ```
 
+### ガラス面の共有
+
+[Gallery](docs/surface-gallery.png) 右上のスキン選択の下にある **Surface** で切り替えます。**Auto** はガラスのコンテナ内で組み込みの表面を Flat にします。**Flat** はカスタム素材を含め、その面の背景サンプリングを止めます。**Glass** はガラスの内側でも選択したスキンを使います。選択時のハイライトは個別に設定できます。
+
+`theme.WithSurface` で既定値を共有し、各コンポーネントの明示的な指定を優先します。下の例では Glass に切り替えると「保存」は Lens に戻り、「キャンセル」は Flat のままです。
+
+```go
+mode := ui.NewSignal(theme.SurfaceAuto)
+ui.Themed(theme.WithSurface(theme.Light().UI(), mode.Get)).Children(func() {
+    card.New(card.Lens(true), card.Content(func() {
+        button.New("保存", button.Secondary, button.Lens(true))
+        button.New("キャンセル", button.Surface(theme.SurfaceFlat))
+    }))
+})
+```
+
 ### Tabs と Segmented の選択表示
 
 `tabs.Highlight(tabs.Flat)` または `segmented.Highlight(segmented.Glass)` で静止時の選択表示を指定できます。外枠と押下時の動きはスキンに従います。どちらも `"flat"`、`"glass"`、共有シグナルを受け付けます。内蔵ガラススキンの既定値は Flat です。省略すると Solid と独自の `LiquidWith` は従来の表示を維持します。
@@ -312,6 +328,8 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 
 [Slider](docs/sliders.jpg) と [Toggle](docs/switches-dark.jpg) でも同じシグナル、定数、文字列 `"flat"` と `"glass"` を使えます。Liquid と Lens の既定値は Flat です。スライダーのつまみは進捗の色に合わせ、スイッチは白いつまみとトラックの色で状態を示します。`Highlight` を省略すると Solid と独自の `LiquidWith` の表示を維持します。
 
+押下時に浮き上がるハイライトには [First プリセット](docs/lens-components-light.png) を使います。光学距離は 3.0 DIP、中央の倍率は 0.96 倍で、輪郭に沿って柔らかい影が付きます。Tabs と Segmented のハイライトは各項目の幅に合わせて上下左右に同じだけ広がります。つまみと行はそれぞれの形状を保ちます。Gallery の **Tab bars → Lens comparison** で[設定を確認](docs/lens-comparison-light.png)できます。
+
 ```go
 mode := ui.NewSignal(theme.HighlightFlat)
 level, enabled := ui.NewSignal(0.6), ui.NewSignal(true)
@@ -322,6 +340,12 @@ toggle.New(enabled, toggle.Lens(true), toggle.Highlight(mode), toggle.Label("Aud
 button.New("Glass").OnClick(func() { mode.Set(theme.HighlightGlass) })
 button.New("Flat").OnClick(func() { mode.Set(theme.HighlightFlat) })
 ```
+
+### ポップアップ、リスト、メーターのハイライト
+
+Dropdown、Command、Progress、Capsule は `Highlight(mode)`、Listbox は `SelectionHighlight(mode)` を使います。同じ `theme.HighlightMode` シグナルを共有でき、Liquid と Lens の既定値は Flat です。`listbox.Highlight(false)` は組み込みのハイライトを非表示にします。
+
+枠付きの棒グラフと計器は既定で外枠のガラスを共有します。個別に屈折を描画するには `barchart.GlassBars(true)` または `gauge.GlassDetails(true)` を指定します。
 
 ---
 

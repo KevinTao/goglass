@@ -199,7 +199,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy    face.SurfacePolicy
 	dock      Dock
 	size      Size
 	thickness float32
@@ -222,6 +230,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -562,7 +573,7 @@ func options(size Size, opts []Option) config {
 }
 
 func (b *TimeBar) mount(c *ui.Context) {
-	b.readTheme = theme.Track(c)
+	b.readTheme = b.cfg.policy.Track(c, face.InlineSurface, b.cfg.skin == skinCustom)
 	el := ui.Box()
 	b.Element = el
 	if !el.Valid() {

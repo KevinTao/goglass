@@ -13,6 +13,7 @@ import (
 	"github.com/kevintao/goglass/components/avatar"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/internal/chart"
+	"github.com/kevintao/goglass/theme"
 )
 
 // cyberSeries describes one glowing neon curve inside a cyberLineChart.
@@ -83,7 +84,7 @@ func (app *demo) cyberAnalyticsShowcase(c *ui.Context, labMat iridescentMaterial
 			if c.Preferences().ReduceTransparency {
 				shell.Style(sty.Background(sty.Hex("#111B30")), sty.BorderWidth(1), sty.BorderColor(dashboardMuted.Alpha(0.4)))
 			} else {
-				shell.Material(outerMat).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -8, Color: sty.Hex("#060C19").Alpha(0.72)}))
+				shell.MaterialFunc(labSurface(c, outerMat, false, sty.Hex("#111B30"))).Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -8, Color: sty.Hex("#060C19").Alpha(0.72)}))
 			}
 			shell.Children(func() {
 				ui.DynamicOn(period.Get, func(monthRange int) {
@@ -106,7 +107,12 @@ func (app *demo) cyberAnalyticsShowcase(c *ui.Context, labMat iridescentMaterial
 						{
 							ui.Themed(app.dark).Style(sty.Background(sty.Transparent)).Children(func() {
 								segmented.New(period, dashboardPeriods, segmented.MD, segmented.Equal(true),
-									segmented.Solid(true), segmented.Name("Views date range in months"),
+									segmented.Solid(true), segmented.Surface(func() theme.SurfaceMode {
+										if app.surfaceMode() == theme.SurfaceGlass {
+											return theme.SurfaceGlass
+										}
+										return theme.SurfaceFlat
+									}), segmented.Name("Views date range in months"),
 									segmented.OnSelect(period.Set)).Style(sty.Width(106))
 							})
 						}
@@ -185,7 +191,7 @@ func dashboardPane(c *ui.Context, material ui.Material) ui.Element {
 		From:  dashboardInk.Alpha(0.40),
 		To:    dashboardViolet.Alpha(0.12),
 	}
-	return ui.Column().Style(sty.Radius(15)).Material(material).Style(sty.BorderWidth(1), sty.BorderColor(rim.From), ui.BorderGradient(rim), sty.Padding(13))
+	return ui.Column().Style(sty.Radius(15)).MaterialFunc(labSurface(c, material, true, sty.Hex("#1D2A43"))).Style(sty.BorderWidth(1), sty.BorderColor(rim.From), ui.BorderGradient(rim), sty.Padding(13))
 }
 
 func dashboardMetric(c *ui.Context, frost dashboardFrost, label, value, detail string, accent, detailColor sty.Color) {

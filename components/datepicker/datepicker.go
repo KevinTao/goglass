@@ -24,14 +24,23 @@ type DatePicker struct {
 // Option configures a date picker.
 type Option interface{ apply(*config) }
 
+// Surface sets the policy independently on the trigger and floating calendar.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.triggerSurface, cfg.panelSurface = button.Surface(mode), popover.Surface(mode)
+	})
+}
+
 type config struct {
-	name     string
-	location *time.Location
-	min, max time.Time
-	disabled func() bool
-	onChange func(time.Time)
-	button   button.Option
-	popover  popover.Option
+	triggerSurface button.Option
+	panelSurface   popover.Option
+	name           string
+	location       *time.Location
+	min, max       time.Time
+	disabled       func() bool
+	onChange       func(time.Time)
+	button         button.Option
+	popover        popover.Option
 }
 
 type optionFunc func(*config)
@@ -126,7 +135,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		}
 		return formatDate(c, civilDay(day.Get(), location), "yMMMd")
 	}
-	trigger := button.New(label, button.Outline, button.SM, cfg.button, button.Name(cfg.name), button.Disabled(isDisabled)).Element
+	trigger := button.New(label, button.Outline, button.SM, cfg.button, cfg.triggerSurface, button.Name(cfg.name), button.Disabled(isDisabled)).Element
 	trigger.Role(ui.RolePopUpButton).HasPopup(ui.PopupGrid).Value(label)
 	picker := DatePicker{Element: trigger}
 	if staticUnavailable {
@@ -165,7 +174,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 				cfg.onChange(value)
 			}
 		})
-	}, cfg.popover, popover.Width(width), popover.Padding(10), popover.OnDismiss(func() { trigger.Focus() }))
+	}, cfg.popover, cfg.panelSurface, popover.Width(width), popover.Padding(10), popover.OnDismiss(func() { trigger.Focus() }))
 	return picker
 }
 

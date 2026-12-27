@@ -237,6 +237,7 @@ func TestKnobHighlightLiftGate(t *testing.T) {
 		t.Fatal("missing switch")
 	}
 	point := sw.Bounds.Center()
+	restImg := tt.Image()
 	tt.MoveTo(point)
 	tt.Advance(400 * time.Millisecond)
 	tt.Press(point, 0)
@@ -244,8 +245,10 @@ func TestKnobHighlightLiftGate(t *testing.T) {
 		t.Fatal("knob material painted before the hold threshold")
 	}
 	tt.Advance(320 * time.Millisecond)
-	if knob.paints == 0 {
-		t.Fatal("hold did not raise knob")
+	// Pressed/dragged knobs always lift into the forced Lens (never switching
+	// to custom or non-Lens materials).
+	if bytes.Equal(restImg.Pix, tt.Image().Pix) {
+		t.Fatal("hold did not raise knob into lifted lens")
 	}
 	tt.CancelPress()
 	tt.MoveTo(ui.Point{})

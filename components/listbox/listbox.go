@@ -9,9 +9,8 @@
 //	)
 //
 // Unselected items render without borders or card chrome to keep visual noise
-// low at high density. Hovering reveals a subtle glass tint, and the selected
-// item receives a crisp tinted glass pill/squircle with a leading checkmark
-// and outer accent border.
+// low at high density. Liquid and Lens use a flat selection with a leading
+// checkmark. SelectionHighlight(Glass) opts into a glass cell.
 //
 // Columns adapt automatically to the available width (controlled by
 // MinColumnWidth) or can be pinned with Columns. When MaxHeight is positive,
@@ -33,6 +32,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
@@ -318,6 +318,24 @@ func Lens[V ui.BoolValue](on V) Option {
 	})
 }
 
+// HighlightMode is shared with other GoGlass controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the selected cell without reading the backdrop.
+	Flat = theme.HighlightFlat
+	// Glass gives the selected cell its own glass material.
+	Glass = theme.HighlightGlass
+)
+
+// SelectionHighlight changes the selected cell in place. Liquid and Lens default
+// to Flat. Omitting this option preserves Solid and custom styling.
+// Highlight(false) still hides all built-in cell highlights.
+func SelectionHighlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlightMode = read })
+}
+
 // Skin selects the listbox frame and section header surface material family
 // (Solid, Liquid, or Lens) and updates it in place when given a reactive
 // theme.SkinValue.
@@ -352,7 +370,16 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy              face.SurfacePolicy
+	highlightMode       func() theme.HighlightMode
 	size                Size
 	columns             func() int
 	minColW             func() float32
@@ -383,6 +410,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -555,7 +585,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == skinCustom)
+	selection := ui.NewMemo(func() HighlightMode {
+		sk := cfg.resolveSkin()
+		return values.RestingHighlight(cfg.highlightMode, sk == skinLiquid || sk == skinLens)
+	})
 	baseMetrics := metricsFor(cfg.size)
 	rowHFunc := func() float32 { return cfg.getRowH(baseMetrics.rowH) }
 	minColWFunc := func() float32 { return cfg.getMinColW(baseMetrics.minColW) }
@@ -578,7 +612,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		return baseMetrics.radius
 	}
 
-	root := ui.Column().Style(sty.Width(sty.Fill), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Role(ui.RoleListBox).Label(cfg.name)
+	root := cfg.policy.Column(func() bool { return !cfg.frameless && (cfg.resolveSkin() != skinSolid || readTheme().Blur > 0) }).Style(sty.Width(sty.Fill), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Role(ui.RoleListBox).Label(cfg.name)
 	if !root.Valid() {
 		return Listbox{Element: root}
 	}
@@ -737,12 +771,21 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				if cfg.animated && !item.Disabled {
 					track = glow.Track(cell)
 				}
-				ui.Effect(func() { readTheme(); hov.Get(); sel.Get(); cell.Repaint() })
+				ui.Effect(func() {
+					readTheme()
+					hov.Get()
+					if sel.Get() > .004 {
+						selection.Get()
+					}
+					cell.Repaint()
+				})
 				cell.Draw(func(p *ui.Painter, r ui.Rect) {
 					t := ui.Untrack(readTheme)
 					rad := itemRadiusFor(t)
 					h, s := hov.Peek(), sel.Peek()
-					if h > .004 || s > .004 {
+					if s > .004 && selection.Peek() != theme.HighlightDefault {
+						lifted.PaintHighlight(p, r, corner.Uniform(rad), selection.Peek(), nil, accentFor(t), 1-s)
+					} else if h > .004 || s > .004 {
 						drawCellSurface(p, r, rad, t, accentFor(t), s, h, p.Preferences().ReduceTransparency)
 					}
 					if track != nil {
@@ -1142,14 +1185,23 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 }
 
 func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme func() theme.Theme, radius func(theme.Theme) float32) {
-	var solid bool
+	var solid, flat bool
 	var prevMat ui.Material
 	ui.Effect(func() {
 		readTheme()
 		reduceTrans := c.Preferences().ReduceTransparency
+		sk := cfg.resolveSkin()
+		// Share a glass frame. Pinned headers obscure the cells with an opaque fill.
+		flat = !cfg.frameless && (sk == skinLiquid || sk == skinLens)
+		if flat {
+			prevMat = nil
+			hdr.Material(nil)
+			hdr.Repaint()
+			return
+		}
 		var mat ui.Material
 		if !reduceTrans {
-			switch cfg.resolveSkin() {
+			switch sk {
 			case skinLiquid:
 				mat = face.Liquid{Style: glass.Clear}
 			case skinLens:
@@ -1172,7 +1224,7 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		} else {
 			solid = true
 			prevMat = nil
-			face.ApplyThemedPane(hdr, func(t theme.Theme) (float32, sty.Color) {
+			face.ApplySurfacePane(hdr, readTheme, func(t theme.Theme) (float32, sty.Color) {
 				if reduceTrans {
 					return 0, t.Panel
 				}
@@ -1182,6 +1234,17 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		hdr.Repaint()
 	})
 	hdr.Draw(func(p *ui.Painter, r ui.Rect) {
+		if flat {
+			t := ui.Untrack(readTheme)
+			fill := t.Muted
+			if cfg.stickyHeaders || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+				bg := p.Theme().Background
+				bg.A = 255
+				fill = t.Panel.Over(bg)
+			}
+			p.Fill(r, fill, radius(t))
+			return
+		}
 		if !solid {
 			return
 		}
@@ -1219,7 +1282,7 @@ func applyFrame(c *ui.Context, root ui.Element, cfg config, readTheme func() the
 			root.Material(mat)
 		} else {
 			solid = true
-			face.ApplyThemedPane(root, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Panel })
+			face.ApplySurfacePane(root, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Panel })
 		}
 		root.Repaint()
 	})

@@ -34,6 +34,9 @@ import (
 // reads the same here, as the original theme swaps one set of CSS variables
 // for the other.
 type Theme struct {
+	// FlatSurface marks a local, non-sampling copy of the component tokens.
+	FlatSurface bool
+
 	// Dark reports the appearance, and selects it in Theme.UI.
 	Dark bool
 

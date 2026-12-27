@@ -25,7 +25,7 @@
 // Behaviour — the pointer, the arrows, Home and End, and assistive technology's
 // tab list — comes from ui.TabsBase, so a tab bar behaves as mygo's own does.
 // At rest the pane fits the chosen tab. Holding a press lifts it past the
-// tray and magnifies the content underneath. During a drag the labels light
+// tray and refracts the rim. During a drag the labels light
 // up as the pane passes over them. Releasing the pointer lets the pane settle
 // into the tray. The keys move the pane without lifting the bar. A far tab
 // takes a longer spring than a near one, and a soft light follows the pointer
@@ -303,7 +303,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	size           Size
 	name           string
 	side           Side
@@ -320,6 +328,14 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
+	return cfg.requestedSkin()
+}
+
+// Keep the configured corner geometry while only the paint policy changes.
+func (cfg config) requestedSkin() skin {
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinSolid:
@@ -339,7 +355,7 @@ func (cfg config) isCapsule() bool {
 	if cfg.pillSet {
 		return cfg.pill
 	}
-	return cfg.resolveSkin() != skinSolid
+	return cfg.requestedSkin() != skinSolid
 }
 
 func itemLabel(it Item) func() string {
@@ -479,7 +495,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 		return Tabs{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	parts := ui.TabsBase(selected)
 	if !parts.List.Valid() {
 		return Tabs{Element: parts.List, selected: selected}
@@ -608,7 +624,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 					tab.Label(item.Name)
 				}
 			}
-			strip.Label(tab, readTheme, disFn, selected.Peek() == i, cfg.stacked, m.gap, func() {
+			strip.Label(tab, readTheme, disFn, selected.Peek() == i, cfg.stacked, item.Leading != nil, m.gap, func() {
 				if item.Leading != nil {
 					ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
 				}
@@ -642,13 +658,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 
 	list.Style(sty.Scale(strip.Lift.Get))
 	weight := func(p *ui.Painter) float32 {
-		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+		if !s.ready || s.w <= 0 || s.h <= 0 {
 			return 0
 		}
 		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
 			return 0
 		}
-		return lifted.Weight(p, pane, s.glass)
+		return lifted.Weight(p, lifted.LensSeed(pane), s.glass)
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -993,25 +1009,22 @@ func (b *Tabs) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *state
 	if weight < 1 {
 		paint := func() {
 			switch {
-			case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
-				// Solid skin keeps its tactile frosted-glass character (no
-				// backdrop refraction shader): a semi-translucent lifted body,
-				// top dome highlight + bottom bounce light, and a crisp rim.
+			case activeSkin == skinSolid && !t.FlatSurface && s.highlight != Glass:
+				// Solid skin keeps its tactile frosted-glass character at rest
+				// and fades smoothly as the lifted Lens overlay takes over.
+				rest := 1 - weight
 				bloom := s.glass
 				drawShadow := func() {
-					p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
-					if bloom > 0.01 {
-						p.Shadow(box, shadowRadius, 0, 2+4*bloom, 6+10*bloom, -1, t.Shade.Alpha(0.28*bloom))
-					}
+					p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact.Alpha(rest))
 				}
 				if b.cfg.side == Floating {
 					drawShadow()
 				} else {
 					corner.Clip(p, r, barR, drawShadow)
 				}
-				fillAlpha := 1 - 0.52*bloom
+				fillAlpha := (1 - 0.52*bloom) * rest
 				pillFill, pillRim := face.SelectionColors(t)
-				face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge, pillRim, bloom)
+				face.LiftedControl(p, box, radii, t, pillFill.Alpha(fillAlpha), t.Edge.Alpha(rest), pillRim.Alpha(rest), bloom)
 			case activeSkin == skinCustom && s.highlight == theme.HighlightDefault:
 				lifted.PaintBase(p, pane, box, radii, weight)
 			default:

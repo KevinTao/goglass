@@ -411,7 +411,15 @@ func LiquidWith(m ui.Material) Option {
 	})
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy             face.SurfacePolicy
 	title, description func() string
 	headerAction       func()
 	frameless          bool
@@ -472,6 +480,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() chart.Skin {
+	if cfg.policy.Flat() {
+		return chart.SkinSolid
+	}
 	if cfg.customFace != nil {
 		return chart.SkinCustom
 	}
@@ -526,7 +537,7 @@ func New(series []Series, opts ...Option) Chart {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.ContainerSurface, cfg.skin == chart.SkinCustom)
 	spacing := float32(14)
 	if cfg.small {
 		spacing = 10
@@ -549,7 +560,9 @@ func New(series []Series, opts ...Option) Chart {
 		return t.Radius * 1.4
 	}
 
-	el := ui.Column().Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+	el := cfg.policy.Column(func() bool {
+		return !cfg.frameless && (cfg.resolveSkin() != chart.SkinSolid || readTheme().Blur > 0)
+	}).Style(sty.Width(sty.Fill), sty.Shrink(0), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	if !cfg.frameless {
 		chart.ApplyFrameReactive(el, readTheme, radius, cfg.resolveSkin, cfg.customFace)
 		el.Style(sty.Padding(spacing), sty.Gap(spacing*0.85), sty.Overflow(sty.Clip))

@@ -91,7 +91,7 @@ func paneEdge(p *ui.Painter, r ui.Rect, radii [4]float32, t theme.Theme, reflect
 			Dark: t.Dark, AdaptiveRim: true, Pointer: pointer,
 		})
 		edge = contactEdge(t, edge)
-	} else {
+	} else if !t.FlatSurface {
 		inner.C = inner.C.Alpha(alpha)
 		DrawRadii(p, r, radii, 0, sty.Color{}, sty.Color{}, []Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)}, inner,

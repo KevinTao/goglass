@@ -675,7 +675,7 @@ func TestHoverSlidesTheHighlight(t *testing.T) {
 func TestGlassHoverSlidesTheHighlight(t *testing.T) {
 	selected := ui.NewSignal(0)
 	// A dark page, so the glass state stands out from the plain option.
-	tt := ui.NewTester(viewOn(sty.RGB(20, 22, 26), selected, dropdown.Liquid(true)), 360, 320)
+	tt := ui.NewTester(viewOn(sty.RGB(20, 22, 26), selected, dropdown.Liquid(true), dropdown.Highlight(dropdown.Glass)), 360, 320)
 	tt.SetScale(1)
 	tt.Advance(200 * time.Millisecond)
 	open(t, tt)

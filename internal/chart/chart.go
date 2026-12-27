@@ -334,7 +334,7 @@ func ApplyFrameReactive(el ui.Element, readTheme func() theme.Theme, radius func
 		} else {
 			drawSolid = true
 			prevMat = nil
-			face.ApplyThemedPane(el, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
+			face.ApplySurfacePane(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Card })
 		}
 		el.Repaint()
 	})
@@ -437,18 +437,24 @@ func DrawTooltipAlpha(p *ui.Painter, bounds ui.Rect, anchor ui.Point, title stri
 	// Shadow + glass material according to active skin.
 	p.Shadow(box, tipRad, 0, 6, 18, -4, t.Shade.Alpha(alpha))
 	switch skin {
-	case SkinLiquid:
-		if alpha > 0.25 {
+	case SkinLiquid, SkinLens:
+		// The material owns the rim. Fading and opaque fallbacks use a
+		// single vector outline instead of layering it over live glass.
+		prefs := p.Preferences()
+		if prefs.ReduceTransparency || prefs.HighContrast {
+			bg := p.Theme().Background
+			bg.A = 255
+			p.Fill(box, t.Popover.Over(bg).Alpha(alpha), tipRad)
+			p.Border(box, t.PopoverEdge.Alpha(alpha), t.Hairline, tipRad)
+		} else if alpha <= .25 {
+			p.Fill(box, t.Popover.Alpha(.72*alpha), tipRad)
+		} else if skin == SkinLiquid {
 			face.Liquid{}.PaintMaterial(p, box, radii)
-		}
-		p.Fill(box, t.Popover.Alpha(0.72*alpha), tipRad)
-		face.FlatEdge(p, box, tipRad, t, t.Rim.Alpha(.45*alpha), t.PopoverEdge.Alpha(alpha))
-	case SkinLens:
-		if alpha > 0.25 {
+			p.Fill(box, t.Popover.Alpha(.72*alpha), tipRad)
+		} else {
 			liquid.Material{Style: liquid.Regular, Refraction: 20, Bezel: 10, Specular: true}.Enhanced().PaintMaterial(p, box, radii)
+			p.Fill(box, t.Popover.Alpha(.68*alpha), tipRad)
 		}
-		p.Fill(box, t.Popover.Alpha(0.68*alpha), tipRad)
-		face.FlatEdge(p, box, tipRad, t, t.Rim.Alpha(.45*alpha), t.PopoverEdge.Alpha(alpha))
 	default:
 		face.Control(p, box, tipRad, t.Hairline, t.Popover.Alpha(alpha), t.PopoverEdge.Alpha(alpha), []face.Line{
 			{Y: t.Hairline, C: t.Rim.Alpha(alpha)},

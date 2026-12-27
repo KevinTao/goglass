@@ -1,18 +1,24 @@
 # GoGlass 组件优化方案 · 静止选中块与交互透镜
 
+**外框表达材质，色块表达状态，透镜表达交互。** 新增或修改组件时，请遵循[组件设计规范第 3.4 节](../COMPONENT_GUIDE.md#34-静止选中块与交互透镜)，并按[第 10.2 节](../COMPONENT_GUIDE.md#102-选中态与透镜验收)验收。本文保留原型试验和分期实施记录。
+
+> **交互透镜已统一**　Tabs、Segmented、Sidebar、Pagination、Slider、Toggle 和 Table 拖动排序行共用 [First 预设](lens-optical-gap.zh-CN.md)。光学距离为 3.0 DIP，采用 Floating 轮廓阴影。静止高亮的选项与行为保持不变。下文涉及的早期试验参数以 [组件规范](../COMPONENT_GUIDE.md#34-静止选中块与交互透镜) 为准。
+
 > **P0 实施进度**　[Tabs](../components/tabs/tabs.go) 和 [Segmented](../components/segmented/segmented.go) 已接入统一的扁平选中块，覆盖默认磨砂、Liquid 和 Lens。可在 Gallery 的 [Tab bars](tabs-docked-dark.jpg) 和 [Segmented](segmented.jpg) 页面通过 Highlight 切换 Flat 和 Glass。两个组件支持[共享信号](../README.zh-CN.md#切换-tabs-和-segmented-的高亮样式)。下文的试验数据来自实施前的原型。GPU 采样次数和设备帧耗时尚待实测。
 
 > **P1 实施进度**　[Sidebar](sidebar-lens.jpg)、[Pagination](pagination.jpg) 和 [Table](table.jpg) 已开放同一套 `Highlight` API。Liquid 和 Lens 默认使用 Flat，三个组件未指定皮肤时保持 Solid。设置 `theme.HighlightDefault` 可恢复皮肤默认值。Table 选中行保留 `Row.Tint`，抬升透镜仅用于拖动排序。
 
 > **P2 实施进度**　[Slider](sliders.jpg) 和 [Toggle](switches.jpg) 已接入共享高亮信号。Liquid 和 Lens 默认使用 Flat。Slider 保留进度色和[按压透镜](sliders-pressed.jpg)，Toggle 的[白色旋钮](switches-dark.jpg) 与状态轨道分开绘制。两者均保留细轮廓和接触阴影。静止旋钮可用 `Highlight` 切换为 Glass。
 
-**建议先改 Tabs 和 Segmented。** 外框保留现有玻璃材质，静止选中块只画一层均匀底色。按住、拖动或点到另一项时，底色淡出，文字和图标上方升起一枚透明透镜。落位后只留下选中底色。首轮沿用现有手势、弹簧和公开 API。
+> **扩展审查**　[其余 42 个组件的检查结果与实施记录](component-glass-audit.zh-CN.md)涵盖弹层、列表、连续数值、图表和照片卡片，列出各组件保留材质的条件及兼容入口。
+
+**原型设计。** 外框保留现有玻璃材质，静止选中块只画一层均匀底色。按住、拖动或点到另一项时，底色淡出，文字和图标上方升起一枚透明透镜。落位后只留下选中底色。
 
 本提案基于 GoGlass `b95fd29`。下图由临时副本里的真实 Tabs 组件渲染。截图提供了视觉方向，时序和渲染预算来自项目代码及试验，不能据此推断 iOS 的内部实现。
 
 ## 1. 先看效果
 
-![深浅主题对照。左侧为当前 Lens 双层玻璃，右侧为保留外框并改成无描边填充](selection-rest.png)
+![深浅主题对照。左侧为改造前的 Lens 双层玻璃，右侧为保留外框并改成无描边填充](selection-rest.png)
 
 两列都使用 `LG`、`Stacked(true)`、`Equal(true)` 和 `Lens(true)`。外框、字号、字重、图标、间距完全相同。深色选中块用 **42% 黑色**，让白字从偏亮的玻璃上凸显出来。浅色用 **72% 白色**，保留黑字。去掉内圈亮边、渐变、接触阴影和独立模糊。数值是试验起点，最终按主题和背景验收。
 

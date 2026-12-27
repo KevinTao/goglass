@@ -138,10 +138,11 @@ func (app *demo) iosPopupPage(c *ui.Context) {
 			}
 			pose := ui.NewMemo(func() morph.Frame { return resolve(0, 0) })
 			canvas := ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Width(402), sty.Height(202)).PassThrough(true)
-			ui.Effect(func() { pose.Get(); canvas.Repaint() })
+			readSurface := previewTheme(c)
+			ui.Effect(func() { pose.Get(); readSurface(); canvas.Repaint() })
 			canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 				v := resolve(r.X, r.Y)
-				tokens := theme.FromUI(p.Theme())
+				tokens := ui.Untrack(readSurface)
 				surface := morph.NewSurface(skin, tokens)
 				surface.Material.SoftwareLens = app.softwareLens
 				v.Paint(p, tokens, surface, 13)

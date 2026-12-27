@@ -374,7 +374,15 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy            face.SurfacePolicy
 	size              Size
 	direction         Orientation
 	autoVerticalBelow float32
@@ -397,6 +405,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.face != nil {
 		return skinCustom
 	}
@@ -581,7 +592,7 @@ func New(nodes []Node, opts ...Option) Route {
 		}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	m := metricsFor(cfg.size)
 	if cfg.minNodeWidthSet {
 		m.minNodeW = cfg.minNodeWidth

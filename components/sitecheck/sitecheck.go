@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -68,7 +69,15 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy   face.SurfacePolicy
 	skin     skin
 	material ui.Material
 }
@@ -128,10 +137,12 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 		}
 	}
 
+	readTheme = cfg.policy.Bind(c, cfg.skin == skinCustom, readTheme)
 	el.Style(sty.Radius(func() float32 { return readTheme().ControlRadius }))
 
 	paintSolid := func(p *ui.Painter, r ui.Rect) {
 		t := theme.FromUI(p.Theme())
+		t.FlatSurface = ui.Untrack(cfg.policy.Flat)
 		accent := statusColor(status, t)
 		fill := t.Control
 		if p.Preferences().ReduceTransparency {
@@ -146,28 +157,20 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 		}, t)
 	}
 
-	switch cfg.skin {
-	case skinLiquid, skinLens:
-		el.Material(themedSurfaceMaterial{
-			status:     status,
-			lens:       cfg.skin == skinLens,
-			paintSolid: paintSolid,
-		}).Draw(nil)
-		ui.Effect(func() { readTheme(); c.Preferences(); el.Repaint() })
-	case skinCustom:
-		ui.Effect(func() {
-			readTheme()
-			if !c.Preferences().ReduceTransparency && cfg.material != nil {
-				el.Material(cfg.material).Draw(nil)
-			} else {
-				el.Material(nil).Draw(paintSolid)
-			}
-			el.Repaint()
-		})
-	default:
-		el.Material(nil).Draw(paintSolid)
-		ui.Effect(func() { readTheme(); c.Preferences(); el.Repaint() })
-	}
+	ui.Effect(func() {
+		t := readTheme()
+		switch {
+		case t.FlatSurface || c.Preferences().ReduceTransparency:
+			el.Material(nil).Draw(paintSolid)
+		case cfg.skin == skinLiquid || cfg.skin == skinLens:
+			el.Material(themedSurfaceMaterial{status: status, lens: cfg.skin == skinLens, paintSolid: paintSolid}).Draw(nil)
+		case cfg.skin == skinCustom && cfg.material != nil:
+			el.Material(cfg.material).Draw(nil)
+		default:
+			el.Material(nil).Draw(paintSolid)
+		}
+		el.Repaint()
+	})
 	return el
 }
 

@@ -68,44 +68,46 @@ func TestPaneLeansOnClick(t *testing.T) {
 	from, _ := tt.AccessByRole(ui.RoleTab, "Overview")
 	topY := int(from.Bounds.Y + 4)
 	botY := int(from.Bounds.Y + 22)
-	center := func(y int) (float32, bool) {
+	center := func(y int, threshold uint8) (float32, bool) {
 		img := tt.Image()
-		lo, bestLo, bestHi := -1, -1, -1
+		first, last := -1, -1
 		for x := 0; x < 420; x++ {
-			// The pane of clear glass is the brightest thing on the frosted
-			// bar, which stays well under this; on the stylesheet's tray the
-			// pane is the only light run too.
-			light := img.RGBAAt(x, y).R > 246
-			if light && lo < 0 {
-				lo = x
-			} else if !light && lo >= 0 {
-				if bestHi < 0 || x-lo > bestHi-bestLo {
-					bestLo, bestHi = lo, x-1
+			if img.RGBAAt(x, y).R > threshold {
+				if first < 0 {
+					first = x
 				}
-				lo = -1
+				last = x
 			}
 		}
-		if lo >= 0 && (bestHi < 0 || 420-lo > bestHi-bestLo) {
-			bestLo, bestHi = lo, 419
-		}
-		if bestLo < 0 {
+		if first < 0 {
 			return 0, false
 		}
-		return float32(bestLo+bestHi) / 2, true
+		return float32(first+last) / 2, true
 	}
-	if top, a := center(topY); !a {
-		t.Fatal("no pane at rest")
-	} else if bot, b := center(botY); !b || math.Abs(float64(top-bot)) > 1 {
-		t.Errorf("the pane leans at rest: top %v, bottom %v", top, bot)
+	checkLevel := func() {
+		t.Helper()
+		top, a := center(topY, 240)
+		bot, b := center(botY, 240)
+		if !a || !b || math.Abs(float64(top-bot)) > 1 {
+			t.Errorf("expected a level pane at rest: top %v, bottom %v", top, bot)
+		}
 	}
+	checkLevel()
+	// During lift the clear centre can match the tray. Sample the two
+	// exposed edges against the uniform page, away from labels and glow.
+	list, ok := tt.AccessByRole(ui.RoleTabList, "Sections")
+	if !ok {
+		t.Fatal("missing tab list")
+	}
+	above, below := int(list.Bounds.Y)-2, int(list.Bounds.Y+list.Bounds.H)+2
 	if err := tt.Click("Analytics"); err != nil {
 		t.Fatal(err)
 	}
 	lean := float32(0)
 	for range 8 {
 		tt.Advance(16 * time.Millisecond)
-		top, a := center(topY)
-		bot, b := center(botY)
+		top, a := center(above, page.R+4)
+		bot, b := center(below, page.R+4)
 		if a && b {
 			lean = max(lean, float32(math.Abs(float64(top-bot))))
 		}
@@ -113,6 +115,8 @@ func TestPaneLeansOnClick(t *testing.T) {
 	if lean < 1.5 {
 		t.Errorf("the pane's edges part by %v at most; want a lean of more than 1.5 DIPs", lean)
 	}
+	tt.Advance(time.Second)
+	checkLevel()
 }
 
 // TestGlowFollowsThePointer checks that the bar's highlight sits where the tab
@@ -252,23 +256,16 @@ func TestPaneFollowsThePointer(t *testing.T) {
 	run := func() (lo, hi int) {
 		lo, hi = -1, -1
 		img := tt.Image()
-		start := -1
 		for x := 0; x < 420; x++ {
 			c := img.RGBAAt(x, y)
-			// Exclude the slightly darker glass of the unselected track.
+			// Measure outer left-to-right silhouette (covers both resting solid
+			// fills and the ultra-clear lifted Lens's bright rim edges).
 			if abs8(c.R, base.R) < 6 && abs8(c.G, base.G) < 6 && abs8(c.B, base.B) < 6 {
-				if start < 0 {
-					start = x
+				if lo < 0 {
+					lo = x
 				}
-			} else if start >= 0 {
-				if hi < 0 || x-start > hi-lo {
-					lo, hi = start, x-1
-				}
-				start = -1
+				hi = x
 			}
-		}
-		if start >= 0 && (hi < 0 || 420-start > hi-lo) {
-			lo, hi = start, 419
 		}
 		return lo, hi
 	}

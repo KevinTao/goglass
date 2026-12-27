@@ -45,6 +45,7 @@ import (
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
+	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -193,9 +194,8 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 	})
 }
 
-// Lens draws the trigger and the popup with goglass's own Liquid Glass, the
-// reference implementation's optics: a clear trigger, and a frosted popup with
-// a clearer option lying on it. Supports reactive ui.BoolValue.
+// Lens uses Liquid Glass for the trigger and popup. Use Highlight(Glass)
+// to opt into a separate glass option.
 //
 //	dropdown.New(size, items, dropdown.Lens(true))
 func Lens[V ui.BoolValue](lens V) Option {
@@ -204,6 +204,23 @@ func Lens[V ui.BoolValue](lens V) Option {
 		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
 		cfg.skin = ui.Untrack(cfg.resolveSkin)
 	})
+}
+
+// HighlightMode is shared with other GoGlass controls.
+type HighlightMode = theme.HighlightMode
+
+const (
+	// Flat draws the focused option without reading the backdrop.
+	Flat = theme.HighlightFlat
+	// Glass gives the focused option its own glass material.
+	Glass = theme.HighlightGlass
+)
+
+// Highlight changes the focused option in place. Liquid and Lens default
+// to Flat. Omitting this option preserves Solid and custom styling.
+func Highlight[V theme.HighlightValue](mode V) Option {
+	read := values.Highlight(mode)
+	return optionFunc(func(cfg *config) { cfg.highlightMode = read })
 }
 
 // Skin selects the dropdown's surface material family (Solid, Liquid, or Lens)
@@ -256,7 +273,16 @@ const (
 	skinCustom
 )
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy            face.SurfacePolicy
+	highlightMode     func() theme.HighlightMode
 	size              Size
 	placeholder       func() string
 	name              string
@@ -274,6 +300,9 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
@@ -401,7 +430,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 		return Dropdown{}
 	}
 
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	opened := ui.NewSignal(false)
 	if cfg.disabled != nil {
 		ui.Watch(func() bool { return opened.Get() && cfg.isDisabled() }, func(close, _ bool) {
@@ -498,7 +527,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			W: max(r.W-2*hairline, 0), H: max(r.H-2*hairline, 0)}
 	}
 	switch {
-	case cfg.skin == skinCustom || cfg.skinFunc != nil:
+	case cfg.policy.Enabled() || cfg.skin == skinCustom || cfg.skinFunc != nil:
 		var prevTrig ui.Material
 		type skinTheme struct {
 			t theme.Theme
@@ -545,7 +574,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				bg.A = 255
 				fill = fill.Over(bg)
 			}
-			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
+			face.Control(p, r, rm.radius, t.Hairline, fill, face.FieldBorder(t, border, ui.Untrack(cfg.isDisabled)), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -585,7 +614,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 				fill = fill.Over(bg)
 			}
 			gs, gx, gy := light()
-			face.Control(p, r, rm.radius, t.Hairline, fill, border.Peek(), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
+			face.Control(p, r, rm.radius, t.Hairline, fill, face.FieldBorder(t, border, ui.Untrack(cfg.isDisabled)), []face.Line{{Y: t.Hairline, C: face.FieldRim(t)}}, t)
 			if gs > 0.004 {
 				glow.Draw(p, inside(r, t.Hairline), max(rm.radius-t.Hairline, 0), r.X+gx, r.Y+gy, gs, t.Dark)
 			}
@@ -606,7 +635,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 
 	triggerContent(readTheme, m, el, selected, items, cfg, icons, parts.Open, a)
 	parts.Popup(func(panel ui.Element) {
-		popup(c, readTheme, resolvedMetrics, m, cfg, panel, parts, items, selected, icons)
+		layer := cfg
+		layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+		popup(c, layerTheme, resolvedMetrics, m, layer, panel, parts, items, selected, icons)
 	})
 	follow.Apply(c, el, hit, follow.Options{
 		Max:        1.2,
@@ -706,7 +737,7 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 		if pop != nil {
 			panel.Material(pop)
 		} else {
-			face.ApplyThemedPane(panel, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
+			face.ApplySurfacePane(panel, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.Blur, t.Popover })
 		}
 		hasPopMat = pop != nil
 		panel.Repaint()
@@ -831,8 +862,14 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 		alpha.Set(0)
 	})
 	var optionMat ui.Material
-	ui.Effect(func() { _, _, optionMat = materials(readTheme(), cfg); scroll.Repaint() })
+	var mode HighlightMode
 	ui.Effect(func() {
+		_, _, optionMat = materials(readTheme(), cfg)
+		scroll.Repaint()
+	})
+	ui.Effect(func() {
+		sk := cfg.resolveSkin()
+		mode = values.RestingHighlight(cfg.highlightMode, sk == skinLiquid || sk == skinLens)
 		x.Get()
 		y.Get()
 		w.Get()
@@ -868,6 +905,10 @@ func paintPane(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) m
 		// Clipped to the popup's viewport, so an option scrolled out of
 		// sight does not paint its state over the pane's edge.
 		p.Clip(r, 0, func() {
+			if mode != theme.HighlightDefault {
+				lifted.PaintHighlight(p, box, radii, mode, optionMat, sty.Transparent, 1-clamp(show, 0, 1))
+				return
+			}
 			optMat := optionMat
 			if optMat != nil {
 				if show > 0.05 {

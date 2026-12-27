@@ -24,7 +24,7 @@
 //		}),
 //	)
 //
-// The moving capsule highlights and magnifies the content it covers during
+// The moving capsule highlights the content it covers during
 // a drag. The checked state still follows the application's selection.
 // Clicking or pressing Enter/Space never mutates selected; it only invokes OnSelect.
 // While Pending(index) is non-negative, the capsule springs to the target segment as
@@ -275,7 +275,15 @@ func Feedback(read feedback.Source) Option {
 	return optionFunc(func(cfg *config) { cfg.feedbackSource = read })
 }
 
+// Surface selects automatic inheritance, a flat fill, or the configured
+// glass skin. A reactive mode updates the existing component in place.
+func Surface[V theme.SurfaceValue](mode V) Option {
+	read := values.Surface(mode)
+	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
+}
+
 type config struct {
+	policy         face.SurfacePolicy
 	size           Size
 	name           string
 	skin           skin
@@ -293,6 +301,14 @@ type config struct {
 }
 
 func (cfg config) resolveSkin() skin {
+	if cfg.policy.Flat() {
+		return skinSolid
+	}
+	return cfg.requestedSkin()
+}
+
+// Keep the configured corner geometry while only the paint policy changes.
+func (cfg config) requestedSkin() skin {
 	if cfg.skin == skinCustom {
 		return skinCustom
 	}
@@ -322,7 +338,7 @@ func (cfg config) isCapsule() bool {
 	if cfg.pillSet {
 		return cfg.pill
 	}
-	return cfg.resolveSkin() != skinSolid
+	return cfg.requestedSkin() != skinSolid
 }
 
 func itemLabel(it Item) func() string {
@@ -433,7 +449,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 	if selected == nil {
 		selected = ui.NewSignal(-1)
 	}
-	readTheme := theme.Track(c)
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
 	m := metricsFor(cfg.size, ui.Untrack(readTheme), ui.Untrack(cfg.isCapsule))
 
 	list := ui.Row().Style(sty.Shrink(0), sty.Height(m.bar), sty.Padding(m.pad), sty.Radius(func() float32 { return metricsFor(cfg.size, readTheme(), cfg.isCapsule()).radius }), sty.Align(sty.Center)).
@@ -579,7 +595,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 
 			isPending := func() bool { return i == pending() }
 			seg.Busy(isPending)
-			strip.Label(seg, readTheme, disFn, selected.Peek() == i || ui.Untrack(isPending), false, m.gap, func() {
+			strip.Label(seg, readTheme, disFn, selected.Peek() == i || ui.Untrack(isPending), false, item.Leading != nil, m.gap, func() {
 				ui.Show(isPending, func() {
 					spinSize := max(m.icon-1, 11)
 					motion.BusyIndicator(c).Style(sty.Width(spinSize), sty.Height(spinSize)).AccessHidden(true)
@@ -626,13 +642,13 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 	})
 	list.Style(sty.Scale(strip.Lift.Get))
 	weight := func(p *ui.Painter) float32 {
-		if !s.ready || s.w <= 0 || s.h <= 0 || curSkin == skinSolid {
+		if !s.ready || s.w <= 0 || s.h <= 0 {
 			return 0
 		}
 		if (curSkin != skinCustom || s.highlight != theme.HighlightDefault) && p.Preferences().HighContrast {
 			return 0
 		}
-		return lifted.Weight(p, pane, s.glass)
+		return lifted.Weight(p, lifted.LensSeed(pane), s.glass)
 	}
 	list.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
@@ -1010,7 +1026,7 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 	if weight < 1 {
 		paint := func() {
 			switch {
-			case activeSkin == skinSolid && s.highlight == theme.HighlightDefault:
+			case activeSkin == skinSolid && !t.FlatSurface && s.highlight != Glass:
 				fill, rim := face.SelectionColors(t)
 				edge := t.Edge
 				if ta > 0.004 {
@@ -1023,16 +1039,13 @@ func (b *Segmented) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *
 					rim = rim.MixOklab(s.tint.Alpha(0.80), 0.45*ta)
 					p.Shadow(box, shadowRadius, 0, 1, 5, 0, s.tint.Alpha(0.22*ta))
 				}
+				rest := 1 - weight
 				bloom := s.glass
-				// Solid skin keeps its tactile frosted-glass character (no
-				// backdrop refraction shader): a semi-translucent lifted body,
-				// top dome highlight + bottom bounce light, and a crisp rim.
-				fill = fill.Alpha(1 - 0.52*bloom)
-				p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact)
-				if bloom > 0.01 {
-					p.Shadow(box, shadowRadius, 0, 2+4*bloom, 6+10*bloom, -1, t.Shade.Alpha(0.28*bloom))
-				}
-				face.LiftedControl(p, box, radii, t, fill, edge, rim, bloom)
+				// Solid skin keeps its tactile frosted-glass character at rest
+				// and fades smoothly as the lifted Lens overlay takes over.
+				fill = fill.Alpha((1 - 0.52*bloom) * rest)
+				p.Shadow(box, shadowRadius, 0, 1, 2, 0, t.Contact.Alpha(rest))
+				face.LiftedControl(p, box, radii, t, fill, edge.Alpha(rest), rim.Alpha(rest), bloom)
 			case activeSkin == skinCustom && s.highlight == theme.HighlightDefault:
 				lifted.PaintBase(p, pane, box, radii, weight)
 				if ta > 0.004 {
