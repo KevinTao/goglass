@@ -1,11 +1,11 @@
-// Package stepper draws Solid Glass's numeric stepper — a glass pill with
-// decrement (−), formatted value readout, and increment (+) controls — for
-// mygo's native UI.
+// Package stepper draws two circular buttons joined to a numeric pill.
+// Activating a button writes the bounded result to the signal before OnChange.
 //
 //	copies := ui.NewSignal(1.0)
 //	stepper.New(copies, 1, 99,
-//		stepper.Step(1),
-//		stepper.OnChange(setCopies),
+//	    stepper.Label("Copies"),
+//	    stepper.Gap(4), stepper.Merge(14),
+//	    stepper.Readout(stepper.Part{Style: []sty.Attr{sty.MinWidth(64)}}),
 //	)
 package stepper
 
@@ -16,10 +16,12 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
+	"github.com/kevintao/goglass/internal/glassgroup"
+	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
-	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -78,39 +80,28 @@ func Disabled[V ui.BoolValue](disabled V) Option {
 	return optionFunc(func(cfg *config) { cfg.disabled = values.Bool(disabled) })
 }
 
-// OnChange runs fn whenever the stepper's value changes.
+// OnChange runs fn after a button changes the value. External signal
+// updates refresh the readout without invoking fn.
 func OnChange(fn func(float64)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
 }
 
-// Solid draws the stepper as the stylesheet's glass pill (default). Supports
+// Solid uses the frosted glass group finish (default). Supports
 // reactive ui.BoolValue.
 func Solid[V ui.BoolValue](solid V) Option {
-	read := values.Bool(solid)
-	return optionFunc(func(cfg *config) {
-		cfg.skinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
-		cfg.skin = ui.Untrack(cfg.resolveSkin)
-	})
+	return Skin(values.BoolSkin(solid, theme.SkinSolid, theme.SkinDefault))
 }
 
-// Liquid draws the stepper on mygo's glass plugin. Supports reactive
+// Liquid uses the clear Glass Pair finish. Supports reactive
 // ui.BoolValue.
 func Liquid[V ui.BoolValue](liquid V) Option {
-	read := values.Bool(liquid)
-	return optionFunc(func(cfg *config) {
-		cfg.skinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
-		cfg.skin = ui.Untrack(cfg.resolveSkin)
-	})
+	return Skin(values.BoolSkin(liquid, theme.SkinLiquid, theme.SkinSolid))
 }
 
 // Lens draws the stepper with goglass's Liquid Glass. Supports reactive
 // ui.BoolValue.
 func Lens[V ui.BoolValue](lens V) Option {
-	read := values.Bool(lens)
-	return optionFunc(func(cfg *config) {
-		cfg.skinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
-		cfg.skin = ui.Untrack(cfg.resolveSkin)
-	})
+	return Skin(values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid))
 }
 
 // Skin selects the stepper's surface material family (Solid, Liquid, or Lens)
@@ -119,32 +110,111 @@ func Skin[V theme.SkinValue](s V) Option {
 	read := values.Skin(s)
 	return optionFunc(func(cfg *config) {
 		cfg.skinFunc = read
-		cfg.skin = ui.Untrack(cfg.resolveSkin)
+		cfg.face = nil
 	})
 }
 
-// LiquidWith draws the stepper with a caller-provided material.
+// LiquidWith uses liquid.Material for the joined surface. Other MyGo
+// materials attach to each part individually, without liquid bridges.
 func LiquidWith(m ui.Material) Option {
 	return optionFunc(func(cfg *config) {
-		cfg.skin = skinCustom
 		cfg.skinFunc = nil
 		cfg.face = m
 	})
 }
 
-// Pill rounds the stepper into a capsule (radius = height / 2).
+// Pill selects circular buttons and a capsule readout (default). False
+// uses the theme control radius on all three parts.
 func Pill(pill bool) Option {
 	return optionFunc(func(cfg *config) { cfg.pill = pill })
 }
 
-type skin uint8
+// State supplies reactive readers to custom content. Read them inside
+// ui.Text, reactive styles or another tracked scope.
+type State struct {
+	Value    func() float64
+	Text     func() string
+	Disabled func() bool
+	Hovered  func() bool
+	Pressed  func() bool
+}
+
+// Part customizes one control. Style applies to its container after the
+// defaults. Content builds its children once, preserving the stepper's
+// buttons, focus handling, bounds and signal updates. Use non-interactive
+// children. A zero Tint inherits the surface color. Reactive Func fields
+// take precedence over the corresponding static fields.
+type Part struct {
+	Label       string
+	LabelFunc   func() string
+	Tooltip     string
+	TooltipFunc func() string
+	Tint        sty.Color
+	TintFunc    func() sty.Color
+	Style       []sty.Attr
+	Content     func(State)
+}
 
 const (
-	skinSolid skin = iota
-	skinLiquid
-	skinLens
-	skinCustom
+	minus = iota
+	center
+	plus
 )
+
+// Decrease customizes the left button (accessible name "Decrease").
+func Decrease(part Part) Option {
+	return optionFunc(func(cfg *config) { cfg.parts[minus] = part })
+}
+
+// Readout customizes the center pill. Its default child displays Format's result.
+func Readout(part Part) Option {
+	return optionFunc(func(cfg *config) { cfg.parts[center] = part })
+}
+
+// Increase customizes the right button (accessible name "Increase").
+func Increase(part Part) Option {
+	return optionFunc(func(cfg *config) { cfg.parts[plus] = part })
+}
+
+// Icons replaces the minus and plus glyphs. Nil keeps the built-in glyph.
+// A part's Content takes precedence over its icon.
+func Icons(decrease, increase *ui.SVG) Option {
+	return optionFunc(func(cfg *config) {
+		if decrease != nil {
+			cfg.icons[minus] = decrease
+		}
+		if increase != nil {
+			cfg.icons[plus] = increase
+		}
+	})
+}
+
+// Height sets the button diameter and pill height in DIPs. The readout
+// minimum width and glyphs scale proportionally to the selected size.
+func Height[V values.Float32Value](dips V) Option {
+	return optionFunc(func(cfg *config) { cfg.height = values.Float32(dips) })
+}
+
+// Gap sets the reactive gap on each side of the readout (default 5 DIPs).
+func Gap[V values.Float32Value](dips V) Option {
+	return optionFunc(func(cfg *config) { cfg.gap = values.Float32(dips) })
+}
+
+// Merge sets the reactive Glass Pair blend radius (default 14 DIPs).
+// Zero disconnects both bridges without changing the layout.
+func Merge[V values.Float32Value](dips V) Option {
+	return optionFunc(func(cfg *config) { cfg.merge = values.Float32(dips) })
+}
+
+// GroupBlend uses the broad Glass Pair union (default) or a localized neck.
+func GroupBlend(enable bool) Option {
+	return optionFunc(func(cfg *config) { cfg.groupBlend = enable })
+}
+
+// Feedback sets the reactive hover and motion policy, including value pulses.
+func Feedback(read feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedback = read })
+}
 
 // Surface selects automatic inheritance, a flat fill, or the configured
 // glass skin. A reactive mode updates the existing component in place.
@@ -154,34 +224,46 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 type config struct {
-	policy   face.SurfacePolicy
-	size     Size
-	step     float64
-	format   func(float64) string
-	label    func() string
-	disabled func() bool
-	onChange func(float64)
-	pill     bool
-	skin     skin
-	skinFunc func() theme.Skin
-	face     ui.Material
+	policy             face.SurfacePolicy
+	size               Size
+	step               float64
+	format             func(float64) string
+	label              func() string
+	disabled           func() bool
+	onChange           func(float64)
+	pill               bool
+	parts              [3]Part
+	icons              [3]*ui.SVG
+	height, gap, merge func() float32
+	groupBlend         bool
+	feedback           feedback.Source
+	skinFunc           func() theme.Skin
+	face               ui.Material
 }
 
-func (cfg config) resolveSkin() skin {
-	if cfg.policy.Flat() {
-		return skinSolid
+func (cfg config) resolveSkin() glassgroup.Skin {
+	if cfg.face != nil {
+		return glassgroup.Custom
 	}
 	if cfg.skinFunc != nil {
 		switch cfg.skinFunc() {
 		case theme.SkinLiquid:
-			return skinLiquid
+			return glassgroup.Liquid
 		case theme.SkinLens:
-			return skinLens
-		default:
-			return skinSolid
+			return glassgroup.Lens
 		}
 	}
-	return cfg.skin
+	return glassgroup.Solid
+}
+
+func dimension(read func() float32, fallback float32) float32 {
+	if read != nil {
+		v := read()
+		if !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) {
+			return max(0, v)
+		}
+	}
+	return fallback
 }
 
 func (cfg config) isDisabled() bool { return cfg.disabled != nil && cfg.disabled() }
@@ -202,7 +284,11 @@ var (
 func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 	c := ui.Current()
 
-	cfg := config{size: MD, step: 1}
+	cfg := config{
+		size: MD, step: 1, pill: true, groupBlend: true,
+		icons: [3]*ui.SVG{minusIcon, nil, plusIcon},
+		label: values.String("Stepper"),
+	}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -223,117 +309,149 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 	if v := ui.Untrack(cur); v != value.Peek() {
 		value.Set(v)
 	}
-	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.skin == skinCustom)
-	height, btnW, valMinW, fontSize, iconSize := sizeMetrics(cfg.size)
-	radiusFor := func(t theme.Theme) float32 {
-		if cfg.pill {
-			return height / 2
+	readTheme := cfg.policy.Track(c, face.InlineSurface, cfg.face != nil)
+	m := metricsFor(cfg.size)
+	height := func() float32 {
+		if h := dimension(cfg.height, m.height); h > 0 {
+			return h
 		}
-		return t.Radius
+		return m.height
+	}
+	scale := func() float32 { return height() / m.height }
+	gap := func() float32 { return dimension(cfg.gap, glassgroup.DefaultGap) }
+	merge := func() float32 { return dimension(cfg.merge, glassgroup.DefaultMerge) }
+	fx := ui.NewMemo(func() feedback.Result {
+		return feedback.Resolve(feedback.Read(cfg.feedback), feedback.Medium, feedback.Medium, true, c.Preferences())
+	})
+	text := ui.NewMemo(func() string { return formatValue(cur(), cfg.step, cfg.format) })
+	el := ui.Row().Role(ui.RoleGroup).Label(cfg.label).Value(text.Get).Style(
+		sty.Align(sty.Center), sty.Height(height), sty.Gap(gap),
+	)
+	if !el.Valid() {
+		return Stepper{Element: el}
 	}
 
-	el := ui.Row().Style(sty.Height(height), sty.Align(sty.Center), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-	if cfg.label != nil {
-		el.Label(cfg.label)
-	}
-	el.Style(sty.Opacity(func() float32 {
-		if cfg.isDisabled() {
-			return .5
-		}
-		return 1
-	}))
-	var isSolid bool
-	var prevMat ui.Material
-	ui.Effect(func() {
-		readTheme()
-		mat := materialFor(cfg)
-		if mat != nil {
-			isSolid = false
-			mat = liquid.PreserveInteraction(mat, prevMat)
-			prevMat = mat
-			el.Material(mat)
-		} else {
-			isSolid = true
-			prevMat = nil
-			face.ApplySurfacePane(el, readTheme, func(t theme.Theme) (float32, sty.Color) { return t.ControlBlur, t.Control })
-		}
-		el.Repaint()
-	})
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !isSolid {
+	change := func(delta float64) {
+		v := ui.Untrack(cur)
+		places := max(values.Precision(v), values.Precision(cfg.step))
+		next := clamp(values.RoundDecimal(v+delta*cfg.step, places), lo, hi)
+		if next == v {
 			return
 		}
-		t := ui.Untrack(readTheme)
-		face.Control(p, r, radiusFor(t), t.Hairline, sty.Color{}, t.Border, []face.Line{
-			{Y: t.Hairline, C: t.Rim},
-		}, t)
+		value.Set(next)
+		el.SetChanged()
+		if cfg.onChange != nil {
+			cfg.onChange(next)
+		}
+	}
+
+	var slots [3]slot
+	slots[minus].pull = glassgroup.NewPull()
+	slots[plus].pull = glassgroup.NewPull()
+	slots[minus].disabled = func() bool { return cfg.isDisabled() || cur() <= lo }
+	slots[plus].disabled = func() bool { return cfg.isDisabled() || cur() >= hi }
+	slots[center].disabled = cfg.isDisabled
+
+	pop := ui.NewAnimated(1, motion.Toggle)
+	ui.Watch(cur, func(v, prev float64) {
+		if v != prev && fx.Peek().Gain > 0 {
+			pop.Jump(1.1)
+			pop.Set(1)
+		}
 	})
 
-	control := func(label string, icon *ui.SVG, delta float32, leftBorder, rightBorder bool, disabled func() bool) {
-		btn := ui.ButtonBase().Style(
-			sty.Width(btnW), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer),
-			sty.Dynamic(func() sty.Attr {
-				t := readTheme()
-				var left, right float32
-				if leftBorder {
-					left = t.Hairline
-				}
-				if rightBorder {
-					right = t.Hairline
-				}
-				return sty.Of(
-					sty.BorderWidth(0, right, 0, left),
-					sty.BorderColor(t.Border),
-					sty.TextColor(t.Foreground),
-					sty.Disabled(sty.TextColor(t.MutedText.Alpha(.45))),
-				)
-			}),
-		).Label(label).Disabled(disabled)
-		hover := ui.NewSignal(false)
-		btn.OnHover(hover.Set)
-		hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !disabled()) }, motion.Color)
-		btn.Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hov.Get()) }))
-		sc := motion.PressScale(btn, .9)
-		btn.Children(func() { ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.Scale(sc.Get)) })
-		btn.OnClick(func() {
-			v := cur()
-			places := max(values.Precision(v), values.Precision(cfg.step))
-			next := clamp(values.RoundDecimal(v+float64(delta)*cfg.step, places), lo, hi)
-			if next == v {
-				return
-			}
-			value.Set(next)
-			el.SetChanged()
-			if cfg.onChange != nil {
-				cfg.onChange(next)
-			}
-		})
-	}
 	el.Children(func() {
-		control("Decrease", minusIcon, -1, false, true, func() bool { return cfg.isDisabled() || cur() <= lo })
-		pop := ui.NewAnimated(1, motion.Toggle)
-		ui.Watch(cur, func(v, prev float64) {
-			if v != prev {
-				pop.Jump(1.1)
-				pop.Set(1)
+		for i, part := range cfg.parts {
+			s := &slots[i]
+			state := State{Value: cur, Text: text.Get, Disabled: s.disabled, Pressed: func() bool { return false }}
+			if i == center {
+				s.el = ui.Row().Style(
+					sty.MinWidth(func() float32 { return m.valueWidth * scale() }),
+					sty.Grow(1), sty.Padding(0, 10),
+					sty.FontSize(func() float32 { return m.fontSize * scale() }), sty.FontWeight(500),
+					sty.Scale(func() float32 { return 1 + (pop.Get()-1)*fx.Get().Gain }),
+				)
+			} else {
+				delta, label := -1.0, "Decrease"
+				if i == plus {
+					delta, label = 1, "Increase"
+				}
+				if part.Label == "" {
+					part.Label = label
+				}
+				s.el = ui.ButtonBase().FocusRing(true).Disabled(s.disabled).Style(
+					sty.Width(height), sty.Shrink(0), sty.Padding(0), sty.Cursor(sty.CursorPointer),
+					sty.Disabled(sty.Cursor(sty.CursorDefault)), sty.Background(sty.Transparent),
+				)
+				s.el.OnClick(func() {
+					if !ui.Untrack(s.disabled) {
+						change(delta)
+					}
+				})
+				s.pull.Bind(s.el, s.disabled)
+				state.Pressed = s.pull.Pressed.Get
+				s.glow = glow.Track(s.el)
 			}
-		})
-		ui.Row().Style(sty.MinWidth(valMinW), sty.Padding(0, 10), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-			ui.Text(func() string { return formatValue(cur(), cfg.step, cfg.format) }).Style(sty.FontSize(fontSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.Scale(pop.Get))
-		})
-		control("Increase", plusIcon, 1, true, false, func() bool { return cfg.isDisabled() || cur() >= hi })
+			if part.LabelFunc != nil {
+				s.el.Label(part.LabelFunc)
+			} else if part.Label != "" {
+				s.el.Label(part.Label)
+			}
+			if part.TooltipFunc != nil {
+				s.el.Tooltip(part.TooltipFunc)
+			} else if part.Tooltip != "" {
+				s.el.Tooltip(part.Tooltip)
+			}
+			hover := ui.NewSignal(false)
+			s.el.OnHover(hover.Set)
+			state.Hovered = func() bool { return hover.Get() && !s.disabled() }
+			s.hover = ui.AnimateTo(func() float32 { return motion.Bool(state.Hovered() && fx.Get().Hover != feedback.None) }, motion.Color)
+			s.el.Style(
+				sty.Height(height), sty.Align(sty.Center), sty.Justify(sty.Center),
+				sty.Radius(func() float32 {
+					if cfg.pill {
+						return height() / 2
+					}
+					return readTheme().ControlRadius
+				}),
+				sty.TextColor(func() sty.Color { return readTheme().Foreground }),
+				sty.Opacity(func() float32 {
+					if s.disabled() {
+						return .45
+					}
+					return 1
+				}),
+			)
+			s.el.Style(part.Style...)
+			s.el.Children(func() {
+				switch {
+				case part.Content != nil:
+					part.Content(state)
+				case i == center:
+					ui.Text(text.Get).Style(sty.SingleLine(true))
+				default:
+					size := func() float32 { return m.iconSize * scale() }
+					ui.Icon(cfg.icons[i]).Style(sty.Width(size), sty.Height(size))
+				}
+			})
+		}
 	})
+	cfg.bindSurface(el, &slots, readTheme, merge, fx)
 	return Stepper{Element: el}
 }
 
-func sizeMetrics(s Size) (height, btnW, valMinW, fontSize, iconSize float32) {
+type metrics struct {
+	height, valueWidth, fontSize, iconSize float32
+}
+
+func metricsFor(s Size) metrics {
 	switch s {
 	case SM:
-		return 28, 28, 38, 12.5, 13
+		return metrics{28, 40, 12.5, 15}
 	case LG:
-		return 40, 38, 52, 15, 16
+		return metrics{40, 56, 15, 20}
 	default:
-		return 34, 32, 44, 13.5, 14
+		return metrics{34, 48, 13.5, 18}
 	}
 }
 
@@ -356,16 +474,4 @@ func formatValue(v, step float64, custom func(float64) string) string {
 	}
 	prec := max(values.Precision(v), values.Precision(step))
 	return strconv.FormatFloat(v, 'f', prec, 64)
-}
-
-func materialFor(cfg config) ui.Material {
-	switch cfg.resolveSkin() {
-	case skinLiquid:
-		return face.Liquid{}
-	case skinLens:
-		return liquid.Material{Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true}.Enhanced()
-	case skinCustom:
-		return cfg.face
-	}
-	return nil
 }

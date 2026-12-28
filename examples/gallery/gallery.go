@@ -200,7 +200,7 @@ var pageNotes = []string{
 	"Horizontal, labeled and vertical glass hairline dividers.",
 	"Slide-over glass sheets anchored to the left or right edge with scrollable content.",
 	"⌘K command palette with live search filtering, grouped items and shortcut hints.",
-	"Numeric steppers with bounds, decimal step sizes, custom formatting and sizes.",
+	"Round buttons share a glass surface with the value. Press and drag either button to stretch the join.",
 	"Multi-step glass progress indicator with glowing active ring, luminous connectors and gliding callout card.",
 	"Hop-by-hop route & chain visualizer with flowing pulse connectors, auto responsive layout and collapsible middle hops.",
 	"Glass data tables with sortable headers, row selection, striped and compact modes.",
@@ -2131,10 +2131,27 @@ func (app *demo) timeBars(c *ui.Context) {
 			timebar.New(app.tbWideDay, app.timeBarWideRange(), opt...).Style(sty.Width(400))
 		})
 	})
-	section(c, app.note(), "A day's label", "Rest the pointer on a rail and the day writes itself beside it; a press takes the page there.", func() {
-		ui.Row().Style(sty.Gap(16)).Children(func() {
-			opt := append([]timebar.Option{timebar.Left, timebar.Floating(true)}, app.timeBarOptions()...)
-			timebar.New(app.tbDay, app.timeBarRange(), opt...).Style(sty.Width(48), sty.Height(220))
+	section(c, app.note(), "Date preview", "Adjust the glass, then hover over the marks to preview a date.", func() {
+		blur, gap := ui.NewSignal(26.0), ui.NewSignal(12.0)
+		dips := func(v float64) string { return fmt.Sprintf("%g DIP", v) }
+		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(20), sty.Wrap(true)).Children(func() {
+			ui.Row().Style(sty.Width(260), sty.Height(164)).Children(func() {
+				opts := append(app.timeBarOptions(), timebar.Left, timebar.Label("Date preview rail"),
+					timebar.PreviewBlur(blur), timebar.PreviewGap(gap),
+					timebar.TickStyle{Length: 7, MonthLength: 12, ActiveLength: 18, MinGap: 6},
+					timebar.Preview{Style: []sty.Attr{sty.Padding(6, 12), sty.Radius(16)}, Content: func(preview ui.Reader[timebar.PreviewValue]) {
+						ui.Row().Style(sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+							ui.Icon(iconCalendar).Style(sty.Width(15), sty.Height(15))
+							ui.Text(func() string { return preview.Get().Text }).Style(sty.SingleLine(true), sty.FontSize(12), sty.FontWeight(600), sty.FontFeatures("tnum"))
+						})
+					}},
+				)
+				timebar.New(app.tbDay, app.timeBarRange(), opts...)
+			})
+			ui.Column().Style(sty.MinWidth(200), sty.Grow(1), sty.Gap(14)).Children(func() {
+				app.popupSliderRow(c, "Backdrop blur", blur, 0, 40, 1, dips)
+				app.popupSliderRow(c, "Preview gap", gap, 0, 30, 1, dips)
+			})
 		})
 	})
 	section(c, app.note(), "Auto-hide", "Out of the way until the page scrolls or the pointer finds it; two seconds after both stop, it goes.", func() {
@@ -4191,11 +4208,12 @@ func (app *demo) commands(c *ui.Context) {
 
 func (app *demo) steppers(c *ui.Context) {
 	faceOpt := app.stepperFace()
+	feedbackOpt := stepper.Feedback(app.feedbackPolicy)
 	section(c, app.note(), "Sizes", "Small, medium and large numeric steppers.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Center)).Children(func() {
-			stepper.New(app.stepperQty, 1, 20, stepper.SM, faceOpt)
-			stepper.New(app.stepperQty, 1, 20, stepper.MD, faceOpt)
-			stepper.New(app.stepperQty, 1, 20, stepper.LG, faceOpt)
+			stepper.New(app.stepperQty, 1, 20, stepper.SM, faceOpt, feedbackOpt)
+			stepper.New(app.stepperQty, 1, 20, stepper.MD, faceOpt, feedbackOpt)
+			stepper.New(app.stepperQty, 1, 20, stepper.LG, faceOpt, feedbackOpt)
 		})
 	})
 
@@ -4205,25 +4223,56 @@ func (app *demo) steppers(c *ui.Context) {
 				ui.Text("Zoom (step 0.25)").Style(sty.FontSize(12), sty.TextColor(app.note()))
 				stepper.New(app.stepperZoom, 0.5, 3.0, stepper.Step(0.25), stepper.Format(func(v float64) string {
 					return fmt.Sprintf("%.0f%%", v*100)
-				}), faceOpt)
+				}), faceOpt, feedbackOpt)
 			})
 			ui.Column().Style(sty.Gap(6)).Children(func() {
 				ui.Text("Opacity (step 0.1)").Style(sty.FontSize(12), sty.TextColor(app.note()))
-				stepper.New(app.stepperOpacity, 0, 1, stepper.Step(0.1), faceOpt)
+				stepper.New(app.stepperOpacity, 0, 1, stepper.Step(0.1), faceOpt, feedbackOpt)
 			})
 			ui.Column().Style(sty.Gap(6)).Children(func() {
 				ui.Text("Disabled").Style(sty.FontSize(12), sty.TextColor(app.note()))
 				locked := 5.0
-				stepper.New(ui.NewSignal(locked), 0, 10, stepper.Disabled(true), faceOpt)
+				stepper.New(ui.NewSignal(locked), 0, 10, stepper.Disabled(true), faceOpt, feedbackOpt)
 			})
 		})
 	})
 
-	section(c, app.note(), "Pill shape", "Pill(true) rounds numeric steppers into capsules.", func() {
-		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Center)).Children(func() {
-			stepper.New(app.stepperQty, 1, 20, stepper.SM, stepper.Pill(true), faceOpt)
-			stepper.New(app.stepperQty, 1, 20, stepper.MD, stepper.Pill(true), faceOpt)
-			stepper.New(app.stepperQty, 1, 20, stepper.LG, stepper.Pill(true), faceOpt)
+	section(c, app.note(), "Glass bridges", "Adjust the gap and merge radius. Set merge to zero to separate the controls.", func() {
+		gap, merge := ui.NewSignal(5.0), ui.NewSignal(14.0)
+		dips := func(v float64) string { return fmt.Sprintf("%g DIP", v) }
+		ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Align(sty.Center), sty.Gap(24)).Children(func() {
+			ui.Column().Style(sty.Width(200), sty.Align(sty.Center)).Children(func() {
+				stepper.New(app.stepperQty, 1, 20, stepper.LG, faceOpt, feedbackOpt, stepper.Label("Bridge preview"), stepper.Gap(gap), stepper.Merge(merge))
+			})
+			ui.Row().Style(sty.MinWidth(280), sty.Grow(1), sty.Gap(20)).Children(func() {
+				app.popupSliderRow(c, "Gap", gap, 0, 16, .5, dips)
+				app.popupSliderRow(c, "Merge", merge, 0, 32, 1, dips)
+			})
+		})
+	})
+	section(c, app.note(), "Custom parts", "Change the readout, emphasize an action or use the theme corner radius.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(20), sty.Align(sty.Center)).Children(func() {
+			stepper.New(app.stepperQty, 1, 20, faceOpt, feedbackOpt, stepper.Label("Copies"),
+				stepper.Decrease(stepper.Part{Label: "Remove a copy"}),
+				stepper.Readout(stepper.Part{
+					Style: []sty.Attr{sty.MinWidth(94), sty.Gap(5)},
+					Content: func(state stepper.State) {
+						ui.Text(state.Text)
+						ui.Text(func() string {
+							if state.Value() == 1 {
+								return "copy"
+							}
+							return "copies"
+						}).Style(sty.FontSize(12), sty.TextColor(app.note()))
+					},
+				}),
+				stepper.Increase(stepper.Part{
+					Label:    "Add a copy",
+					TintFunc: func() sty.Color { return theme.Resolve(c).Progress },
+					Style:    []sty.Attr{sty.TextColor(sty.RGB(255, 255, 255))},
+				}),
+			)
+			stepper.New(app.stepperQty, 1, 20, faceOpt, feedbackOpt, stepper.Pill(false), stepper.GroupBlend(false), stepper.Gap(4))
 		})
 	})
 }

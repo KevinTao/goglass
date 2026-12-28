@@ -208,7 +208,7 @@ go run ./examples/gallery -shot ./out
 | `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
 | `components/picker` | 星级评分、颜色标签和自定义内容，共用拖动透镜 |
-| `components/stepper` | 数值步进器，支持上下限、小数步长与自定义格式化 |
+| `components/stepper` | [数值步进器](#自定义-stepper)，支持玻璃粘连、上下限、小数步长和自定义读数 |
 | `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
 | `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
 
@@ -223,7 +223,7 @@ go run ./examples/gallery -shot ./out
 | `components/pagination` | 智能省略折叠分页栏，支持多尺寸配置 |
 | `components/filmstrip` | 悬浮液态玻璃横向照片缩略图预览条，支持 2400+ 照片虚拟化、底部轮盘弧形模式、无底框自适应对比度玻璃圆钮与拖拽抬升非球面透镜 |
 | `components/command` | `⌘K` 命令面板，支持实时搜索过滤、分组与快捷键提示 |
-| `components/timebar` | 贴边日期时间轴，按天绘制刻度、指针悬停预览、拖拽滚动与自动隐藏 |
+| `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、离散刻度、磨砂日期浮层、拖拽滚动和自动隐藏 |
 
 ### 容器、反馈与浮层
 | 包路径 | 说明 |
@@ -351,6 +351,62 @@ button.New("Flat").OnClick(func() { mode.Set(tabs.Flat) })
 ### 切换 Sidebar、Pagination 和 Table 的高亮样式
 
 [Sidebar](docs/sidebar-lens.jpg)、[Pagination](docs/pagination.jpg) 和 [Table](docs/table.jpg) 同样支持上面的共享信号。分别传入 `sidebar.Highlight(mode)`、`pagination.Highlight(mode)` 和 `table.Highlight(mode)` 即可。Liquid 和 Lens 默认使用 Flat，省略选项时 Solid 和 `LiquidWith` 保留原有样式。Table 的 Flat 选中行使用 `Row.Tint` 或主题强调色，只有拖动排序时才抬起整行透镜。
+
+### 自定义 Timebar
+
+`New` 和 `NewDiscrete` 共用日期浮层和刻度选项。轨道保持通透，日期浮层使用主题的面板模糊半径（默认 26 DIP）。在 Gallery 的 **Time bar → Date preview** 中调整模糊和间距，再将指针移到刻度上查看效果。
+
+```go
+blur := ui.NewSignal(26.0)
+timebar.New(day, dateRange, timebar.Right,
+    timebar.Label("浏览日期"),
+    timebar.PreviewBlur(blur), timebar.PreviewGap(12),
+    timebar.Preview{
+        Style:     []sty.Attr{sty.Padding(6, 12), sty.Radius(16)},
+        TextStyle: []sty.Attr{sty.FontSize(13), sty.FontWeight(600)},
+    },
+    timebar.TickStyle{Length: 6, MonthLength: 10, ActiveLength: 18, MinGap: 5},
+)
+```
+
+- `PreviewBlur`、`PreviewGap` 和 `ShowPreview` 支持响应式信号。`PreviewBlur(0)` 关闭磨砂，保留玻璃边缘。`Surface(theme.SurfaceFlat)` 关闭背景采样。高对比度或减少透明度下使用不透明底色。
+- `Preview.Tint` 和 `TintFunc` 设置浮层底色。`LiquidWith(Face{Label: ...})` 指定的自定义材质优先。只改日期格式用 `Format`，它也更新读屏内容。使用 `Preview.Content` 可替换默认滚动文字，加入图标或其他只读内容。
+- `TickStyle` 控制刻度的长度、宽度、颜色和最小间距。隐藏部分密集刻度后，每个日期仍可选中。`Tint` 继续控制激活刻度的颜色。
+
+自定义内容通过 `ui.Reader[timebar.PreviewValue]` 订阅当前预览，悬停不会改变选中值。连续日期提供 `Day`，离散刻度提供 `Tick`，两者均提供 `Index`、`Text` 和 `Dragging`。
+
+```go
+timebar.NewDiscrete(ticks, selectedID, timebar.Preview{
+    Content: func(current ui.Reader[timebar.PreviewValue]) {
+        ui.Text(func() string { return current.Get().Text })
+    },
+}, timebar.OnSeekID(selectedID.Set))
+```
+
+### 自定义 Stepper
+
+左右圆钮与中间的数字胶囊共用 Glass Pair 的粘连效果。点击按钮时，组件先在上下限内更新信号，再调用 `OnChange`。从外部修改信号只更新显示。自定义内容同样保留按钮焦点、边界禁用和小数步进。
+
+```go
+qty := ui.NewSignal(3.0)
+merge := ui.NewSignal(14.0)
+stepper.New(qty, 1, 99,
+    stepper.Label("份数"), stepper.Gap(5), stepper.Merge(merge),
+    stepper.Decrease(stepper.Part{Label: "减少一份"}),
+    stepper.Readout(stepper.Part{
+        Style: []sty.Attr{sty.MinWidth(72), sty.Gap(4)},
+        Content: func(s stepper.State) {
+            ui.Text(s.Text)
+            ui.Text("份").Style(sty.FontSize(12))
+        },
+    }),
+    stepper.Increase(stepper.Part{Label: "增加一份"}),
+)
+```
+
+- `Height`、`Gap`、`Merge` 接受数值或响应式信号。两侧间距默认 5 DIP，粘连半径默认 14 DIP。`Merge(0)` 断开连接，`GroupBlend(false)` 改用局部粘连，`Pill(false)` 使用主题圆角。
+- 只改数字格式可用 `Format`，替换两侧图标可用 `Icons`。三个区域都支持 `Part` 的样式、着色、提示和自定义内容。`Content` 构建一次，在响应式文本或样式中读取 `s.Value()`、`s.Text()`、`s.Disabled()`、`s.Hovered()` 和 `s.Pressed()`。
+- `Feedback` 控制按压、拖动和数字跳动。Solid、Liquid、Lens 和 `LiquidWith(liquid.Material{…})` 支持粘连。其他 MyGo 材质逐区绘制。Flat、高对比度或减少透明度下，三个区域独立显示。
 
 ### 切换 Slider 和 Toggle 的旋钮样式
 

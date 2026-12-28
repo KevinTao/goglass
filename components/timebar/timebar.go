@@ -30,10 +30,9 @@
 // grows to a share of the rail's thickness, so that it stands clear of a rail
 // of any size, and the marks beside it swell along a curve that falls fast at
 // first and gently after, gone seven marks away, so the rail reads as one wave
-// rather than a row of steps, and a label beside the rail writes the day, in
-// the rail's own face, its line of type rolling in from the way the pointer
-// went. A
-// press, a drag, a key or a wheel is what chooses a day and moves the page;
+// rather than a row of steps. The date rolls over a frosted preview beside
+// the rail. Preview and TickStyle customize the two parts independently.
+// A press, drag, key or wheel chooses a day and moves the page;
 // once the pointer goes, the swell falls back onto the day the bar is on, whose
 // mark stays a little longer and thicker than the rest, 16 DIPs tall.
 //
@@ -227,6 +226,11 @@ type config struct {
 	disabled  func() bool
 	today     bool
 	autoHide  bool
+
+	preview                 Preview
+	previewBlur, previewGap func() float32
+	showPreview             func() bool
+	marks                   TickStyle
 }
 
 func (cfg config) resolveSkin() skin {
@@ -615,12 +619,14 @@ func (b *TimeBar) mount(c *ui.Context) {
 type railMotion struct {
 	wave, seek, spread, swell, fade, focus, label, roll, active, entry *ui.Animated
 	position                                                           *ui.Signal[float32]
-	line, previous                                                     *ui.Signal[string]
+	current                                                            *ui.Signal[PreviewValue]
+	previous                                                           *ui.Signal[string]
 	direction                                                          *ui.Signal[float32]
 	show                                                               *ui.Signal[bool]
 }
 
 func (b *TimeBar) listen(c *ui.Context) {
+	b.cfg.marks = b.cfg.marks.resolve(b.st.discrete != nil)
 	el, s := b.Element, b.st
 	a := &s.anim
 	a.entry = motion.Enter(el, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut})
@@ -634,7 +640,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 	a.label = ui.NewAnimated(0, ui.Animation{})
 	a.fade = ui.NewAnimated(motion.Bool(!b.cfg.autoHide), ui.Animation{})
 	a.position = ui.NewSignal(float32(0))
-	a.line = ui.NewSignal("")
+	a.current = ui.NewSignal(PreviewValue{})
 	a.previous = ui.NewSignal("")
 	a.direction = ui.NewSignal(float32(1))
 	a.show = ui.NewSignal(false)
@@ -645,9 +651,11 @@ func (b *TimeBar) listen(c *ui.Context) {
 		}
 		return v
 	}))
-	ui.Effect(func() { b.cfg.resolveSkin(); el.Repaint() })
+
 	el.Children(func() {
-		ui.Show(a.show, func() { ui.Dynamic(func() { c.Preferences(); b.label(c, b.readTheme()) }) })
+		ui.Show(func() bool {
+			return a.show.Get() && (b.cfg.showPreview == nil || b.cfg.showPreview())
+		}, func() { b.label(c) })
 	})
 	// The rail keeps one drawing surface. Only its geometry and the bound
 	// position and text of its label change during an interaction.
@@ -705,6 +713,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 	bounds := el.Size()
 	ui.Effect(func() {
 		bounds.Get()
+		b.cfg.resolveSkin()
 		b.readTheme()
 		c.Preferences()
 		if b.value != nil {
@@ -738,6 +747,7 @@ type metrics struct {
 	vertical  bool
 	thickness float32
 	length    float32 // the long axis
+	maxWidth  float32 // widest tick at the end of a spread rail
 	pad       float32 // the room the first and the last tick keep
 	span      float32 // the distance between them
 	spread    float32 // how far the marks spread toward the ends, 0 to 1
@@ -750,7 +760,7 @@ type metrics struct {
 // that the day under the pointer stays under it without pushing marks outside
 // the rail's bounds.
 func (m metrics) band() (start, span float32) {
-	edgePad := min(m.pad, float32(liveWidth/2+0.7))
+	edgePad := min(m.pad, m.maxWidth/2+0.7)
 	maxExpand := max(m.pad-edgePad, 0)
 	extra := clamp(maxExpand*hoverPadShare*m.spread, -maxExpand*0.15, maxExpand)
 	span = m.span + extra
@@ -777,6 +787,16 @@ func (m metrics) day(at float32) float32 {
 	return clamp((at-start)/span, 0, 1) * float32(m.days-1)
 }
 
+// tickStep groups only the painted marks. Pointer and keyboard input
+// continue to use the entire range even when adjacent marks would overlap.
+func (m metrics) tickStep(gap float32) int {
+	if m.span <= 0 {
+		return m.days
+	}
+	stride := float64(gap) * float64(m.days-1) / float64(m.span)
+	return max(1, int(math.Ceil(min(float64(m.days), stride))))
+}
+
 // metricsFor lays a bar out in the bounds the frame gave it.
 func metricsFor(cfg config, bounds ui.Rect, days int) metrics {
 	thickness := cfg.thicknessOf()
@@ -791,6 +811,7 @@ func metricsFor(cfg config, bounds ui.Rect, days int) metrics {
 		thickness: thickness,
 		length:    length,
 		pad:       pad,
+		maxWidth:  max(cfg.marks.Width, cfg.marks.ActiveWidth),
 		span:      span,
 		anchor:    0.5,
 		days:      max(days, 1),
@@ -943,13 +964,13 @@ func (b *TimeBar) paint(c *ui.Context, t theme.Theme) {
 		}
 	}
 	b.paintChrome(c, over, held, previewing, false)
-	b.paintLabel(c, t, m, previewing, false, m.pos(s.wave), func() (string, int) {
+	b.paintLabel(c, previewing, false, m.pos(s.wave), func() PreviewValue {
 		day := b.value.Peek()
 		if previewing {
 			day = dayAt(b.start, b.days, s.wave)
 		}
 		text, _ := b.dayText(&s.textDay, &s.text, day)
-		return text, dayIndex(b.start, day)
+		return PreviewValue{Text: text, Index: dayIndex(b.start, day), Day: day, Dragging: held && s.scrub}
 	})
 
 	index := dayIndex(b.start, b.value.Peek())
@@ -1064,7 +1085,7 @@ func (b *TimeBar) paintChrome(c *ui.Context, over, held, previewing, activity bo
 	}
 }
 
-func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing, instant bool, at float32, label func() (string, int)) {
+func (b *TimeBar) paintLabel(c *ui.Context, previewing, instant bool, at float32, label func() PreviewValue) {
 	s := b.st
 	now := c.Now()
 	// The label rests on the page's side of the rail and writes the day the
@@ -1095,7 +1116,8 @@ func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing
 	s.anim.label.Animate(labelTarget, labelAnim)
 	labelOn := s.anim.label.Peek()
 	if labelOn > 0.01 {
-		text, index := label()
+		current := label()
+		text, index := current.Text, current.Index
 		if instant {
 			s.labelPrev = ""
 			s.anim.roll.Jump(1)
@@ -1117,17 +1139,21 @@ func (b *TimeBar) paintLabel(c *ui.Context, t theme.Theme, m metrics, previewing
 			Duration: 120 * time.Millisecond, Ease: ui.EaseOut,
 		})
 		s.roll = s.anim.roll.Peek()
-		s.anim.line.Set(s.labelText)
+		s.anim.current.Set(current)
 		s.anim.previous.Set(s.labelPrev)
 		s.anim.position.Set(at)
 		s.anim.direction.Set(s.rollDir)
 		s.anim.show.Set(true)
 	} else {
-		s.anim.show.Set(false)
-		s.labelShown = false
-		s.labelPrev = ""
-		s.roll = 1
+		s.hideLabel()
 	}
+}
+
+func (s *state) hideLabel() {
+	s.anim.show.Set(false)
+	s.labelShown = false
+	s.labelPrev = ""
+	s.roll = 1
 }
 
 func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay, today int, reset bool) {
@@ -1190,7 +1216,7 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 
 	frame := frame{
 		t: t, m: m, ticks: s.ticks, core: coreSnapshot,
-		wave: s.wave, swell: s.swell, focus: s.focus, compact: s.discrete != nil,
+		wave: s.wave, swell: s.swell, focus: s.focus, marks: b.cfg.marks,
 		tint: b.ink(t), today: today,
 		radius: min(float32(14), m.thickness/2),
 		skin:   ui.Untrack(b.cfg.resolveSkin), tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
@@ -1214,63 +1240,6 @@ func (b *TimeBar) dayText(cachedDay *time.Time, cachedText *string, day time.Tim
 	*cachedDay = day
 	*cachedText = b.cfg.format(day)
 	return *cachedText, true
-}
-
-// label builds the pill that writes the day, beside the rail on the page's
-// side, clamped to the window's edge and never past it.
-func (b *TimeBar) label(c *ui.Context, t theme.Theme) {
-	a := &b.st.anim
-	size := b.Size()
-	pill := ui.Box().Style(sty.Position(sty.Absolute), sty.Padding(4, 8), sty.Radius(8), sty.Shadow(sty.BoxShadow{Y: 4, Blur: 12, Spread: -4, Color: t.Shade}), sty.Opacity(a.label.Get)).IgnoreInput(true).AccessHidden(true)
-	activeSkin := b.cfg.resolveSkin()
-	switch {
-	case activeSkin == skinCustom && b.cfg.face.Label != nil && !c.Preferences().ReduceTransparency:
-		pill.Material(b.cfg.face.Label)
-	case activeSkin == skinLiquid:
-		pill.Material(face.Liquid{Style: glass.Regular, Tint: t.Popover})
-	case activeSkin == skinLens:
-		pill.Material(liquid.Material{Style: liquid.Regular, Tint: t.Popover, Specular: true, Refraction: 12, Bezel: 6})
-	default:
-		pill.Style(sty.Background(face.FlatFill(c, t.Popover)), sty.BorderWidth(t.Hairline), sty.BorderColor(sty.Transparent))
-		pill.Draw(func(p *ui.Painter, r ui.Rect) {
-			face.Control(p, r, 8, t.Hairline, sty.Transparent, t.PopoverEdge, []face.Line{{Y: t.Hairline, C: t.Rim}}, t)
-		})
-	}
-	pill.Style(sty.Dynamic(func() sty.Attr {
-		bounds := size.Get()
-		m := metricsFor(b.cfg, ui.Rect{W: bounds.Width, H: bounds.Height}, b.days)
-		room := float32(22)
-		if !m.vertical {
-			room = 70
-		}
-		lo := min(room, m.length/2)
-		at := clamp(a.position.Get(), lo, max(lo, m.length-lo))
-		offset := peakLength(m.thickness) + labelGap
-		switch b.cfg.dock {
-		case Right:
-			return sty.Of(sty.Left(m.thickness-offset), sty.Top(at), sty.TranslatePercent(-100, -50))
-		case Left:
-			return sty.Of(sty.Left(offset), sty.Top(at), sty.TranslatePercent(0, -50))
-		case Top:
-			return sty.Of(sty.Left(at), sty.Top(offset), sty.TranslatePercent(-50, 0))
-		default:
-			return sty.Of(sty.Left(at), sty.Top(m.thickness-offset), sty.TranslatePercent(-50, -100))
-		}
-	}))
-	pill.Children(func() {
-		const lineHeight = 14
-		text := sty.Of(sty.FontSize(11), sty.FontWeight(600), sty.NoWrap(true), sty.FontFeatures("tnum"), sty.TextColor(t.Foreground))
-		ui.Box().Style(sty.Height(lineHeight), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-			ui.Text(a.line).Style(text, sty.Opacity(0))
-			ui.Show(func() bool { return a.previous.Get() != "" && a.roll.Get() < 0.999 }, func() {
-				ui.Text(a.previous).Style(text, sty.Position(sty.Absolute), sty.Dynamic(func() sty.Attr {
-					v := a.roll.Get()
-					return sty.Of(sty.Opacity(1-v), sty.Translate(0, -a.direction.Get()*v*lineHeight))
-				}))
-			})
-			ui.Text(a.line).Style(text, sty.Position(sty.Absolute), sty.Opacity(a.roll.Get), sty.Dynamic(func() sty.Attr { return sty.Translate(0, a.direction.Get()*(1-a.roll.Get())*lineHeight) }))
-		})
-	})
 }
 
 // fillTicks rebuilds the marks the rail's length has room for: an even grid of
@@ -1301,11 +1270,7 @@ func (b *TimeBar) fillTicks(s *state, m metrics) {
 		s.ticks = append(s.ticks, tick{day: 0, month: true})
 		return
 	}
-	spacing := m.span / float32(m.days-1)
-	step := 1
-	if spacing < minGap {
-		step = int(math.Ceil(float64(minGap / spacing)))
-	}
+	step := m.tickStep(b.cfg.marks.MinGap)
 
 	last := m.days - 1
 	for day := 0; day <= last; day += step {
@@ -1348,7 +1313,7 @@ type frame struct {
 	wave     float32
 	swell    float32
 	focus    float32
-	compact  bool
+	marks    TickStyle
 	tint     sty.Color
 	today    int
 	radius   float32
@@ -1376,21 +1341,25 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 	}
 	ord := ordinal(f.ticks, f.wave)
 	peak := peakLength(f.m.thickness)
-	dayL := min(float32(dayLen), peak)
-	monthL := min(float32(monthLen), dayL)
-	tickL := min(float32(tickLen), monthL)
-	if f.compact {
-		dayL = min(12, peak)
-		monthL = min(7, dayL)
-		tickL = min(4, monthL)
+	dayL := min(f.marks.ActiveLength, peak)
+	monthL := min(f.marks.MonthLength, peak)
+	tickL := min(f.marks.Length, peak)
+	inkFor := func(color, fallback sty.Color) sty.Color {
+		if color.A == 0 {
+			return fallback
+		}
+		return p.Theme().Resolve(color)
 	}
+	dayInk := inkFor(f.marks.Color, f.t.MutedText.Alpha(dayShare))
+	monthInk := inkFor(f.marks.MonthColor, f.t.MutedText.Alpha(monthShare))
+	todayInk := inkFor(f.marks.TodayColor, f.t.Progress)
 	for i, tick := range f.ticks {
 		at := f.m.pos(float32(tick.day))
 		base := tickL
-		ink := f.t.MutedText.Alpha(dayShare)
+		ink := dayInk
 		if tick.month {
 			base = monthL
-			ink = f.t.MutedText.Alpha(monthShare)
+			ink = monthInk
 		}
 		// The wave: the mark under the pointer is the longest, and the marks
 		// beside it fall away along a curve, back to their own day's length
@@ -1402,11 +1371,11 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 		length := max(1, f.swell*(base+(peak-base)*waveW)+
 			(1-f.swell)*(base+(dayL-base)*core))
 		w := f.swell*waveW + (1-f.swell)*core
-		width := max(0.5, tickWidth+(liveWidth-tickWidth)*w)
+		width := max(0.5, f.marks.Width+(f.marks.ActiveWidth-f.marks.Width)*w)
 		color := ink.MixOklab(f.tint, clamp(w, 0, 1))
 		if tick.day == f.today {
 			// Today's own mark, in the progress color rather than the day's ink.
-			color = f.t.Progress
+			color = todayInk
 		}
 		f.mark(p, f.box(r, at, length, width), color)
 	}

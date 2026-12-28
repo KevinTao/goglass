@@ -208,7 +208,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/toggle` | Spring-animated glass toggle switch with sizes & custom tint |
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
 | `components/picker` | Star ratings, color tags and custom items with a draggable lens |
-| `components/stepper` | Numeric stepper with min/max bounds, decimal steps & custom formatting |
+| `components/stepper` | Numeric stepper with linked glass buttons, decimal steps, bounds and customizable button and readout content |
 | `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
 | `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
 
@@ -223,7 +223,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/pagination` | Smart ellipsis pagination bar with configurable sizes |
 | `components/filmstrip` | Floating liquid-glass horizontal thumbnail preview strip with 2,400+ photo virtualization, curved bottom-wheel arc mode, frameless glass arrows with photo-tone contrast adaptation, and lifted aspheric scrubbing lens |
 | `components/command` | `⌘K` command palette with live search filtering, groups & shortcut hints |
-| `components/timebar` | Edge-docked date scrubber with date ranges, controlled discrete ticks, pointer preview, drag scroll & auto-hide |
+| `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, customizable frosted previews and tick styles, drag scrolling and auto-hide |
 
 ### Surfaces, Feedback & Overlays
 | Package | Description |

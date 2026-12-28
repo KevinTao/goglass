@@ -270,6 +270,8 @@ type Material struct {
 	// hover, press and lift are the eased state of an interactive or raised pane.
 	hover, press, lift        float32
 	liftBezel, liftRefraction float32
+	blur                      float32
+	blurSet                   bool
 	fade                      float32 // amount of this pass faded out during a glass handoff
 	interaction               *interaction
 }

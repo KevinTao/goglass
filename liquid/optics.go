@@ -40,13 +40,30 @@ type ResolvedOptics struct {
 	smoothing float32
 }
 
+// WithBackdropBlur sets the resting Regular pane's blur radius in DIPs.
+// Zero removes the frost. Negative or non-finite values restore the default.
+// Clear and lifted glass remain unblurred.
+func (m Material) WithBackdropBlur(dips float32) Material {
+	m.blurSet = dips >= 0 && !math.IsInf(float64(dips), 0)
+	if m.blurSet {
+		m.blur = dips
+	} else {
+		m.blur = 0
+	}
+	return m
+}
+
 // Frost is applied only below the content. Its radius follows the weight of
 // the resting pane, so the overlay never blurs labels as it fades away.
 func (m Material) backdropBlur() float32 {
 	if m.Style != Regular || m.lift > 0 {
 		return 0
 	}
-	blur := frostBlur * (1 - m.fade)
+	blur := frostBlur
+	if m.blurSet {
+		blur = m.blur
+	}
+	blur *= 1 - m.fade
 	if m.Nested {
 		blur *= .68
 	}

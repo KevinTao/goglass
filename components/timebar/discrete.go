@@ -343,9 +343,12 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	}
 	b.paintChrome(c, over, held, previewing, d.activeMoved)
 	if labelIndex >= 0 {
-		b.paintLabel(c, t, m, previewing, dragging, at, func() (string, int) {
-			return d.items[labelIndex].Label, labelIndex
+		b.paintLabel(c, previewing, dragging, at, func() PreviewValue {
+			tick := d.items[labelIndex]
+			return PreviewValue{Text: tick.Label, Index: labelIndex, Tick: tick, Dragging: dragging}
 		})
+	} else if s.labelShown {
+		s.hideLabel()
 	}
 	// Keep the drawn marks stable while the hover wave moves between them.
 	b.fillDiscreteTicks(m, pinned)
@@ -357,10 +360,7 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 func (b *TimeBar) fillDiscreteTicks(m metrics, preview int) {
 	s := b.st
 	d := s.discrete
-	step := b.days
-	if m.span > 0 {
-		step = max(1, int(math.Ceil(min(float64(b.days), minGap*float64(b.days-1)/float64(m.span)))))
-	}
+	step := m.tickStep(b.cfg.marks.MinGap)
 	if step == 1 {
 		preview = -1 // All items are already drawn.
 	}

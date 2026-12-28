@@ -152,16 +152,20 @@ func tickAt(bar ui.Rect, vertical bool, days, day int) float32 {
 	return pad + float32(day)/float32(days-1)*span
 }
 
-// brightCount counts the near-white pixels in a box of the window, for the pill
-// of a label: the page behind it is a step darker, and its rows of text darker
-// still.
+// The frosted label lifts the page color while retaining the backdrop's
+// tint. Measure that lift so the test works over both blank and busy rows.
+func labelPixel(img *image.RGBA, x, y int) bool {
+	pixel := img.RGBAAt(x, y)
+	bg := pageColor()
+	return pixel.R > bg.R+10 && pixel.G > bg.G+10 && pixel.B > bg.B+10
+}
+
 func brightCount(tt *ui.Tester, x, y, w, h int) int {
 	img := tt.Image()
 	n := 0
 	for j := max(y, 0); j < y+h && j < img.Bounds().Dy(); j++ {
 		for i := max(x, 0); i < x+w && i < img.Bounds().Dx(); i++ {
-			r, g, b, _ := img.RGBAAt(i, j).RGBA()
-			if r>>8 > 243 && g>>8 > 243 && b>>8 > 241 {
+			if labelPixel(img, i, j) {
 				n++
 			}
 		}
@@ -959,8 +963,7 @@ func TestLabelEdge(t *testing.T) {
 	minY, maxY := 1<<30, -1
 	for y := 0; y < int(bar.H*2); y++ {
 		for x := x0; x < x1; x++ {
-			r, g, b, _ := img.RGBAAt(x, y).RGBA()
-			if r>>8 > 243 && g>>8 > 243 && b>>8 > 241 {
+			if labelPixel(img, x, y) {
 				minY = min(minY, y)
 				maxY = max(maxY, y)
 			}
@@ -1339,8 +1342,7 @@ func TestLabelFitsLongText(t *testing.T) {
 	y0, y1 := int((bar.Y+at-20)*2), int((bar.Y+at+20)*2)
 	for y := y0; y < y1; y++ {
 		for x := int((bar.X - 180) * 2); x < int((bar.X+bar.W)*2); x++ {
-			r, g, b, _ := img.RGBAAt(x, y).RGBA()
-			if r>>8 > 243 && g>>8 > 243 && b>>8 > 241 {
+			if labelPixel(img, x, y) {
 				minX = min(minX, x)
 				maxX = max(maxX, x)
 			}

@@ -31,12 +31,13 @@
 | Accordion、Card、Empty | 展开区、卡片和空状态以外框为主。面板矢量反光与玻璃分支分开，图标底座和分隔线无需新材质 |
 | Alert、Badge、Breadcrumb、Toast | 外框在皮肤间切换。状态色、分隔符和语义强调各自表达内容 |
 | Avatar、Skeleton、SiteCheck | 头像图片边界、占位扫光、检测状态色各有用途。Solid 的填充和最终轮廓分步完成 |
-| Button、Input、Textarea、Stepper | 玻璃与 Solid 外观分支互斥。保留输入焦点、错误线和步进按钮分隔线 |
+| Button、Input、Textarea | 玻璃与 Solid 外观分支互斥。保留输入焦点和错误线 |
+| Stepper | 两侧圆钮和中间读数共用一次玻璃绘制，粘连处无分隔线。Flat 和无障碍回退逐区绘制 |
 | Checkbox、Radio、DatePicker | 勾选、圆点、选中日期均直接表达状态。日期触发器与日历浮层分属不同表面 |
 | Menu、ContextMenu | 普通菜单行和上下文菜单的滑动高亮均使用 `corner.Fill`。保留危险操作语义色和独立子菜单 |
 | Dialog、Drawer、Popover、Bubble、Popup | 检查独立面板、[气泡路径](../internal/callout/callout.go)及[形变绘制](../internal/morph/paint.go)。保留弹层背景和转场，避免额外处理触发器 |
 | Navigator、Route | 每个窗格或路径节点可独立交互。保留焦点、终点、错误和警告轮廓，连线光效与节点材质分开 |
-| Separator、Timebar | 分隔线和刻度表达位置。Timebar 轨道本身通透，日期标签和独立刻度按皮肤绘制 |
+| Separator、Timebar | 分隔线和刻度表达位置。Timebar 轨道通透，日期浮层单次采样背景，默认使用面板模糊半径。独立刻度按皮肤绘制 |
 | Form、Toolbar、Diagnostics | 检查输入域、工具按钮与站点状态组合。布局层没有给子控件再加同一块选中玻璃 |
 
 ## 接入与验收

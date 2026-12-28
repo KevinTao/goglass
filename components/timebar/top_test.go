@@ -18,6 +18,7 @@ func TestLabelOnTop(t *testing.T) {
 			ui.Box().Style(sty.Grow(1), sty.Height(sty.Fill), sty.Background(sty.Oklch(0.55, 0.16, 25)))
 		})
 	}, 420, 600)
+	defer tt.Close()
 	tt.SetScale(2)
 	tt.Advance(300 * time.Millisecond)
 	bar := barOf(t, tt)
@@ -26,16 +27,21 @@ func TestLabelOnTop(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	img := tt.Image()
 	// The label sits to the page's side of a left rail, over the pane.
-	n := 0
+	surface, glyphs := 0, 0
 	for y := int((at - 16) * 2); y < int((at+16)*2); y++ {
 		for x := int((bar.X + bar.W + 4) * 2); x < int((bar.X+bar.W+120)*2); x++ {
-			r, g, b, _ := img.RGBAAt(x, y).RGBA()
-			if r>>8 > 240 && g>>8 > 238 && b>>8 > 238 {
-				n++
+			// The red pane should show through the light frost. Only the
+			// date glyphs are darker than the pane in all three channels.
+			c := img.RGBAAt(x, y)
+			if c.R > 200 && c.G > 150 && c.B > 150 && c.R > c.G+10 {
+				surface++
+			}
+			if c.R < 60 && c.G < 60 && c.B < 60 {
+				glyphs++
 			}
 		}
 	}
-	if n < 400 {
-		t.Errorf("the label shows %d pale pixels over the pane; want it above it", n)
+	if surface < 400 || glyphs < 100 {
+		t.Errorf("expected tinted glass and crisp text over red pane, got %d surface and %d ink pixels", surface, glyphs)
 	}
 }

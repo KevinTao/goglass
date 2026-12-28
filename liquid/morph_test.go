@@ -328,3 +328,49 @@ func TestMorphGroupBlendUsesFacingWidth(t *testing.T) {
 		t.Fatalf("GroupBlend covered the excluded anchor interior: %v", got)
 	}
 }
+
+func TestTrioIndependentBridges(t *testing.T) {
+	// Each half of the group should match the corresponding two-pane
+	// Morph, including its tint, even when only one end is connected.
+	mat := liquid.Material{Style: liquid.Regular, Bezel: 12, Refraction: 16, Specular: true, SoftwareLens: true}
+	radii := [4]float32{17, 17, 17, 17}
+	panes := [3]liquid.Pane{
+		{Box: ui.Rect{X: 12, Y: 12, W: 34, H: 34}, Radii: radii, Tint: sty.RGB(210, 60, 40)},
+		{Box: ui.Rect{X: 51, Y: 12, W: 60, H: 34}, Radii: radii, Tint: sty.RGB(190, 190, 190)},
+		{Box: ui.Rect{X: 116, Y: 12, W: 34, H: 34}, Radii: radii, Tint: sty.RGB(40, 100, 210)},
+	}
+	render := func(paint func(*ui.Painter)) *image.RGBA {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(40, 50, 60), 0)
+				paint(p)
+			})
+		}, 162, 58)
+		defer tt.Close()
+		tt.SetScale(1)
+		return tt.Image()
+	}
+	for _, group := range []bool{true, false} {
+		merge := [2]float32{0, 16}
+		trio := render(func(p *ui.Painter) { liquid.PaintTrio(p, mat, panes, merge, true, group) })
+		for i, end := range []liquid.Pane{panes[0], panes[2]} {
+			pair := render(func(p *ui.Painter) {
+				m := mat
+				m.Tint = panes[1].Tint
+				liquid.Morph{Material: m, From: end.Box, FromRadii: radii, FromEllipse: true, FromTint: &end.Tint,
+					To: panes[1].Box, ToRadii: radii, AnchorAlpha: 1, GroupBlend: group, Merge: merge[i]}.Paint(p)
+			})
+			for _, x := range []int{29, 48, 66, 80} {
+				if i == 1 {
+					x = 161 - x
+				}
+				for _, y := range []int{18, 28, 34} {
+					got, want := trio.RGBAAt(x, y), pair.RGBAAt(x, y)
+					if got != want {
+						t.Fatalf("group=%t, (%d,%d): trio %v, pair %v", group, x, y, got, want)
+					}
+				}
+			}
+		}
+	}
+}

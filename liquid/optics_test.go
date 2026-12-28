@@ -95,3 +95,19 @@ func TestMagnificationRespectsExplicitOptics(t *testing.T) {
 		t.Fatalf("magnification exceeded short-side caps: %+v", capped)
 	}
 }
+
+func TestBackdropBlurOverride(t *testing.T) {
+	m := liquid.Material{Style: liquid.Regular}
+	blur := func(m liquid.Material) float32 { return m.ResolveOptics(120, 26, false).Blur }
+	if blur(m) != 7.33 || blur(m.WithBackdropBlur(26)) != 26 || blur(m.WithBackdropBlur(0)) != 0 {
+		t.Fatal("unexpected Regular glass blur")
+	}
+	for _, radius := range []float32{-1, float32(math.Inf(1)), float32(math.NaN())} {
+		if blur(m.WithBackdropBlur(radius)) != blur(m) {
+			t.Errorf("invalid blur %v should use the default", radius)
+		}
+	}
+	if blur(liquid.Material{Style: liquid.Clear}.WithBackdropBlur(26)) != 0 || blur(liquid.LiftedLens(m.WithBackdropBlur(26), 1)) != 0 {
+		t.Fatal("clear or lifted glass inherited frost")
+	}
+}

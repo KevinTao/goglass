@@ -96,7 +96,42 @@ func (m Morph) Paint(p *ui.Painter) {
 		m.paintSoftware(p, bridge, merge, !m.ExcludeAnchor && anchorAlpha >= 0.999)
 		return
 	}
-	m.paintShader(p, bridge, merge, anchorAlpha)
+	m.paintShader(p, bridge, merge, anchorAlpha, nil)
+}
+
+// Pane describes one surface in a horizontal glass group.
+type Pane struct {
+	Box   ui.Rect
+	Radii [4]float32
+	Tint  sty.Color
+}
+
+// PaintTrio joins three horizontally ordered panes in one backdrop pass.
+// Each outer pane forms a Morph with the shared center, with independent
+// merge radii in DIPs. Elliptical ends stay round under drag deformation.
+func PaintTrio(p *ui.Painter, mat Material, panes [3]Pane, merge [2]float32, ellipse, groupBlend bool) {
+	for _, pane := range panes {
+		if pane.Box.W <= 0 || pane.Box.H <= 0 {
+			return
+		}
+	}
+	if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+		for _, pane := range panes {
+			mat.Tint = pane.Tint
+			mat.paintOpaque(p, pane.Box, pane.Radii)
+		}
+		return
+	}
+	mat.Tint = panes[1].Tint
+	flank := func(pane Pane, k, dir float32) Morph {
+		return Morph{
+			Material: mat, From: pane.Box, FromRadii: pane.Radii, FromEllipse: ellipse, FromTint: &pane.Tint,
+			To: panes[1].Box, ToRadii: panes[1].Radii, Direction: ui.Point{X: dir},
+			Merge: max(0, k), AnchorAlpha: 1, Dispersion: mat.Dispersion, GroupBlend: groupBlend,
+		}
+	}
+	left, right := flank(panes[0], merge[0], 1), flank(panes[2], merge[1], -1)
+	left.paintShader(p, left.bridgeLayout(left.Merge), left.Merge, 1, &right)
 }
 
 func rectsOverlap(a, b ui.Rect) bool {
@@ -117,8 +152,13 @@ func (m Morph) unionBounds(merge float32) ui.Rect {
 	}
 }
 
-func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlpha float32) {
+func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlpha float32, right *Morph) {
 	union := m.unionBounds(merge)
+	if right != nil {
+		r := right.unionBounds(right.Merge)
+		x, y := min(union.X, r.X), min(union.Y, r.Y)
+		union = ui.Rect{X: x, Y: y, W: max(union.X+union.W, r.X+r.W) - x, H: max(union.Y+union.H, r.Y+r.H) - y}
+	}
 	if union.W <= 0 || union.H <= 0 {
 		return
 	}
@@ -150,6 +190,17 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 	radiiB := fitRadii(m.To, m.ToRadii)
 
 	values := morphShader.NewValues()
+	if right != nil {
+		b := right.bridgeLayout(right.Merge)
+		rr := fitRadii(right.From, right.FromRadii)
+		start, end := b.tintRange()
+		values.Vec4(morphRectC, right.From.X-union.X, right.From.Y-union.Y, right.From.W, right.From.H)
+		values.Vec4(morphRadiiC, rr[0], rr[1], rr[2], rr[3])
+		values.Color(morphRightTint, th.Resolve(*right.FromTint))
+		values.Vec2(morphRightTintRange, start, end)
+		values.Vec2(morphRightAttach, b.center.X-union.X, b.center.Y-union.Y)
+		values.Vec3(morphRightBridge, right.Merge, 1/b.span, 1/b.depth)
+	}
 	values.Vec4(morphRectA, m.From.X-union.X, m.From.Y-union.Y, m.From.W, m.From.H)
 	values.Vec4(morphRadiiA, radiiA[0], radiiA[1], radiiA[2], radiiA[3])
 	values.Float(morphFromEllipse, boolFloat(m.FromEllipse))
@@ -606,6 +657,12 @@ func clamp01(v float32) float32 {
 // hairline specular rim lighting.
 var morphShader = shader.MustCompile(`package main
 
+var RectC vec4
+var RadiiC vec4
+var RightTint vec4
+var RightTintRange vec2
+var RightAttach vec2
+var RightBridge vec3
 var RectA vec4
 var RadiiA vec4
 var FromEllipse float
@@ -670,20 +727,42 @@ func ellipseField(rel, halfSize vec2) vec3 {
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
-	halfA := RectA.zw * 0.5
+	rectA := RectA
+	radiiA := RadiiA
+	fromTint := FromTint
+	tintRange := TintRange
+	attach := Attach
+	direction := Direction
+	merge := Merge
+	spanInv := SpanInv
+	depthFadeInv := DepthFadeInv
+	// Both halves evaluate the same center field. Select the facing end
+	// before computing distance and refraction, so no glass is sampled twice.
+	if RectC.z > 0 && pos.x > RectB.x + RectB.z*0.5 {
+		rectA = RectC
+		radiiA = RadiiC
+		fromTint = RightTint
+		tintRange = RightTintRange
+		attach = RightAttach
+		direction = vec2(-1, 0)
+		merge = RightBridge.x
+		spanInv = RightBridge.y
+		depthFadeInv = RightBridge.z
+	}
+	halfA := rectA.zw * 0.5
 	halfB := RectB.zw * 0.5
-	relA := pos - (RectA.xy + halfA)
+	relA := pos - (rectA.xy + halfA)
 	var fA vec3
 	if FromEllipse > 0.5 {
 		fA = ellipseField(relA, halfA)
 	} else {
-		fA = shapeField(relA, halfA, RadiiA, Smoothing, Bezel)
+		fA = shapeField(relA, halfA, radiiA, Smoothing, Bezel)
 	}
 	fB := shapeField(pos-(RectB.xy+halfB), halfB, RadiiB, Smoothing, Bezel)
 	dA := fA.z
 	dB := fB.z
 
-	along := dot(pos-Attach, Direction)
+	along := dot(pos-attach, direction)
 	var d float
 	var s float
 	var n vec2
@@ -691,7 +770,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		// Liquidum's GlassGroup union: the smooth-minimum width follows only
 		// how directly the two outward normals face; no bridge window.
 		facing := clamp(0.5*(1-dot(fA.xy, fB.xy)), 0, 1)
-		k := Merge * facing
+		k := merge * facing
 		if k > 0.001 {
 			h := clamp((k-abs(dA-dB))/k, 0, 1)
 			d = min(dA, dB) - h*h*k*0.25
@@ -713,13 +792,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	} else {
 		// Same-facing edges stay flat. Across the join, the local blend
 		// falls off toward each shoulder and behind the anchor's pull edge.
-		across := vec2(Direction.y, -Direction.x)
-		x := dot(pos-Attach, across) * SpanInv
-		y := clamp(1+along*DepthFadeInv, 0, 1)
+		across := vec2(direction.y, -direction.x)
+		x := dot(pos-attach, across) * spanInv
+		y := clamp(1+along*depthFadeInv, 0, 1)
 		crossFade := max(1-x*x, 0)
 		depthFade := y*y*(3-2*y)
 		facing := clamp((1-dot(fA.xy, fB.xy))/0.8, 0, 1)
-		k := Merge * facing * crossFade * depthFade
+		k := merge * facing * crossFade * depthFade
 		if k > 0.001 {
 			shift := float(0)
 			slope := float(0)
@@ -733,9 +812,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			d = mix(dB-shift, dA+shift, s) - k*s*(1.0-s)
 			// The spatial blend contributes to the curved rim normal. At the
 			// waist, the two facing normals can cancel each other out.
-			dk := Merge*facing*(-2*x*SpanInv*depthFade*across +
-				crossFade*6*y*(1-y)*DepthFadeInv*Direction)
-			n = mix(fB.xy, fA.xy, s) - s*(1-s)*dk + (2*s-1)*slope*Direction
+			dk := merge*facing*(-2*x*spanInv*depthFade*across +
+				crossFade*6*y*(1-y)*depthFadeInv*direction)
+			n = mix(fB.xy, fA.xy, s) - s*(1-s)*dk + (2*s-1)*slope*direction
 			l := length(n)
 			if l > 0.0001 {
 				n = n / l
@@ -753,7 +832,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		// A broad meniscus pulls away from the trigger before the narrow
 		// bridge takes over. Its maximum width occurs at the corner tangent.
 		if RootAxes.x > 0.001 && RootAxes.y > 0.001 {
-			rootAlong := dot(pos-RootCenter, Direction)
+			rootAlong := dot(pos-RootCenter, direction)
 			axialRadius := RootAxes.y
 			axialSign := float(1)
 			if rootAlong < 0 {
@@ -766,7 +845,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			slope := 6*RootAxes.x*u*(1-u)*axialSign/axialRadius
 			normalLength := sqrt(1+slope*slope)
 			rootD := (abs(rootX)-rootWidth)/normalLength
-			rootNormal := (sign(rootX)*across+slope*Direction)/normalLength
+			rootNormal := (sign(rootX)*across+slope*direction)/normalLength
 			// Keep antialiasing within the trigger's width when the root is
 			// only a fraction of a DIP deep and its side slope is very steep.
 			side := abs(rootX) - RootAxes.x
@@ -777,7 +856,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			cap := abs(rootAlong) - axialRadius
 			if cap > rootD {
 				rootD = cap
-				rootNormal = axialSign*Direction
+				rootNormal = axialSign*direction
 			}
 			// Soften the join lower down, keeping the contact span exact.
 			blend := min(2, RootAxes.y*0.24) * smoothStep(0.08, 0.72, rootAlong/RootAxes.y)
@@ -832,11 +911,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
 		c = clamp(vec3(l)+(c-vec3(l))*Chroma, 0, 1)
 	}
-	tintMix := smoothStep(TintRange.x, TintRange.y, along)
-	tintAlpha := mix(FromTint.a, Tint.a, tintMix)
+	tintMix := smoothStep(tintRange.x, tintRange.y, along)
+	tintAlpha := mix(fromTint.a, Tint.a, tintMix)
 	if tintAlpha > 0 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
-		tint := mix(FromTint.rgb*FromTint.a, Tint.rgb*Tint.a, tintMix) / tintAlpha
+		tint := mix(fromTint.rgb*fromTint.a, Tint.rgb*Tint.a, tintMix) / tintAlpha
 		tinted := tint * (TintBody + (1-TintBody)*l)
 		c = mix(c, tinted, tintAlpha)
 	}
@@ -851,6 +930,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 var (
+	morphRectC          = morphShader.Uniform("RectC")
+	morphRadiiC         = morphShader.Uniform("RadiiC")
+	morphRightTint      = morphShader.Uniform("RightTint")
+	morphRightTintRange = morphShader.Uniform("RightTintRange")
+	morphRightAttach    = morphShader.Uniform("RightAttach")
+	morphRightBridge    = morphShader.Uniform("RightBridge")
+
 	morphRectA         = morphShader.Uniform("RectA")
 	morphRadiiA        = morphShader.Uniform("RadiiA")
 	morphFromEllipse   = morphShader.Uniform("FromEllipse")
