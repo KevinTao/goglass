@@ -2,6 +2,8 @@ package timebar_test
 
 import (
 	"fmt"
+	"image"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -96,6 +98,40 @@ func TestDiscreteControlled(t *testing.T) {
 	}
 }
 
+func TestDiscreteControlledHighlightAfterIdle(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ReduceMotion=%t", reduce), func(t *testing.T) {
+			ticks := galleryTicks()
+			active := ui.NewSignal(ticks[0].ID)
+			tt := discreteTester(ui.NewSignalFunc(ticks, nil), active, 360)
+			tt.SetReduceMotion(reduce)
+			tt.Advance(time.Second)
+			bar := barOf(t, tt)
+			length := func(i int) int {
+				return tickLen(t, tt, bar, true, tickAt(bar, true, len(ticks), i))
+			}
+			highlight, plain := length(0), length(3)
+			if highlight <= plain {
+				t.Fatalf("initial tick lengths = %d, %d px; want the first tick highlighted", highlight, plain)
+			}
+
+			// Only the controlled ID changes. No pointer input wakes the rail.
+			active.Set(ticks[3].ID)
+			tt.Frame()
+			if !reduce {
+				tt.Advance(32 * time.Millisecond)
+				if old, next := length(0), length(3); old <= plain || old >= highlight || next <= plain || next >= highlight {
+					t.Errorf("mid-transition lengths = %d, %d px; want both between %d and %d", old, next, plain, highlight)
+				}
+				tt.Advance(time.Second)
+			}
+			if old, next := length(0), length(3); old != plain || next != highlight {
+				t.Errorf("updated tick lengths = %d, %d px; want %d, %d", old, next, plain, highlight)
+			}
+		})
+	}
+}
+
 func TestDiscreteHoverAnimatesTickLengths(t *testing.T) {
 	ticks := galleryTicks()
 	active := ui.NewSignal(ticks[0].ID)
@@ -121,6 +157,114 @@ func TestDiscreteHoverAnimatesTickLengths(t *testing.T) {
 	}
 	if !slices.ContainsFunc(newLengths[1:last], func(n int) bool { return newLengths[0] < n && n < newLengths[last] }) {
 		t.Errorf("new tick did not grow over intermediate frames: %v", newLengths)
+	}
+}
+
+func TestDiscreteDenseGrid(t *testing.T) {
+	ticks := make([]timebar.Tick, 151)
+	for i := range ticks {
+		ticks[i].ID = fmt.Sprint(i)
+		if i%7 == 0 {
+			ticks[i].Level = timebar.TickMonth
+		}
+	}
+	active := ui.NewSignal("")
+	var sought string
+	var drag timebar.DragEvent
+	tt := discreteTester(ui.NewSignalFunc(ticks, nil), active, 360,
+		timebar.OnSeekID(func(id string) { sought = id }),
+		timebar.OnDrag(func(ev timebar.DragEvent) { drag = ev }))
+	defer tt.Close()
+	bar := barOf(t, tt)
+	// The 328 DIP span fits 82 intervals at the default 4 DIP gap.
+	rows := markRows(tt, bar)
+	if len(rows) != 83 {
+		t.Fatalf("got %d marks, want 83 evenly spaced marks", len(rows))
+	}
+	for i, y := range rows {
+		if y != rows[0]+8*i {
+			t.Fatalf("mark %d starts at %d px, want %d", i, y, rows[0]+8*i)
+		}
+	}
+	// Moving the highlight must not shift or remove surrounding marks.
+	active.Set(ticks[75].ID)
+	tt.Advance(time.Second)
+	after := markRows(tt, bar)
+	if len(after) != len(rows) {
+		t.Fatalf("highlight changed mark count from %d to %d", len(rows), len(after))
+	}
+	for i, y := range after {
+		if i != 41 && y != rows[i] {
+			t.Fatalf("highlight moved mark %d from %d to %d", i, rows[i], y)
+		}
+	}
+	point := func(i int) ui.Point {
+		return ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, len(ticks), i)}
+	}
+	// Adjacent IDs can share a painted mark but remain individually clickable.
+	for _, i := range []int{1, 2} {
+		tt.Press(point(i), 0)
+		tt.Release(point(i))
+		if sought != ticks[i].ID {
+			t.Fatalf("click at index %d sought %q", i, sought)
+		}
+	}
+	tt.Press(point(1), 0)
+	tt.MoveTo(point(76))
+	tt.Advance(400 * time.Millisecond)
+	if drag.Phase != timebar.DragUpdate || drag.ID != ticks[76].ID {
+		t.Fatalf("drag reported %+v, want the full-list target 76", drag)
+	}
+	tt.Release(point(76))
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	tt.Resize(400, 280)
+	tt.Advance(time.Second)
+	bar = barOf(t, tt)
+	if n := len(markRows(tt, bar)); n != 63 || tickLen(t, tt, bar, true, bar.H/2) < 20 {
+		t.Fatalf("resized rail has %d marks, want 63 with the middle one highlighted", n)
+	}
+}
+
+func TestDiscretePixelWidths(t *testing.T) {
+	ticks := make([]timebar.Tick, 17)
+	for i := range ticks {
+		ticks[i].ID = fmt.Sprint(i)
+	}
+	for _, dock := range []timebar.Dock{timebar.Right, timebar.Bottom} {
+		for _, scale := range []float32{1, 1.5, 2} {
+			t.Run(fmt.Sprintf("%s/%gx", dock, scale), func(t *testing.T) {
+				tt := ui.NewTester(func() {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(pageColor())).Children(func() {
+						timebar.NewDiscrete(ticks, nil, dock)
+					})
+				}, 253, 253)
+				defer tt.Close()
+				tt.SetScale(scale)
+				tt.Advance(time.Second)
+				bar, img := barOf(t, tt), tt.Image()
+				// Scan through the middle of the short marks, away from their caps.
+				want := int(math.Round(1.6 * float64(scale)))
+				count, width := 0, 0
+				for i := 0; i < img.Bounds().Dy(); i++ {
+					pt := image.Pt(int((bar.X+bar.W-2)*scale), i)
+					if dock == timebar.Bottom {
+						pt = image.Pt(i, int((bar.Y+bar.H-2)*scale))
+					}
+					if ink(pt, img) {
+						width++
+					} else if width > 0 {
+						if width != want {
+							t.Fatalf("mark %d is %d px thick, want %d", count, width, want)
+						}
+						count++
+						width = 0
+					}
+				}
+				if count != len(ticks) {
+					t.Fatalf("got %d marks, want %d", count, len(ticks))
+				}
+			})
+		}
 	}
 }
 

@@ -3,7 +3,6 @@ package timebar
 import (
 	"math"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -84,9 +83,11 @@ func NewDiscrete(ticks []Tick, activeID *ui.Signal[string], opts ...Option) Time
 			activeID = ui.NewSignal("")
 		}
 		b.syncDiscrete(ticks, activeID.Peek())
-		b.listen(c)
-		ui.Watch(activeID.Get, func(v, prev string) { b.syncDiscrete(ticks, v); b.paint(c, ui.Untrack(b.readTheme)) })
-
+		loop := b.listen(c)
+		ui.Watch(activeID.Get, func(id, _ string) {
+			b.syncDiscrete(ticks, id)
+			loop.Start()
+		})
 	}
 	return b
 }
@@ -100,9 +101,6 @@ type discreteState struct {
 	metrics     metrics
 	press       discretePress
 	waitRelease bool
-	tickSpan    float32
-	tickActive  int
-	tickPreview int
 }
 
 type discretePress struct {
@@ -317,7 +315,6 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	s.trackSpread(el, &m, main, over || held)
 	s.trackHover(main, over)
 	previewing := !d.waitRelease && (held || (over && s.preview))
-	pinned := -1
 	labelIndex := d.active
 	if d.keyIndex >= 0 {
 		labelIndex = d.keyIndex
@@ -326,16 +323,12 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 		labelIndex = d.metrics.tickAt(main)
 		if dragging {
 			labelIndex = d.press.target
-			pinned = labelIndex
-			s.wave = float32(labelIndex)
-			s.anim.wave.Jump(s.wave)
+			s.anim.wave.Jump(float32(labelIndex))
 		} else {
 			s.anim.wave.Animate(float32(labelIndex), previewSpring)
-			s.wave = s.anim.wave.Peek()
 		}
 	} else {
 		s.anim.wave.Animate(float32(max(d.active, 0)), seekSpring)
-		s.wave = s.anim.wave.Peek()
 	}
 	at := m.pos(float32(max(labelIndex, 0)))
 	if dragging {
@@ -350,62 +343,39 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	} else if s.labelShown {
 		s.hideLabel()
 	}
-	// Keep the drawn marks stable while the hover wave moves between them.
-	b.fillDiscreteTicks(m, pinned)
-	b.paintTicks(c, t, m, d.active, -1, false)
+	b.paintDiscreteTicks(c, t, m, dragging)
 }
 
-// fillDiscreteTicks picks one item per group of crowded ticks, keeping each
-// chosen mark at its actual index. The full list serves pointer and key input.
-func (b *TimeBar) fillDiscreteTicks(m metrics, preview int) {
-	s := b.st
-	d := s.discrete
-	step := m.tickStep(b.cfg.marks.MinGap)
-	if step == 1 {
-		preview = -1 // All items are already drawn.
+// Only the drawing uses the smaller grid. The pointer, label and wave spring
+// keep their positions in the full list, even when several IDs share a mark.
+func (b *TimeBar) paintDiscreteTicks(c *ui.Context, t theme.Theme, m metrics, dragging bool) {
+	s, d := b.st, b.st.discrete
+	count := min(b.days, 1+int(m.span/b.cfg.marks.MinGap))
+	last := max(b.days-1, 1)
+	slot := func(index int) int {
+		return int(math.Round(float64(index) * float64(count-1) / float64(last)))
 	}
-	if len(s.ticks) > 0 && d.tickSpan == m.span && d.tickActive == d.active && d.tickPreview == preview {
-		return
-	}
-	d.tickSpan, d.tickActive, d.tickPreview = m.span, d.active, preview
-	s.ticks = s.ticks[:0]
-	priority := func(mark tick) int {
-		switch {
-		case mark.day == d.active:
-			return 3
-		case mark.day == preview:
-			return 2
-		case mark.month:
-			return 1
-		default:
-			return 0
+
+	// Neither the active ID nor a drag changes the spacing or month marks.
+	resized := len(s.ticks) != count
+	if resized {
+		s.ticks = s.ticks[:0]
+		for i := range count {
+			s.ticks = append(s.ticks, tick{day: i})
+		}
+		for _, index := range d.months {
+			s.ticks[slot(index)].month = true
 		}
 	}
-	for first := 0; first < b.days; first += step {
-		end := min(first+step, b.days)
-		index := (first + end - 1) / 2
-		switch {
-		case d.active >= first && d.active < end:
-			index = d.active
-		case preview >= first && preview < end:
-			index = preview
-		case step > 1:
-			if month := sort.SearchInts(d.months, first); month < len(d.months) && d.months[month] < end {
-				index = d.months[month]
-			} else if first == 0 {
-				index = 0
-			} else if end == b.days {
-				index = b.days - 1
-			}
-		}
-		mark := tick{day: index, month: d.items[index].Level == TickMonth}
-		// Picks near neighboring group boundaries can still crowd each other.
-		if last := len(s.ticks) - 1; last >= 0 && index-s.ticks[last].day < step {
-			if priority(mark) > priority(s.ticks[last]) {
-				s.ticks[last] = mark
-			}
-			continue
-		}
-		s.ticks = append(s.ticks, mark)
+
+	active := -1
+	if d.active >= 0 {
+		active = slot(d.active)
 	}
+	s.wave = s.anim.wave.Peek() * float32(count-1) / float32(last)
+	if dragging {
+		s.wave = float32(slot(d.press.target))
+	}
+	m.days = count
+	b.paintTicks(c, t, m, active, -1, resized)
 }

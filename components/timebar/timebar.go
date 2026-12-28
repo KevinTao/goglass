@@ -451,7 +451,8 @@ const (
 	labelGap   = 12
 )
 
-// tick is one mark of the rail: the day of the range it stands for.
+// tick is one mark of the rail. Its day is a date index on a range bar
+// and an evenly spaced drawing position on a discrete bar.
 type tick struct {
 	day   int
 	month bool
@@ -625,7 +626,7 @@ type railMotion struct {
 	show                                                               *ui.Signal[bool]
 }
 
-func (b *TimeBar) listen(c *ui.Context) {
+func (b *TimeBar) listen(c *ui.Context) *ui.FrameLoop {
 	b.cfg.marks = b.cfg.marks.resolve(b.st.discrete != nil)
 	el, s := b.Element, b.st
 	a := &s.anim
@@ -725,6 +726,7 @@ func (b *TimeBar) listen(c *ui.Context) {
 	if s.discrete != nil {
 		ui.OnCleanup(func() { s.cancelDiscrete() })
 	}
+	return loop
 }
 
 // thicknessOf is the bar's short axis: its Size, or the caller's override.
@@ -1164,7 +1166,7 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 		s.activeDay = -1
 		s.coreTicks = s.coreTicks[:0]
 	} else {
-		if !s.coreAt.IsZero() && !reset && s.activeDay >= 0 {
+		if !s.coreAt.IsZero() && !reset && s.activeDay >= 0 && !c.Preferences().ReduceMotion {
 			dt := float32(now.Sub(s.coreAt).Seconds())
 			if dt < 0 {
 				dt = 0
@@ -1377,7 +1379,7 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 			// Today's own mark, in the progress color rather than the day's ink.
 			color = todayInk
 		}
-		f.mark(p, f.box(r, at, length, width), color)
+		f.mark(p, f.box(r, at, length, width, p.Scale()), color)
 	}
 
 	if f.focus > 0.01 {
@@ -1450,21 +1452,26 @@ func ordinal(ticks []tick, day float32) float32 {
 	return float32(k) + (day-a)/(b-a)
 }
 
-// box is the mark at at along the rail, length DIPs long and width DIPs wide,
-// flush with the border the rail is docked to.
-func (f frame) box(r ui.Rect, at, length, width float32) ui.Rect {
+// Snap the stroke width before positioning it. Rounding both edges
+// independently would give identical marks different pixel widths.
+func (f frame) box(r ui.Rect, at, length, width, scale float32) ui.Rect {
+	pixels := max(1, float32(math.Round(float64(width*scale))))
+	width = pixels / scale
+	start := func(origin float32) float32 {
+		return float32(math.Round(float64((origin+at)*scale-pixels/2))) / scale
+	}
 	if f.m.vertical {
 		x := r.X
 		if f.dock == Right {
 			x = r.X + r.W - length
 		}
-		return ui.Rect{X: x, Y: r.Y + at - width/2, W: length, H: width}
+		return ui.Rect{X: x, Y: start(r.Y), W: length, H: width}
 	}
 	y := r.Y
 	if f.dock == Bottom {
 		y = r.Y + r.H - length
 	}
-	return ui.Rect{X: r.X + at - width/2, Y: y, W: width, H: length}
+	return ui.Rect{X: start(r.X), Y: y, W: width, H: length}
 }
 
 // mark paints one tick in the face the bar wears.
