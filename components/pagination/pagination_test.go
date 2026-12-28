@@ -124,8 +124,49 @@ func TestPill(t *testing.T) {
 	}
 }
 
-// The software renderer cannot refract the plugin tray. At full bloom the
-// resting highlight must still be visible and respond to a mode change.
+type contrastTray struct{}
+
+func (contrastTray) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	p.FillRadii(box, radii, sty.RGB(25, 25, 25))
+}
+
+// The thin lens leaves the page visible above and below the tray. A thick
+// lens samples the dark tray all the way out to the raised rim.
+func TestRaisedPageKeepsTrayEdgesVisible(t *testing.T) {
+	const scale = 3
+	for _, size := range []pagination.Size{pagination.SM, pagination.MD, pagination.LG} {
+		tt := ui.NewTester(func() {
+			ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Background(sty.RGB(240, 240, 240))).Children(func() {
+				pagination.New(ui.NewSignal(3), 5, size, pagination.LiquidWith(contrastTray{}))
+			})
+		}, 340, 100)
+		tt.SetScale(scale)
+		tt.Advance(time.Second)
+		page, ok := tt.AccessByRole(ui.RoleButton, "Page 3")
+		if !ok {
+			t.Fatal("missing selected page")
+		}
+		tt.Press(page.Bounds.Center(), 0)
+		tt.Advance(450 * time.Millisecond)
+		tray, ok := tt.AccessByRole(ui.RoleNavigation, "Pagination")
+		if !ok {
+			t.Fatal("missing pagination bar")
+		}
+		img := tt.Image()
+		x := int(page.Bounds.Center().X * scale)
+		for _, sign := range []float32{-1, 1} {
+			edge := tray.Bounds.Center().Y + sign*tray.Bounds.H/2
+			outside := img.RGBAAt(x, int((edge+sign*2)*scale)).R
+			inside := img.RGBAAt(x, int((edge-sign*4)*scale)).R
+			if int(outside)-int(inside) < 100 {
+				t.Errorf("%v: lost tray edge at y=%.1f, outside=%d inside=%d", size, edge, outside, inside)
+			}
+		}
+		tt.Close()
+	}
+}
+
+// The resting highlight mode must not change the raised lens.
 func TestPaginationHighlightSoftwareFallback(t *testing.T) {
 	mode := ui.NewSignal("flat")
 	page := ui.NewSignal(2)

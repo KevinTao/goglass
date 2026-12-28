@@ -46,6 +46,7 @@ var Smoothing float
 var Bezel float
 var OpticalGap float
 var Magnify float
+var Dispersion float
 var Strength float
 ` + corner.KageShapeField + kageAspheric + `
 func Fragment(dst vec4, pos vec2) vec4 {
@@ -56,22 +57,53 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	if alpha <= 0 {
 		return vec4(0)
 	}
+	magnify := max(Magnify, 0.001)
+	qBase := p / magnify
 	t := max(0, -field.z)
 	if t < Bezel {
 		ray := asphericRay(t, Bezel)
-		p -= field.xy*rayOffset(ray, OpticalGap, 1.5)
+		disp := rayOffset(ray, OpticalGap, 1.5) / magnify
+		if Dispersion > 0.001 {
+			n := field.xy
+			chroma := -min(abs(disp)*0.28, 3.2) * Dispersion
+			s0 := backdropSample(half + qBase - n*(disp+chroma))
+			s1 := backdropSample(half + qBase - n*(disp+chroma*0.5))
+			s2 := backdropSample(half + qBase - n*disp)
+			s3 := backdropSample(half + qBase - n*(disp-chroma*0.5))
+			s4 := backdropSample(half + qBase - n*(disp-chroma))
+			c0 := s0.rgb / max(s0.a, 0.000001)
+			c1 := s1.rgb / max(s1.a, 0.000001)
+			c2 := s2.rgb / max(s2.a, 0.000001)
+			c3 := s3.rgb / max(s3.a, 0.000001)
+			c4 := s4.rgb / max(s4.a, 0.000001)
+			c := vec3(
+				c0.r*0.55+c1.r*0.45,
+				c1.g*0.25+c2.g*0.50+c3.g*0.25,
+				c3.b*0.45+c4.b*0.55,
+			)
+			spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
+			if spread > 0.001 {
+				lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+				boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+				c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+			}
+			a := s2.a * (alpha * Strength)
+			return vec4(c*a, a)
+		}
+		qBase -= field.xy * disp
 	}
-	return backdropSample(half+p/max(Magnify, 0.001))*(alpha*Strength)
+	return backdropSample(half+qBase)*(alpha*Strength)
 }
 `)
 
 var (
-	asphericRadii     = asphericLens.Uniform("Radii")
-	asphericSmoothing = asphericLens.Uniform("Smoothing")
-	asphericBezel     = asphericLens.Uniform("Bezel")
-	asphericThickness = asphericLens.Uniform("EdgeThickness")
-	asphericMode      = asphericLens.Uniform("BezelMode")
-	asphericGap       = asphericLens.Uniform("OpticalGap")
-	asphericMagnify   = asphericLens.Uniform("Magnify")
-	asphericStrength  = asphericLens.Uniform("Strength")
+	asphericRadii      = asphericLens.Uniform("Radii")
+	asphericSmoothing  = asphericLens.Uniform("Smoothing")
+	asphericBezel      = asphericLens.Uniform("Bezel")
+	asphericThickness  = asphericLens.Uniform("EdgeThickness")
+	asphericMode       = asphericLens.Uniform("BezelMode")
+	asphericGap        = asphericLens.Uniform("OpticalGap")
+	asphericMagnify    = asphericLens.Uniform("Magnify")
+	asphericDispersion = asphericLens.Uniform("Dispersion")
+	asphericStrength   = asphericLens.Uniform("Strength")
 )

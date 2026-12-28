@@ -837,7 +837,7 @@ func (sw *Switch) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *st
 				t.Edge.Alpha(rest), []face.Line{{Y: t.Hairline, C: t.ControlRim.Alpha(rest)}}, t)
 		}
 	}
-	lifted.PaintThinLens(p, knobBox, knobRadii, knobMat, lift, t.Shade)
+	lifted.PaintThinLens(p, knobBox, knobRadii, knobMat, lift, lifted.ShadowFor(p, t.Shade))
 
 	if s.focus <= 0.01 {
 		return

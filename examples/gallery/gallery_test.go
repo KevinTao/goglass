@@ -404,6 +404,8 @@ func TestSidebarNavigates(t *testing.T) {
 	} else if a.Bounds.X > 60 {
 		t.Errorf("the sidebar starts at %v; want it at the window's left edge", a.Bounds.X)
 	}
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 100)
+	tt.Frame()
 	if err := tt.Click("Cards"); err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +420,7 @@ func TestSidebarNavigates(t *testing.T) {
 	}
 	// Scroll from Basics to Navigation to bring Tab bars into view.
 	const sidebarScroll = 760
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, sidebarScroll)
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, sidebarScroll-100)
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
@@ -852,7 +854,13 @@ func TestNewComponentsPages(t *testing.T) {
 				app := newDemo()
 				app.skin.Set(skin)
 				tt := ui.NewTester(app.view, minWidth, minHeight)
-				tt.Scroll(ui.Point{X: 100, Y: minHeight / 2}, 0, 640)
+				defer tt.Close()
+				// Keep this page reachable as the Basics group grows.
+				entry, ok := tt.AccessByRole(ui.RoleTreeItem, "Site Checks")
+				if !ok {
+					t.Fatal("missing Site Checks sidebar entry")
+				}
+				tt.Scroll(ui.Point{X: 100, Y: minHeight / 2}, 0, entry.UnclippedBounds.Center().Y-minHeight/2)
 				if err := tt.Click("Site Checks"); err != nil {
 					t.Fatal(err)
 				}
@@ -1452,4 +1460,41 @@ func TestNewComponentsPages(t *testing.T) {
 			t.Fatal("the Liquidum Groups union toggle did not reach popupTune")
 		}
 	})
+}
+
+func TestPickerPage(t *testing.T) {
+	app := newDemo()
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	if err := tt.Click("Picker"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if app.page.Peek() != pagePicker {
+		t.Fatal("Picker navigation failed")
+	}
+	for _, label := range []string{"Flat rating", "Glass rating", "Flat color tag", "Glass color tag", "View mode"} {
+		if _, ok := tt.AccessByRole(ui.RoleRadioGroup, label); !ok {
+			t.Fatalf("missing picker %s", label)
+		}
+	}
+	target, ok := tt.AccessByRole(ui.RoleRadio, "3 of 5")
+	if !ok {
+		t.Fatal("no third star")
+	}
+	tt.ClickAt(target.Bounds.Center())
+	tt.Advance(time.Second)
+	if app.picker.rating.Peek() != 3 || !tt.HasText("3 / 5") {
+		t.Fatal("glass readout did not follow flat selection")
+	}
+	icon, ok := tt.AccessByRole(ui.RoleRadio, "Chart")
+	if !ok {
+		t.Fatal("no custom chart item")
+	}
+	tt.ClickAt(icon.Bounds.Center())
+	app.picker.variant.Set("flat")
+	tt.Advance(time.Second)
+	if app.picker.view.Peek() != 3 {
+		t.Fatal("custom choice not retained")
+	}
 }

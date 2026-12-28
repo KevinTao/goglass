@@ -19,7 +19,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 		{"Start", []int{pageOverview, pageShowcase}},
 		{"Basics", []int{
 			pageButtons, pageGlassPair, pageFields, pageSettingsForm, pageSelects, pageTextArea, pageSwitch,
-			pageCheckbox, pageRadio, pageSlider, pageStepper,
+			pageCheckbox, pageRadio, pageChoiceCard, pagePicker, pageSlider, pageStepper,
 			pageCards, pagePhotoCard, pageBadge, pageProgress, pageAlert, pageAvatar,
 			pageSkeleton, pageEmpty, pageSeparator,
 		}},
@@ -29,7 +29,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 		}},
 		{"Navigation", []int{
 			pageBreadcrumb, pageTabBars, pageSegmented, pageSidebar,
-			pagePagination, pageSteps, pageModules, pageTimeBar,
+			pagePagination, pageFilmstrip, pageSteps, pageModules, pageTimeBar,
 		}},
 		{"Data & Charts", []int{
 			pageDataBrowser, pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,

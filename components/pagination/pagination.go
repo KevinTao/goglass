@@ -621,7 +621,7 @@ func drawSlider(
 		radii := corner.Uniform(rad)
 
 		paintLens := func() {
-			lifted.PaintLens(p, box, radii, restPaneMat, b, t.Shade)
+			lifted.PaintThinLens(p, box, radii, restPaneMat, b, lifted.ShadowFor(p, t.Shade))
 		}
 
 		lean := clamp32(-s.lead*1.5, -18, 18)

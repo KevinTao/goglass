@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
 )
 
 // OpticalGap is the full-lift distance above the control, in local DIPs.
@@ -17,9 +18,19 @@ func Lens(base ui.Material, lift float32) liquid.Material {
 	m := liquid.LiftedLens(LensSeed(base), lift).WithLiftGeometry(.20, 0)
 	m.BezelProfile = liquid.BezelAspheric
 	m.Magnify = 1 - .04*lift
-	m.Dispersion = .32 * lift
+	m.Dispersion = .42 * lift
 	m.OpticalGap = OpticalGap * lift
 	return m
+}
+
+// ShadowFor returns shade when opaque, or falls back to the active theme's
+// Shade when a container's FlatSurface policy zeroed t.Shade so transient
+// lifted lenses still cast a subtle floating shadow while pressed or dragged.
+func ShadowFor(p *ui.Painter, shade sty.Color) sty.Color {
+	if shade.A != 0 {
+		return shade
+	}
+	return theme.FromUI(p.Theme()).Shade
 }
 
 // FloatingShadow projects the current outline onto the tray. Matching
@@ -29,11 +40,18 @@ func FloatingShadow(p *ui.Painter, box ui.Rect, radii [4]float32, shade sty.Colo
 	if lift <= 0 || shade.A == 0 {
 		return
 	}
-	box.Y += .52 * gap
-	blur := 6 + .65*gap
-	ink := sty.RGB(0, 0, 0).Alpha(float32(shade.A) / 255 * .36 * lift)
-	p.ShadowRadii(box, radii, 0, 0, blur, 0, ink)
-	p.InsetShadowRadii(box, radii, 0, 0, 0, blur, 0, ink)
+	lift = min(1, max(0, lift))
+	// Ease the shadow in quadratically and grow blur with lift so the halo
+	// emerges smoothly as the lens lifts off the surface instead of flashing
+	// dark on the first frames of a press.
+	eased := lift * lift
+	box.Y += .56 * gap
+	blur := (2 + 4*lift) + .65*gap
+	baseAlpha := float32(shade.A) / 255 * .42 * eased
+	outer := sty.RGB(0, 0, 0).Alpha(baseAlpha)
+	inner := sty.RGB(0, 0, 0).Alpha(baseAlpha * .72)
+	p.ShadowRadii(box, radii, 0, 0, blur, 0, outer)
+	p.InsetShadowRadii(box, radii, 0, 0, 0, blur, 0, inner)
 }
 
 // PaintLens draws one transient highlight in the caller's coordinate space.

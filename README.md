@@ -7,7 +7,7 @@
 
 **Solid Glass & Liquid Glass UI component library for [mygo](https://github.com/egoist/mygo) native desktop apps.**
 
-`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 49 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
+`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 53 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
 
 | Light | Dark |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## Features
 
-- **49 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
+- **53 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
 - **Three Unified Glass Faces** — Every component supports:
   - **Solid** (default): smoked translucent panes with crisp top rim light, outer hairline, and soft depth shadow.
   - **Liquid**: frosted backdrop glass powered by `mygo/plugins/glass`.
@@ -114,7 +114,7 @@ func main() {
 
 ## Interactive Gallery Example
 
-The repository includes a full interactive showcase of all 49 components under [`examples/gallery`](examples/gallery):
+The repository includes a full interactive showcase of all 53 components under [`examples/gallery`](examples/gallery):
 
 ```bash
 go run ./examples/gallery
@@ -125,6 +125,7 @@ Useful CLI flags:
 ```bash
 # Start directly on a specific skin, backdrop, or component page
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
+go run ./examples/gallery -skin lens -backdrop mesh -page Picker
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # Use your own photo as the backdrop
@@ -196,6 +197,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | Package | Description |
 | --- | --- |
 | `components/button` | 7 variants (`Primary`, `Outline`, `Secondary`, `Ghost`, `Destructive`, `Glass`, `Link`), 8 sizes, round icon buttons, loading state, press-grow & drag follow |
+| `components/glasspair` | Two adjacent action buttons with a shared liquid glass edge |
 | `components/input` | Single-line glass text input with icons, clearable, password toggle, validation & read-only states |
 | `components/form` | Responsive form sections with labels, help text, errors and focus on the first invalid field |
 | `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, and a configurable time zone |
@@ -205,6 +207,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/radio` | Vertical/horizontal radio groups with animated glass indicator & descriptions |
 | `components/toggle` | Spring-animated glass toggle switch with sizes & custom tint |
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
+| `components/picker` | Star ratings, color tags and custom items with a draggable lens |
 | `components/stepper` | Numeric stepper with min/max bounds, decimal steps & custom formatting |
 | `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
 | `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
@@ -218,6 +221,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/navigator` | Fold-to-spine module deck navigator with spring width transitions |
 | `components/breadcrumb` | Glass pill or bare breadcrumb trail with icons & custom separators |
 | `components/pagination` | Smart ellipsis pagination bar with configurable sizes |
+| `components/filmstrip` | Floating liquid-glass horizontal thumbnail preview strip with 2,400+ photo virtualization, curved bottom-wheel arc mode, frameless glass arrows with photo-tone contrast adaptation, and lifted aspheric scrubbing lens |
 | `components/command` | `⌘K` command palette with live search filtering, groups & shortcut hints |
 | `components/timebar` | Edge-docked date scrubber with date ranges, controlled discrete ticks, pointer preview, drag scroll & auto-hide |
 
@@ -262,6 +266,28 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | --- | --- |
 | `theme` | Design tokens (`theme.Light()`, `theme.Dark()`, `theme.Resolve(c)`) |
 | `liquid` | Reusable Liquid Glass optical `ui.Material` (refraction, bezel, specular rim, continuous squircle corners) |
+
+---
+
+## Picker with custom content
+
+[Flat and Glass](docs/picker.jpg) share the same gestures. Switch the layout in place with `variant.Set(picker.Glass)`. `Item.Active()` includes the hover or drag preview. `Item.Selected()` tracks the committed value.
+
+`Item.Highlight()` returns a continuous value from 0 to 1 for blending colors or icons. Ratings highlight every star through the current score, with one circular marker under the last star.
+
+```go
+variant := ui.NewSignal(picker.Flat)
+picker.Rating(ui.NewSignal(4), 5, picker.Variant(variant))
+picker.ColorTag(ui.NewSignal(4), nil, picker.Variant(variant), picker.Clearable(true))
+picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
+    picker.Content(func(item picker.Item) {
+        ui.Text(item.Label).Style(style.Opacity(func() float32 {
+            return .55 + .45*item.Highlight()
+        }))
+    }))
+```
+
+`Rating` uses 1 through the star count and clears to 0. `ColorTag` and `New` use zero-based indices and clear to -1. Pass `Clearable(true)` to allow a second click to clear. See the [Gallery example](examples/gallery/picker.go) and [dark preview](docs/picker-dark.jpg).
 
 ---
 
@@ -355,7 +381,7 @@ Framed bar charts and gauges share the glass card by default. Use `barchart.Glas
 
 ```text
 goglass/
-├── components/         # 49 native UI component packages
+├── components/         # 53 native UI component packages
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

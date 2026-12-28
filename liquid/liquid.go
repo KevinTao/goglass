@@ -580,6 +580,7 @@ func (m Material) paintSoftware(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		v.Float(asphericThickness, opt.EdgeThickness)
 		v.Float(asphericMode, float32(m.BezelProfile))
 		v.Float(asphericMagnify, opt.Magnify)
+		v.Float(asphericDispersion, opt.Dispersion)
 		v.Float(asphericStrength, strength)
 		asphericLens.Draw(p, box, shader.Options{Values: v})
 	}
@@ -845,56 +846,54 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	var sample vec4
 	var c vec3
-	if t < Bezel && aspheric {
-		ray := asphericRay(t, Bezel)
-		q := qBase - n*(rayOffset(ray, OpticalGap, 1.5)/magnify)
-		sample = backdropSample(q + half)
-		c = sample.rgb / max(sample.a, 0.000001)
-		if Dispersion > 0.001 {
-			dn := 0.015*Dispersion
-			red := backdropSample(qBase - n*(rayOffset(ray, OpticalGap, 1.5-dn)/magnify) + half)
-			blue := backdropSample(qBase - n*(rayOffset(ray, OpticalGap, 1.5+dn)/magnify) + half)
-			c.r = red.r / max(red.a, 0.000001)
-			c.b = blue.b / max(blue.a, 0.000001)
-		}
-	} else if t < Bezel && Dispersion > 0.001 {
-		// 5-band spectral chromatic dispersion in the curved bezel:
-		// wavelengths fan out along the bezel normal (Red -> Amber -> Green ->
-		// Cyan -> Blue) proportionally to refraction displacement so curved
-		// edges produce vivid rainbow prism fringing while uniform backdrops
-		// and the flat interior remain completely neutral.
+	if t < Bezel {
 		disp := Refraction * edge
-		chroma := min(abs(disp)*0.28, 3.2) * Dispersion
-		s0 := backdropSample(qBase - n*(disp+chroma) + half)
-		s1 := backdropSample(qBase - n*(disp+chroma*0.5) + half)
-		s2 := backdropSample(qBase - n*disp + half)
-		s3 := backdropSample(qBase - n*(disp-chroma*0.5) + half)
-		s4 := backdropSample(qBase - n*(disp-chroma) + half)
-		sample = s2
-		c0 := s0.rgb / max(s0.a, 0.000001)
-		c1 := s1.rgb / max(s1.a, 0.000001)
-		c2 := s2.rgb / max(s2.a, 0.000001)
-		c3 := s3.rgb / max(s3.a, 0.000001)
-		c4 := s4.rgb / max(s4.a, 0.000001)
-		c = vec3(
-			c0.r*0.55+c1.r*0.45,
-			c1.g*0.25+c2.g*0.50+c3.g*0.25,
-			c3.b*0.45+c4.b*0.55,
-		)
-		// Amplify spectral saturation only where refracted wavelengths diverge,
-		// keeping flat backgrounds completely achromatic.
-		spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
-		if spread > 0.001 {
-			lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
-			boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
-			c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+		if aspheric {
+			ray := asphericRay(t, Bezel)
+			disp = rayOffset(ray, OpticalGap, 1.5) / magnify
+		}
+		if Dispersion > 0.001 {
+			// 5-band spectral chromatic dispersion in the curved bezel:
+			// wavelengths fan out along the bezel normal (Red -> Amber -> Green ->
+			// Cyan -> Blue) proportionally to refraction displacement so curved
+			// edges produce vivid rainbow prism fringing while uniform backdrops
+			// and the flat interior remain completely neutral.
+			// For aspheric Snell-law refraction, blue (higher n) bends more than
+			// red (lower n), so chroma flips sign to match physical dispersion.
+			chroma := min(abs(disp)*0.28, 3.2) * Dispersion
+			if aspheric {
+				chroma = -chroma
+			}
+			s0 := backdropSample(qBase - n*(disp+chroma) + half)
+			s1 := backdropSample(qBase - n*(disp+chroma*0.5) + half)
+			s2 := backdropSample(qBase - n*disp + half)
+			s3 := backdropSample(qBase - n*(disp-chroma*0.5) + half)
+			s4 := backdropSample(qBase - n*(disp-chroma) + half)
+			sample = s2
+			c0 := s0.rgb / max(s0.a, 0.000001)
+			c1 := s1.rgb / max(s1.a, 0.000001)
+			c2 := s2.rgb / max(s2.a, 0.000001)
+			c3 := s3.rgb / max(s3.a, 0.000001)
+			c4 := s4.rgb / max(s4.a, 0.000001)
+			c = vec3(
+				c0.r*0.55+c1.r*0.45,
+				c1.g*0.25+c2.g*0.50+c3.g*0.25,
+				c3.b*0.45+c4.b*0.55,
+			)
+			// Amplify spectral saturation only where refracted wavelengths diverge,
+			// keeping flat backgrounds completely achromatic.
+			spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
+			if spread > 0.001 {
+				lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+				boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+				c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+			}
+		} else {
+			sample = backdropSample(qBase - n*disp + half)
+			c = sample.rgb / max(sample.a, 0.000001)
 		}
 	} else {
-		q := qBase
-		if t < Bezel {
-			q = q - n*(Refraction*edge)
-		}
-		sample = backdropSample(q + half)
+		sample = backdropSample(qBase + half)
 		c = sample.rgb / max(sample.a, 0.000001)
 	}
 	if Clear > 0.5 {

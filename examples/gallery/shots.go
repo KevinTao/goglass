@@ -93,6 +93,8 @@ func writeShots(dir string, base *demo) error {
 		{name: "piechart", lens: true, page: pagePieChart, do: settleChart},
 		{name: "table", lens: true, page: pageTable},
 		{name: "pagination", lens: true, page: pagePagination},
+		{name: "picker", lens: true, page: pagePicker},
+		{name: "picker-dark", dark: true, lens: true, page: pagePicker},
 	}
 
 	for _, s := range shots {

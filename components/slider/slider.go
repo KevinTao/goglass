@@ -907,7 +907,7 @@ func (b *Slider) draw(p *ui.Painter, r ui.Rect, t theme.Theme, m metrics, s *sta
 		if lift > 0 {
 			seed := lifted.LensSeed(knob)
 			seed.Tint = sty.Transparent
-			lifted.PaintLens(p, box, radii, seed, lift, t.Shade)
+			lifted.PaintLens(p, box, radii, seed, lift, lifted.ShadowFor(p, t.Shade))
 		}
 	}
 

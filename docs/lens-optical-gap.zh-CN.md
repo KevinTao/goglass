@@ -8,7 +8,7 @@ Tabs、Segmented、Slider、Toggle、Sidebar、Pagination 和 Table 玻璃排序
 | 基准折射率、色散 | 1.50、0.32 |
 | 中央倍率、悬浮距离 | 0.96×、3.0 DIP |
 | 倒角宽度 | 短边的 20% |
-| 边缘厚度 | Tabs、Segmented 和 Toggle 取短边的 14%，其他组件取 55%，均不超过 17.6 DIP |
+| 边缘厚度 | Tabs、Segmented、Pagination 和 Toggle 取短边的 14%，其他组件取 55%，均不超过 17.6 DIP |
 | 阴影 | Floating，沿当前轮廓投影 |
 
 倍率、色散和悬浮距离跟随抬升权重。厚度上限防止大透镜将文字和图标重复投射到边缘。实际厚度和基准光线在轮廓处的位移分别可从 `ResolveOptics` 的 `EdgeThickness` 和 `Refraction` 读取。
@@ -34,6 +34,14 @@ Tabs、Segmented、Slider、Toggle、Sidebar、Pagination 和 Table 玻璃排序
 ![两种主题下 Tabs 和 Segmented 的三版折射对照](lens-strip-comparison.png)
 
 [托盘折射测试](../internal/lifted/lens_test.go) 使用 66 DIP 和 44 DIP 高的透镜，检查上下边线在中轴上各自只出现一次，向内移动 0.5–2 DIP。完整着色器和简化软件渲染均须通过。
+
+## Pagination 的抬升高亮
+
+[Pagination](../components/pagination/pagination.go) 使用 `lifted.PaintThinLens`。完全抬升时，MD 单位数页码的高亮仍为 45 × 45 DIP，悬浮距离仍为 3 DIP。玻璃边缘厚度从 17.6 DIP 降至 6.3 DIP。高亮随页码按钮的实际宽度变化，保留圆形和圆角矩形两种外形。
+
+下图左列为原来的厚截面，右列为薄截面。按住第 3 页时，分页条的上下边线在玻璃内仍然可见。[回归测试](../components/pagination/pagination_test.go) 检查 SM、MD 和 LG 三种尺寸的边线对比度。
+
+![浅色和深色主题下分页高亮的厚薄截面对照](lens-pagination.png)
 
 ## Switch / Toggle 的抬升高亮
 
@@ -82,5 +90,5 @@ Tabs、Segmented、Slider、Toggle、Sidebar、Pagination 和 Table 玻璃排序
 
 ```sh
 go run ./examples/gallery -page "Tab bars" -skin lens
-go test -count=1 -run '^Test(SharedAsphericLens|StackedTabKeepsInkOutOfRim|StripTrayRefraction|FirstStripGeometry|AsphericRayIntersection|TrackRefractsUnderThumb|LiftRefractsBeyondTrack)$' ./internal/lifted ./liquid ./components/slider ./components/toggle
+go test -count=1 -run '^Test(SharedAsphericLens|StackedTabKeepsInkOutOfRim|StripTrayRefraction|FirstStripGeometry|AsphericRayIntersection|TrackRefractsUnderThumb|LiftRefractsBeyondTrack|RaisedPageKeepsTrayEdgesVisible)$' ./internal/lifted ./liquid ./components/slider ./components/toggle ./components/pagination
 ```

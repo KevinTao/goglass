@@ -1421,12 +1421,13 @@ func paintDraggedLens(p *ui.Painter, body ui.Element, t theme.Theme, cfg config,
 		corner.Stroke(p, box, radii, max(t.Hairline, 2), t.Foreground.Alpha(bloom))
 		return
 	}
+	shade := lifted.ShadowFor(p, t.Shade)
 	sk := ui.Untrack(cfg.resolveSkin)
 	if sk != skinSolid {
-		lifted.PaintLens(p, box, radii, materialForSkin(sk, cfg.face), bloom, t.Shade)
+		lifted.PaintLens(p, box, radii, materialForSkin(sk, cfg.face), bloom, shade)
 		return
 	}
-	lifted.FloatingShadow(p, box, radii, t.Shade, bloom, lifted.OpticalGap*bloom)
+	lifted.FloatingShadow(p, box, radii, shade, bloom, lifted.OpticalGap*bloom)
 	face.ControlRadii(p, box, radii, t.Hairline, t.Control.Alpha(0.16*bloom), t.Edge.Alpha(bloom),
 		[]face.Line{{Y: t.Hairline, C: t.Rim.Alpha(0.75 * bloom)}}, t)
 }

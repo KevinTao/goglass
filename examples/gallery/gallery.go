@@ -102,6 +102,7 @@ const (
 	pageGlassPair
 	pageCards
 	pagePhotoCard
+	pageFilmstrip
 	pageSiteChecks
 	pageFields
 	pageSelects
@@ -111,6 +112,7 @@ const (
 	pageSwitch
 	pageCheckbox
 	pageRadio
+	pageChoiceCard
 	pageBadge
 	pageDialog
 	pageToast
@@ -148,17 +150,19 @@ const (
 	pageLighting
 	pageDataBrowser
 	pageSettingsForm
+	pagePicker
 )
 
 var pageNames = []string{
-	"Overview", "Daily Ritual", "Buttons", "Glass Pair", "Cards", "Photo Card", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
-	"Switch", "Checkbox", "Radio", "Badge", "Dialog", "Toast",
+	"Overview", "Daily Ritual", "Buttons", "Glass Pair", "Cards", "Photo Card", "Filmstrip", "Site Checks", "Fields", "Selects", "Progress", "Capsule", "Slider",
+	"Switch", "Checkbox", "Radio", "Choice Card", "Badge", "Dialog", "Toast",
 	"Textarea", "Menu", "Context Menu", "Popover", "Bubble", "Liquid Popup", "Accordion",
 	"Alert", "Avatar", "Skeleton", "Breadcrumb", "Separator",
 	"Drawer", "Command", "Stepper", "Steps", "Route", "Table", "Listbox", "Empty", "Pagination", "Line Chart", "Bar Chart", "Pie Chart",
 	"Gauge", "Tab bars", "Segmented", "Modules", "Time bar", "Sidebar", "3D Glass Lab", "Lighting",
 	"Data Browser",
 	"Form Settings",
+	"Picker",
 }
 
 var pageNotes = []string{
@@ -168,6 +172,7 @@ var pageNotes = []string{
 	"Two closely placed Liquid Glass buttons unified by a smooth-minimum meniscus bridge with sympathetic drag physics.",
 	"Standard, compact with header action, and interactive clickable cards.",
 	"Concentric darkroom micro-glass photo frames with pointer frame glow, lit-glass selection and Clear lens corner badges.",
+	"Floating liquid-glass horizontal thumbnail preview strip with 2,400-photo virtualization, darkroom rim focus and lifted aspheric scrubbing lens.",
 	"Sample data for a public egress connection and four site checks.",
 	"Sizes, leading/trailing icons, clearable, password toggle and validation states.",
 	"Sizes, clearable, searchable with groups & dividers, max height and states.",
@@ -177,6 +182,7 @@ var pageNotes = []string{
 	"Sizes, states, custom tint and interactive settings rows.",
 	"Sizes, indeterminate mixed state, descriptions, tint, invalid and disabled.",
 	"Vertical with descriptions, horizontal row, sizes, tint and disabled states.",
+	"Full-row sliding glass lens option card with dynamic items, elastic travel stretch and stationary text.",
 	"Semantic variants, status dots, pill vs rounded chip, sizes and dismissible tags.",
 	"Standard modal, alert confirmation and non-closable glass dialogs.",
 	"Live auto-dismissing overlay stack with configurable position, plus inline banners.",
@@ -214,17 +220,19 @@ var pageNotes = []string{
 	"Unified internal/light edge, line, and arc effects: tinted glass specular, glow, sweep, pointer reveal, and iridescent rim.",
 	"Find a service, inspect its deployment, or remove it from this local sample.",
 	"Edit alert preferences and validate the same fields in a dialog.",
+	"Preview with the pointer, drag to choose or use the arrow keys.",
 }
 
 var pageIcons = []*ui.SVG{
-	iconGrid, iconSun, iconPointer, iconSparkle, iconCard, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
-	iconSwitch, iconCheckbox, iconRadio, iconBadge, iconDialog, iconToast,
+	iconGrid, iconSun, iconPointer, iconSparkle, iconCard, iconCard, iconCard, iconBadge, iconField, iconSelect, iconProgress, iconCapsule, iconSlider,
+	iconSwitch, iconCheckbox, iconRadio, iconCard, iconBadge, iconDialog, iconToast,
 	iconTextArea, iconMenu, iconMenu, iconPopover, iconPopover, iconSparkle, iconAccordion,
 	iconAlert, iconAvatar, iconSkeleton, iconBreadcrumb, iconSeparator,
 	iconDrawer, iconCommand, iconStepper, iconBreadcrumb, iconBreadcrumb, iconTable, iconGrid, iconEmpty, iconPagination, iconChart, iconBarChart, iconPieChart,
 	iconGauge, iconTabs, iconTabs, iconModules, iconSlider, iconRail, iconSparkle, iconSun,
 	iconTable,
 	iconSettings,
+	iconStarOutline,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -401,6 +409,7 @@ type demo struct {
 	tableFilter     *ui.Signal[string]
 	dataBrowser     dataBrowserDemo
 	settingsForm    settingsFormDemo
+	picker          pickerDemo
 	pageFaces       []*ui.Signal[int]
 	pageNum         *ui.Signal[int]
 	pageCompact     *ui.Signal[int]
@@ -434,7 +443,9 @@ type demo struct {
 	// showcase holds the interactive state for the Daily Ritual app demo page.
 	showcase   showcaseState
 	photoCards photoCardDemo
+	filmstrip  filmstripDemo
 	glassPair  glassPairDemo
+	choiceCard choiceCardDemo
 
 	softwareLens bool // full optics for offline snapshots
 	feedbackIdx  *ui.Signal[int]
@@ -548,6 +559,7 @@ func newDemo() *demo {
 		tableFilter:     ui.NewSignal(""),
 		pageFaces:       signals(2, 2, 2),
 		pageNum:         ui.NewSignal(4),
+		picker:          newPickerDemo(),
 		pageCompact:     ui.NewSignal(1),
 		lineChartClick:  ui.NewSignal(""),
 		lineChartSmooth: ui.NewSignal(true),
@@ -604,7 +616,9 @@ func newDemo() *demo {
 		d.prismDark = prism
 	}
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
+	d.filmstrip = newFilmstripDemo(d.photo, d.photoDark)
 	d.glassPair = newGlassPairDemo()
+	d.choiceCard = newChoiceCardDemo()
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
 	d.light = theme.WithSurface(d.light, d.surfaceMode)
 	d.dark = theme.WithSurface(d.dark, d.surfaceMode)
@@ -768,6 +782,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.panels(c)
 	case pagePhotoCard:
 		app.photoCardsPage(c)
+	case pageFilmstrip:
+		app.filmstripPage(c)
 	case pageSiteChecks:
 		app.siteCheckCard(c)
 		app.siteCheckRows(c)
@@ -787,6 +803,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.checkboxes(c)
 	case pageRadio:
 		app.radios(c)
+	case pageChoiceCard:
+		app.choiceCardPage(c)
 	case pageBadge:
 		app.badges(c)
 	case pageDialog:
@@ -841,6 +859,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.dataBrowserPage(c)
 	case pageSettingsForm:
 		app.settingsFormPage(c)
+	case pagePicker:
+		app.pickerPage(c)
 	case pageListbox:
 		app.listboxPage(c)
 	case pageEmpty:
@@ -1560,6 +1580,7 @@ func (app *demo) overview(c *ui.Context) {
 			}
 		})
 	})
+	app.pickerOverview(c)
 }
 
 // panels shows the card in the selected skin: standard, compact with Action,

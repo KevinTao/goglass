@@ -16,7 +16,7 @@ func TestSharedAsphericLens(t *testing.T) {
 	for _, lift := range []float32{0, .5, 1} {
 		m := Lens(base, lift)
 		if m.Style != liquid.Clear || m.Nested || !m.SoftwareLens || m.BezelProfile != liquid.BezelAspheric ||
-			m.Magnify != 1-.04*lift || m.Dispersion != .32*lift || m.OpticalGap != 3*lift {
+			m.Magnify != 1-.04*lift || m.Dispersion != .42*lift || m.OpticalGap != 3*lift {
 			t.Fatalf("unexpected raised lens at lift %v: %+v", lift, m)
 		}
 	}
@@ -129,5 +129,44 @@ func TestFirstStripGeometry(t *testing.T) {
 	}
 	if LabelZoom(84) != .05 {
 		t.Fatal("full label scale should be 1.05")
+	}
+}
+
+// TestLiftedLensChromaticDispersion verifies that lifted aspheric lenses split
+// red and blue channels across high-contrast edges at the curved bezel on both
+// full (GPU) and simplified (software) shader paths.
+func TestLiftedLensChromaticDispersion(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		for _, thin := range []bool{false, true} {
+			tt := ui.NewTester(func() {
+				ui.Box().Style(sty.Width(110), sty.Height(48)).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, sty.RGB(18, 18, 22), 0)
+					edgeY := float32(12)
+					if thin {
+						edgeY = 6
+					}
+					p.Fill(ui.Rect{Y: edgeY, W: r.W, H: r.H - 2*edgeY}, sty.RGB(242, 242, 246), 0)
+					radius := r.H / 2
+					paintLens(p, r, [4]float32{radius, radius, radius, radius}, liquid.Material{SoftwareLens: full}, 1, sty.Transparent, thin)
+				})
+			}, 110, 48)
+			tt.SetScale(2)
+			img := tt.Image()
+			maxSplit := 0
+			for y := 2; y < 30; y++ {
+				px := img.RGBAAt(110, y)
+				d := int(px.R) - int(px.B)
+				if d < 0 {
+					d = -d
+				}
+				if d > maxSplit {
+					maxSplit = d
+				}
+			}
+			tt.Close()
+			if maxSplit < 12 {
+				t.Errorf("full=%v thin=%v: max |R-B| at bezel = %d; want >= 12 for visible chromatic dispersion", full, thin, maxSplit)
+			}
+		}
 	}
 }

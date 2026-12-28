@@ -7,7 +7,7 @@
 
 **[mygo](https://github.com/egoist/mygo) ネイティブデスクトップアプリ向けの Solid Glass & Liquid Glass UI コンポーネントライブラリ。**
 
-`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 49 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
+`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 53 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
 
 | ライト (Light) | ダーク (Dark) |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## 主な特徴
 
-- **49 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
+- **53 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
 - **3 つの統一グラススタイル** — すべてのコンポーネントで切り替え可能：
   - **Solid（デフォルト）**：上端のスペキュラライン、ヘアライン枠線、柔らかな影を備えたスモークガラスパネル。
   - **Liquid**：`mygo/plugins/glass` によるリアルタイム背景すりガラス表現。
@@ -114,7 +114,7 @@ func main() {
 
 ## インタラクティブ Gallery サンプル
 
-[`examples/gallery`](examples/gallery) に全 49 コンポーネントを一覧できるデモアプリを収録しています：
+[`examples/gallery`](examples/gallery) に全 53 コンポーネントを一覧できるデモアプリを収録しています：
 
 ```bash
 go run ./examples/gallery
@@ -125,6 +125,7 @@ go run ./examples/gallery
 ```bash
 # スキン・背景・表示ページを指定して起動
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
+go run ./examples/gallery -skin lens -backdrop mesh -page Picker
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 任意の画像を背景に使用
@@ -196,6 +197,7 @@ go run ./examples/gallery -shot ./out
 | パッケージ | 説明 |
 | --- | --- |
 | `components/button` | 7 バリアント、8 サイズ、丸型アイコンボタン、ローディング、押下拡大・ドラッグ追従 |
+| `components/glasspair` | ガラスの縁を共有する一対のアクションボタン |
 | `components/input` | アイコン、クリアボタン、パスワード切替、バリデーション対応のテキスト入力 |
 | `components/form` | ラベル、説明、エラーを関連付け、最初の無効な項目にフォーカスできるレスポンシブフォーム |
 | `components/datepicker` | 上下限の日付を含む範囲、キーボード操作、タイムゾーン指定に対応した単一日付カレンダー |
@@ -205,6 +207,7 @@ go run ./examples/gallery -shot ./out
 | `components/radio` | 縦横レイアウト・アニメーション対応ラジオボタングループ |
 | `components/toggle` | スプリングアニメーション付きガラストグルスイッチ |
 | `components/slider` | ドラッグ時に変形・発光するノブ、目盛り、ツールチップ付きスライダー |
+| `components/picker` | 星評価、カラータグ、独自の表示に対応するドラッグ式のレンズ |
 | `components/stepper` | 最小/最大値・小数ステップ・カスタムフォーマット対応ステッパー |
 | `components/steps` | 発光ダブルリング・光沢コネクター・追従ガラスコールアウトカード付きマルチステップインジケーター |
 | `components/route` | フロー光アニメーション・レスポンシブ方向切替・中間ホップ折りたたみ対応の汎用ルート／チェーン可視化コンポーネント |
@@ -218,6 +221,7 @@ go run ./examples/gallery -shot ./out
 | `components/navigator` | スプリング幅アニメーションで切り替えるデッキ型モジュールナビゲーター |
 | `components/breadcrumb` | アイコン・カスタム区切り対応のパンくずリスト |
 | `components/pagination` | 自動省略記号付きページネーションバー |
+| `components/filmstrip` | 2,400+ 枚対応の仮想化サムネイルプレビューバー（下部ホイール弧モード、フレームレス適応コントラスト円形ガラス矢印、ドラッグ拡大非球面レンズ搭載） |
 | `components/command` | ライブ検索・グループ・ショートカット表示付き `⌘K` コマンドパレット |
 | `components/timebar` | 画面端に配置する日付スクラバー（ホバープレビュー・ドラッグスクロール・自動非表示） |
 
@@ -262,6 +266,28 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | `theme` | ライト/ダークのデザイントークン（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
 | `liquid` | 再利用可能な Liquid Glass 光学 `ui.Material`（屈折・ベゼル・スペキュラ・Squircle） |
+
+---
+
+## Picker のカスタム表示
+
+[Flat と Glass](docs/picker.jpg) は同じ操作に対応します。`variant.Set(picker.Glass)` で表示を切り替えられます。`Item.Active()` はホバー中やドラッグ中のプレビューを含み、`Item.Selected()` は確定した選択を示します。
+
+`Item.Highlight()` は色やアイコンの切り替えに使える 0 から 1 の連続値です。星評価では選んだ星までが強調され、最後の星だけに丸い背景が付きます。
+
+```go
+variant := ui.NewSignal(picker.Flat)
+picker.Rating(ui.NewSignal(4), 5, picker.Variant(variant))
+picker.ColorTag(ui.NewSignal(4), nil, picker.Variant(variant), picker.Clearable(true))
+picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
+    picker.Content(func(item picker.Item) {
+        ui.Text(item.Label).Style(style.Opacity(func() float32 {
+            return .55 + .45*item.Highlight()
+        }))
+    }))
+```
+
+`Rating` は 1 から始まり、解除すると 0 になります。`ColorTag` と `New` は 0 始まりで、解除すると -1 になります。`Clearable(true)` を指定すると再クリックで選択を解除できます。[Gallery の例](examples/gallery/picker.go) と[ダーク表示](docs/picker-dark.jpg)もご覧ください。
 
 ---
 
@@ -353,7 +379,7 @@ Dropdown、Command、Progress、Capsule は `Highlight(mode)`、Listbox は `Sel
 
 ```text
 goglass/
-├── components/         # 49 種類のネイティブ UI コンポーネント
+├── components/         # 53 種類のネイティブ UI コンポーネント
 ├── examples/
 │   └── gallery/        # 全コンポーネント収録のインタラクティブギャラリー
 ├── theme/              # ライト & ダーク デザイントークン

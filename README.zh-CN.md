@@ -7,7 +7,7 @@
 
 **面向 [mygo](https://github.com/egoist/mygo) 原生桌面应用的 Solid Glass & Liquid Glass UI 组件库。**
 
-`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 49 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
+`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 53 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
 
 | 浅色模式 (Light) | 深色模式 (Dark) |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## 核心特性
 
-- **49 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
+- **53 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
 - **统一的三套玻璃皮肤** — 所有组件均支持无缝切换：
   - **Solid（默认）**：烟熏半透明玻璃面板，带有清晰的顶部高光线、外描边与柔和景深阴影。
   - **Liquid**：基于 `mygo/plugins/glass` 的实时背景毛玻璃效果。
@@ -114,7 +114,7 @@ func main() {
 
 ## 交互式 Gallery 示例
 
-仓库在 [`examples/gallery`](examples/gallery) 提供了全部 49 个组件的交互式展示画廊：
+仓库在 [`examples/gallery`](examples/gallery) 提供了全部 53 个组件的交互式展示画廊：
 
 ```bash
 go run ./examples/gallery
@@ -125,6 +125,7 @@ go run ./examples/gallery
 ```bash
 # 指定默认皮肤、背景材质或直接打开某个组件页
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
+go run ./examples/gallery -skin lens -backdrop mesh -page Picker
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 使用自定义图片作为背景
@@ -196,6 +197,7 @@ go run ./examples/gallery -shot ./out
 | 包路径 | 说明 |
 | --- | --- |
 | `components/button` | 7 种变体（`Primary`/`Outline`/`Secondary`/`Ghost`/`Destructive`/`Glass`/`Link`）、8 种尺寸、圆形图标按钮、加载态、按压放大与拖动跟随 |
+| `components/glasspair` | 共享液态玻璃边缘的一对操作按钮 |
 | `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
 | `components/form` | 响应式表单分区，支持标签、说明、错误关联与首个无效字段聚焦 |
 | `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区 |
@@ -205,6 +207,7 @@ go run ./examples/gallery -shot ./out
 | `components/radio` | 纵向/横向单选框组，带平滑动画指示器与描述文案 |
 | `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
+| `components/picker` | 星级评分、颜色标签和自定义内容，共用拖动透镜 |
 | `components/stepper` | 数值步进器，支持上下限、小数步长与自定义格式化 |
 | `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
 | `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
@@ -218,6 +221,7 @@ go run ./examples/gallery -shot ./out
 | `components/navigator` | 折叠书脊式多模块导航器，支持弹簧宽度切换 |
 | `components/breadcrumb` | 玻璃胶囊或纯文本面包屑导航，支持图标与自定义分隔符 |
 | `components/pagination` | 智能省略折叠分页栏，支持多尺寸配置 |
+| `components/filmstrip` | 悬浮液态玻璃横向照片缩略图预览条，支持 2400+ 照片虚拟化、底部轮盘弧形模式、无底框自适应对比度玻璃圆钮与拖拽抬升非球面透镜 |
 | `components/command` | `⌘K` 命令面板，支持实时搜索过滤、分组与快捷键提示 |
 | `components/timebar` | 贴边日期时间轴，按天绘制刻度、指针悬停预览、拖拽滚动与自动隐藏 |
 
@@ -262,6 +266,28 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | `theme` | 明暗两套设计 Token（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
 | `liquid` | 可复用的 Liquid Glass 光学 `ui.Material`（折射、倒角、镜面高光与连续超椭圆圆角） |
+
+---
+
+## 自定义 Picker 内容
+
+[Flat 和 Glass](docs/picker.jpg) 共用同一套手势。调用 `variant.Set(picker.Glass)` 可以原地切换外观。`Item.Active()` 包含悬停和拖动预览，`Item.Selected()` 只表示已确认的选择。
+
+`Item.Highlight()` 返回 0 到 1 的连续高亮进度，可用于混合颜色或切换图标。评分模式下，从第一颗星到当前星级都会高亮，选中圆底只跟随最后一颗。
+
+```go
+variant := ui.NewSignal(picker.Flat)
+picker.Rating(ui.NewSignal(4), 5, picker.Variant(variant))
+picker.ColorTag(ui.NewSignal(4), nil, picker.Variant(variant), picker.Clearable(true))
+picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
+    picker.Content(func(item picker.Item) {
+        ui.Text(item.Label).Style(style.Opacity(func() float32 {
+            return .55 + .45*item.Highlight()
+        }))
+    }))
+```
+
+`Rating` 从 1 开始计分，清空后为 0。`ColorTag` 和 `New` 的索引从 0 开始，清空后为 -1。传入 `Clearable(true)` 可再次点击清空。参见 [Gallery 示例](examples/gallery/picker.go) 和[深色预览](docs/picker-dark.jpg)。
 
 ---
 
@@ -355,7 +381,7 @@ Dropdown、Command、Progress 和 Capsule 使用 `Highlight(mode)`，Listbox 使
 
 ```text
 goglass/
-├── components/         # 49 个原生 UI 组件包
+├── components/         # 53 个原生 UI 组件包
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

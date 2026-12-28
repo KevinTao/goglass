@@ -187,6 +187,8 @@ func Paint(p *ui.Painter, spec OverlaySpec) {
 	shade := spec.Shade
 	if !spec.Shadow {
 		shade = sty.Transparent
+	} else {
+		shade = ShadowFor(p, shade)
 	}
 	paint := func() {
 		paintLens(p, geo.Box, geo.Radii, seed, bloom, shade, spec.Strip)
