@@ -167,6 +167,62 @@ func TestLiquidTrailAtEveryPlacement(t *testing.T) {
 					t.Errorf("trail still visible with Tail=0: %+v", plain)
 				}
 			}
+			// The liquid wake follows the recorded asymmetric tail timing:
+			// it snaps cleanly into the drop before panel content fades in,
+			// and stays absent during closing contraction until re-absorption.
+			s := DefaultStyle()
+			if openBloom := s.Resolve(from, to, tc.dir, .1714, false); openBloom.Merge != 0 || openBloom.Bounds != openBloom.Body {
+				t.Errorf("opening wake did not snap before bloom: %+v", openBloom)
+			}
+			if closeShrink := s.Resolve(from, to, tc.dir, .25, true); closeShrink.Merge != 0 || closeShrink.Bounds != closeShrink.Body {
+				t.Errorf("closing wake appeared too early: %+v", closeShrink)
+			}
 		})
+	}
+}
+
+func TestRecordingInterpolation(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		track := opening
+		if back {
+			track = closing
+		}
+		for i, k := range track {
+			if got := sampleAt(k.at, back); got != k {
+				t.Fatalf("key %d: %+v, want %+v", i, got, k)
+			}
+			if i == 0 {
+				continue
+			}
+			a := track[i-1]
+			for j := 1; j < 20; j++ {
+				f := sampleAt(mix(a.at, k.at, float32(j)/20), back)
+				if f.content < 0 || f.content > 1 || f.source < 0 || f.source > 1 || f.tail < 0 || f.grow < min(a.grow, k.grow)-1e-6 || f.grow > max(a.grow, k.grow)+1e-6 {
+					t.Fatalf("overshoot between keys %d and %d: %+v", i-1, i, f)
+				}
+			}
+		}
+	}
+}
+
+func TestDropFilament(t *testing.T) {
+	for _, width := range []float32{44, 112, 252} {
+		from := Endpoint{ui.Rect{X: -width / 2, W: width, H: 44}, 22}
+		to := Endpoint{ui.Rect{X: -152, Y: 64, W: 304, H: 304}, 31}
+		at := func(ms float32) DropFrame { return ResolveDrop(from, to, Down, ms/560, true) }
+		prev := at(247)
+		for ms := float32(248); ms <= 314; ms++ {
+			f := at(ms)
+			if f.Neck > prev.Neck+.001 || prev.Neck-f.Neck > 4 || f.gap < prev.gap-.001 {
+				t.Fatalf("width %v, %vms: neck %g → %g, gap %g → %g", width, ms, prev.Neck, f.Neck, prev.gap, f.gap)
+			}
+			prev = f
+		}
+		if f := at(300); !f.Joined() || f.Neck > 7 || f.gap < 7 || f.Body.Y <= f.Bar.Y+f.Bar.H {
+			t.Fatalf("missing stretched filament: %+v", f)
+		}
+		if at(314).Joined() || at(560).Body != to.Bounds {
+			t.Fatal("failed to detach and settle")
+		}
 	}
 }

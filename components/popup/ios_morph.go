@@ -72,28 +72,46 @@ func applyIOS(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Elem
 	surface.Material = applyOptics(surface.Material, cfg)
 
 	phase, returning := float32(clock.Time), clock.Returning
+	anchorBounds := func() ui.Rect {
+		if a := trigger.LayoutBounds(); a.W > 0 && a.H > 0 {
+			return a
+		}
+		return rectOf(trigger)
+	}
 	resolve := func() morph.Frame {
-		from := morph.Endpoint{Bounds: rectOf(trigger), Radius: fromRadius}
+		from := morph.Endpoint{Bounds: anchorBounds(), Radius: fromRadius}
 		to := morph.Endpoint{Bounds: panel.LayoutBounds(), Radius: radius}
 		return cfg.morphStyle.Resolve(from, to, morphDirection(trigger, panel, cfg.placement), phase, returning)
 	}
 	frame := resolve()
 
 	// Keep the real trigger mounted for layout, focus and reversal.
-	// Fade its pixels before the new content becomes interactive.
-	trigger.Style(sty.Opacity(frame.Source), sty.ClipInset(sty.Inset{})).Blur(0)
+	// Flow its pixels with the morphing glass as it dissolves into the drop.
+	trigger.Style(sty.Opacity(frame.Source), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
 	canvas.Style(sty.Opacity(frame.SurfaceOpacity(anchor.SurfaceTint)))
 	if frame.Source > 0 && frame.Source < 1 {
-		trigger.Blur(3 * (1 - frame.Source))
+		fade := 1 - frame.Source
+		trigger.Blur(3 * fade)
 		r, clipRadius := frame.TriggerClip()
-		if a := rectOf(trigger); a.W > 0 && a.H > 0 && r.W > 0 && r.H > 0 {
-			trigger.Style(sty.ClipInset(sty.Inset{Top: r.Y - a.Y, Right: a.X + a.W - r.X - r.W, Bottom: a.Y + a.H - r.Y - r.H, Left: r.X - a.X, Radius: clipRadius}))
+		if a := anchorBounds(); a.W > 0 && a.H > 0 && r.W > 0 && r.H > 0 {
+			scale := 1 + .14*fade
+			dx := (frame.Bounds.X + frame.Bounds.W/2 - (a.X + a.W/2)) * .35 * fade
+			dy := (frame.Bounds.Y + frame.Bounds.H/2 - (a.Y + a.H/2)) * .35 * fade
+			cx, cy := a.X+a.W/2+dx, a.Y+a.H/2+dy
+			left := (r.X-cx)/scale + a.W/2
+			top := (r.Y-cy)/scale + a.H/2
+			right := a.W - ((r.X+r.W-cx)/scale + a.W/2)
+			bottom := a.H - ((r.Y+r.H-cy)/scale + a.H/2)
+			trigger.Style(
+				sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(dx, dy),
+				sty.ClipInset(sty.Inset{Top: top, Right: right, Bottom: bottom, Left: left, Radius: clipRadius / scale}),
+			)
 		}
 	}
 	inert := !open || frame.Content < .95
 	panel.IgnoreInput(inert).AccessHidden(inert).Style(sty.Opacity(frame.Content))
 	if target := panel.LayoutBounds(); target.W > 0 && target.H > 0 {
-		r := frame.Body
+		r := frame.Bounds
 		scale := 1 + .5*(1-frame.Content)
 		x, y := (target.W-r.W/scale)/2, (target.H-r.H/scale)/2
 		panel.Style(sty.ClipInset(sty.Inset{Top: y, Right: x, Bottom: y, Left: x, Radius: frame.Radius / scale}), sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(r.X-target.X+(r.W-target.W)/2, r.Y-target.Y+(r.H-target.H)/2)).

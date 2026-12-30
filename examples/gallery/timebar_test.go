@@ -36,15 +36,13 @@ func TestTimeBarPage(t *testing.T) {
 	}
 }
 
-// TestNavToTimeBar checks the sidebar reaches the page: its items are flat, in
-// the order the page constants are declared, so a page added anywhere but the
-// end has to move its constant with it.
+// TestNavToTimeBar checks the sidebar maps its display order to page IDs.
 func TestNavToTimeBar(t *testing.T) {
 	app := newDemo()
 	tt := ui.NewTester(app.view, width, height)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 900)
+	scrollToSidebarItem(t, tt, "Time bar")
 	tt.Advance(200 * time.Millisecond)
 	if err := tt.Click("Time bar"); err != nil {
 		t.Fatal(err)

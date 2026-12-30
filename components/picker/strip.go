@@ -206,29 +206,10 @@ func (s *strip) mount(readTheme func() theme.Theme, hasTray func() bool) {
 	s.visibility = ui.AnimateTo(func() float32 {
 		return motion.Bool(s.index() >= 0 || s.press.Get() >= 0 && !s.cfg.disabled())
 	}, motion.Color)
-	var solid bool
-	ui.Effect(func() {
-		t := readTheme()
-		solid = false
-		var mat ui.Material
-		if hasTray() {
-			switch {
-			case !t.FlatSurface && s.cfg.material != nil:
-				mat = s.cfg.material
-			case !t.FlatSurface && s.cfg.skin() == theme.SkinLiquid:
-				mat = face.Liquid{Style: glass.Regular, Interactive: true}
-			case !t.FlatSurface && s.cfg.skin() == theme.SkinLens:
-				mat = liquid.Material{Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true}
-			default:
-				solid = true
-				mat = face.Pane(t.ControlBlur, t.Control)
-			}
-		}
-		s.host.Material(mat)
-	})
+	solid := mountTray(s.host, s.cfg, readTheme, hasTray)
 	s.host.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
-		if solid {
+		if solid() {
 			face.TrayEdge(p, r, corner.Uniform(r.H/2), t)
 		}
 		// One silhouette changes from flat ink beneath the item to clear
@@ -330,3 +311,30 @@ func (s *strip) update(now time.Time, res feedback.Result) bool {
 }
 
 func centered(x, y, w, h float32) ui.Rect { return ui.Rect{X: x - w/2, Y: y - h/2, W: w, H: h} }
+
+// Both layouts share a single surface. Individual choices are flat.
+func mountTray(host ui.Element, cfg config, readTheme func() theme.Theme, hasTray func() bool) func() bool {
+	var solid bool
+	ui.Effect(func() {
+		t := readTheme()
+		solid = false
+		var mat ui.Material
+		if hasTray() {
+			switch {
+			case !t.FlatSurface && cfg.material != nil:
+				mat = cfg.material
+			case !t.FlatSurface && cfg.skin() == theme.SkinLiquid:
+				mat = face.Liquid{Style: glass.Regular, Interactive: true}
+			case !t.FlatSurface && cfg.skin() == theme.SkinLens:
+				mat = liquid.Material{Style: liquid.Regular, Refraction: 30, Bezel: 16, Specular: true, Interactive: true}
+			default:
+				solid = true
+				mat = face.Pane(t.ControlBlur, t.Control)
+			}
+		}
+		host.Material(mat)
+		host.Repaint()
+	})
+
+	return func() bool { return solid }
+}

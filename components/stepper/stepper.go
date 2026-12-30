@@ -388,7 +388,7 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 						change(delta)
 					}
 				})
-				s.pull.Bind(s.el, s.disabled)
+				s.pull.Bind(s.el, s.disabled, ui.Point{X: float32(i - center)})
 				state.Pressed = s.pull.Pressed.Get
 				s.glow = glow.Track(s.el)
 			}

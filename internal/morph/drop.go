@@ -53,10 +53,10 @@ var pullTrack = [...]pullFrame{
 	{180, 220, 119, 190, 231, 94, 0},
 	{213, 198, 116, 226, 288, 112, 0},
 	{247, 184, 132, 242, 321, 111, 0},
-	{280, 166, 129, 267, 343, 92, 0},
-	{298, 157, 106, 277, 350, 80, 0},
-	{307, 153, 0, 282, 353, 75, 0},
-	{313, 151, 0, 285, 355, 71, 5},
+	{280, 166, 129, 267, 343, 92, 4},
+	{298, 157, 106, 277, 350, 80, 8},
+	{307, 153, 6, 282, 353, 75, 10},
+	{313, 151, 6, 285, 355, 71, 11},
 	{347, 144, 0, 294, 362, 57, 13},
 	{397, 138, 0, 302, 367, 41, 19},
 	{460, 135, 0, 305, 369, 32, 21},
@@ -92,7 +92,7 @@ func ResolveDrop(from, to Endpoint, dir Direction, progress float32, contract bo
 		f.Neck = straight + min(16, depth*.5)
 	}
 	if f.shape != pullLong {
-		f.Neck *= (1 - .45*smooth(36, 180, ms)) * min(1, max(0, (307-ms)/20))
+		f.Neck *= 1 - .45*smooth(36, 180, ms)
 	}
 	gap := max(0, b.Y-a.Y-a.H)
 	f.bar *= unit
@@ -101,6 +101,9 @@ func ResolveDrop(from, to Endpoint, dir Direction, progress float32, contract bo
 	}
 	f.width *= b.W / 304
 	f.Neck = min(f.Neck*unit, f.width, f.bar*.94)
+	// Start drawing out the filament several frames before separation.
+	// The final few DIPs stay visible while the shoulders roll back.
+	f.Neck = mix(f.Neck, min(6*unit, f.Neck), smooth(247, 302, ms)) * (1 - smooth(302, 313, ms))
 	f.gap *= gap / 20
 	f.end = a.H + depth*((b.H+gap)/324)
 	h := max(0, f.end-a.H-f.gap)
@@ -124,17 +127,17 @@ func ResolveDrop(from, to Endpoint, dir Direction, progress float32, contract bo
 }
 
 func pullKeyframe(ms float32) pullFrame {
-	a := pullTrack[0]
-	for _, b := range pullTrack[1:] {
+	for i := 1; i < len(pullTrack); i++ {
+		a, b := pullTrack[i-1], pullTrack[i]
 		if ms <= b.ms {
-			t := max(0, ms-a.ms) / (b.ms - a.ms)
-			mix := func(x, y float32) float32 { return x + (y-x)*t }
-			return pullFrame{ms, mix(a.bar, b.bar), mix(a.Neck, b.Neck), mix(a.width, b.width),
-				mix(a.end, b.end), mix(a.Radius, b.Radius), mix(a.gap, b.gap)}
+			p, q := pullTrack[max(0, i-2)], pullTrack[min(len(pullTrack)-1, i+1)]
+			at := interpolator(ms, p.ms, a.ms, b.ms, q.ms)
+			return pullFrame{ms, at(p.bar, a.bar, b.bar, q.bar), at(p.Neck, a.Neck, b.Neck, q.Neck),
+				at(p.width, a.width, b.width, q.width), at(p.end, a.end, b.end, q.end),
+				at(p.Radius, a.Radius, b.Radius, q.Radius), at(p.gap, a.gap, b.gap, q.gap)}
 		}
-		a = b
 	}
-	return a
+	return pullTrack[len(pullTrack)-1]
 }
 
 // Use the same panes as Gallery cards, including the software Lens used for snapshots.
@@ -209,7 +212,7 @@ func (f DropFrame) PaintJoined(p *ui.Painter, s DropSurface, x, y float32) {
 
 func (f DropFrame) paintJoined(p *ui.Painter, cx, top float32, s DropSurface) {
 	bar := ui.Rect{X: cx - f.bar/2, Y: top, W: f.bar, H: f.thickness}
-	body := ui.Rect{X: cx + f.offset - f.width/2, Y: top + f.thickness, W: f.width, H: f.end - f.thickness}
+	body := ui.Rect{X: cx + f.offset - f.width/2, Y: top + f.thickness + f.gap, W: f.width, H: f.end - f.thickness - f.gap}
 	p.Shadow(bar, f.cap, 0, 3, 9, -2, s.t.Lift)
 	p.Shadow(body, f.Radius, 0, 6, 18, -4, s.t.Lift)
 
@@ -231,16 +234,17 @@ func (f DropFrame) contour(cx, top float32) *ui.Path {
 	outer, neck, head := f.bar/2, f.Neck/2, f.width/2
 	lip := top + f.thickness
 	end := top + f.end
-	radius := min(f.Radius, (end-lip)/2, head)
+	bodyTop := lip + f.gap
+	radius := min(f.Radius, (end-bodyTop)/2, head)
 	// The shoulders round off as the two faces peel apart. Reach zero
 	// height at separation, leaving two level, tangent surfaces.
 	curl := min(8, (end-lip)*.3, neck*.25)
-	join := lip + curl
+	join := lip + curl + .42*f.gap
 	capInset := min(cap, (outer-neck)*.67)
 	shoulder := outer - capInset
 	shoulderY, capHandle := lip, float32(cap*quarter)
 	shoulderX, shoulderDY := capInset*quarter, float32(0)
-	bendX, bendY := (shoulder-neck)*.65, float32(0)
+	bendX, bendY := (shoulder-neck)*(.65+.35*smooth(247, 307, f.ms)), float32(0)
 	// The circle has no flat underside. Stop on the cap arc
 	// and continue along its tangent into the narrowing neck.
 	if f.shape == pullCircle {
@@ -266,20 +270,20 @@ func (f DropFrame) contour(cx, top float32) *ui.Path {
 		dy *= .7
 	}
 	crown := neck + dx + max(0, head-radius-neck-dx)*peel
-	turn := join + dy*(1-peel)
+	turn := bodyTop + curl + dy*(1-peel)
 	// Match the tangent across the small fillet and the larger arc.
 	handleX := (head - crown) * quarter
-	handleY := min((lip+radius-turn)*.6, handleX) * (1 - peel) * flare
+	handleY := min((bodyTop+radius-turn)*.6, handleX) * (1 - peel) * flare
 	// Construct one half from the flat top to the flat bottom. Mirror it
 	// in reverse order so antialiasing never draws a center seam.
 	type segment struct{ x1, y1, x2, y2, x, y float32 }
 	half := [...]segment{
 		{outer - cap + cap*quarter, top, outer, top + cap - cap*quarter, outer, top + cap},
 		{outer, lip - cap + capHandle, shoulder + shoulderX, shoulderY - shoulderDY, shoulder, shoulderY},
-		{shoulder - bendX, shoulderY + bendY, neck, join - curl*quarter, neck, join},
-		{neck, join + dy*.7*(1-peel), crown - handleX*.14, turn - handleY*.14, crown, turn},
-		{crown + handleX, turn + handleY, head, lip + radius - (lip+radius-turn)*quarter, head, lip + radius},
-		{head, lip + radius, head, end - radius, head, end - radius},
+		{shoulder - bendX, shoulderY + bendY, neck, join - curl*quarter - .24*f.gap, neck, join},
+		{neck, join + dy*.7*(1-peel) + .36*f.gap, crown - mix(handleX*.14, crown-neck, peel), turn - handleY*.14, crown, turn},
+		{crown + handleX, turn + handleY, head, bodyTop + radius - (bodyTop+radius-turn)*quarter, head, bodyTop + radius},
+		{head, bodyTop + radius, head, end - radius, head, end - radius},
 		{head, end - radius + radius*quarter, head - radius + radius*quarter, end, head - radius, end},
 	}
 	path := new(ui.Path).MoveTo(cx-outer+cap, top).LineTo(cx+outer-cap, top)

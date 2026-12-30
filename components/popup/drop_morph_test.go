@@ -102,3 +102,39 @@ func TestDropAnchorPlacementAndReflow(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchorStaysReplacedUntilSeparation(t *testing.T) {
+	for name, mode := range map[string]popup.Option{"liquid": popup.LiquidMorph(), "drop": popup.DropMorph()} {
+		t.Run(name, func(t *testing.T) {
+			progress := ui.NewSignal(.32)
+			active, releases := false, 0
+			tt := ui.NewTester(func() {
+				btn := button.New("Open", button.Glass)
+				popup.NewAnchor(popup.Anchor{
+					Element: btn.Element, CornerRadius: 14,
+					ReplaceSurface: func(draw func(*ui.Painter, ui.Rect)) {
+						if draw == nil && active {
+							releases++
+						}
+						active = draw != nil
+						btn.ReplaceSurface(draw)
+					},
+				}, ui.NewSignal(true), func() { ui.Text("Contents") }, mode, popup.ManualProgress(progress), popup.Width(160), popup.Gap(18))
+			}, 360, 280)
+			defer tt.Close()
+			tt.Frame()
+			for _, p := range []float64{.35, .4, .45, .5} {
+				progress.Set(p)
+				tt.Frame()
+				if !active || releases != 0 {
+					t.Fatalf("lost anchor at %g: active=%t, releases=%d", p, active, releases)
+				}
+			}
+			progress.Set(1)
+			tt.Frame()
+			if active || releases != 1 {
+				t.Fatalf("anchor not restored at rest: active=%t, releases=%d", active, releases)
+			}
+		})
+	}
+}

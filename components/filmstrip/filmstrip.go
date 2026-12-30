@@ -578,6 +578,9 @@ type config struct {
 	rimWidth          *float32
 	inactiveDim       *float32
 	showBadges        bool
+	itemOverlay       func(*ui.Painter, ui.Rect, int)
+	chapterStart      func(int) bool
+	itemsVersion      func() int
 	placeholder       func(p *ui.Painter, r ui.Rect)
 	showArrows        bool
 	prevIcon          *ui.SVG
@@ -710,11 +713,11 @@ type stripState struct {
 	prevGapIdx int
 	prevGapW   *ui.Animated
 	lensCX     *ui.Animated
-	lensW   *ui.Animated
-	bloom   *ui.Animated
-	glass   *ui.Animated
-	lift    *ui.Animated
-	flex    motion.FlexTracker
+	lensW      *ui.Animated
+	bloom      *ui.Animated
+	glass      *ui.Animated
+	lift       *ui.Animated
+	flex       motion.FlexTracker
 
 	initialized bool
 	trackRect   ui.Rect // track bounds relative to tray
@@ -847,9 +850,10 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 	if !cfg.animated {
 		curveAnim = ui.Animation{}
 	}
-	curveMix := ui.AnimateTo(func() float32 {
+	curveTarget := ui.NewMemo(func() float32 {
 		return motion.Bool(cfg.curved())
-	}, curveAnim)
+	})
+	curveMix := ui.AnimateTo(curveTarget.Get, curveAnim)
 	liveScale := func() float32 {
 		return activeScale + (curvedScale-activeScale)*curveMix.Peek()
 	}
@@ -915,7 +919,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 	root.OnHover(hoveredRoot.Set)
 	trayFocused := ui.NewSignal(false)
 
-	quietOpacity := ui.AnimateTo(func() float32 {
+	quietTarget := ui.NewMemo(func() float32 {
 		if cfg.disabled() {
 			return 0.48
 		}
@@ -923,7 +927,8 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			return quietAlpha
 		}
 		return 1
-	}, motion.Color)
+	})
+	quietOpacity := ui.AnimateTo(quietTarget.Get, motion.Color)
 	root.Style(sty.Opacity(quietOpacity.Get))
 
 	// Outer glass tray (no Clip so the scrubbing lifted lens can bloom past top/bottom).
@@ -1129,6 +1134,9 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 	// Resolve whether the active photo's background is bright (for Frameless
 	// arrow contrast adaptation). Falls back to !theme.Dark when Item.Tone is unset.
 	activePhotoLight := func() bool {
+		if cfg.itemsVersion != nil {
+			cfg.itemsVersion()
+		}
 		n := total()
 		cur := active.Get()
 		if item != nil && n > 0 && cur >= 0 && cur < n {
@@ -1554,6 +1562,13 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		tray.Repaint()
 	})
 
+	if cfg.itemsVersion != nil {
+		ui.Watch(ui.NewMemo(cfg.itemsVersion).Get, func(_, _ int) {
+			track.Repaint()
+			tray.Repaint()
+		})
+	}
+
 	// Repaint and re-center smoothly as curveMix animates.
 	ui.Effect(func() {
 		curveMix.Get()
@@ -1648,11 +1663,28 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			}
 
 			rotated := abs32(angleDeg) > 0.05
+			var rotation ui.Matrix
+			if rotated {
+				rotation = ui.Rotation(angleDeg).Around(cx, ty+th/2)
+			}
+			index := -1
+			if cfg.itemOverlay != nil || cfg.chapterStart != nil {
+				bounds := tr
+				if rotated {
+					bounds.W = abs32(rotation.A)*tw + abs32(rotation.C)*th
+					bounds.H = abs32(rotation.B)*tw + abs32(rotation.D)*th
+					bounds.X = cx - bounds.W/2
+					bounds.Y = ty + (th-bounds.H)/2
+				}
+				if !bounds.Intersect(r).Empty() {
+					index = i
+				}
+			}
 			paint := func() {
-				drawThumb(p, tr, m.innerRadius+1.5*activeMix, it, t, cfg, activeMix, isHovered, edgeDim, frameless, curved, rotated, st.badgeCache)
+				drawThumb(p, tr, index, m.innerRadius+1.5*activeMix, it, t, cfg, activeMix, isHovered, edgeDim, frameless, curved, rotated, st.badgeCache)
 			}
 			if rotated {
-				p.Transform(ui.Rotation(angleDeg).Around(cx, ty+th/2), paint)
+				p.Transform(rotation, paint)
 			} else {
 				paint()
 			}
@@ -1789,7 +1821,7 @@ func drawThumbPhotoOnly(p *ui.Painter, r ui.Rect, radius float32, it Item, t the
 	})
 }
 
-func drawThumb(p *ui.Painter, r ui.Rect, radius float32, it Item, t theme.Theme, cfg config, activeMix float32, hovered bool, edgeDim float32, frameless, curved, rotated bool, badgeCache map[string]*ui.TextLayout) {
+func drawThumb(p *ui.Painter, r ui.Rect, index int, radius float32, it Item, t theme.Theme, cfg config, activeMix float32, hovered bool, edgeDim float32, frameless, curved, rotated bool, badgeCache map[string]*ui.TextLayout) {
 	// Active thumbnail smoothly insets into a crisp darkroom mat + luminous
 	// specular ring while keeping the photo pixels 100% untouched.
 	matInset := 2 * activeMix
@@ -1808,6 +1840,10 @@ func drawThumb(p *ui.Painter, r ui.Rect, radius float32, it Item, t theme.Theme,
 	}
 
 	drawThumbPhotoOnly(p, photoRect, photoRad, it, t, cfg)
+
+	if index >= 0 && !photoRect.Empty() {
+		drawDecorations(p, photoRect, photoRad, index, cfg)
+	}
 
 	// Optional compact format badge (e.g. "RAW") on thumbnail without extra DOM nodes.
 	if cfg.showBadges && it.Badge != "" && photoRect.W >= 40 && photoRect.H >= 28 {
@@ -2024,22 +2060,22 @@ func materialsFor(s skin, clear bool, cfg config, t theme.Theme) (tray, lensSeed
 			// Clear optical glass: zero frost so the full-bleed photo refracts
 			// crisply through the curved bezel.
 			return liquid.Material{
-					Style:        liquid.Clear,
-					Tint:         customTint,
-					Refraction:   refraction,
-					Bezel:        bezel,
-					Dispersion:   dispersion,
-					Specular:     true,
-					AdaptiveRim:  true,
-					Interactive:  true,
-					SoftwareLens: swLens,
-				}, liquid.Material{
-					Style:      liquid.Clear,
-					Refraction: 22,
-					Bezel:      12,
-					Specular:   true,
-					Nested:     true,
-				}
+				Style:        liquid.Clear,
+				Tint:         customTint,
+				Refraction:   refraction,
+				Bezel:        bezel,
+				Dispersion:   dispersion,
+				Specular:     true,
+				AdaptiveRim:  true,
+				Interactive:  true,
+				SoftwareLens: swLens,
+			}, liquid.Material{
+				Style:      liquid.Clear,
+				Refraction: 22,
+				Bezel:      12,
+				Specular:   true,
+				Nested:     true,
+			}
 		}
 		refraction, bezel, dispersion, customTint, swLens := resolveOptics(cfg, 20, 14, 0.12)
 		// Frosted Regular liquid glass: 7.33 DIP frost + subtle darkroom tone.
@@ -2051,22 +2087,22 @@ func materialsFor(s skin, clear bool, cfg config, t theme.Theme) (tray, lensSeed
 			tint = customTint
 		}
 		return liquid.Material{
-				Style:        liquid.Regular,
-				Tint:         tint,
-				Refraction:   refraction,
-				Bezel:        bezel,
-				Dispersion:   dispersion,
-				Specular:     true,
-				AdaptiveRim:  true,
-				Interactive:  true,
-				SoftwareLens: swLens,
-			}, liquid.Material{
-				Style:      liquid.Regular,
-				Refraction: 20,
-				Bezel:      12,
-				Specular:   true,
-				Nested:     true,
-			}
+			Style:        liquid.Regular,
+			Tint:         tint,
+			Refraction:   refraction,
+			Bezel:        bezel,
+			Dispersion:   dispersion,
+			Specular:     true,
+			AdaptiveRim:  true,
+			Interactive:  true,
+			SoftwareLens: swLens,
+		}, liquid.Material{
+			Style:      liquid.Regular,
+			Refraction: 20,
+			Bezel:      12,
+			Specular:   true,
+			Nested:     true,
+		}
 	case skinCustom:
 		if cfg.liquidWith != nil {
 			return cfg.liquidWith, face.Liquid{Style: glass.Regular}

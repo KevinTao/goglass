@@ -17,8 +17,6 @@
 package card
 
 import (
-	"time"
-
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -28,6 +26,7 @@ import (
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
 	"github.com/kevintao/goglass/internal/light"
+	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -133,11 +132,23 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 // LiquidWith draws the card's pane with m instead of the glass plugin's, for a
 // material of the caller's: goglass's liquid package, for instance.
 func LiquidWith(m ui.Material) Option {
+	return LiquidWithFunc(func() ui.Material { return m })
+}
+
+// LiquidWithFunc updates the custom material when its signals change, keeping
+// the card's contents, focus and pointer interaction mounted.
+func LiquidWithFunc(read func() ui.Material) Option {
 	return optionFunc(func(c *config) {
 		c.skin = skinCustom
 		c.skinFunc = nil
-		c.liquidWith = m
+		c.liquidWith = read
 	})
+}
+
+// Etching applies an optical glass etching / watermark mask to a Lens card
+// (or a custom liquid.Material card if its Etching field is nil).
+func Etching(e *liquid.Etching) Option {
+	return optionFunc(func(c *config) { c.etching = e })
 }
 
 // Interactive makes the card clickable and keyboard-focusable with a pointer
@@ -293,7 +304,8 @@ type config struct {
 	skin            skin
 	skinFunc        func() theme.Skin
 	policy          face.SurfacePolicy
-	liquidWith      ui.Material
+	liquidWith      func() ui.Material
+	etching         *liquid.Etching
 	feedbackSource  feedback.Source
 	lightEffect     LightEffect
 	lightSet        bool
@@ -356,6 +368,8 @@ func New(opts ...Option) Card {
 			el.OnClick(cfg.onClick)
 		}
 	}
+	lightMode := lightModeFor(cfg.lightEffect)
+	ownsPointer := cfg.interactive || lightMode == light.Pointer
 	var drawEdge, drawFlat bool
 	var mat ui.Material
 	var prevMat ui.Material
@@ -374,14 +388,28 @@ func New(opts ...Option) Card {
 		case skinLiquid:
 			mat = face.Liquid{}
 		case skinLens:
-			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true}.Enhanced()
+			mat = liquid.Material{Style: liquid.Regular, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft, Specular: true, Etching: cfg.etching}.Enhanced()
 		case skinCustom:
 			if cfg.liquidWith != nil {
-				mat = cfg.liquidWith
-				if lens, ok := mat.(liquid.Material); ok && lens.Interactive {
-					mat = lens.WithInteraction()
+				mat = cfg.liquidWith()
+			}
+			// Copy caller-owned lenses so two cards can use the same template.
+			if ptr, ok := mat.(*liquid.Material); ok {
+				mat = nil
+				if ptr != nil {
+					mat = *ptr
 				}
-			} else {
+			}
+			if lens, ok := mat.(liquid.Material); ok {
+				if lens.Etching == nil {
+					lens.Etching = cfg.etching
+				}
+				if lens.Interactive && prevMat == nil {
+					lens = lens.WithInteraction()
+				}
+				mat = lens
+			}
+			if mat == nil {
 				mat = face.Liquid{}
 			}
 		}
@@ -389,7 +417,13 @@ func New(opts ...Option) Card {
 			drawEdge = false
 			mat = liquid.PreserveInteraction(mat, prevMat)
 			prevMat = mat
-			el.Material(mat)
+			if _, lens := mat.(liquid.Material); lens && ownsPointer {
+				// PreserveInteraction already allocated this lens's state. Expose
+				// only PaintMaterial so AttachMaterial cannot replace our listeners.
+				el.Material(struct{ ui.Material }{mat})
+			} else {
+				el.Material(mat)
+			}
 		} else {
 			drawEdge = true
 			prevMat = nil
@@ -409,43 +443,44 @@ func New(opts ...Option) Card {
 	// a press on a control inside it lights that control instead.
 	glowAt := glow.Track(el)
 	var hover, focus float32
-	if cfg.interactive {
-		a := ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-		h := ui.NewAnimated(0, a)
+	lightPtr := func() light.PointerState { return light.PointerState{} }
+	if ownsPointer {
+		// MyGo stores one listener per event. Share it across feedback, the
+		// pointer rim and etching, even when a reactive skin changes.
+		h := ui.NewAnimated(0, motion.Color)
+		var pos light.PointerState
 		el.OnHover(func(over bool) {
-			r := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, cfg.interactive, c.Preferences())
-			if over && r.Hover != feedback.None {
-				h.Set(1)
-			} else {
-				h.Set(0)
+			active := over
+			if cfg.interactive && over {
+				r := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences())
+				active = r.Hover != feedback.None
+			}
+			h.Set(motion.Bool(active))
+			if lm, ok := mat.(liquid.Material); ok && lm.UpdatePointer(pos.X, pos.Y, over) {
+				el.Repaint()
 			}
 		})
-		f := ui.AnimateTo(func() float32 {
-			if el.FocusVisible() {
-				return 1
-			}
-			return 0
-		}, a)
-		ui.Effect(func() { hover, focus = h.Get(), f.Get(); el.Repaint() })
-	}
-	lightMode := lightModeFor(cfg.lightEffect)
-	lightPtr := func() light.PointerState { return light.PointerState{} }
-	if cfg.interactive && (!cfg.lightSet && cfg.animated || lightMode == light.Pointer) {
-		// Share the card's hover fade. OnHover supports only one listener.
-		var pos light.PointerState
 		el.OnPointerMove(func(x, y float32) {
+			pos.X, pos.Y = x, y
+			if lm, ok := mat.(liquid.Material); ok && lm.UpdatePointer(x, y, true) {
+				el.Repaint()
+				return
+			}
 			if lightMode != light.Pointer {
 				prefs := c.Preferences()
-				if !drawEdge || prefs.ReduceMotion || !face.SolidRimEnabled(ui.Untrack(readTheme), prefs) {
+				if !drawEdge || cfg.lightSet || !cfg.animated || prefs.ReduceMotion || !face.SolidRimEnabled(ui.Untrack(readTheme), prefs) {
 					return
 				}
 			}
-			pos.X, pos.Y = x, y
 			el.Repaint()
 		})
-		lightPtr = func() light.PointerState { pos.Strength = hover; return pos }
-	} else if lightMode == light.Pointer {
-		lightPtr = light.Track(el, true)
+		if cfg.interactive {
+			f := ui.AnimateTo(func() float32 { return motion.Bool(el.FocusVisible()) }, motion.Color)
+			ui.Effect(func() { hover, focus = h.Get(), f.Get(); el.Repaint() })
+		} else {
+			ui.Effect(func() { h.Get(); el.Repaint() })
+		}
+		lightPtr = func() light.PointerState { pos.Strength = h.Peek(); return pos }
 	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)

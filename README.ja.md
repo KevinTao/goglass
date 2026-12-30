@@ -7,7 +7,7 @@
 
 **[mygo](https://github.com/egoist/mygo) ネイティブデスクトップアプリ向けの Solid Glass & Liquid Glass UI コンポーネントライブラリ。**
 
-`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 53 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
+`goglass` は、[solid-glass](https://deeplethe.github.io/solid-glass) の質感と Apple スタイルの Liquid Glass 光学屈折を純粋な Go ネイティブ UI にもたらします。**HTML・JavaScript・WebView は一切不要**で、MyGo の GPU ネイティブ描画上で 57 種類のコンポーネント、ライト/ダークのデザイントークン、リアルタイム屈折マテリアル、スプリング物理インタラクションを提供します。
 
 | ライト (Light) | ダーク (Dark) |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## 主な特徴
 
-- **53 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
+- **57 種類のネイティブコンポーネント** — フォーム、ボタン、カード、オーバーレイ、ナビゲーション、テーブル、チャート、ゲージ、リキッドカプセルメーター、タイムバーまで網羅。
 - **3 つの統一グラススタイル** — すべてのコンポーネントで切り替え可能：
   - **Solid（デフォルト）**：上端のスペキュラライン、ヘアライン枠線、柔らかな影を備えたスモークガラスパネル。
   - **Liquid**：`mygo/plugins/glass` によるリアルタイム背景すりガラス表現。
@@ -114,7 +114,7 @@ func main() {
 
 ## インタラクティブ Gallery サンプル
 
-[`examples/gallery`](examples/gallery) に全 53 コンポーネントを一覧できるデモアプリを収録しています：
+[`examples/gallery`](examples/gallery) に全 57 コンポーネントを一覧できるデモアプリを収録しています：
 
 ```bash
 go run ./examples/gallery
@@ -126,6 +126,13 @@ go run ./examples/gallery
 # スキン・背景・表示ページを指定して起動
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
 go run ./examples/gallery -skin lens -backdrop mesh -page Picker
+go run ./examples/gallery -skin lens -backdrop mesh -page "Tag Bar"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Vertical Text"
+go run ./examples/gallery -skin lens -backdrop mesh -page Typography
+go run ./examples/gallery -skin lens -backdrop mesh -page Filmstrip
+go run ./examples/gallery -skin lens -backdrop mesh -page Transitions
+go run ./examples/gallery -skin lens -backdrop mesh -page "Photo Gallery"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Date Picker"
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 任意の画像を背景に使用
@@ -177,6 +184,32 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
+| 折りたたんだタグバー | 展開したタグパネル |
+| --- | --- |
+| ![Tag Bar](docs/tagbar.jpg) | ![Tag Bar Open](docs/tagbar-open.jpg) |
+
+| Vertical Text | Empty |
+| --- | --- |
+| ![Vertical Text](docs/verticaltext.jpg) | ![Empty](docs/empty-illustration.jpg) |
+
+| Time bar | Photo Card |
+| --- | --- |
+| ![Time bar](docs/timebar-seasons.jpg) | ![Photo Card](docs/photocard-favorites.jpg) |
+
+[アルバムのサンプルと API（中国語）](docs/photo-components.zh-CN.md)
+
+| Typography | Filmstrip | Transitions |
+| --- | --- | --- |
+| ![Typography](docs/typography.jpg) | ![Filmstrip](docs/filmstrip-chapters.jpg) | ![Transitions](docs/transitions.jpg) |
+
+[文字スタイル、章の区切りと画面遷移（中国語）](docs/album-tools.zh-CN.md)
+
+| フォトギャラリー | グループ別パレット | 日付ごとの情報 |
+| --- | --- | --- |
+| ![Photo Gallery](docs/photo-gallery.jpg) | ![Picker](docs/picker-grid.jpg) | ![Date Picker](docs/datepicker-meta.jpg) |
+
+[写真・配色・日付の使用例、キーボード操作と性能測定（中国語）](docs/photo-library.zh-CN.md)
+
 ### チャート & データテーブル
 
 | ラインチャート (Line Chart) | バーチャート (Bar Chart) |
@@ -200,14 +233,15 @@ go run ./examples/gallery -shot ./out
 | `components/glasspair` | ガラスの縁を共有する一対のアクションボタン |
 | `components/input` | アイコン、クリアボタン、パスワード切替、バリデーション対応のテキスト入力 |
 | `components/form` | ラベル、説明、エラーを関連付け、最初の無効な項目にフォーカスできるレスポンシブフォーム |
-| `components/datepicker` | 上下限の日付を含む範囲、キーボード操作、タイムゾーン指定に対応した単一日付カレンダー |
+| `components/datepicker` | 上下限を含む日付範囲、キーボード操作、タイムゾーン指定に対応。日ごとに件数、ドット、読み上げ用の説明を追加可能 |
 | `components/textarea` | 行数指定・文字数カウンター・バリデーション対応の複数行入力 |
 | `components/dropdown` | 検索・グループ・区切り線・チェックマーク対応のガラスセレクト |
 | `components/checkbox` | 不確定状態（indeterminate）・説明文・カスタム色対応チェックボックス |
 | `components/radio` | 縦横レイアウト・アニメーション対応ラジオボタングループ |
+| `components/choicecard` | 行のハイライトをドラッグして選択できる単一選択カード。選択肢の更新にも対応 |
 | `components/toggle` | スプリングアニメーション付きガラストグルスイッチ |
 | `components/slider` | ドラッグ時に変形・発光するノブ、目盛り、ツールチップ付きスライダー |
-| `components/picker` | 星評価、カラータグ、独自の表示に対応するドラッグ式のレンズ |
+| `components/picker` | 星評価、ドラッグ式のカラータグ、独自の表示、色名と16進カラーコードを表示できるグループ別パレット |
 | `components/stepper` | ガラスでつながるステッパー。上下限、小数刻み、ボタンと数値表示のカスタマイズに対応 |
 | `components/steps` | 発光ダブルリング・光沢コネクター・追従ガラスコールアウトカード付きマルチステップインジケーター |
 | `components/route` | フロー光アニメーション・レスポンシブ方向切替・中間ホップ折りたたみ対応の汎用ルート／チェーン可視化コンポーネント |
@@ -221,15 +255,17 @@ go run ./examples/gallery -shot ./out
 | `components/navigator` | スプリング幅アニメーションで切り替えるデッキ型モジュールナビゲーター |
 | `components/breadcrumb` | アイコン・カスタム区切り対応のパンくずリスト |
 | `components/pagination` | 自動省略記号付きページネーションバー |
-| `components/filmstrip` | 2,400+ 枚対応の仮想化サムネイルプレビューバー（下部ホイール弧モード、フレームレス適応コントラスト円形ガラス矢印、ドラッグ拡大非球面レンズ搭載） |
+| `components/gallery` | 高さを揃えた可変幅の写真を仮想化して横に表示。中央へのスナップ、右から左の表示、フィルムストリップとの連動に対応 |
+| `components/filmstrip` | 2,400 枚以上の写真を仮想化。直線・曲線表示、矢印、ドラッグ用レンズ、章の区切り、表示中の写真へのマークに対応 |
 | `components/command` | ライブ検索・グループ・ショートカット表示付き `⌘K` コマンドパレット |
-| `components/timebar` | 画面端の日付スクラバー。すりガラスの日付表示と目盛りのカスタマイズ、ドラッグスクロール、自動非表示に対応 |
+| `components/timebar` | 画面端の日付スクラバー。すりガラスの日付表示、ID ごとの目盛りのスタイル、ドラッグスクロール、自動非表示に対応 |
+| `components/tagbar` | 検索、折り返し表示、複数選択、タグ管理に対応したフローティングタグバー |
 
 ### サーフェス・フィードバック・オーバーレイ
 | パッケージ | 説明 |
 | --- | --- |
 | `components/card` | ヘッダー・説明・アクション・本文・フッター構成のガラスカード |
-| `components/photocard` | 同心角丸の暗室マイクロガラス写真カード。スクロール安全な軽量フレーム、ホバーフレーム微光、中立発光選択状態、Clear レンズ角バッジ対応 |
+| `components/photocard` | 同心角丸の暗室マイクロガラス写真カード。スクロール安全な軽量フレーム、ホバーフレーム微光、中立発光選択状態、Clear レンズ角バッジ、お気に入り確定時のフィードバックに対応 |
 | `components/diagnostics` | 公開 IP、所在地、サイト検査、再検査、詳細を個別に配置できるビュー |
 | `components/sitecheck` | サイトの検査結果を表示する二段タイル。ガラス面、状態ドット、結果テキストを個別に組み合わせ可能 |
 | `components/dialog` | モーダルおよび確認アラート用ガラスダイアログ |
@@ -246,7 +282,9 @@ go run ./examples/gallery -shot ./out
 | `components/badge` | ステータスドット・削除ボタン付きセマンティックバッジ |
 | `components/avatar` | 画像/イニシャルアバター、プレゼンスドット、重ね表示グループ |
 | `components/skeleton` | シマー光沢アニメーション付きスケルトンローダー |
-| `components/empty` | アイコン・説明・アクション付き空状態プレースホルダー |
+| `components/sfsymbol` | テーマ色と代替 SVG に対応した Apple のネイティブシンボル |
+| `components/verticaltext` | 書記素単位の省略、英数字のペア表示、読み上げ用の名前に対応した縦書きラベル |
+| `components/empty` | 幅に合わせたイラストまたはアイコン、個別に装飾できる見出しと説明、操作ボタン |
 | `components/separator` | 水平・ラベル付き・垂直のヘアライン区切り線 |
 
 ### 進捗・データ可視化
@@ -265,6 +303,8 @@ go run ./examples/gallery -shot ./out
 | パッケージ | 説明 |
 | --- | --- |
 | `theme` | ライト/ダークのデザイントークン（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
+| `typography` | 9 種類の文字スタイル。テーマ別の指定と要素ごとの上書きに対応 |
+| `transition` | 同じウィンドウ内で反転できる画面遷移、共有写真、フォーカス移動、視差効果の軽減に対応 |
 | `liquid` | 再利用可能な Liquid Glass 光学 `ui.Material`（屈折・ベゼル・スペキュラ・Squircle） |
 
 ---
@@ -288,6 +328,20 @@ picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
 ```
 
 `Rating` は 1 から始まり、解除すると 0 になります。`ColorTag` と `New` は 0 始まりで、解除すると -1 になります。`Clearable(true)` を指定すると再クリックで選択を解除できます。[Gallery の例](examples/gallery/picker.go) と[ダーク表示](docs/picker-dark.jpg)もご覧ください。
+
+## フローティングタグバー
+
+タグバーの高さは 52 DIP の 1 行分です。**All tags** を開いて検索やスクロールをしても、下のコンテンツは動きません。**Combine** で複数選択し、**Apply** で確定します。`selection.Get().Any` が真ならいずれかのタグ、偽ならすべての選択タグに一致する項目を表示します。
+
+```go
+selection := tagbar.NewSelection("mist")
+tagbar.New(selection, []tagbar.Item{
+    {ID: "mist", Name: "Mist", Group: "Light", Count: 4},
+    {ID: "dunes", Name: "Dunes", Group: "Places", Count: 3},
+}, tagbar.Lens(true), tagbar.Rows(4))
+```
+
+リストのシグナルと `tagbar.Management` を渡すと、タグを編集できます。コールバック内でリストを同期的に更新します。`Merge` は残す ID と削除する ID のリストを受け取ります。`UnionCount` はプレビュー用に重複を除いた件数を返します。[Gallery のサンプル](examples/gallery/tagbar_page.go) では写真へのタグ付けと取り消しも試せます。
 
 ---
 
@@ -313,6 +367,20 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	}
 }))
 ```
+
+### ガラスの透かし
+
+Gallery の **Experiments → Glass Etching** で模様を試せます。マスクには `*ui.Bitmap` を再利用します。既定ではアルファ値が高さを表します。不透明なグレースケール画像には `UseLuminance: true` を指定します。
+
+```go
+card.New(card.Lens(true), card.Etching(&liquid.Etching{
+    Mask: mask, Mode: liquid.EtchingEtched,
+    Placement: liquid.EtchingBottom, Opacity: 0.08,
+    FollowLight: true,
+}), card.Title("Album"))
+```
+
+この例は陰刻です。平面の透かしには `EtchingWatermark`、浮き彫りには `EtchingEmbossed` を使います。`card.LiquidWithFunc` でシグナルを読むと、カードの内容を維持したまま `liquid.Material` を更新できます。高コントラスト、透明度の低減、高速ソフトウェア描画ではマスクを省略します。ソフトウェアでの撮影には `SoftwareLens: true` を指定します。
 
 ### ガラス面の共有
 
@@ -379,7 +447,7 @@ Dropdown、Command、Progress、Capsule は `Highlight(mode)`、Listbox は `Sel
 
 ```text
 goglass/
-├── components/         # 53 種類のネイティブ UI コンポーネント
+├── components/         # 57 種類のネイティブ UI コンポーネント
 ├── examples/
 │   └── gallery/        # 全コンポーネント収録のインタラクティブギャラリー
 ├── theme/              # ライト & ダーク デザイントークン

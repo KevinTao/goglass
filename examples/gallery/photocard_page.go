@@ -316,6 +316,7 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 			}))
 		})
 
+	section(c, app.note(), "Favorite feedback", "Click a heart or press Space to compare the four presets.", app.favoriteExamples)
 	section(c, app.note(), "Edge Lighting (internal/light)",
 		"Composable perimeter lighting effects: adaptive Specular Fresnel rim, Pointer edge reveal, Glow, Sweep, and Iridescent.", func() {
 			app.card(c, card.Content(func() {

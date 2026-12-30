@@ -108,8 +108,8 @@ func (d filmstripDemo) frameAt(i int) filmstripFrame {
 func (app *demo) filmstripPage(c *ui.Context) {
 	fs := app.filmstrip
 
-	section(c, app.note(), "Darkroom Lightbox Filmstrip (2,400 Virtualized Photos)",
-		"Single outer Liquid Glass tray refracting the full-bleed photo canvas behind it; Tier 0 virtualized thumbnails with darkroom focus rim and lifted aspheric scrubbing lens.", func() {
+	section(c, app.note(), "2,400 photos",
+		"ChapterStart marks each group of four. ItemOverlay adds a gold dot to picks.", func() {
 			app.card(c, card.Content(func() {
 				ui.Column().Style(sty.Gap(14)).Children(func() {
 					// Control bar
@@ -119,7 +119,7 @@ func (app *demo) filmstripPage(c *ui.Context) {
 								toggle.New(sig, append(app.switchOptions(), toggle.SM, toggle.Label(title))...)
 								ui.Column().Style(sty.Gap(1)).Children(func() {
 									ui.Text(title).Style(sty.FontSize(12.5), sty.FontWeight(500), sty.SingleLine(true))
-									ui.Text(desc).Style(sty.FontSize(10.5), sty.TextColor(func() sty.Color { return theme.Resolve(c).MutedText }), sty.SingleLine(true))
+									ui.Text(desc).Style(sty.FontSize(10.5), sty.TextColor(sty.Palette.TextMuted), sty.SingleLine(true))
 								})
 							})
 						}
@@ -188,6 +188,7 @@ func (app *demo) filmstripPage(c *ui.Context) {
 										}
 									},
 									filmstrip.Skin(app.themeSkin),
+									filmstrip.Name("Lightbox photos"),
 									filmstrip.Surface(theme.SurfaceGlass),
 									sz,
 									filmstrip.Curved(fs.curved),
@@ -195,6 +196,14 @@ func (app *demo) filmstripPage(c *ui.Context) {
 									filmstrip.ClearGlass(fs.clearGlass),
 									filmstrip.ScrubLens(fs.scrubLens),
 									filmstrip.AutoHide(fs.autoHide),
+									filmstrip.ChapterStart(func(i int) bool { return i%4 == 0 }),
+									filmstrip.ItemOverlay(func(p *ui.Painter, r ui.Rect, i int) {
+										if i%3 == 1 {
+											dot := ui.Rect{X: r.X + r.W - 13, Y: r.Y + 5, W: 8, H: 8}
+											p.Fill(dot, sty.RGB(255, 207, 88), 4)
+											p.Border(dot, sty.RGB(50, 30, 12).Alpha(.65), 1, 4)
+										}
+									}),
 									filmstrip.Header(func() {
 										isLight := func() bool {
 											c := fs.frameAt(fs.active.Get()).tone

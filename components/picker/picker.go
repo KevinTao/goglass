@@ -1,4 +1,4 @@
-// Package picker is a single-choice row with a transient glass lens. New,
+// Package picker provides a single-choice row and an opt-in color grid. New,
 // Rating and ColorTag write committed changes back to the supplied signal.
 // Hover and pointer tracking only preview a value.
 //
@@ -91,11 +91,13 @@ type option func(*config)
 func (f option) apply(c *config) { f(c) }
 
 type config struct {
+	gridOptions
 	size       Size
 	width      float32
 	name       string
 	variant    func() VariantMode
 	content    func(Item)
+	contentSet bool
 	cumulative bool
 	format     func(int) string
 	disabled   func() bool
@@ -114,14 +116,18 @@ func Variant[V theme.HighlightValue](v V) Option {
 }
 
 // Content builds each item's non-interactive contents once. The picker owns
-// hit testing, focus, keyboard activation, selection and the lens.
-func Content(build func(Item)) Option { return option(func(c *config) { c.content = build }) }
+// hit testing, focus, keyboard activation, selection and the lens. In a
+// ColorTag grid Content replaces the swatch and uses an outer selection ring.
+// The grid has no lifted lens. Active follows the committed selection.
+func Content(build func(Item)) Option {
+	return option(func(c *config) { c.content = build; c.contentSet = true })
+}
 
 // ItemWidth reserves a wider hit target and lens for longer labels or custom
 // content. Widths below the selected size's minimum are ignored.
 func ItemWidth(width float32) Option { return option(func(c *config) { c.width = width }) }
 
-// ValueText formats the Glass readout using the same values as OnChange,
+// ValueText formats the Glass strip or grid readout using the same values as OnChange,
 // including the empty value. The widest label determines the reserved width.
 func ValueText(fn func(int) string) Option { return option(func(c *config) { c.format = fn }) }
 
@@ -170,7 +176,7 @@ func Lens[V ui.BoolValue](v V) Option {
 // LiquidWith supplies a custom Glass tray material.
 func LiquidWith(m ui.Material) Option { return option(func(c *config) { c.material = m }) }
 
-// Picker is a mounted row of choices.
+// Picker is a mounted row or grid of choices.
 type Picker struct{ ui.Element }
 
 // New binds a picker to a zero-based index (-1 for none). Items default to
@@ -192,6 +198,13 @@ func build(selected *ui.Signal[int], labels []string, base int, cfg config, opts
 	}
 	if selected == nil {
 		selected = ui.NewSignal(base - 1)
+	}
+	if cfg.columns != nil && cfg.colors != nil {
+		return colorGrid(selected, cfg)
+	}
+	if cfg.colors != nil && !cfg.contentSet {
+		palette := cfg.colors()
+		cfg.content = func(item Item) { swatch(item, palette[item.Index].Color) }
 	}
 	labels = slices.Clone(labels)
 	if cfg.format == nil {

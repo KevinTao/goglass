@@ -266,6 +266,10 @@ type Material struct {
 	// Circular forces standard circular corner arcs instead of continuous
 	// squircle corners.
 	Circular bool
+	// Etching optionally engraves, embosses, or watermarks a mask into the glass
+	// surface in the full lens pass. High contrast, reduced transparency and
+	// the fast software fallback omit the mask.
+	Etching *Etching
 
 	// hover, press and lift are the eased state of an interactive or raised pane.
 	hover, press, lift        float32
@@ -273,7 +277,33 @@ type Material struct {
 	blur                      float32
 	blurSet                   bool
 	fade                      float32 // amount of this pass faded out during a glass handoff
+	pointerX, pointerY        float32
+	pointerStrength           float32
+	pointerOverride           bool
 	interaction               *interaction
+}
+
+// WithPointer sets an explicit local pointer position (in DIPs) and strength in
+// [0, 1] for etching reveal and lighting, useful for snapshots and tests.
+func (m Material) WithPointer(x, y, strength float32) Material {
+	m.pointerX, m.pointerY = x, y
+	m.pointerStrength = min(max(strength, 0), 1)
+	m.pointerOverride = true
+	return m
+}
+
+// UpdatePointer forwards local pointer coordinates and hover state to a
+// material when the hosting element owns OnHover/OnPointerMove. It reports
+// whether the element needs repainting.
+func (m Material) UpdatePointer(x, y float32, over bool) bool {
+	if !m.tracksEtching() || m.interaction == nil {
+		return false
+	}
+	if over {
+		m.interaction.ptrX, m.interaction.ptrY = x, y
+	}
+	m.interaction.ptrOver = over
+	return true
 }
 
 // WithLiftGeometry sets the fully raised bezel width and refraction distance
@@ -299,7 +329,13 @@ func (m Material) smoothing() float32 {
 
 // Each attached material owns its animation independently, even if the
 // application uses the same Material value in multiple places.
-type interaction struct{ press, hover spring }
+type interaction struct {
+	press, hover spring
+	ptrVis       spring
+	ptrX, ptrY   float32
+	ptrOver      bool
+	ptrBound     bool
+}
 type spring struct {
 	value, velocity, target float32
 	lastTime                time.Time
@@ -352,10 +388,27 @@ func (s *spring) sample(p *ui.Painter, on bool, spec ui.SpringOptions) float32 {
 	return s.value
 }
 
+func (m Material) needsInteraction() bool {
+	return m.Interactive || m.tracksEtching()
+}
+
 // AttachMaterial allocates motion for this surface when MyGo mounts it.
 func (m Material) AttachMaterial(el ui.Element) ui.Material {
-	if m.Interactive && m.interaction == nil {
+	if m.needsInteraction() && m.interaction == nil {
 		m.interaction = new(interaction)
+	}
+	if m.tracksEtching() && !m.interaction.ptrBound {
+		st := m.interaction
+		st.ptrBound = true
+		el.OnHover(func(over bool) {
+			st.ptrOver = over
+			el.Repaint()
+		})
+		el.OnPointerMove(func(x, y float32) {
+			st.ptrX, st.ptrY = x, y
+			st.ptrOver = true
+			el.Repaint()
+		})
 	}
 	return m
 }
@@ -376,7 +429,7 @@ func PreserveInteraction(next, prev ui.Material) ui.Material {
 	prevState := interactionOf(prev)
 	switch m := next.(type) {
 	case Material:
-		if !m.Interactive {
+		if !m.needsInteraction() {
 			return next
 		}
 		if prevState != nil {
@@ -386,7 +439,7 @@ func PreserveInteraction(next, prev ui.Material) ui.Material {
 		}
 		return m
 	case *Material:
-		if m == nil || !m.Interactive {
+		if m == nil || !m.needsInteraction() {
 			return next
 		}
 		cp := *m
@@ -413,6 +466,11 @@ func interactionOf(m ui.Material) *interaction {
 }
 
 func (m Material) pose(p *ui.Painter) Material {
+	if m.tracksEtching() && m.interaction != nil {
+		m.pointerX = m.interaction.ptrX
+		m.pointerY = m.interaction.ptrY
+		m.pointerStrength = m.interaction.ptrVis.sample(p, m.interaction.ptrOver, ui.SpringOptions{Duration: 220 * time.Millisecond})
+	}
 	if !m.Interactive {
 		return m
 	}
@@ -498,7 +556,6 @@ func (m Material) GlowBox(p *ui.Painter, box ui.Rect, radius float32) (ui.Rect, 
 	if !m.Interactive {
 		return box, radius
 	}
-	m = m.pose(p)
 	radii := [4]float32{radius, radius, radius, radius}
 	m = m.pose(p)
 	box, radii = m.grown(box, radii)
@@ -552,7 +609,11 @@ func (m Material) paintLens(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	values.Vec2(lensLight, opt.LightX, opt.LightY)
 	values.Vec4(lensTint, opt.tint[0], opt.tint[1], opt.tint[2], opt.tint[3])
 	values.Float(lensTintBody, opt.tone.Body)
-	lensShader.Draw(p, box, shader.Options{BackdropBlur: opt.Blur, Values: values})
+	var images [4]*ui.Bitmap
+	if m.Etching != nil && m.Etching.Mask != nil && !p.Preferences().HighContrast {
+		images[0] = m.setEtching(values, th, box)
+	}
+	lensShader.Draw(p, box, shader.Options{BackdropBlur: opt.Blur, Values: values, Images: images})
 }
 
 // paintSoftware skips the full lens shader. The aspheric profile uses
@@ -787,7 +848,45 @@ var Shade float
 var Light vec2
 var Tint vec4
 var TintBody float
+var EtchMode float    // disabled, watermark, engraved, embossed
+var EtchUV vec4       // origin in DIPs, inverse extent
+var EtchChannel vec4  // premultiplied RGBA weights
+var EtchParams vec4   // opacity, depth, roughness, refraction
+var EtchLight vec4    // specular, light direction, fade
+var EtchPlace vec4    // placement, reveal, follow light, dark theme
+var EtchPointer vec4  // local position, strength, Gaussian falloff
+var EtchColor vec4
 ` + kageAspheric + corner.KageShapeField + kageBaseRim + optics.KageToneFuncs + `
+
+func etchMaskAt(u vec2) float {
+	if u.x < 0 || u.x > 1 || u.y < 0 || u.y > 1 {
+		return 0
+	}
+	return dot(image0Sample(u * image0Size()), EtchChannel)
+}
+
+func etchFalloff(u, size vec2, t float) float {
+	// Skip the entire five-sample relief outside a small anchored motif.
+	if u.x < 0 || u.x > 1 || u.y < 0 || u.y > 1 {
+		return 0
+	}
+	place := EtchPlace.x
+	fade := EtchLight.w
+	if place == 4 {
+		shortSide := min(size.x, size.y)
+		band := shortSide * (0.16 + 0.24*(1-fade))
+		return 1 - smoothstep(shortSide*0.04, max(band, 8), t)
+	}
+	if fade > 0.001 {
+		if place == 1 {
+			return smoothstep(0, fade*0.7, u.y)
+		}
+		if place == 2 {
+			return smoothstep(0, fade*0.35, min(u.x, 1-u.y))
+		}
+	}
+	return 1
+}
 
 func bezelEdge(depth, mode float) float {
 	if mode > 1.5 {
@@ -846,6 +945,41 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		slope := 0.23*shoulder + 0.77*max(edge, 0)
 		qBase += n*(OpticalGap*slope)
 	}
+	var etchH float
+	var etchGrad vec2
+	var etchVis float
+	var etchPtrBoost float
+	var etchLightDir vec2
+	if EtchMode > 0.5 {
+		u := (pos-EtchUV.xy)*EtchUV.zw
+		etchLightDir = EtchLight.yz
+		var proximity float
+		if EtchPointer.z > 0.001 {
+			toPtr := EtchPointer.xy - pos
+			dist2 := dot(toPtr, toPtr)
+			proximity = exp(-dist2*EtchPointer.w) * EtchPointer.z
+			etchPtrBoost = proximity * EtchPlace.z
+			if EtchMode > 1.5 && dist2 > 1 && etchPtrBoost > 0.001 {
+				dir := mix(etchLightDir, normalize(toPtr), etchPtrBoost*0.85)
+				etchLightDir = dir / max(length(dir), 0.001)
+			}
+		}
+		// Fade the whole relief together, including displacement and shadows.
+		etchVis = mix(1+etchPtrBoost*0.7, proximity, EtchPlace.y) * EtchColor.a * etchFalloff(u, size, t)
+		if etchVis > 0.001 {
+			etchH = dot(image0Sample(u * image0Size()), EtchChannel)
+			if EtchMode > 1.5 && (EtchLight.x > 0 || EtchParams.w > 0) {
+				stepUV := EtchUV.zw * max(1.0/pixelScale(), 0.75)
+				dx := vec2(stepUV.x, 0)
+				dy := vec2(0, stepUV.y)
+				etchGrad = vec2(etchMaskAt(u+dx)-etchMaskAt(u-dx), etchMaskAt(u+dy)-etchMaskAt(u-dy)) * EtchParams.y
+				if EtchMode > 2.5 {
+					etchGrad = -etchGrad
+				}
+				qBase += etchGrad * (EtchParams.w * etchVis)
+			}
+		}
+	}
 	var sample vec4
 	var c vec3
 	if t < Bezel {
@@ -857,12 +991,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		if Dispersion > 0.001 {
 			// 5-band spectral chromatic dispersion in the curved bezel:
 			// wavelengths fan out along the bezel normal (Red -> Amber -> Green ->
-			// Cyan -> Blue) proportionally to refraction displacement so curved
-			// edges produce vivid rainbow prism fringing while uniform backdrops
-			// and the flat interior remain completely neutral.
+			// Cyan -> Blue) proportionally to refraction displacement and grazing
+			// rim curvature so curved edges produce vivid prism fringing while
+			// uniform backdrops and the flat interior remain completely neutral.
 			// For aspheric Snell-law refraction, blue (higher n) bends more than
 			// red (lower n), so chroma flips sign to match physical dispersion.
-			chroma := min(abs(disp)*0.28, 3.2) * Dispersion
+			rimFocus := 0.72 + 0.52*(1-depth)*(1-depth)
+			chroma := min(abs(disp)*0.34*rimFocus, 4.2) * Dispersion
 			if aspheric {
 				chroma = -chroma
 			}
@@ -878,16 +1013,16 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			c3 := s3.rgb / max(s3.a, 0.000001)
 			c4 := s4.rgb / max(s4.a, 0.000001)
 			c = vec3(
-				c0.r*0.55+c1.r*0.45,
-				c1.g*0.25+c2.g*0.50+c3.g*0.25,
-				c3.b*0.45+c4.b*0.55,
+				c0.r*0.58+c1.r*0.42,
+				c1.g*0.24+c2.g*0.52+c3.g*0.24,
+				c3.b*0.42+c4.b*0.58,
 			)
 			// Amplify spectral saturation only where refracted wavelengths diverge,
 			// keeping flat backgrounds completely achromatic.
 			spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
 			if spread > 0.001 {
 				lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
-				boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+				boost := 1.0 + 0.55*Dispersion*clamp(spread*1.35, 0, 1)
 				c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
 			}
 		} else {
@@ -912,6 +1047,25 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
 		tinted := Tint.rgb * (TintBody + (1-TintBody)*l)
 		c = mix(c, tinted, Tint.a)
+	}
+	if etchVis > 0.001 {
+		op := EtchParams.x * etchVis
+		isDark := EtchPlace.w
+		if EtchMode < 1.5 {
+			// Watermark: flat ultra-subtle translucent motif.
+			c = mix(c, EtchColor.rgb, clamp(etchH*op, 0, 1))
+		} else {
+			// Etched / Embossed: localized frosted scatter + directional bevel highlight & shadow.
+			frost := etchH * EtchParams.z * (0.22*etchVis + op*1.6)
+			c = mix(c, mix(c, EtchColor.rgb, mix(0.45, 0.72, isDark)), clamp(frost, 0, 0.36))
+			ndotl := dot(etchGrad, etchLightDir)
+			hiCol := mix(vec3(1), EtchColor.rgb, isDark*0.45)
+			hi := max(ndotl, 0) * EtchLight.x * (mix(0.55, 0.35, isDark)*etchVis + op*3.6) * (1 + etchPtrBoost*1.4)
+			sh := max(-ndotl, 0) * EtchLight.x * (mix(0.36, 0.22, isDark)*etchVis + op*mix(2.6, 2.0, isDark))
+			c = c * (1 - clamp(sh, 0, mix(0.38, 0.30, isDark)))
+			c = mix(c, EtchColor.rgb, clamp(etchH*op*mix(0.38, 0.42, isDark), 0, 0.42))
+			c = mix(c, hiCol, clamp(hi, 0, 0.62))
+		}
 	}
 	// Specular rim lighting: razor-sharp 1-device-pixel outer rim with optional
 	// tight Fresnel bevel sheen and smooth backdrop-adaptive contact contrast.
@@ -982,4 +1136,12 @@ var (
 	lensLight         = lensShader.Uniform("Light")
 	lensTint          = lensShader.Uniform("Tint")
 	lensTintBody      = lensShader.Uniform("TintBody")
+	lensEtchUV        = lensShader.Uniform("EtchUV")
+	lensEtchChannel   = lensShader.Uniform("EtchChannel")
+	lensEtchMode      = lensShader.Uniform("EtchMode")
+	lensEtchParams    = lensShader.Uniform("EtchParams")
+	lensEtchLight     = lensShader.Uniform("EtchLight")
+	lensEtchPlace     = lensShader.Uniform("EtchPlace")
+	lensEtchPointer   = lensShader.Uniform("EtchPointer")
+	lensEtchColor     = lensShader.Uniform("EtchColor")
 )

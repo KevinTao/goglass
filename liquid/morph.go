@@ -52,6 +52,17 @@ type Morph struct {
 	// NeckBias moves the narrowest part of the bridge toward From (0..1).
 	// At 0 the bridge pinches at the middle of the gap.
 	NeckBias float32
+	// AnchorPull elastically bows From toward To along the pull axis (in DIPs),
+	// peaking at the bridge attachment and decaying smoothly toward From's ends
+	// so elongated buttons visibly flex toward the emerging popup and recoil
+	// back to rest once the liquid bridge snaps. Negative values represent
+	// slight elastic undershoot during recovery.
+	AnchorPull float32
+	// BackdropClipAlong, when non-zero, marks this pass as the front half of a
+	// split morph starting at this distance along Direction from From's facing
+	// edge. Backdrop reads are clamped past the blur bleed of the already-painted
+	// anchor half so no horizontal seam appears along the split line.
+	BackdropClipAlong float32
 	// AnchorAlpha scales the visibility of the From lobe (0..1). Ignored when
 	// ExcludeAnchor is true.
 	AnchorAlpha float32
@@ -82,7 +93,8 @@ func (m Morph) Paint(p *ui.Painter) {
 
 	merge := max(m.Merge, 0)
 	anchorAlpha := clamp01(m.AnchorAlpha)
-	hasFrom := m.From.W > 0 && m.From.H > 0 && (merge > 0.25 || (!m.ExcludeAnchor && anchorAlpha > 0.01) || (m.ExcludeAnchor && rectsOverlap(m.From, m.To)))
+	hasPull := abs(m.AnchorPull) > 0.05 && !m.ExcludeAnchor && anchorAlpha > 0.01
+	hasFrom := m.From.W > 0 && m.From.H > 0 && (merge > 0.25 || hasPull || (!m.ExcludeAnchor && anchorAlpha > 0.01) || (m.ExcludeAnchor && rectsOverlap(m.From, m.To)))
 
 	// When fully separated (no bridge and no overlap with From), delegate to
 	// the standard single-pane Material so resting frames have zero extra cost.
@@ -106,7 +118,9 @@ type Pane struct {
 	Tint  sty.Color
 }
 
-// PaintTrio joins three horizontally ordered panes in one backdrop pass.
+// PaintTrio joins three panes in one backdrop pass. Localized necks require
+// horizontal order. With groupBlend, panes can move freely in two dimensions.
+// The two outer panes can also join, using the smaller of the two radii.
 // Each outer pane forms a Morph with the shared center, with independent
 // merge radii in DIPs. Elliptical ends stay round under drag deformation.
 func PaintTrio(p *ui.Painter, mat Material, panes [3]Pane, merge [2]float32, ellipse, groupBlend bool) {
@@ -134,6 +148,20 @@ func PaintTrio(p *ui.Painter, mat Material, panes [3]Pane, merge [2]float32, ell
 	left.paintShader(p, left.bridgeLayout(left.Merge), left.Merge, 1, &right)
 }
 
+// When the two blend regions are well clear of the center split we can
+// evaluate just one end per pixel. As panes converge or move off-axis,
+// transition from the horizontal tint ramp to distance-field weights.
+func trioBlend(a, b, c ui.Rect, radius float32) float32 {
+	mid := b.X + b.W/2
+	clearance := min(mid-a.X-a.W, c.X-mid)
+	band := max(1, radius)
+	overlap := 1 - clearance/band
+	cy := b.Y + b.H/2
+	offset := max(abs(a.Y+a.H/2-cy), abs(c.Y+c.H/2-cy)) / max(1, b.H)
+	t := clamp01(max(overlap, (offset-.2)/.3))
+	return t * t * (3 - 2*t)
+}
+
 func rectsOverlap(a, b ui.Rect) bool {
 	return a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y
 }
@@ -143,7 +171,7 @@ func (m Morph) unionBounds(merge float32) ui.Rect {
 	y0 := min(m.From.Y, m.To.Y)
 	x1 := max(m.From.X+m.From.W, m.To.X+m.To.W)
 	y1 := max(m.From.Y+m.From.H, m.To.Y+m.To.H)
-	pad := min(merge*0.35, 36) + 6
+	pad := min(merge*0.35, 36) + abs(m.AnchorPull) + 6
 	return ui.Rect{
 		X: x0 - pad,
 		Y: y0 - pad,
@@ -191,6 +219,9 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 
 	values := morphShader.NewValues()
 	if right != nil {
+		if m.GroupBlend {
+			values.Float(morphTrioBlend, trioBlend(m.From, m.To, right.From, max(merge, right.Merge)))
+		}
 		b := right.bridgeLayout(right.Merge)
 		rr := fitRadii(right.From, right.FromRadii)
 		start, end := b.tintRange()
@@ -209,10 +240,18 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 	values.Float(morphMerge, merge)
 	values.Vec2(morphAttach, bridge.center.X-union.X, bridge.center.Y-union.Y)
 	values.Vec2(morphDirection, bridge.direction.X, bridge.direction.Y)
+	values.Vec2(morphPullAxis, bridge.pullAxis.X, bridge.pullAxis.Y)
+	values.Float(morphAnchorPull, m.AnchorPull)
+	values.Vec2(morphFaceSize, bridge.faceSpan, bridge.faceDepth)
+	backdropFloor := float32(-1e9)
+	if m.BackdropClipAlong > 0 {
+		backdropFloor = m.BackdropClipAlong + max(opt.Blur*1.6, 12)
+	}
+	values.Float(morphBackdropFloor, backdropFloor)
 	values.Float(morphGroups, boolFloat(m.GroupBlend))
 	values.Float(morphSpanInv, 1/bridge.span)
 	values.Float(morphDepthFadeInv, 1/bridge.depth)
-	values.Float(morphGap, max(0, bridge.gap))
+	values.Float(morphGap, max(0, bridge.pullGap))
 	values.Vec2(morphRootCenter, bridge.root.center.X-union.X, bridge.root.center.Y-union.Y)
 	values.Vec3(morphRootAxes, bridge.root.halfWidth, bridge.root.reach, bridge.root.inset)
 	values.Float(morphNeckBias, bridge.bias)
@@ -249,11 +288,13 @@ func (m Morph) paintShader(p *ui.Painter, bridge bridgeLayout, merge, anchorAlph
 // bridgeLayout describes the facing edge in window coordinates. Restricting
 // blending in this frame makes a single neck even between long, flat edges.
 type bridgeLayout struct {
-	center, direction ui.Point
-	span, depth       float32
-	gap, toInset      float32
-	bias              float32
-	root              bridgeRoot
+	center, direction, pullAxis ui.Point
+	span, depth                 float32
+	faceSpan, faceDepth         float32
+	gap, pullGap, anchorPull    float32
+	toInset                     float32
+	bias                        float32
+	root                        bridgeRoot
 }
 
 type bridgeRoot struct {
@@ -286,9 +327,10 @@ func (m Morph) bridgeLayout(merge float32) bridgeLayout {
 		sign = -1
 	}
 	aShort, bShort := min(a.W, a.H), min(b.W, b.H)
-	inset := bShort * 0.24
+	inset := min(b.W*0.30, bShort*0.24)
 	cross := min(max(a.X+a.W/2, b.X+inset), b.X+b.W-inset)
-	cross = min(max(cross, a.X+aShort*0.12), a.X+a.W-aShort*0.12)
+	margin := min(a.W*0.25, aShort*0.12)
+	cross = min(max(cross, a.X+margin), a.X+a.W-margin)
 	fromFace := a.Y + a.H*(1+sign)/2
 	toFace := b.Y + b.H*(1-sign)/2
 	gap := sign * (toFace - fromFace)
@@ -315,13 +357,42 @@ func (m Morph) bridgeLayout(merge float32) bridgeLayout {
 		flank := max(first, second) * (1 + corner.Squircle*m.Material.smoothing())
 		shoulder = min(a.H/2, flank) * spread
 	}
+	// Tilt the pull axis toward the emerging panel's center when off-center
+	// (e.g. BottomStart, TopEnd, RightStart) so oblique bridges and elastic
+	// button deformation align naturally with the actual separation vector.
+	toCenterX, toCenterY := b.X+b.W/2, b.Y+b.H/2
+	pullAlong := sign * (toCenterY - fromFace)
+	pullAcross := toCenterX - cross
+	pullAxis := ui.Point{Y: sign}
+	effectiveGap := max(0, gap-max(0, m.AnchorPull))
+	pullGap := effectiveGap
+	if pullAlong > 2 && abs(pullAcross) > 0.5 {
+		tiltWeight := clamp01((pullAlong - 2) / 16)
+		tiltWeight = tiltWeight * tiltWeight * (3 - 2*tiltWeight)
+		slope := clamp01(abs(pullAcross)/max(pullAlong, 1)/0.55) * 0.55 * tiltWeight
+		if pullAcross < 0 {
+			slope = -slope
+		}
+		invLen := 1 / float32(math.Hypot(float64(slope), 1))
+		pullAxis = ui.Point{X: slope * invLen, Y: sign * invLen}
+	}
+	// Use a wider C1-smooth span that scales cleanly with the facing edge
+	// while keeping localized necks crisp on elongated buttons.
+	faceSpan := max(1, a.W)
+	faceDepth := max(1, a.H)
+	bridgeSpan := max(1, min(faceSpan*0.53, max(aShort*1.02, faceSpan*0.30), b.W*0.58))
 	layout := bridgeLayout{
 		center:    ui.Point{X: cross, Y: fromFace},
 		direction: ui.Point{Y: sign},
-		span:      max(1, min(a.W*0.53, aShort*0.94, b.W*0.58)),
+		pullAxis:  pullAxis,
+		span:      bridgeSpan,
 		depth:     max(1, aShort*0.42),
-		gap:       gap,
-		toInset:   inset,
+		faceSpan:   faceSpan,
+		faceDepth:  faceDepth,
+		gap:        gap,
+		pullGap:    pullGap,
+		anchorPull: max(0, m.AnchorPull),
+		toInset:    inset,
 		bias:      clamp01(m.NeckBias),
 		root: bridgeRoot{
 			center:    ui.Point{X: a.X + a.W/2, Y: fromFace - sign*shoulder},
@@ -333,6 +404,7 @@ func (m Morph) bridgeLayout(merge float32) bridgeLayout {
 	if horizontal {
 		layout.center.X, layout.center.Y = layout.center.Y, layout.center.X
 		layout.direction = ui.Point{X: sign}
+		layout.pullAxis = ui.Point{X: pullAxis.Y, Y: pullAxis.X}
 		layout.root.center.X, layout.root.center.Y = layout.root.center.Y, layout.root.center.X
 	}
 	return layout
@@ -341,7 +413,12 @@ func (m Morph) bridgeLayout(merge float32) bridgeLayout {
 func abs(v float32) float32 { return max(v, -v) }
 
 func (b bridgeLayout) tintRange() (float32, float32) {
-	return -b.depth * 1.25, max(0, b.gap) + b.depth*0.70
+	// Keep the anchor, its elastically bowed facing edge, and the root of the
+	// liquid bridge in FromTint, transitioning smoothly into the popup's tint
+	// as the bridge enters the popup body.
+	start := b.anchorPull + max(0, b.pullGap)*0.25
+	end := max(b.gap, start) + b.depth*1.35
+	return start, end
 }
 
 // paintSoftware approximates the same local neck with vector curves. Clip
@@ -351,7 +428,16 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 	bounds := m.unionBounds(merge)
 	paint := func() {
 		profiles := b.neckProfiles(merge)
-		hasRoot := b.root.reach > 0.001 && b.root.halfWidth > 0.001
+		root := b.root
+		if root.reach <= 0.001 && m.AnchorPull > 0.05 {
+			root = bridgeRoot{
+				center:    b.center,
+				halfWidth: max(b.faceSpan*0.42, 12),
+				reach:     m.AnchorPull,
+				inset:     min(b.faceDepth*0.35, m.AnchorPull),
+			}
+		}
+		hasRoot := root.reach > 0.001 && root.halfWidth > 0.001
 		if len(profiles) == 0 && !hasRoot && !includeAnchor {
 			m.Material.paintSoftware(p, m.To, m.ToRadii)
 			return
@@ -367,7 +453,7 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 			b.trace(&neckRim, profile, false)
 		}
 		if hasRoot {
-			b.root.trace(contour, b.direction)
+			root.trace(contour, b.direction)
 		}
 		p.ClipPath(contour, func() {
 			if m.Material.Style == Regular {
@@ -383,10 +469,10 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 		paneRim := func(box ui.Rect, radii [4]float32) {
 			m.Material.softwareRim(p, box, radii)
 		}
-		var root, outsideRoot ui.Path
+		var rootPath, outsideRoot ui.Path
 		if hasRoot {
-			b.root.trace(&root, b.direction)
-			b.root.trace(&outsideRoot, b.direction)
+			root.trace(&rootPath, b.direction)
+			root.trace(&outsideRoot, b.direction)
 			outsideRect(&outsideRoot, bounds)
 		}
 		withoutRoot := func(paint func()) {
@@ -405,7 +491,7 @@ func (m Morph) paintSoftware(p *ui.Painter, b bridgeLayout, merge float32, inclu
 			})
 			if hasRoot {
 				p.ClipPath(outsidePane, func() {
-					p.ClipPath(&outsideNeck, func() { p.StrokePath(&root, width, ink) })
+					p.ClipPath(&outsideNeck, func() { p.StrokePath(&rootPath, width, ink) })
 				})
 			}
 		}
@@ -547,7 +633,7 @@ func (b bridgeLayout) neckProfiles(merge float32) [][]neckSample {
 		t := 2 * u * (1 - u)
 		return z + b.gap*b.bias*t*t
 	}
-	mouth := span * root(1-b.gap/merge)
+	mouth := span * root(1-root(b.gap/merge))
 	sampleRange := func(start, end float32) []neckSample {
 		const steps = 12
 		samples := make([]neckSample, 0, steps+7)
@@ -566,7 +652,7 @@ func (b bridgeLayout) neckProfiles(merge float32) [][]neckSample {
 			z := start + (end-start)*t*t*(3-2*t)
 			warped := warp(z)
 			required := b.gap + 2*root(warped*(b.gap-warped))
-			width := span * root(1-required/merge)
+			width := span * root(1-root(required/merge))
 			if (i == 0 && start > 0) || (i == steps && end < b.gap) {
 				width = 0
 			}
@@ -611,9 +697,13 @@ func (b bridgeLayout) neckProfiles(merge float32) [][]neckSample {
 }
 
 func (b bridgeLayout) trace(path *ui.Path, samples []neckSample, close bool) {
+	dir := b.pullAxis
+	if dir == (ui.Point{}) {
+		dir = b.direction
+	}
 	point := func(sample neckSample, sign float32) (float32, float32) {
-		return b.center.X + b.direction.Y*sample.width*sign + b.direction.X*sample.along,
-			b.center.Y - b.direction.X*sample.width*sign + b.direction.Y*sample.along
+		return b.center.X + dir.Y*sample.width*sign + dir.X*sample.along,
+			b.center.Y - dir.X*sample.width*sign + dir.Y*sample.along
 	}
 	path.MoveTo(point(samples[0], 1))
 	for _, sample := range samples[1:] {
@@ -657,6 +747,7 @@ func clamp01(v float32) float32 {
 // hairline specular rim lighting.
 var morphShader = shader.MustCompile(`package main
 
+var TrioBlend float
 var RectC vec4
 var RadiiC vec4
 var RightTint vec4
@@ -671,6 +762,10 @@ var RadiiB vec4
 var Merge float
 var Attach vec2
 var Direction vec2
+var PullAxis vec2
+var AnchorPull float
+var FaceSize vec2
+var BackdropFloor float
 var SpanInv float
 var DepthFadeInv float
 var Gap float
@@ -726,6 +821,45 @@ func ellipseField(rel, halfSize vec2) vec3 {
 	return vec3(n, (level-1)*level/magnitude)
 }
 
+func endField(pos vec2, rect, radii vec4) vec3 {
+	halfSize := rect.zw * 0.5
+	rel := pos - (rect.xy + halfSize)
+	if FromEllipse > 0.5 {
+		return ellipseField(rel, halfSize)
+	}
+	return shapeField(rel, halfSize, radii, Smoothing, Bezel)
+}
+
+// Return the combined normal, signed distance and first pane's weight.
+// A zero radius keeps a hard union even inside a three-way overlap.
+func groupField(a,b vec3, radius float) vec4 {
+	k := radius * clamp(0.5*(1-dot(a.xy,b.xy)),0,1)
+	if k <= 0.001 {
+		if a.z <= b.z { return vec4(a,1) }
+		return vec4(b,0)
+	}
+	s := clamp(0.5+0.5*(b.z-a.z)/k,0,1)
+	d := mix(b.z,a.z,s)-k*s*(1-s)
+	n := mix(b.xy,a.xy,s)
+	l := length(n)
+	if l > 0.0001 {
+		n = n/l
+	} else {
+		n = vec2(0,-1)
+	}
+	return vec4(n,d,s)
+}
+
+func safeBackdrop(p, attach, dir vec2) vec4 {
+	if BackdropFloor > -1e8 {
+		a := dot(p-attach, dir)
+		if a < BackdropFloor {
+			p += dir * (BackdropFloor - a)
+		}
+	}
+	return backdropSample(p)
+}
+
 func Fragment(dst vec4, pos vec2) vec4 {
 	rectA := RectA
 	radiiA := RadiiA
@@ -739,8 +873,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// Both halves evaluate the same center field. Select the facing end
 	// before computing distance and refraction, so no glass is sampled twice.
 	if RectC.z > 0 && pos.x > RectB.x + RectB.z*0.5 {
-		rectA = RectC
-		radiiA = RadiiC
+		if TrioBlend <= 0 {
+			rectA = RectC
+			radiiA = RadiiC
+		}
 		fromTint = RightTint
 		tintRange = RightTintRange
 		attach = RightAttach
@@ -749,14 +885,48 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		spanInv = RightBridge.y
 		depthFadeInv = RightBridge.z
 	}
-	halfA := rectA.zw * 0.5
 	halfB := RectB.zw * 0.5
-	relA := pos - (rectA.xy + halfA)
+	pullAxis := PullAxis
+	if length(pullAxis) < 0.001 {
+		pullAxis = direction
+	}
 	var fA vec3
-	if FromEllipse > 0.5 {
-		fA = ellipseField(relA, halfA)
+	if abs(AnchorPull) > 0.001 && RectC.z <= 0 {
+		// Elastic liquid-glass button deformation distilled from 2D surface-tension
+		// simulation: the facing edge bows smoothly toward PullAxis with a Gaussian
+		// bell centered at the attachment point, while the back edge flexes
+		// sympathetically (25%) and the ends stay grounded.
+		faceAcross := vec2(direction.y, -direction.x)
+		centerA := rectA.xy + rectA.zw*0.5
+		sigma := max(FaceSize.x*0.36, 12.0)
+		u := dot(pos-attach, faceAcross) / sigma
+		bell := exp(-0.5 * u * u)
+		dbellDu := -(u / sigma) * bell
+
+		depth := max(FaceSize.y, 1.0)
+		t := clamp(dot(pos-centerA, direction)/depth+0.5, 0.0, 1.0)
+		faceW := 0.25 + 0.75*t*t*(3.0-2.0*t)
+		dfaceWDv := float(0)
+		if t > 0.0 && t < 1.0 {
+			dfaceWDv = 0.75 * 6.0 * t * (1.0 - t) / depth
+		}
+
+		g := AnchorPull * bell * faceW
+		gradG := AnchorPull * (dbellDu*faceW*faceAcross + bell*dfaceWDv*direction)
+		slim := 1.0 + 0.004*max(AnchorPull, 0.0)
+		warpDir := pullAxis
+		if AnchorPull < 0 {
+			warpDir = direction
+		}
+		relA := pos - centerA
+		warpedPos := pos - warpDir*g + faceAcross*(dot(relA, faceAcross)*(slim-1.0))
+
+		rawA := endField(warpedPos, rectA, radiiA)
+		nWarp := rawA.xy - dot(rawA.xy, warpDir)*gradG + (slim-1.0)*dot(rawA.xy, faceAcross)*faceAcross
+		nLen := max(length(nWarp), 0.25)
+		fA = vec3(nWarp/nLen, rawA.z/nLen)
 	} else {
-		fA = shapeField(relA, halfA, radiiA, Smoothing, Bezel)
+		fA = endField(pos, rectA, radiiA)
 	}
 	fB := shapeField(pos-(RectB.xy+halfB), halfB, RadiiB, Smoothing, Bezel)
 	dA := fA.z
@@ -766,36 +936,31 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	var d float
 	var s float
 	var n vec2
+	edgeGradient := float(1)
+	outerWeight := float(1)
 	if Groups > 0.5 {
-		// Liquidum's GlassGroup union: the smooth-minimum width follows only
-		// how directly the two outward normals face; no bridge window.
-		facing := clamp(0.5*(1-dot(fA.xy, fB.xy)), 0, 1)
-		k := merge * facing
-		if k > 0.001 {
-			h := clamp((k-abs(dA-dB))/k, 0, 1)
-			d = min(dA, dB) - h*h*k*0.25
-			s = clamp(0.5+0.5*(dB-dA)/k, 0.0, 1.0)
-			n = mix(fB.xy, fA.xy, s)
-			l := length(n)
-			if l > 0.0001 {
-				n = n / l
-			} else {
-				n = vec2(0, -1)
-			}
-		} else {
-			if dA <= dB {
-				d, s, n = dA, 1.0, fA.xy
-			} else {
-				d, s, n = dB, 0.0, fB.xy
-			}
+		if TrioBlend > 0 {
+			// Fuse the two ends first. The center then sees one field, so
+			// moving an end across the centerline never clips its surface.
+			fC := endField(pos, RectC, RadiiC)
+			ends := groupField(fA,fC,min(Merge,RightBridge.x))
+			fA = ends.xyz
+			outerWeight = ends.w
+			merge = mix(RightBridge.x,Merge,outerWeight)
 		}
+		field := groupField(fA,fB,merge)
+		n,d,s = field.xy,field.z,field.w
 	} else {
 		// Same-facing edges stay flat. Across the join, the local blend
-		// falls off toward each shoulder and behind the anchor's pull edge.
-		across := vec2(direction.y, -direction.x)
+		// uses a C1-continuous quartic window aligned with the actual pull
+		// vector so elongated and oblique bridges transition without kinks,
+		// while depthFade and NeckBias stay perpendicular to the facing edge
+		// so oblique pulls never notch the anchor's shoulder.
+		across := vec2(pullAxis.y, -pullAxis.x)
 		x := dot(pos-attach, across) * spanInv
 		y := clamp(1+along*depthFadeInv, 0, 1)
-		crossFade := max(1-x*x, 0)
+		cx := clamp(1-x*x, 0, 1)
+		crossFade := cx * cx
 		depthFade := y*y*(3-2*y)
 		facing := clamp((1-dot(fA.xy, fB.xy))/0.8, 0, 1)
 		k := merge * facing * crossFade * depthFade
@@ -812,10 +977,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			d = mix(dB-shift, dA+shift, s) - k*s*(1.0-s)
 			// The spatial blend contributes to the curved rim normal. At the
 			// waist, the two facing normals can cancel each other out.
-			dk := merge*facing*(-2*x*spanInv*depthFade*across +
+			dk := merge*facing*(-4*x*cx*spanInv*depthFade*across +
 				crossFade*6*y*(1-y)*depthFadeInv*direction)
 			n = mix(fB.xy, fA.xy, s) - s*(1-s)*dk + (2*s-1)*slope*direction
 			l := length(n)
+			// The blended field flattens between opposing normals.
+			// Keep the antialiasing band narrow as the neck pinches off.
+			edgeGradient = clamp(l,0.2,1)
 			if l > 0.0001 {
 				n = n / l
 			} else {
@@ -832,6 +1000,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		// A broad meniscus pulls away from the trigger before the narrow
 		// bridge takes over. Its maximum width occurs at the corner tangent.
 		if RootAxes.x > 0.001 && RootAxes.y > 0.001 {
+			rootAcross := vec2(direction.y, -direction.x)
 			rootAlong := dot(pos-RootCenter, direction)
 			axialRadius := RootAxes.y
 			axialSign := float(1)
@@ -841,17 +1010,17 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			}
 			u := clamp(abs(rootAlong)/axialRadius, 0, 1)
 			rootWidth := RootAxes.x * (1-u*u*(3-2*u))
-			rootX := dot(pos-RootCenter, across)
+			rootX := dot(pos-RootCenter, rootAcross)
 			slope := 6*RootAxes.x*u*(1-u)*axialSign/axialRadius
 			normalLength := sqrt(1+slope*slope)
 			rootD := (abs(rootX)-rootWidth)/normalLength
-			rootNormal := (sign(rootX)*across+slope*direction)/normalLength
+			rootNormal := (sign(rootX)*rootAcross+slope*direction)/normalLength
 			// Keep antialiasing within the trigger's width when the root is
 			// only a fraction of a DIP deep and its side slope is very steep.
 			side := abs(rootX) - RootAxes.x
 			if side > rootD {
 				rootD = side
-				rootNormal = sign(rootX)*across
+				rootNormal = sign(rootX)*rootAcross
 			}
 			cap := abs(rootAlong) - axialRadius
 			if cap > rootD {
@@ -865,12 +1034,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 				d = mix(d, rootD, weight) - blend*weight*(1-weight)
 				n = mix(n, rootNormal, weight)
 				n = n / max(length(n), 0.0001)
+				edgeGradient = mix(edgeGradient,1.0,weight)
 				s *= 1-weight
 			}
 		}
 	}
 
-	alpha := clamp(0.5-d*pixelScale(), 0, 1)
+	alpha := clamp(0.5-d*pixelScale()/edgeGradient, 0, 1)
 	if ExcludeAnchor > 0.5 {
 		// Never cover or blur the trigger button itself: clip cleanly along
 		// the button's outer boundary (dA = 0) while preserving the full
@@ -895,15 +1065,40 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	px := t * pixelScale()
 
 	var sample vec4
+	var c vec3
 	if Dispersion > 0.001 && t < Bezel {
-		sR := backdropSample(pos + off*(1.0+Dispersion))
-		sG := backdropSample(pos + off)
-		sB := backdropSample(pos + off*(1.0-Dispersion))
-		sample = vec4(sR.r, sG.g, sB.b, sG.a)
+		// 5-band spectral chromatic dispersion along the curved bezel and
+		// concave liquid meniscus (s*(1-s) peaks at the bridge waist).
+		rimFocus := 0.72 + 0.52*(1-depth)*(1-depth)
+		neckBoost := 1.0 + 0.45*(4*s*(1-s))
+		dispMag := Refraction * edge
+		chroma := min(abs(dispMag)*0.34*rimFocus*neckBoost, 4.2) * Dispersion
+		s0 := safeBackdrop(pos-n*(dispMag+chroma), attach, direction)
+		s1 := safeBackdrop(pos-n*(dispMag+chroma*0.5), attach, direction)
+		s2 := safeBackdrop(pos-n*dispMag, attach, direction)
+		s3 := safeBackdrop(pos-n*(dispMag-chroma*0.5), attach, direction)
+		s4 := safeBackdrop(pos-n*(dispMag-chroma), attach, direction)
+		sample = s2
+		c0 := s0.rgb / max(s0.a, 0.000001)
+		c1 := s1.rgb / max(s1.a, 0.000001)
+		c2 := s2.rgb / max(s2.a, 0.000001)
+		c3 := s3.rgb / max(s3.a, 0.000001)
+		c4 := s4.rgb / max(s4.a, 0.000001)
+		c = vec3(
+			c0.r*0.58+c1.r*0.42,
+			c1.g*0.24+c2.g*0.52+c3.g*0.24,
+			c3.b*0.42+c4.b*0.58,
+		)
+		spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
+		if spread > 0.001 {
+			lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
+			boost := 1.0 + 0.55*Dispersion*neckBoost*clamp(spread*1.35, 0, 1)
+			c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
+		}
 	} else {
-		sample = backdropSample(pos + off)
+		sample = safeBackdrop(pos+off, attach, direction)
+		c = sample.rgb / max(sample.a, 0.000001)
 	}
-	c := sample.rgb / max(sample.a, 0.000001)
 	if Clear > 0.5 {
 		c = vec3(clearTone(c.r), clearTone(c.g), clearTone(c.b))
 	} else {
@@ -913,9 +1108,16 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	tintMix := smoothStep(tintRange.x, tintRange.y, along)
 	tintAlpha := mix(fromTint.a, Tint.a, tintMix)
+	tintRGB := mix(fromTint.rgb*fromTint.a, Tint.rgb*Tint.a, tintMix)
+	if TrioBlend > 0 {
+		outerAlpha := mix(RightTint.a,FromTint.a,outerWeight)
+		outerRGB := mix(RightTint.rgb*RightTint.a,FromTint.rgb*FromTint.a,outerWeight)
+		tintAlpha = mix(tintAlpha,mix(Tint.a,outerAlpha,s),TrioBlend)
+		tintRGB = mix(tintRGB,mix(Tint.rgb*Tint.a,outerRGB,s),TrioBlend)
+	}
 	if tintAlpha > 0 {
 		l := dot(c, vec3(0.2126, 0.7152, 0.0722))
-		tint := mix(fromTint.rgb*fromTint.a, Tint.rgb*Tint.a, tintMix) / tintAlpha
+		tint := tintRGB/tintAlpha
 		tinted := tint * (TintBody + (1-TintBody)*l)
 		c = mix(c, tinted, tintAlpha)
 	}
@@ -930,6 +1132,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 var (
+	morphTrioBlend      = morphShader.Uniform("TrioBlend")
 	morphRectC          = morphShader.Uniform("RectC")
 	morphRadiiC         = morphShader.Uniform("RadiiC")
 	morphRightTint      = morphShader.Uniform("RightTint")
@@ -945,6 +1148,10 @@ var (
 	morphMerge         = morphShader.Uniform("Merge")
 	morphAttach        = morphShader.Uniform("Attach")
 	morphDirection     = morphShader.Uniform("Direction")
+	morphPullAxis      = morphShader.Uniform("PullAxis")
+	morphAnchorPull    = morphShader.Uniform("AnchorPull")
+	morphFaceSize      = morphShader.Uniform("FaceSize")
+	morphBackdropFloor = morphShader.Uniform("BackdropFloor")
 	morphGroups        = morphShader.Uniform("Groups")
 	morphSpanInv       = morphShader.Uniform("SpanInv")
 	morphDepthFadeInv  = morphShader.Uniform("DepthFadeInv")

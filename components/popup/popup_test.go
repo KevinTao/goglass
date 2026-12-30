@@ -12,6 +12,54 @@ import (
 	"github.com/kevintao/goglass/theme"
 )
 
+func TestMatchWidthAndLiveSkin(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode popup.Option
+	}{
+		{"liquid", popup.LiquidMorph()},
+		{"ios", popup.IOSMorph()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open := ui.NewSignal(false)
+			skin := ui.NewSignal(theme.SkinSolid)
+			mounts := 0
+			var panel *popup.Popup
+			var anchor ui.Element
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
+					btn := button.New("Open", button.Glass, button.OnClick(func() { open.Set(true) }))
+					anchor = btn.Element.Style(sty.Width(sty.Fill))
+					panel = popup.New(btn, open, func() {
+						mounts++
+						ui.Text("Contents")
+					}, tc.mode, popup.MatchWidth(), popup.Skin(skin))
+				})
+			}, 600, 360)
+			defer tt.Close()
+			tt.Frame()
+			if err := tt.Click("Open"); err != nil {
+				t.Fatal(err)
+			}
+			// Measure the resting button, without its hover transform.
+			tt.MoveTo(ui.Point{X: 1, Y: 1})
+			for _, w := range []int{600, 320} {
+				tt.Advance(time.Second)
+				if got, want := panel.LayoutBounds().W, anchor.LayoutBounds().W; got != want || want != float32(w-40) {
+					t.Fatalf("panel width %v, anchor %v at %d", got, want, w)
+				}
+				if w == 600 {
+					skin.Set(theme.SkinLens)
+					tt.Resize(320, 360)
+				}
+			}
+			if mounts != 1 {
+				t.Fatalf("mounted content %d times", mounts)
+			}
+		})
+	}
+}
+
 func TestOpenDismissAndRetract(t *testing.T) {
 	open := ui.NewSignal(false)
 	dismissedCount := 0
@@ -276,7 +324,7 @@ func TestAttachedSurfaceStretchesAndRestoresTrigger(t *testing.T) {
 			const center, edge = left + width/2, top + height
 			progress := ui.NewSignal(float64(0))
 			open := ui.NewSignal(true)
-			tt := ui.NewTester(func() {
+			tt := ui.NewTesterWith(func() {
 				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(18, 18, 22))).Children(func() {
 					btn := button.New("Tools", button.Primary, button.MD)
 					btn.Style(sty.Position(sty.Absolute), sty.Left(left), sty.Top(top), sty.Width(width))
@@ -287,7 +335,7 @@ func TestAttachedSurfaceStretchesAndRestoresTrigger(t *testing.T) {
 					// belongs to the overlay above it.
 					ui.Box().Style(sty.Position(sty.Absolute), sty.Left(center-9), sty.Top(edge+23), sty.Width(18), sty.Height(12), sty.Background(sty.RGB(240, 20, 20)))
 				})
-			}, 330, 260)
+			}, 330, 260, ui.TesterOptions{Dark: true})
 			original := tt.Image()
 			label, ok := tt.Find("Tools")
 			if !ok {

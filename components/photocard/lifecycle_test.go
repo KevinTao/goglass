@@ -82,3 +82,62 @@ func TestLifecycleDynamicGridAndReorder(t *testing.T) {
 		t.Fatalf("repopulated grid missing items: %v", tt.Texts())
 	}
 }
+
+func TestFavoriteCommitLifetime(t *testing.T) {
+	id := ui.NewSignal("A")
+	active, disabled, mounted := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(true)
+	var pending photocard.FavoriteCommit
+	tt := ui.NewTester(func() {
+		ui.Show(mounted.Get, func() {
+			photocard.New(nil, photocard.FavoriteID(id), photocard.Favorite(active), photocard.Disabled(disabled),
+				photocard.FavoriteFeedback(photocard.Stamp),
+				photocard.OnFavorite(func(bool) { t.Fatal("superseded handler") }),
+				photocard.OnFavoriteRequest(func(next bool, commit photocard.FavoriteCommit) {
+					if !next {
+						t.Fatal("unexpected request")
+					}
+					pending = commit
+				})).Style(sty.Width(160))
+		})
+	}, 200, 200)
+	defer tt.Close()
+	request := func() photocard.FavoriteCommit {
+		t.Helper()
+		pending = nil
+		tt.Frame()
+		if err := tt.Click("Favorite photo"); err != nil || pending == nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+	stale := func(commit photocard.FavoriteCommit) {
+		t.Helper()
+		if commit(func() { t.Fatal("stale write") }) {
+			t.Fatal("stale commit accepted")
+		}
+	}
+	first := request()
+	second := request()
+	stale(first)
+	if !second(func() { active.Set(true) }) || !active.Peek() {
+		t.Fatal("current confirmation rejected")
+	}
+	stale(second)
+	active.Set(false)
+	for _, invalidate := range []func(){
+		func() { id.Set("B") },
+		func() { active.Set(true); tt.Frame(); active.Set(false) },
+		func() { disabled.Set(true); tt.Frame(); disabled.Set(false) },
+		func() { mounted.Set(false); tt.Frame(); mounted.Set(true) },
+	} {
+		commit := request()
+		invalidate()
+		tt.Frame()
+		stale(commit)
+	}
+	reject := request()
+	if reject(nil) {
+		t.Fatal("rejection applied")
+	}
+	stale(reject)
+}

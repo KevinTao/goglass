@@ -82,7 +82,13 @@ func Closable(closable bool) Option {
 
 // Width sets an explicit width for the popup panel in DIPs (260 by default).
 func Width(dips float32) Option {
-	return optionFunc(func(cfg *config) { cfg.width = dips })
+	return optionFunc(func(cfg *config) { cfg.width, cfg.matchWidth = dips, false })
+}
+
+// MatchWidth keeps the panel as wide as its anchor, including after a resize.
+// The last of MatchWidth and Width takes precedence.
+func MatchWidth() Option {
+	return optionFunc(func(cfg *config) { cfg.width, cfg.matchWidth = 0, true })
 }
 
 // Padding sets the panel's inner padding in DIPs (16 by default).
@@ -146,6 +152,7 @@ func OnDismiss(fn func()) Option {
 // optics (the default).
 func Lens(lens bool) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = nil
 		if lens {
 			cfg.skin = skinLens
 		} else {
@@ -158,6 +165,7 @@ func Lens(lens bool) Option {
 // backdrops.
 func Liquid(liq bool) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = nil
 		if liq {
 			cfg.skin = skinLiquid
 		} else {
@@ -171,14 +179,37 @@ func Liquid(liq bool) Option {
 func Solid(solid bool) Option {
 	return optionFunc(func(cfg *config) {
 		if solid {
+			cfg.skinFunc = nil
 			cfg.skin = skinSolid
 		}
 	})
 }
 
+// Skin selects a built-in material without remounting the open panel.
+// SkinDefault uses the popup's default lens finish.
+func Skin[V theme.SkinValue](v V) Option {
+	read := values.Skin(v)
+	return optionFunc(func(cfg *config) { cfg.skin = skinLens; cfg.skinFunc = read })
+}
+
+func (cfg config) resolveSkin() morph.Skin {
+	if cfg.skinFunc == nil {
+		return cfg.skin
+	}
+	switch cfg.skinFunc() {
+	case theme.SkinSolid:
+		return skinSolid
+	case theme.SkinLiquid:
+		return skinLiquid
+	default:
+		return skinLens
+	}
+}
+
 // LiquidWith draws the popup with a caller-provided liquid.Material.
 func LiquidWith(m liquid.Material) Option {
 	return optionFunc(func(cfg *config) {
+		cfg.skinFunc = nil
 		cfg.skin = skinCustom
 		cfg.customMat = m
 	})
@@ -324,7 +355,7 @@ const (
 	iosMode
 )
 
-// LiquidMorph selects the default spring-driven liquid bridge.
+// LiquidMorph joins the trigger and panel with one spring-driven liquid bridge.
 func LiquidMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = liquidMode }) }
 
 // DropMorph pulls a rounded drop from the trigger and pinches the neck
@@ -348,6 +379,7 @@ type config struct {
 	footer         func()
 	closable       bool
 	width          float32
+	matchWidth     bool
 	padding        float32
 	gap            float32
 	merge          float32
@@ -357,6 +389,7 @@ type config struct {
 	placement      Placement
 	onDismiss      func()
 	skin           morph.Skin
+	skinFunc       func() theme.Skin
 	customMat      liquid.Material
 	softwareLens   bool
 	openDuration   time.Duration
@@ -580,6 +613,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 	}, func() {
 		mountPanel(c, readTheme, anchor, open, content, cfg, pop, func(canvas, panel ui.Element) {
 			type morphInputs struct {
+				skin        morph.Skin
 				t           theme.Theme
 				channels    popupMotion
 				fromRadius  float32
@@ -593,6 +627,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 				c.Size().Get()
 				panel.AttachedPlacement()
 				return morphInputs{
+					skin:        cfg.resolveSkin(),
 					t:           t,
 					channels:    channelsNow(),
 					fromRadius:  anchor.cornerRadius(t.ControlRadius),
@@ -600,6 +635,8 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 					reduceTrans: c.Preferences().ReduceTransparency,
 				}
 			}, func(in, _ morphInputs) {
+				cfg := cfg
+				cfg.skin = in.skin
 				t := in.t
 				targetRadius := cfg.panelRadius(t)
 				channels := in.channels
@@ -607,9 +644,6 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 				tint := in.tint
 				anchorLayout := anchor.Element.LayoutBounds()
 				circularAnchor := anchorLayout.W > 0 && anchorLayout.H > 0 && math.Abs(float64(anchorLayout.W-anchorLayout.H)) <= .5 && 2*fromRadius >= max(anchorLayout.W, anchorLayout.H)-.5
-				if anchor.ReplaceSurface != nil {
-					anchor.ReplaceSurface(nil)
-				}
 				panel.Style(sty.Translate(0, 0), sty.ClipInset(sty.Inset{}))
 				mat := materialFor(cfg, t)
 				pinchOff := (cfg.pinchStart + cfg.pinchEnd) / 2
@@ -625,6 +659,14 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 				contentFits := channels.size == 1 && channels.travel == 1
 				anchorNow := rectOf(anchor.Element)
 				targetNow := panel.LayoutBounds()
+				if cfg.hasManual {
+					// The absolute preview moves one layout pass after it is
+					// measured. A paused timeline won't tick again to pick up
+					// that position, so use the same placement as mountPanel.
+					size := ui.Size{Width: targetNow.W, Height: targetNow.H}
+					loc := previewPosition(anchorLayout, size, c.Size().Peek(), cfg, c.Direction() == ui.RightToLeft)
+					targetNow.X, targetNow.Y = loc.X, loc.Y
+				}
 				if anchorNow.W > 0 && anchorNow.H > 0 && targetNow.W > 0 && targetNow.H > 0 {
 					frame := morphGeometry(anchorNow, targetNow, targetRadius, cfg, channels, replaceFace)
 					curRect := frame.rect
@@ -653,24 +695,24 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 						contentAlpha = 1
 						contentFits = true
 					}
-					if replaceFace && frame.merge > 0.25 {
+					if replaceFace && (frame.merge > 0.25 || frame.stretch > 0.05 || frame.stretch < -0.05) {
 						sharedSurface = liquid.Morph{
 							Material:    mat,
-							From:        frame.stretchedAnchor(anchorNow),
-							FromRadii:   frame.anchorRadii(fromRadius),
+							From:        anchorNow,
+							FromRadii:   corner.Uniform(fromRadius),
 							FromEllipse: circularAnchor,
 							FromTint:    &tint,
 							To:          curRect,
 							ToRadii:     corner.Uniform(frame.radius),
 							Direction:   frame.direction,
 							Merge:       frame.merge,
-							RootSpread:  frame.rootSpread,
 							NeckBias:    frame.neckBias,
+							AnchorPull:  frame.stretch,
 							AnchorAlpha: 1,
 							Dispersion:  cfg.dispersion,
 							GroupBlend:  cfg.groupBlend,
 						}
-						anchorClip, frontClip := splitAtTrigger(anchorNow, curRect, frame.direction)
+						anchorClip, frontClip := splitAtTriggerOffset(anchorNow, curRect, frame.direction, max(0, frame.stretch))
 						overlayClip = frontClip
 						// Clip one contour at the original trigger edge. Its rear
 						// half is under the label, and its front half is in the
@@ -694,10 +736,16 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 							}
 							surface.ToRadii = corner.Uniform(frame.radius * scale)
 							surface.Merge *= scale
+							surface.AnchorPull *= scale
 							p.Clip(toLocal(anchorClip), 0, func() { surface.Paint(p) })
 							paintedAt = p.Now()
 						})
 					}
+				}
+				// Replacing a live painter in place keeps a GlassPair anchor
+				// disconnected. Clearing it every frame restarts both springs.
+				if anchor.ReplaceSurface != nil && sharedSurface.Merge == 0 && sharedSurface.AnchorPull == 0 {
+					anchor.ReplaceSurface(nil)
 				}
 				inert := !cfg.hasManual && (!open.Get() || !contentFits)
 				panel.Style(sty.Opacity(contentAlpha)).IgnoreInput(inert).AccessHidden(inert)
@@ -710,7 +758,9 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 						return
 					}
 					if overlayClip.W > 0 && paintedAt.Equal(p.Now()) {
-						p.Clip(overlayClip, 0, func() { sharedSurface.Paint(p) })
+						front := sharedSurface
+						front.BackdropClipAlong = max(0, sharedSurface.AnchorPull) + 0.01
+						p.Clip(overlayClip, 0, func() { front.Paint(p) })
 						return
 					}
 					frame := morphGeometry(anchorRect, targetRect, targetRadius, cfg, channels, false)
@@ -747,6 +797,7 @@ func newPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content func(
 						From:          anchorRect,
 						FromRadii:     corner.Uniform(fromRadius),
 						FromEllipse:   circularAnchor,
+						FromTint:      &tint,
 						To:            curRect,
 						ToRadii:       corner.Uniform(curR),
 						Direction:     frame.direction,
@@ -823,10 +874,13 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 					fadeTrigger(1)
 				}
 				if cfg.mode == iosMode && anchor.Element.Valid() {
-					anchor.Element.Style(sty.Opacity(1), sty.ClipInset(sty.Inset{})).Blur(0)
+					// A zero Inset is an unset style attribute and leaves the last
+					// animated clip in place. Zero percent explicitly spans the anchor.
+					anchor.Element.Style(sty.Opacity(1), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
 				}
 			})
 			type timedInputs struct {
+				skin       morph.Skin
 				t          theme.Theme
 				v          morph.Transition
 				opened     bool
@@ -840,6 +894,7 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				c.Size().Get()
 				panel.AttachedPlacement()
 				in := timedInputs{
+					skin:       cfg.resolveSkin(),
 					t:          t,
 					v:          sample.Get(),
 					opened:     open.Get(),
@@ -853,6 +908,7 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				t := in.t
 				v := in.v
 				curCfg := cfg
+				curCfg.skin = in.skin
 				curCfg.radius = cfg.panelRadius(t)
 				curAnchor := anchor
 				curAnchor.CornerRadius = in.fromRadius
@@ -890,7 +946,7 @@ func mountPanel(c *ui.Context, readTheme func() theme.Theme, anchor Anchor, open
 	ui.Overlay(func() {
 		canvas = ui.Box().Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Right(0), sty.Bottom(0)).IgnoreInput(true)
 	})
-	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: cfg.gap}
+	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: cfg.gap, MatchWidth: cfg.matchWidth}
 	switch cfg.placement {
 	case TopStart, TopCenter, TopEnd:
 		place.Side = ui.SideTop
@@ -933,6 +989,8 @@ func mountPanel(c *ui.Context, readTheme func() theme.Theme, anchor Anchor, open
 		)
 		if cfg.width > 0 {
 			panel.Style(sty.Width(cfg.width))
+		} else if cfg.matchWidth && cfg.hasManual {
+			panel.Style(sty.Width(func() float32 { return trigger.Size().Get().Width }))
 		}
 		if cfg.title != "" {
 			panel.Label(cfg.title)
@@ -1081,16 +1139,20 @@ func rectOf(el ui.Element) ui.Rect {
 }
 
 func splitAtTrigger(anchor, target ui.Rect, direction ui.Point) (back, front ui.Rect) {
+	return splitAtTriggerOffset(anchor, target, direction, 0)
+}
+
+func splitAtTriggerOffset(anchor, target ui.Rect, direction ui.Point, pull float32) (back, front ui.Rect) {
 	const padding = 48 // Room for the bridge and its refracted edge.
 	x0, y0 := min(anchor.X, target.X)-padding, min(anchor.Y, target.Y)-padding
 	x1 := max(anchor.X+anchor.W, target.X+target.W) + padding
 	y1 := max(anchor.Y+anchor.H, target.Y+target.H) + padding
 	if direction.X != 0 {
-		edge := anchor.X + anchor.W*(1+direction.X)/2
+		edge := anchor.X + anchor.W*(1+direction.X)/2 + direction.X*pull
 		back = ui.Rect{X: x0, Y: y0, W: edge - x0, H: y1 - y0}
 		front = ui.Rect{X: edge, Y: y0, W: x1 - edge, H: y1 - y0}
 	} else {
-		edge := anchor.Y + anchor.H*(1+direction.Y)/2
+		edge := anchor.Y + anchor.H*(1+direction.Y)/2 + direction.Y*pull
 		back = ui.Rect{X: x0, Y: y0, W: x1 - x0, H: edge - y0}
 		front = ui.Rect{X: x0, Y: edge, W: x1 - x0, H: y1 - edge}
 	}
@@ -1212,22 +1274,54 @@ func morphGeometry(anchor, target ui.Rect, radius float32, cfg config, channels 
 	if stretchAnchor {
 		restGap := max(0, sign*(targetFace-anchorFace))
 		pull := max(0, sign*(face-anchorFace)+length)
-		recoil := 1 - smoothstep(pinchOff, cfg.pinchEnd, phase)
-		frame.stretch = min(anchorShort*0.26, max(2, restGap*0.36), pull*0.30) * grow * recoil
+		maxPull := min(anchorShort*0.28, max(5, restGap*0.45), 11.5)
+		pullGain := smoothstep(0, max(12, restGap+anchorShort*0.4), pull)
+		if phase <= pinchOff {
+			// Bow the button toward the emerging drop while the bridge holds tension,
+			// easing slightly as the waist thins before snap.
+			tension := grow * pullGain * (1 - 0.30*smoothstep(cfg.pinchStart, pinchOff, phase))
+			frame.stretch = maxPull * tension
+		} else {
+			// After pinch-off, snap the deformed button back to its resting shape
+			// with a subtle underdamped elastic recoil.
+			u := motion.Clamp01((phase - pinchOff) / (cfg.pinchEnd - pinchOff))
+			release := 0.70 * maxPull * grow * pullGain
+			recoil := (1 - u) * (1 - u) * float32(math.Cos(1.20*math.Pi*float64(u)))
+			frame.stretch = max(-0.8, release*recoil)
+		}
 	}
-	gap := max(0, sign*(face-anchorFace)-frame.stretch)
-	// The drop initially pulls from the whole facing edge. Let that edge
-	// release toward the center before the neck starts to pinch.
-	frame.rootSpread = channels.root * (1 - smoothstep(pinchOff*0.50, pinchOff*0.85, phase))
+	gap := max(0, sign*(face-anchorFace)-max(0, frame.stretch))
 	// The thinning neck moves toward the anchor and leaves a longer tail
 	// on the drop. Introduce the bias while the meniscus is stretching.
 	frame.neckBias = 0.65 * smoothstep(0.25, pinchOff, phase)
 
-	// With facing flat edges the neck closes at k = 2*gap, but each lip
-	// still protrudes until k = gap. Below the threshold, drive the tip
-	// length directly so it recoils quickly and eases back into the rim.
-	merge := 2*gap + cfg.merge*(1-smoothstep(cfg.pinchStart, pinchOff, phase))
+	// Between facing edges the fractional waist width is sqrt(1-2*gap/k).
+	// Ease the width directly so even a short bridge visibly thins.
+	// The floor keeps a finite blend while the faces are touching.
+	waist := 1 - smoothstep(cfg.pinchStart, pinchOff, phase)
+	critical := 2 * gap
+	blend := max(critical, 1)
+	merge := critical + cfg.merge*waist*waist*blend/(blend+cfg.merge*(1-waist*waist))
 	if phase > pinchOff {
+		// Only a few display frames remain after pinch-off. Use one smooth
+		// compression and recovery, reversible on the same adhesion clock.
+		// Bound the travel on large panels and conserve the projected area.
+		u := motion.Clamp01((phase - pinchOff) / (1 - pinchOff))
+		pulse := 4 * u * (1 - u)
+		recoil := pulse * pulse * motion.Clamp01(cfg.merge/24)
+		compression := min(.035, 4/max(width, length)) * recoil
+		shift := min(2, gap*.18) * recoil
+		w, h := width/(1-compression), length*(1-compression)
+		body := ui.Rect{X: x + (width-w)/2, Y: y + (length-h)/2 + sign*shift, W: w, H: h}
+		if horizontal {
+			body = ui.Rect{X: body.Y, Y: body.X, W: h, H: w}
+		}
+		frame.rect = body
+		frame.radius = min(frame.radius, min(w, h)/2)
+
+		// Recompute the gap at the moving lip. Using the old distance
+		// would make the filament disappear as soon as the panel recoils.
+		gap = max(0, sign*(face-anchorFace)-max(0, frame.stretch)+shift+(length-h)/2)
 		remaining := motion.Clamp01((cfg.pinchEnd - phase) / (cfg.pinchEnd - pinchOff))
 		tip := gap / 2 * remaining * remaining
 		merge = gap + 2*float32(math.Sqrt(float64(tip*(gap-tip))))

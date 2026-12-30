@@ -36,7 +36,24 @@ func Description[V ui.StringValue](text V) Option {
 	return optionFunc(func(cfg *config) { cfg.description = fn })
 }
 
-// Icon sets a custom icon shown above the title.
+// Illustration replaces the entire icon badge, regardless of option order.
+// Its children share a centered, width-constrained row and are decorative.
+// The last Illustration wins. A nil builder restores Icon or the default.
+func Illustration(build func()) Option {
+	return optionFunc(func(cfg *config) { cfg.illustration = build })
+}
+
+// TitleStyle overrides title typography after the regular or Small defaults.
+func TitleStyle(attrs ...sty.Attr) Option {
+	return optionFunc(func(cfg *config) { cfg.titleStyle = attrs })
+}
+
+// DescriptionStyle overrides the helper text style after the size defaults.
+func DescriptionStyle(attrs ...sty.Attr) Option {
+	return optionFunc(func(cfg *config) { cfg.descriptionStyle = attrs })
+}
+
+// Icon sets the icon above the title. A nil icon removes the badge.
 func Icon(icon *ui.SVG) Option {
 	return optionFunc(func(cfg *config) { cfg.icon = icon; cfg.customIcon = true })
 }
@@ -127,16 +144,18 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 type config struct {
-	policy      face.SurfacePolicy
-	description func() string
-	icon        *ui.SVG
-	customIcon  bool
-	action      func()
-	small       bool
-	framed      bool
-	skin        skin
-	skinFn      func() theme.Skin
-	face        ui.Material
+	policy                       face.SurfacePolicy
+	description                  func() string
+	icon                         *ui.SVG
+	customIcon                   bool
+	illustration                 func()
+	titleStyle, descriptionStyle []sty.Attr
+	action                       func()
+	small                        bool
+	framed                       bool
+	skin                         skin
+	skinFn                       func() theme.Skin
+	face                         ui.Material
 }
 
 func (cfg config) resolveSkin() skin {
@@ -218,7 +237,25 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 	}
 
 	el.Children(func() {
-		if ic != nil {
+		if cfg.illustration != nil {
+			slot := ui.Row().AccessHidden(true).IgnoreInput(true).Style(sty.Width(sty.Fill), sty.MinWidth(0),
+				sty.Align(sty.Center), sty.Justify(sty.Center), sty.Overflow(sty.Clip),
+				sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+			slot.Children(func() {
+				art := ui.Row().Style(sty.Shrink(0)).Children(cfg.illustration)
+				available, natural := slot.Size(), art.Size()
+				// Measure before transforms, so scaling never feeds back into
+				// the intrinsic size. Reclaim the unused space on both axes.
+				art.Style(sty.Dynamic(func() sty.Attr {
+					w, size := available.Get().Width, natural.Get()
+					if size.Width <= w || size.Width == 0 {
+						return sty.Of(sty.Scale(1), sty.Margin(0))
+					}
+					k := w / size.Width
+					return sty.Of(sty.Scale(k), sty.Margin((k-1)*size.Height/2, (w-size.Width)/2))
+				}))
+			})
+		} else if ic != nil {
 			badge := ui.Row().Style(sty.Width(badgeSize), sty.Height(badgeSize), sty.Align(sty.Center), sty.Justify(sty.Center),
 				sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 			face.ApplyMutedControl(badge, readTheme, func() bool { return cfg.resolveSkin() == skinSolid },
@@ -230,11 +267,11 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 			})
 		}
 		ui.Show(func() bool { return titleFn() != "" }, func() {
-			ui.Text(titleFn).Style(sty.FontSize(titleSize), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+			ui.Text(titleFn).Style(sty.Width(sty.Fill), sty.FontSize(titleSize), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Style(cfg.titleStyle...)
 		})
 		if cfg.description != nil {
 			ui.Show(func() bool { return cfg.description() != "" }, func() {
-				ui.Text(cfg.description).Style(sty.FontSize(descSize), sty.LineHeight(1.45), sty.MaxWidth(360), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+				ui.Text(cfg.description).Style(sty.Width(sty.Fill), sty.FontSize(descSize), sty.LineHeight(1.45), sty.MaxWidth(360), sty.TextAlign(sty.Center), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Style(cfg.descriptionStyle...)
 			})
 		}
 		if cfg.action != nil {

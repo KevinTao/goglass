@@ -231,6 +231,7 @@ type config struct {
 	previewBlur, previewGap func() float32
 	showPreview             func() bool
 	marks                   TickStyle
+	appearance              func(TickContext) TickOverride
 }
 
 func (cfg config) resolveSkin() skin {
@@ -1223,6 +1224,9 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 		radius: min(float32(14), m.thickness/2),
 		skin:   ui.Untrack(b.cfg.resolveSkin), tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
 	}
+	if d := s.discrete; d != nil {
+		frame.styles = d.styles
+	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) { frame.draw(p, r) })
 }
 
@@ -1311,6 +1315,7 @@ type frame struct {
 	t        theme.Theme
 	m        metrics
 	ticks    []tick
+	styles   *ui.Memo[tickStyles]
 	core     []coreTick
 	wave     float32
 	swell    float32
@@ -1355,6 +1360,10 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 	dayInk := inkFor(f.marks.Color, f.t.MutedText.Alpha(dayShare))
 	monthInk := inkFor(f.marks.MonthColor, f.t.MutedText.Alpha(monthShare))
 	todayInk := inkFor(f.marks.TodayColor, f.t.Progress)
+	var styles tickStyles
+	if f.styles != nil {
+		styles = f.styles.Peek()
+	}
 	for i, tick := range f.ticks {
 		at := f.m.pos(float32(tick.day))
 		base := tickL
@@ -1362,6 +1371,14 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 		if tick.month {
 			base = monthL
 			ink = monthInk
+		}
+		var local TickOverride
+		if i < len(styles.slots) {
+			local = styles.at(i)
+			ink = inkFor(local.Color, ink)
+			if local.Length > 0 && !math.IsInf(float64(local.Length), 0) {
+				base = min(local.Length, peak, max(1, dayL-1))
+			}
 		}
 		// The wave: the mark under the pointer is the longest, and the marks
 		// beside it fall away along a curve, back to their own day's length
@@ -1380,6 +1397,22 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 			color = todayInk
 		}
 		f.mark(p, f.box(r, at, length, width, p.Scale()), color)
+		if local.Marker {
+			diameter := min(f.marks.MinGap-1, max(width, 3), f.m.thickness)
+			tip := f.box(r, at, min(length+diameter, f.m.thickness), diameter, p.Scale())
+			if f.m.vertical {
+				if f.dock != Right {
+					tip.X += tip.W - diameter
+				}
+				tip.W = diameter
+			} else {
+				if f.dock != Bottom {
+					tip.Y += tip.H - diameter
+				}
+				tip.H = diameter
+			}
+			p.Fill(tip, color, diameter/2)
+		}
 	}
 
 	if f.focus > 0.01 {

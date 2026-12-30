@@ -225,6 +225,38 @@ func TestDiscreteDenseGrid(t *testing.T) {
 	}
 }
 
+func TestDiscreteDenseMonthMarks(t *testing.T) {
+	// Every visible position contains a month boundary at this height.
+	ticks := make([]timebar.Tick, 165)
+	for i := range ticks {
+		ticks[i] = timebar.Tick{ID: fmt.Sprint(i), Label: fmt.Sprintf("Date %d", i)}
+		if i%2 == 0 {
+			ticks[i].Level = timebar.TickMonth
+		}
+	}
+	tt := discreteTester(ui.NewSignalFunc(ticks, nil), ui.NewSignal(""), 360)
+	defer tt.Close()
+	bar := barOf(t, tt)
+	rows, img := markRows(tt, bar), tt.Image()
+	if len(rows) != 83 {
+		t.Fatalf("got %d marks, want 83", len(rows))
+	}
+	// At 2x, ordinary ticks are 8 pixels long and month ticks are 14.
+	// Scan 11 pixels from the edge to count only the longer strokes.
+	for i, y := range rows {
+		long := ink(image.Pt(int(2*(bar.X+bar.W))-11, y+1), img)
+		if long != (i%5 == 0) {
+			t.Fatalf("mark %d long = %t, want every fifth mark to be long", i, long)
+		}
+	}
+	// A boundary drawn short must still preview its original date.
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + tickAt(bar, true, len(ticks), 2)})
+	tt.Advance(400 * time.Millisecond)
+	if !tt.HasText(ticks[2].Label) {
+		t.Fatalf("missing preview for a short month mark: %v", tt.Texts())
+	}
+}
+
 func TestDiscretePixelWidths(t *testing.T) {
 	ticks := make([]timebar.Tick, 17)
 	for i := range ticks {

@@ -1,5 +1,6 @@
 // Package photocard draws a darkroom micro-glass photo frame for image grids
-// and asset browsers in mygo's native UI.
+// and asset browsers in mygo's native UI. Selection and favorite state
+// belong to the caller. Only the caller writes those signals.
 //
 //	photocard.New(thumb,
 //		photocard.Title("DSC04821.ARW"),
@@ -471,9 +472,11 @@ func OnSelect(fn func(selected bool)) Option {
 }
 
 // OnFavorite adds an interactive top-right favorite toggle badge and calls fn
-// with the toggled favorite state when clicked.
+// with the toggled favorite state once per activation. The caller owns the
+// signal. Update it synchronously in fn for feedback, or use OnFavoriteRequest
+// for deferred confirmation. TopRight replaces the built-in action.
 func OnFavorite(fn func(favorite bool)) Option {
-	return optionFunc(func(cfg *config) { cfg.onFavorite = fn })
+	return optionFunc(func(cfg *config) { cfg.onFavorite = fn; cfg.onFavoriteRequest = nil })
 }
 
 // Solid uses the scroll-safe darkroom micro-glass frame (zero backdrop blur on
@@ -545,58 +548,62 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 type config struct {
-	policy          face.SurfacePolicy
-	size            Size
-	title           func() string
-	subtitle        func() string
-	trailing        func()
-	footer          func()
-	overlay         func()
-	topLeft         func()
-	topRight        func()
-	bottomLeft      func()
-	bottomRight     func()
-	placeholder     func()
-	darkImage       ui.ImageSource
-	outerRadius     *float32
-	framePad        *float32
-	hoverGlow       bool
-	optics          OpticsSpec
-	opticsSet       bool
-	favoriteColor   sty.Color
-	checkIcon       *ui.SVG
-	heartOutline    *ui.SVG
-	heartFilled     *ui.SVG
-	badge           func() string
-	meta            func() string
-	aspectRatio     float32
-	photoHeight     float32
-	fit             ui.Fit
-	selected        func() bool
-	dynamicSelected bool
-	selectable      func() bool
-	favorite        func() bool
-	interactive     bool
-	disabled        func() bool
-	dynamicDisabled bool
-	animated        bool
-	tint            sty.Color
-	skinFunc        func() theme.Skin
-	name            string
-	lighting        func() bool
-	lightEffect     LightEffect
-	lightColor      sty.Color
-	lightSecondary  sty.Color
-	lightIntensity  float32
-	lightBloomWidth float32
-	lightAngle      float32
-	lightSpread     float32
-	lightIncidence  *float32
-	onClick         func()
-	onSelect        func(bool)
-	onFavorite      func(bool)
-	skin            skin
-	liquidWith      ui.Material
+	policy                face.SurfacePolicy
+	size                  Size
+	title                 func() string
+	subtitle              func() string
+	trailing              func()
+	footer                func()
+	overlay               func()
+	topLeft               func()
+	topRight              func()
+	bottomLeft            func()
+	bottomRight           func()
+	placeholder           func()
+	darkImage             ui.ImageSource
+	outerRadius           *float32
+	framePad              *float32
+	hoverGlow             bool
+	optics                OpticsSpec
+	opticsSet             bool
+	favoriteColor         sty.Color
+	feedback              Feedback
+	addLabel, removeLabel string
+	favoriteID            func() string
+	onFavoriteRequest     func(bool, FavoriteCommit)
+	checkIcon             *ui.SVG
+	heartOutline          *ui.SVG
+	heartFilled           *ui.SVG
+	badge                 func() string
+	meta                  func() string
+	aspectRatio           float32
+	photoHeight           float32
+	fit                   ui.Fit
+	selected              func() bool
+	dynamicSelected       bool
+	selectable            func() bool
+	favorite              func() bool
+	interactive           bool
+	disabled              func() bool
+	dynamicDisabled       bool
+	animated              bool
+	tint                  sty.Color
+	skinFunc              func() theme.Skin
+	name                  string
+	lighting              func() bool
+	lightEffect           LightEffect
+	lightColor            sty.Color
+	lightSecondary        sty.Color
+	lightIntensity        float32
+	lightBloomWidth       float32
+	lightAngle            float32
+	lightSpread           float32
+	lightIncidence        *float32
+	onClick               func()
+	onSelect              func(bool)
+	onFavorite            func(bool)
+	skin                  skin
+	liquidWith            ui.Material
 }
 
 type metrics struct {
@@ -665,10 +672,12 @@ var (
 
 // New builds a darkroom micro-glass photo card displaying src. When src is nil,
 // a restrained darkroom placeholder is rendered inside the concentric frame.
+// New never writes Selected or Favorite. Interactive(false) leaves the
+// independent favorite action available to both keyboard and pointer.
 func New(src ui.ImageSource, opts ...Option) PhotoCard {
 	c := ui.Current()
 
-	cfg := config{selected: values.Bool(false), favorite: values.Bool(false),
+	cfg := config{feedback: Pop, selected: values.Bool(false), favorite: values.Bool(false),
 		selectable:  values.Bool(false),
 		disabled:    values.Bool(false),
 		size:        MD,
@@ -714,7 +723,8 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 
 	initiallyDisabled := ui.Untrack(cfg.disabled)
 	interactive := cfg.interactive && (cfg.dynamicDisabled || !initiallyDisabled)
-	hasOverlayButtons := cfg.onSelect != nil || cfg.onFavorite != nil ||
+	hasFavorite := cfg.onFavorite != nil || cfg.onFavoriteRequest != nil
+	hasOverlayButtons := cfg.onSelect != nil || hasFavorite ||
 		cfg.topLeft != nil || cfg.topRight != nil || cfg.bottomLeft != nil || cfg.bottomRight != nil || cfg.overlay != nil
 	el := cfg.policy.Column(func() bool { return cfg.resolveSkin() != skinSolid })
 	if interactive {
@@ -975,9 +985,6 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 		showCheck := func() bool {
 			return cfg.selected() || (cfg.selectable() && !cfg.disabled() && (hovered.Get() || hover() > .05))
 		}
-		showFav := func() bool {
-			return cfg.favorite() || (cfg.onFavorite != nil && !cfg.disabled() && (hovered.Get() || hover() > .05))
-		}
 
 		hasCustomPlaceholder := src == nil && cfg.placeholder != nil
 		{
@@ -994,7 +1001,12 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 				if cfg.topRight != nil {
 					ui.Row().Style(sty.Position(sty.Absolute), sty.Top(m.cornerInset), sty.Right(m.cornerInset), sty.Align(sty.Center), sty.Gap(4), sty.ZIndex(2)).Children(cfg.topRight)
 				} else {
-					ui.Show(showFav, func() { buildCornerButton(readTheme, cfg, m, true, hover, selection) })
+					if hasFavorite {
+						// Keep one focus target even while the heart is hidden at rest.
+						buildCornerButton(readTheme, cfg, m, true, hover, selection)
+					} else {
+						ui.Show(cfg.favorite, func() { buildCornerButton(readTheme, cfg, m, true, hover, selection) })
+					}
 				}
 
 				if cfg.bottomLeft != nil {
@@ -1276,12 +1288,7 @@ func buildSolidTextBadge(readTheme func() theme.Theme, m metrics, label func() s
 
 // buildSolidIconBadge draws a zero-blur GPU circular icon pill over the photo
 // viewport for Solid skin (check / favorite badges).
-func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, icon *ui.SVG, tintFor func(theme.Theme) sty.Color) ui.Element {
-	iconSize := float32(11)
-	if m.badgeSize == badge.MD {
-		iconSize = 12
-	}
-	iconCol := sty.RGB(255, 255, 255)
+func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, tintFor func(theme.Theme) sty.Color) ui.Element {
 	el := ui.Row().Style(sty.Shrink(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn), sty.Radius(m.iconBtn/2), sty.Align(sty.Center), sty.Justify(sty.Center))
 	ui.Effect(func() { readTheme(); el.Repaint() })
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1296,9 +1303,7 @@ func buildSolidIconBadge(readTheme func() theme.Theme, m metrics, icon *ui.SVG, 
 		p.Fill(r, fill, rad)
 		face.FlatEdge(p, r, rad, t, border, border)
 	})
-	el.Children(func() {
-		ui.Icon(icon).Style(sty.Width(iconSize), sty.Height(iconSize), sty.TextColor(iconCol), sty.Shrink(0))
-	})
+	el.Style(sty.TextColor(sty.RGB(255, 255, 255)))
 	return el
 }
 
@@ -1365,18 +1370,28 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 		active, change = cfg.favorite, cfg.onFavorite
 		side = sty.Right(m.cornerInset)
 		off, on = "Favorite photo", "Unfavorite photo"
+		if cfg.addLabel != "" {
+			off = cfg.addLabel
+		}
+		if cfg.removeLabel != "" {
+			on = cfg.removeLabel
+		}
 	}
+	var shell ui.Element
+	var action *favoriteAction
 	alpha := func() float32 {
 		if favorite {
-			if active() {
+			if active() || !cfg.interactive || shell.Focused() {
 				return 1
+			}
+			if action != nil && action.fade != nil {
+				return max(hover()*.95, action.fade.Get())
 			}
 			return hover() * .95
 		}
 		return max(selection(), hover()*.92)
 	}
-	var shell ui.Element
-	if change != nil {
+	if change != nil || favorite && cfg.onFavoriteRequest != nil {
 		shell = ui.ButtonBase().Style(sty.Cursor(sty.CursorPointer)).FocusRing(false).
 			Disabled(cfg.disabled).
 			Label(func() string {
@@ -1384,14 +1399,19 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 					return on
 				}
 				return off
-			}).AccessSelected(active).
-			OnClick(func() {
+			}).AccessSelected(active)
+		if favorite {
+			action = newFavoriteAction(cfg)
+			shell.FocusRing(true).OnClick(action.click)
+		} else {
+			shell.OnClick(func() {
 				if !ui.Untrack(cfg.disabled) {
 					change(!active())
 				}
 			})
-		if cfg.animated {
-			animateCorner(shell, active)
+			if cfg.animated {
+				animateCorner(shell, active)
+			}
 		}
 	} else {
 		shell = ui.Box()
@@ -1432,10 +1452,17 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 			icon = circleIcon
 			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
 		}
+		content := func() {
+			size := float32(11)
+			if m.badgeSize == badge.MD {
+				size = 12
+			}
+			action.icon(icon, cfg.heartFilled, size, enabled)
+		}
 		ui.Show(func() bool { return cfg.resolveSkin() == skinSolid }, func() {
-			buildSolidIconBadge(readTheme, m, icon, tintFor)
+			buildSolidIconBadge(readTheme, m, tintFor).Children(content)
 		}, func() {
-			opts := []badge.Option{m.badgeSize, badge.Pill(true), badgeSkinOption(cfg), badge.Leading(icon)}
+			opts := []badge.Option{m.badgeSize, badge.Pill(true), badgeSkinOption(cfg)}
 			if enabled {
 				if !favorite && cfg.tint.A == 0 {
 					opts = append(opts, badge.Primary)
@@ -1443,7 +1470,7 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 					opts = append(opts, badge.Tint(tintFor(ui.Untrack(readTheme))))
 				}
 			}
-			badge.New("", opts...).Style(sty.Padding(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn))
+			badge.New("", opts...).Style(sty.Padding(0), sty.Width(m.iconBtn), sty.Height(m.iconBtn)).Children(content)
 		})
 	}
 	shell.Children(func() { ui.Show(active, func() { render(true) }, func() { render(false) }) })

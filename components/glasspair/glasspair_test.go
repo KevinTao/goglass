@@ -305,3 +305,50 @@ func TestBridgeDisconnectAndReconnectTransition(t *testing.T) {
 
 	assertCleanDiagnostics(t, tt)
 }
+
+func TestOutwardDragSeparatesAndRejoins(t *testing.T) {
+	for _, dir := range []glasspair.Orientation{glasspair.Horizontal, glasspair.Vertical} {
+		t.Run(dir.String(), func(t *testing.T) {
+			tt := ui.NewTester(func() {
+				ui.Column().Style(sty.Padding(160), sty.Width(sty.Fill), sty.Height(sty.Fill)).Children(func() {
+					glasspair.New(glasspair.Item{Label: "One"}, glasspair.Item{Label: "Two"}, dir)
+				})
+			}, 500, 500)
+			defer tt.Close()
+			rect := func(label string) ui.Rect {
+				info, ok := tt.AccessByRole(ui.RoleButton, label)
+				if !ok {
+					t.Fatalf("missing button %s", label)
+				}
+				return info.Bounds
+			}
+			gap := func() float32 {
+				a, b := rect("One"), rect("Two")
+				if dir == glasspair.Vertical {
+					return b.Y - a.Y - a.H
+				}
+				return b.X - a.X - a.W
+			}
+			a := rect("One")
+			rest := gap()
+			p := ui.Point{X: a.X + a.W/2, Y: a.Y + a.H/2}
+			tt.Press(p, 0)
+			if dir == glasspair.Vertical {
+				p.Y -= 145
+			} else {
+				p.X -= 145
+			}
+			tt.MoveTo(p)
+			tt.Advance(450 * time.Millisecond)
+			if g := gap(); g < 8 {
+				t.Fatalf("default pull cannot pass pinch-off: gap %g", g)
+			}
+			tt.Release(p)
+			tt.Advance(2 * time.Second)
+			if g := gap(); math.Abs(float64(g-rest)) > .01 {
+				t.Fatalf("rest gap %g, settled at %g", rest, g)
+			}
+			assertCleanDiagnostics(t, tt)
+		})
+	}
+}

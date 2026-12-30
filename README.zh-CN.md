@@ -7,7 +7,7 @@
 
 **面向 [mygo](https://github.com/egoist/mygo) 原生桌面应用的 Solid Glass & Liquid Glass UI 组件库。**
 
-`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 53 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
+`goglass` 将 [solid-glass](https://deeplethe.github.io/solid-glass) 的磨砂玻璃质感与 Apple 风格 Liquid Glass 光学折射效果带入纯 Go 原生桌面界面 —— **无 HTML、无 JavaScript、无 WebView**。由 MyGo 直接进行原生 GPU 渲染，`goglass` 提供 57 个开箱即用的组件、统一的明暗色设计 Token 体系、实时折射材质以及弹簧物理交互动效。
 
 | 浅色模式 (Light) | 深色模式 (Dark) |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## 核心特性
 
-- **53 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
+- **57 个原生组件** — 覆盖表单输入、按钮、卡片、浮层弹窗、导航栏、数据表格、交互图表、仪表盘、液态胶囊计量条以及边缘日期轴等。
 - **统一的三套玻璃皮肤** — 所有组件均支持无缝切换：
   - **Solid（默认）**：烟熏半透明玻璃面板，带有清晰的顶部高光线、外描边与柔和景深阴影。
   - **Liquid**：基于 `mygo/plugins/glass` 的实时背景毛玻璃效果。
@@ -114,7 +114,7 @@ func main() {
 
 ## 交互式 Gallery 示例
 
-仓库在 [`examples/gallery`](examples/gallery) 提供了全部 53 个组件的交互式展示画廊：
+仓库在 [`examples/gallery`](examples/gallery) 提供了全部 57 个组件的交互式展示画廊：
 
 ```bash
 go run ./examples/gallery
@@ -126,6 +126,13 @@ go run ./examples/gallery
 # 指定默认皮肤、背景材质或直接打开某个组件页
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
 go run ./examples/gallery -skin lens -backdrop mesh -page Picker
+go run ./examples/gallery -skin lens -backdrop mesh -page "Tag Bar"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Vertical Text"
+go run ./examples/gallery -skin lens -backdrop mesh -page Typography
+go run ./examples/gallery -skin lens -backdrop mesh -page Filmstrip
+go run ./examples/gallery -skin lens -backdrop mesh -page Transitions
+go run ./examples/gallery -skin lens -backdrop mesh -page "Photo Gallery"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Date Picker"
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # 使用自定义图片作为背景
@@ -177,6 +184,32 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
+| 单行标签条 | 展开的玻璃浮层 |
+| --- | --- |
+| ![Tag Bar](docs/tagbar.jpg) | ![Tag Bar Open](docs/tagbar-open.jpg) |
+
+| Vertical Text | Empty |
+| --- | --- |
+| ![Vertical Text](docs/verticaltext.jpg) | ![Empty](docs/empty-illustration.jpg) |
+
+| Time bar | Photo Card |
+| --- | --- |
+| ![Time bar](docs/timebar-seasons.jpg) | ![Photo Card](docs/photocard-favorites.jpg) |
+
+[相册示例、接口和验收记录](docs/photo-components.zh-CN.md)
+
+| Typography | Filmstrip | Transitions |
+| --- | --- | --- |
+| ![Typography](docs/typography.jpg) | ![Filmstrip](docs/filmstrip-chapters.jpg) | ![Transitions](docs/transitions.jpg) |
+
+[文字角色、相册章节、同窗过渡与验收记录](docs/album-tools.zh-CN.md)
+
+| 照片长卷 | 分组色板 | 日期附加信息 |
+| --- | --- | --- |
+| ![Photo Gallery](docs/photo-gallery.jpg) | ![Picker](docs/picker-grid.jpg) | ![Date Picker](docs/datepicker-meta.jpg) |
+
+[照片长卷、二维色板和日期附加信息的用法、键盘操作与性能记录](docs/photo-library.zh-CN.md)
+
 ### 图表与数据表格
 
 | 折线图与面积图 (Line Chart) | 柱状图 (Bar Chart) |
@@ -200,14 +233,15 @@ go run ./examples/gallery -shot ./out
 | `components/glasspair` | 共享液态玻璃边缘的一对操作按钮 |
 | `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
 | `components/form` | 响应式表单分区，支持标签、说明、错误关联与首个无效字段聚焦 |
-| `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区 |
+| `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区，可为每天添加数量、指示点和读屏描述 |
 | `components/textarea` | 多行玻璃文本域，支持行数配置、字数统计与校验态 |
 | `components/dropdown` | 玻璃下拉选择器与动画弹层，支持搜索、分组、分割线与选中标记 |
 | `components/checkbox` | 玻璃复选框，支持半选态（indeterminate）、描述文案、自定义着色与校验态 |
 | `components/radio` | 纵向/横向单选框组，带平滑动画指示器与描述文案 |
+| `components/choicecard` | 单选卡片，支持整行高亮拖动和动态选项 |
 | `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
-| `components/picker` | 星级评分、颜色标签和自定义内容，共用拖动透镜 |
+| `components/picker` | 星级评分、可拖动的颜色标签与自定义内容，可选带名称和十六进制色值的分组二维色板 |
 | `components/stepper` | [数值步进器](#自定义-stepper)，支持玻璃粘连、上下限、小数步长和自定义读数 |
 | `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
 | `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
@@ -221,15 +255,17 @@ go run ./examples/gallery -shot ./out
 | `components/navigator` | 折叠书脊式多模块导航器，支持弹簧宽度切换 |
 | `components/breadcrumb` | 玻璃胶囊或纯文本面包屑导航，支持图标与自定义分隔符 |
 | `components/pagination` | 智能省略折叠分页栏，支持多尺寸配置 |
-| `components/filmstrip` | 悬浮液态玻璃横向照片缩略图预览条，支持 2400+ 照片虚拟化、底部轮盘弧形模式、无底框自适应对比度玻璃圆钮与拖拽抬升非球面透镜 |
+| `components/gallery` | 等高可变宽的虚拟化横向画廊，支持居中吸附、反向阅读及胶片条联动 |
+| `components/filmstrip` | 支持 2,400+ 张照片的虚拟化胶片条，可选平铺或弧形、自适应箭头、拖拽透镜、章节标记与可见项角标 |
 | `components/command` | `⌘K` 命令面板，支持实时搜索过滤、分组与快捷键提示 |
-| `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、离散刻度、磨砂日期浮层、拖拽滚动和自动隐藏 |
+| `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、按 ID 设置离散刻度样式、磨砂日期浮层、拖拽滚动和自动隐藏 |
+| `components/tagbar` | 浮动标签条，支持流式换行、分组搜索、组合筛选与标签管理 |
 
 ### 容器、反馈与浮层
 | 包路径 | 说明 |
 | --- | --- |
 | `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
-| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态与 Clear 透镜角标 |
+| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态、Clear 透镜角标与受控收藏反馈 |
 | `components/diagnostics` | 可单独摆放的公网 IP、归属地、站点检测区、刷新及详情入口 |
 | `components/sitecheck` | 双行站点检测小卡片，玻璃底、状态圆点和结果文字可独立组合 |
 | `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
@@ -246,7 +282,9 @@ go run ./examples/gallery -shot ./out
 | `components/badge` | 语义状态徽章、状态圆点与可关闭标签 |
 | `components/avatar` | 图片/首字母头像，支持在线状态点与重叠头像组 |
 | `components/skeleton` | 带玻璃扫光动画的骨架屏占位符 |
-| `components/empty` | 居中空状态占位组件，支持图标、说明与操作按钮 |
+| `components/sfsymbol` | 原生 Apple 符号，支持主题着色与 SVG 回退 |
+| `components/verticaltext` | 单列竖排题签，按字素簇省略，支持数字并排和完整读屏名称 |
+| `components/empty` | 居中空状态，支持等比插画或图标、标题与说明样式、操作按钮 |
 | `components/separator` | 水平、带标签及垂直玻璃发丝分割线 |
 
 ### 进度与数据可视化
@@ -265,6 +303,8 @@ go run ./examples/gallery -shot ./out
 | 包路径 | 说明 |
 | --- | --- |
 | `theme` | 明暗两套设计 Token（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
+| `typography` | 九种可选文字角色，支持主题作用域和局部属性覆盖 |
+| `transition` | 同窗可逆过渡、共享图片、焦点交接和减少动态效果 |
 | `liquid` | 可复用的 Liquid Glass 光学 `ui.Material`（折射、倒角、镜面高光与连续超椭圆圆角） |
 
 ---
@@ -288,6 +328,20 @@ picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
 ```
 
 `Rating` 从 1 开始计分，清空后为 0。`ColorTag` 和 `New` 的索引从 0 开始，清空后为 -1。传入 `Clearable(true)` 可再次点击清空。参见 [Gallery 示例](examples/gallery/picker.go) 和[深色预览](docs/picker-dark.jpg)。
+
+## 浮动标签条
+
+标签条只占一行，高 52 DIP。点击剩余数量即可展开浮层，搜索和滚动都不会推移下方内容。进入 **Combine** 后，点击 **Apply** 才提交多选结果。`selection.Get().Any` 为真时匹配任一标签，为假时匹配所有选中标签。
+
+```go
+selection := tagbar.NewSelection("mist")
+tagbar.New(selection, []tagbar.Item{
+    {ID: "mist", Name: "Mist", Group: "Light", Count: 4},
+    {ID: "dunes", Name: "Dunes", Group: "Places", Count: 3},
+}, tagbar.Lens(true), tagbar.Rows(4))
+```
+
+传入标签列表信号和 `tagbar.Management` 即可按需启用管理操作。回调应同步更新列表。`Merge` 接收要保留的 ID 和要移除的 ID 列表，`UnionCount` 为合并预览提供去重后的数量。[Gallery 示例](examples/gallery/tagbar_page.go) 还演示了如何给照片打标和撤销操作。
 
 ---
 
@@ -315,6 +369,20 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	}
 }))
 ```
+
+### 玻璃水印
+
+在 Gallery 的 **Experiments → Glass Etching** 中试用不同纹样。蒙版可复用同一张 `*ui.Bitmap`，默认读取 Alpha 通道。不透明的灰度图请设置 `UseLuminance: true`。
+
+```go
+card.New(card.Lens(true), card.Etching(&liquid.Etching{
+    Mask: mask, Mode: liquid.EtchingEtched,
+    Placement: liquid.EtchingBottom, Opacity: 0.08,
+    FollowLight: true,
+}), card.Title("Album"))
+```
+
+示例使用阴刻。将模式换成 `EtchingWatermark` 可显示平面暗纹，换成 `EtchingEmbossed` 可显示阳刻。通过 `card.LiquidWithFunc` 读取信号并更新自定义 `liquid.Material`，卡片内容会保留。高对比度、降低透明度和快速软件渲染会跳过水印。软件截图可设置 `SoftwareLens: true` 启用完整镜片效果。
 
 ### 共享玻璃表面
 
@@ -437,7 +505,7 @@ Dropdown、Command、Progress 和 Capsule 使用 `Highlight(mode)`，Listbox 使
 
 ```text
 goglass/
-├── components/         # 53 个原生 UI 组件包
+├── components/         # 57 个原生 UI 组件包
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

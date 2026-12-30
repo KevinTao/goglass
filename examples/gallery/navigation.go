@@ -19,23 +19,23 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 		{"Start", []int{pageOverview, pageShowcase}},
 		{"Basics", []int{
 			pageButtons, pageGlassPair, pageFields, pageSettingsForm, pageSelects, pageTextArea, pageSwitch,
-			pageCheckbox, pageRadio, pageChoiceCard, pagePicker, pageSlider, pageStepper,
+			pageCheckbox, pageRadio, pageChoiceCard, pagePicker, pageDatePicker, pageSlider, pageStepper,
 			pageCards, pagePhotoCard, pageBadge, pageProgress, pageAlert, pageAvatar,
-			pageSkeleton, pageEmpty, pageSeparator,
+			pageSkeleton, pageEmpty, pageVerticalText, pageTypography, pageSFSymbol, pageSeparator,
 		}},
 		{"Advanced", []int{
 			pageAccordion, pageMenu, pageContextMenu, pagePopover, pageBubble, pageDialog, pageDrawer,
-			pageToast, pageCommand, pageSiteChecks,
+			pageToast, pageCommand, pageSiteChecks, pageTransitions, pageMotion,
 		}},
 		{"Navigation", []int{
 			pageBreadcrumb, pageTabBars, pageSegmented, pageSidebar,
-			pagePagination, pageFilmstrip, pageSteps, pageModules, pageTimeBar,
+			pagePagination, pageFilmstrip, pagePhotoGallery, pageSteps, pageModules, pageTimeBar, pageTagBar,
 		}},
 		{"Data & Charts", []int{
 			pageDataBrowser, pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,
 			pageGauge, pageCapsule, pageRoute,
 		}},
-		{"Experiments", []int{pagePopup, pageIridescent, pageLighting}},
+		{"Experiments", []int{pagePopup, pageIridescent, pageLighting, pageEtching}},
 	}
 
 	sections := make([]sidebar.Section, 0, len(groups))

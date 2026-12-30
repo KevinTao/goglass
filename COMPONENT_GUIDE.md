@@ -76,6 +76,31 @@ var Sizes = []Size{SM, MD, LG}
 | 方向与布局 | `Direction(Orientation)`、`Columns[V values.IntValue]`、`MaxHeight[V values.Float32Value]`、`RowHeight[V values.Float32Value]` | 容器与虚拟列表高频变动尺寸参数必须支持响应式绑定 |
 | 无障碍名称 | `Name(string)` / `Label[V ui.StringValue]` | 提供合理默认值（如 `"Route"`、`"Steps"`） |
 
+### 2.5 短题签、内容插槽与受控反馈
+
+- `verticaltext` 是无独立表面的文字组件。用 `MaxGlyphs` 限制字素簇数。封面已提供完整名称时传 `Decorative(true)`。仅在行数变化时重建文字行。
+- `empty.Illustration` 接收装饰内容，按可用宽度缩小。按钮放在 `Action`。局部 `TextStyle`、`TitleStyle` 和 `DescriptionStyle` 都在默认排版后应用。
+- `timebar.TickAppearance` 在离散轨道上按 ID 计算覆盖值。静态刻度和交互态分开缓存，抽稀只改变绘制。回调只读取数据，避免在回调里解析日期、查询文件或写信号。
+- `photocard.OnFavorite` 由调用方同步写回。异步保存用 `OnFavoriteRequest`，在 UI 线程将写回放入 `FavoriteCommit`，复用节点时传 `FavoriteID`。只对当前确认的图标播放反馈，外部同步与首次挂载保持静止。
+
+[相册组件接口、示例和验收记录](docs/photo-components.zh-CN.md)列出了选项优先级、默认值、无障碍行为和回归测试。
+
+### 2.6 文字角色、虚拟化角标和同窗过渡
+
+- 复用排版时将 `typography.Title.Style(...)` 等属性传给现有文字插槽。需要跟随局部主题时，在视图构建中创建一次 `style := typography.Track(c)`，再调用 `style(typography.Title, ...)`。优先级从高到低为局部属性、`WithRoles` 主题覆盖、内置角色、组件默认值。角色不改变截断规则。
+- `filmstrip.ChapterStart` 在照片内侧绘制分界，保持原有索引、间距和命中区域。`ItemOverlay` 只绘制可见缩略图的装饰，在照片坐标系内使用平面绘制。回调读取快照，等长重排时更新 `ItemsVersion`。指针操作和读屏名称由宿主或现有控件提供。
+- `transition.New` 跟随宿主持有的开关。进度驱动各层的样式和裁切。离场层取消按压，退出键盘及读屏导航，到达端点时卸载。需要恢复焦点时传入 `FocusTarget`。共享照片以稳定 ID 和容器内矩形匹配。跨窗口生命周期及弹出层动效仍由各自宿主管理。
+
+[文字角色表、章节示例和过渡验收记录](docs/album-tools.zh-CN.md)包含六种效果、共享图片的降级条件和可运行的 Gallery 入口。
+
+### 2.7 照片长卷、分组色板与日期附加信息
+
+- 等高、可变宽的照片用 `gallery.New`，等宽缩略图用 `filmstrip.New`。两者共享一个从零开始的索引信号。以唯一 ID 保持重排锚点，避免在两个 `OnChange` 之间转发事件。用 `OnVisibleRange` 调度预取，在插槽的绑定中读取最新数据，在 `ui.OnCleanup` 取消任务。不要在绘制时读盘或解码。
+- 仅在 `picker.ColorTag` 需要二维布局时传 `Columns`。颜色项共享托盘，方向键移动焦点，确认时才写回。按稳定业务 ID 重新映射筛选后的索引，区分第 0 项与清除值 -1。选中状态同时提供形状和名称。
+- 用 `datepicker.DayDecoration` 一次返回当天的可见提示和读屏描述，按 `DayState.Date` 所在时区查询已准备好的数据。保留日期格原有的命中和键盘导航。窄格可以隐藏副标题，但应保留其含义。
+
+[照片长卷、分组色板与日期附加信息](docs/photo-library.zh-CN.md)包含接口对照、示例及一万条记录的挂载与内存测量。
+
 ---
 
 ## 3. 视觉风格与 Design Token 规范
@@ -250,7 +275,7 @@ const (
 
 | 动画 | 默认展开 / 收起 | 默认间距 | 效果 |
 | --- | --- | --- | --- |
-| `popup.LiquidMorph()` | 550 / 350 ms | 20 DIP | 弹簧驱动液桥分离，支持 `Merge`、`Groups` 和收颈参数 |
+| `popup.LiquidMorph()` | 550 / 350 ms | 20 DIP | 按钮与浮层之间的液桥随拉伸逐渐收窄、断开，收起时重新融合。支持 `Merge`、`Groups` 和收颈参数 |
 | `popup.DropMorph()` | 560 / 560 ms | 20 DIP | 水滴从按钮伸出，连接处变细后断开。按钮内容淡出并显示收起箭头 |
 | `popup.IOSMorph()` | 420 / 560 ms | 0 DIP | 按钮从共用边缘展开成菜单，收起时还原 |
 

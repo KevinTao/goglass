@@ -374,3 +374,101 @@ func TestTrioIndependentBridges(t *testing.T) {
 		}
 	}
 }
+
+func TestMorphDispersionSplitsBezelAndMeniscus(t *testing.T) {
+	render := func(disp float32) *image.RGBA {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(180), sty.Height(100)).Draw(func(p *ui.Painter, r ui.Rect) {
+				// High-contrast vertical stripe edge crossing the meniscus bridge.
+				p.Fill(r, sty.RGB(18, 18, 22), 0)
+				p.Fill(ui.Rect{X: 0, Y: 48, W: r.W, H: r.H - 48}, sty.RGB(242, 242, 246), 0)
+				liquid.Morph{
+					Material: liquid.Material{
+						Style:        liquid.Clear,
+						Refraction:   30,
+						Bezel:        16,
+						Specular:     true,
+						SoftwareLens: true,
+					},
+					From:        ui.Rect{X: 24, Y: 28, W: 56, H: 44},
+					FromRadii:   [4]float32{22, 22, 22, 22},
+					To:          ui.Rect{X: 88, Y: 28, W: 68, H: 44},
+					ToRadii:     [4]float32{22, 22, 22, 22},
+					Merge:       18,
+					AnchorAlpha: 1,
+					Dispersion:  disp,
+					GroupBlend:  true,
+				}.Paint(p)
+			})
+		}, 180, 100)
+		defer tt.Close()
+		tt.SetScale(1)
+		return tt.Image()
+	}
+
+	off := render(0)
+	on := render(0.45)
+
+	maxSplitOff, maxSplitOn := 0, 0
+	for y := 28; y < 72; y++ {
+		for x := 24; x < 156; x++ {
+			a, b := off.RGBAAt(x, y), on.RGBAAt(x, y)
+			da := int(a.R) - int(a.B)
+			if da < 0 {
+				da = -da
+			}
+			db := int(b.R) - int(b.B)
+			if db < 0 {
+				db = -db
+			}
+			if da > maxSplitOff {
+				maxSplitOff = da
+			}
+			if db > maxSplitOn {
+				maxSplitOn = db
+			}
+		}
+	}
+	if maxSplitOn < 16 {
+		t.Fatalf("morph Dispersion=0.45 max |R-B| = %d; want >= 16", maxSplitOn)
+	}
+	if maxSplitOn <= maxSplitOff+10 {
+		t.Fatalf("morph Dispersion=0.45 (%d) did not exceed disabled (%d) sufficiently", maxSplitOn, maxSplitOff)
+	}
+}
+
+func TestTrioCrossingCenterline(t *testing.T) {
+	// Both ends are above the center, with their horizontal order reversed.
+	// Neither should be cropped by the old left/right split.
+	radii := [4]float32{15, 15, 15, 15}
+	panes := [3]liquid.Pane{
+		{Box: ui.Rect{X: 62, Y: 10, W: 30, H: 30}, Radii: radii, Tint: sty.RGB(240, 30, 30)},
+		{Box: ui.Rect{X: 45, Y: 40, W: 30, H: 30}, Radii: radii, Tint: sty.RGB(30, 230, 30)},
+		{Box: ui.Rect{X: 28, Y: 10, W: 30, H: 30}, Radii: radii, Tint: sty.RGB(30, 30, 240)},
+	}
+	render := func(joins [2]float32) *image.RGBA {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, sty.RGB(22, 22, 22), 0)
+				liquid.PaintTrio(p, liquid.Material{Style: liquid.Clear, Bezel: 8, SoftwareLens: true}, panes, joins, true, true)
+			})
+		}, 120, 80)
+		defer tt.Close()
+		tt.SetScale(1)
+		return tt.Image()
+	}
+	joined := render([2]float32{18, 18})
+	left, right := joined.RGBAAt(43, 25), joined.RGBAAt(77, 25)
+	if left.B <= left.R || right.R <= right.B {
+		t.Fatalf("end tints lost after crossing: %v %v", left, right)
+	}
+	separate := render([2]float32{18, 0})
+	if a, b := joined.RGBAAt(60, 25), separate.RGBAAt(60, 25); a.R <= b.R+15 || a.B <= b.B+15 {
+		t.Fatalf("outer bridge: joined %v, separate %v", a, b)
+	}
+	for _, x := range []int{51, 68} {
+		if c := joined.RGBAAt(x, 40); c.G <= 32 {
+			t.Errorf("gap in center connection at x=%d: %v", x, c)
+		}
+	}
+}

@@ -50,6 +50,7 @@ func (app *demo) pickerPage(c *ui.Context) {
 				}))
 		})
 	})
+	app.colorGridExample(c)
 	section(c, app.note(), "Sizes", "Small, medium and large. The last row is disabled.", func() {
 		ui.Column().Style(sty.Align(sty.Start), sty.Gap(12)).Children(func() {
 			for _, size := range []picker.Size{picker.SM, picker.MD, picker.LG} {

@@ -65,7 +65,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		disp := rayOffset(ray, OpticalGap, 1.5) / magnify
 		if Dispersion > 0.001 {
 			n := field.xy
-			chroma := -min(abs(disp)*0.28, 3.2) * Dispersion
+			depth := clamp(t/max(Bezel, 0.001), 0, 1)
+			rimFocus := 0.72 + 0.52*(1-depth)*(1-depth)
+			chroma := -min(abs(disp)*0.34*rimFocus, 4.2) * Dispersion
 			s0 := backdropSample(half + qBase - n*(disp+chroma))
 			s1 := backdropSample(half + qBase - n*(disp+chroma*0.5))
 			s2 := backdropSample(half + qBase - n*disp)
@@ -77,14 +79,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			c3 := s3.rgb / max(s3.a, 0.000001)
 			c4 := s4.rgb / max(s4.a, 0.000001)
 			c := vec3(
-				c0.r*0.55+c1.r*0.45,
-				c1.g*0.25+c2.g*0.50+c3.g*0.25,
-				c3.b*0.45+c4.b*0.55,
+				c0.r*0.58+c1.r*0.42,
+				c1.g*0.24+c2.g*0.52+c3.g*0.24,
+				c3.b*0.42+c4.b*0.58,
 			)
 			spread := abs(c0.r-c4.r) + abs(c0.g-c4.g) + abs(c0.b-c4.b)
 			if spread > 0.001 {
 				lum := dot(c, vec3(0.2126, 0.7152, 0.0722))
-				boost := 1.0 + 0.40*Dispersion*clamp(spread*1.2, 0, 1)
+				boost := 1.0 + 0.55*Dispersion*clamp(spread*1.35, 0, 1)
 				c = clamp(vec3(lum)+(c-vec3(lum))*boost, 0, 1)
 			}
 			a := s2.a * (alpha * Strength)

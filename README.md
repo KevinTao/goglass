@@ -7,7 +7,7 @@
 
 **Solid Glass & Liquid Glass UI component library for [mygo](https://github.com/egoist/mygo) native desktop apps.**
 
-`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 53 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
+`goglass` brings the tactile glass aesthetic of [solid-glass](https://deeplethe.github.io/solid-glass) and Apple-style Liquid Glass optics to pure Go native interfaces — **no HTML, no JavaScript, no WebView**. MyGo renders natively on the GPU, and `goglass` provides 57 ready-to-use components, a unified light/dark token system, optical refraction materials, and spring-based pointer physics.
 
 | Light | Dark |
 | --- | --- |
@@ -31,7 +31,7 @@
 
 ## Features
 
-- **53 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
+- **57 Native Components** — Forms, buttons, cards, overlays, navigation, data tables, interactive charts, gauges, liquid capsule meters, and edge date scrubbers.
 - **Three Unified Glass Faces** — Every component supports:
   - **Solid** (default): smoked translucent panes with crisp top rim light, outer hairline, and soft depth shadow.
   - **Liquid**: frosted backdrop glass powered by `mygo/plugins/glass`.
@@ -114,7 +114,7 @@ func main() {
 
 ## Interactive Gallery Example
 
-The repository includes a full interactive showcase of all 53 components under [`examples/gallery`](examples/gallery):
+The repository includes a full interactive showcase of all 57 components under [`examples/gallery`](examples/gallery):
 
 ```bash
 go run ./examples/gallery
@@ -126,6 +126,13 @@ Useful CLI flags:
 # Start directly on a specific skin, backdrop, or component page
 go run ./examples/gallery -skin lens -backdrop photo -page "Capsule"
 go run ./examples/gallery -skin lens -backdrop mesh -page Picker
+go run ./examples/gallery -skin lens -backdrop mesh -page "Tag Bar"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Vertical Text"
+go run ./examples/gallery -skin lens -backdrop mesh -page Typography
+go run ./examples/gallery -skin lens -backdrop mesh -page Filmstrip
+go run ./examples/gallery -skin lens -backdrop mesh -page Transitions
+go run ./examples/gallery -skin lens -backdrop mesh -page "Photo Gallery"
+go run ./examples/gallery -skin lens -backdrop mesh -page "Date Picker"
 go run ./examples/gallery -skin liquid -backdrop prism -page "Gauge"
 
 # Use your own photo as the backdrop
@@ -177,6 +184,32 @@ go run ./examples/gallery -shot ./out
 | --- | --- |
 | ![Timebar](docs/timebar.jpg) | ![Prism](docs/prism.jpg) |
 
+| Compact tag bar | Floating tag picker |
+| --- | --- |
+| ![Tag Bar](docs/tagbar.jpg) | ![Tag Bar Open](docs/tagbar-open.jpg) |
+
+| Vertical Text | Empty |
+| --- | --- |
+| ![Vertical Text](docs/verticaltext.jpg) | ![Empty](docs/empty-illustration.jpg) |
+
+| Time bar | Photo Card |
+| --- | --- |
+| ![Time bar](docs/timebar-seasons.jpg) | ![Photo Card](docs/photocard-favorites.jpg) |
+
+[Album examples and API notes](docs/photo-components.zh-CN.md)
+
+| Typography | Filmstrip | Transitions |
+| --- | --- | --- |
+| ![Typography](docs/typography.jpg) | ![Filmstrip](docs/filmstrip-chapters.jpg) | ![Transitions](docs/transitions.jpg) |
+
+[Text roles, chapters and transitions (Chinese)](docs/album-tools.zh-CN.md)
+
+| Photo Gallery | Grouped color palette | Date Picker |
+| --- | --- | --- |
+| ![Photo Gallery](docs/photo-gallery.jpg) | ![Picker](docs/picker-grid.jpg) | ![Date Picker](docs/datepicker-meta.jpg) |
+
+[Photo library examples, keyboard controls and performance measurements (Chinese)](docs/photo-library.zh-CN.md)
+
 ### Charts & Data Tables
 
 | Line Chart | Bar Chart |
@@ -200,14 +233,15 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/glasspair` | Two adjacent action buttons with a shared liquid glass edge |
 | `components/input` | Single-line glass text input with icons, clearable, password toggle, validation & read-only states |
 | `components/form` | Responsive form sections with labels, help text, errors and focus on the first invalid field |
-| `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, and a configurable time zone |
+| `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, a configurable time zone and optional per-day counts, dots and descriptions |
 | `components/textarea` | Multiline glass text area with configurable rows, character counter & validation |
 | `components/dropdown` | Glass select trigger and animated popup menu with search, groups, dividers & checkmarks |
 | `components/checkbox` | Glass checkbox with indeterminate state, descriptions, tint & validation |
 | `components/radio` | Vertical/horizontal radio groups with animated glass indicator & descriptions |
+| `components/choicecard` | Single-select cards with a draggable row highlight and reactive options |
 | `components/toggle` | Spring-animated glass toggle switch with sizes & custom tint |
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
-| `components/picker` | Star ratings, color tags and custom items with a draggable lens |
+| `components/picker` | Star ratings, draggable color tags and custom items, plus an optional grouped color grid with labels and hex codes |
 | `components/stepper` | Numeric stepper with linked glass buttons, decimal steps, bounds and customizable button and readout content |
 | `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
 | `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
@@ -221,15 +255,17 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/navigator` | Fold-to-spine module deck navigator with spring width transitions |
 | `components/breadcrumb` | Glass pill or bare breadcrumb trail with icons & custom separators |
 | `components/pagination` | Smart ellipsis pagination bar with configurable sizes |
-| `components/filmstrip` | Floating liquid-glass horizontal thumbnail preview strip with 2,400+ photo virtualization, curved bottom-wheel arc mode, frameless glass arrows with photo-tone contrast adaptation, and lifted aspheric scrubbing lens |
+| `components/gallery` | Virtualized horizontal gallery with variable image widths, optional snapping and a shared Filmstrip index |
+| `components/filmstrip` | Virtualized strip for 2,400+ photos with a curved or flat track, adaptive arrows, a scrubbing lens, chapter marks and visible-only overlays |
 | `components/command` | `⌘K` command palette with live search filtering, groups & shortcut hints |
-| `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, customizable frosted previews and tick styles, drag scrolling and auto-hide |
+| `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, per-ID styling, frosted previews, drag scrolling and auto-hide |
+| `components/tagbar` | Single-row tag filter with a searchable, wrapping overlay, multi-selection and optional tag management |
 
 ### Surfaces, Feedback & Overlays
 | Package | Description |
 | --- | --- |
 | `components/card` | Smoked glass panel with header, description, action, content & footer sections |
-| `components/photocard` | Scroll-safe concentric darkroom micro-glass photo frame with pointer frame glow, lit-glass selection & Clear lens corner badges |
+| `components/photocard` | Scroll-safe photo frame with pointer glow, selection lighting, Clear lens corner badges and controlled favorite feedback |
 | `components/diagnostics` | Independently placeable public IP, location, site checks, refresh, and details views |
 | `components/sitecheck` | Two-line result tile and composable glass surface, status dot, and latency text |
 | `components/dialog` | Modal & alert confirmation glass dialogs |
@@ -246,7 +282,9 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/badge` | Semantic status pills & dismissible tags |
 | `components/avatar` | Photo & initials avatars with presence dots & overlapping groups |
 | `components/skeleton` | Glass shimmer loading placeholders |
-| `components/empty` | Centered empty-state placeholders with icon, copy & action |
+| `components/sfsymbol` | Native Apple symbols with theme tint and SVG fallback |
+| `components/verticaltext` | Single-column labels with grapheme-safe truncation, digit pairing and one accessible name |
+| `components/empty` | Responsive illustration or icon, locally styled title and description, optional action |
 | `components/separator` | Horizontal, labeled & vertical glass hairline dividers |
 
 ### Progress & Data Visualization
@@ -265,6 +303,8 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | Package | Description |
 | --- | --- |
 | `theme` | Design tokens (`theme.Light()`, `theme.Dark()`, `theme.Resolve(c)`) |
+| `typography` | Nine opt-in text roles with scoped theme and local overrides |
+| `transition` | Reversible same-window effects, shared photo bounds, focus handoff and reduced motion |
 | `liquid` | Reusable Liquid Glass optical `ui.Material` (refraction, bezel, specular rim, continuous squircle corners) |
 
 ---
@@ -288,6 +328,20 @@ picker.New(ui.NewSignal(1), []string{"S", "M", "L"}, picker.Variant(variant),
 ```
 
 `Rating` uses 1 through the star count and clears to 0. `ColorTag` and `New` use zero-based indices and clear to -1. Pass `Clearable(true)` to allow a second click to clear. See the [Gallery example](examples/gallery/picker.go) and [dark preview](docs/picker-dark.jpg).
+
+## Floating tag bar
+
+The bar reserves one 52 DIP row. Open **All tags** to search and scroll without moving the content below. **Combine** applies the draft only when you choose **Apply**. `selection.Get().Any` switches between matching any and all selected IDs.
+
+```go
+selection := tagbar.NewSelection("mist")
+tagbar.New(selection, []tagbar.Item{
+    {ID: "mist", Name: "Mist", Group: "Light", Count: 4},
+    {ID: "dunes", Name: "Dunes", Group: "Places", Count: 3},
+}, tagbar.Lens(true), tagbar.Rows(4))
+```
+
+Pass a list signal and `tagbar.Management` to enable editing. Callbacks update the list synchronously. `Merge` receives the ID to keep and the IDs to remove. `UnionCount` supplies the distinct count for the preview. The [Gallery example](examples/gallery/tagbar_page.go) also shows photo assignment and undo.
 
 ---
 
@@ -315,6 +369,20 @@ capsule.New(0.83, capsule.LiquidWith(func(t theme.Theme) ui.Material {
 	}
 }))
 ```
+
+### Glass etching
+
+Try **Experiments → Glass Etching** in the gallery. Reuse a `*ui.Bitmap` as the mask. Alpha sets the height by default. Set `UseLuminance: true` for an opaque grayscale image.
+
+```go
+card.New(card.Lens(true), card.Etching(&liquid.Etching{
+    Mask: mask, Mode: liquid.EtchingEtched,
+    Placement: liquid.EtchingBottom, Opacity: 0.08,
+    FollowLight: true,
+}), card.Title("Album"))
+```
+
+Choose `EtchingWatermark` for a flat tint or `EtchingEmbossed` for raised edges. Use `card.LiquidWithFunc` to update a custom `liquid.Material` from signals while keeping the card mounted. High contrast, reduced transparency and the fast software renderer omit the mask. Set `SoftwareLens: true` for full software snapshots.
 
 ### Sharing a glass surface
 
@@ -381,7 +449,7 @@ Framed bar charts and gauges share the glass card by default. Use `barchart.Glas
 
 ```text
 goglass/
-├── components/         # 53 native UI component packages
+├── components/         # 57 native UI component packages
 │   ├── accordion/
 │   ├── button/
 │   ├── capsule/

@@ -33,25 +33,28 @@ func ShadowFor(p *ui.Painter, shade sty.Color) sty.Color {
 	return theme.FromUI(p.Theme()).Shade
 }
 
-// FloatingShadow projects the current outline onto the tray. Matching
-// inner and outer fades leave the centre clear and the top arc visible
-// through the lens. Draw it before painting the glass.
+// FloatingShadow projects an optical caustic shadow beneath a lifted lens onto
+// the underlying tray: curved lens edges deflect light inward into a soft
+// luminous caustic arc while leaving a gentle dark penumbra around the rim.
+// Draw it before painting the glass so the caustic is visible through the lens.
 func FloatingShadow(p *ui.Painter, box ui.Rect, radii [4]float32, shade sty.Color, lift, gap float32) {
 	if lift <= 0 || shade.A == 0 {
 		return
 	}
 	lift = min(1, max(0, lift))
-	// Ease the shadow in quadratically and grow blur with lift so the halo
-	// emerges smoothly as the lens lifts off the surface instead of flashing
-	// dark on the first frames of a press.
-	eased := lift * lift
 	box.Y += .56 * gap
-	blur := (2 + 4*lift) + .65*gap
-	baseAlpha := float32(shade.A) / 255 * .42 * eased
-	outer := sty.RGB(0, 0, 0).Alpha(baseAlpha)
-	inner := sty.RGB(0, 0, 0).Alpha(baseAlpha * .72)
-	p.ShadowRadii(box, radii, 0, 0, blur, 0, outer)
-	p.InsetShadowRadii(box, radii, 0, 0, 0, blur, 0, inner)
+	prefs := p.Preferences()
+	if prefs.ReduceTransparency || prefs.HighContrast {
+		eased := lift * lift
+		blur := (2 + 4*lift) + .65*gap
+		baseAlpha := float32(shade.A) / 255 * .42 * eased
+		outer := sty.RGB(0, 0, 0).Alpha(baseAlpha)
+		inner := sty.RGB(0, 0, 0).Alpha(baseAlpha * .72)
+		p.ShadowRadii(box, radii, 0, 0, blur, 0, outer)
+		p.InsetShadowRadii(box, radii, 0, 0, 0, blur, 0, inner)
+		return
+	}
+	paintCausticShadow(p, box, radii, shade, lift, gap)
 }
 
 // PaintLens draws one transient highlight in the caller's coordinate space.

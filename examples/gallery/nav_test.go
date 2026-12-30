@@ -18,12 +18,21 @@ import (
 	"github.com/kevintao/goglass/components/toggle"
 )
 
+func scrollToSidebarItem(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	row, ok := tt.AccessByRole(ui.RoleTreeItem, name)
+	if !ok {
+		t.Fatalf("missing sidebar item %q", name)
+	}
+	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, row.UnclippedBounds.Center().Y-height/2)
+}
+
 func TestNavTimeBar(t *testing.T) {
 	app := newDemo()
 	tt := ui.NewTester(app.view, width, height)
 	tt.SetScale(1)
 	tt.Advance(300 * time.Millisecond)
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 900)
+	scrollToSidebarItem(t, tt, "Time bar")
 	tt.Advance(200 * time.Millisecond)
 	if err := tt.Click("Time bar"); err != nil {
 		t.Fatal(err)

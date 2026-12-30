@@ -39,6 +39,7 @@ type config struct {
 	min, max       time.Time
 	disabled       func() bool
 	onChange       func(time.Time)
+	decoration     func(DayState) DayMeta
 	button         button.Option
 	popover        popover.Option
 }
@@ -135,14 +136,14 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		}
 		return formatDate(c, civilDay(day.Get(), location), "yMMMd")
 	}
-	trigger := button.New(label, button.Outline, button.SM, cfg.button, cfg.triggerSurface, button.Name(cfg.name), button.Disabled(isDisabled)).Element
+	trigger := button.New(label, button.Outline, button.SM, cfg.button, cfg.triggerSurface, button.Name(cfg.name), button.Disabled(ui.NewMemo(isDisabled))).Element
 	trigger.Role(ui.RolePopUpButton).HasPopup(ui.PopupGrid).Value(label)
 	picker := DatePicker{Element: trigger}
 	if staticUnavailable {
 		return picker
 	}
 	open := ui.NewSignal(false)
-	ui.Watch(func() bool { return isDisabled() && open.Get() }, func(close, _ bool) {
+	ui.Watch(func() bool { return open.Get() && isDisabled() }, func(close, _ bool) {
 		if close {
 			open.Set(false)
 		}
@@ -153,13 +154,17 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		}
 		open.Update(func(v bool) bool { return !v })
 	})
-	width := float32(280)
-	if w := c.Size().Get().Width; w > 0 {
-		width = min(width, max(w-16, 0))
+	size := c.Size()
+	width := func() float32 {
+		w := size.Get().Width
+		if w <= 0 {
+			return 280
+		}
+		return min(280, max(w-16, 0))
 	}
 	popover.New(trigger, open, func() {
 		selected := ui.NewMemo(func() time.Time { return civilDay(day.Get(), location) })
-		buildCalendar(c, selected, limits, location, func(next time.Time) {
+		buildCalendar(c, selected, limits, location, cfg.decoration, func(next time.Time) {
 			value, ok := localDay(next, location)
 			if !open.Peek() || ui.Untrack(isDisabled) || !ok || !limits.contains(next) {
 				return

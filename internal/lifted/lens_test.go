@@ -170,3 +170,46 @@ func TestLiftedLensChromaticDispersion(t *testing.T) {
 		}
 	}
 }
+
+// TestCausticShadowProjectsLuminousInnerBand verifies that FloatingShadow
+// projects a soft dark penumbra outside the lens contour while focusing a
+// brighter luminous caustic arc inside the lower projected footprint.
+func TestCausticShadowProjectsLuminousInnerBand(t *testing.T) {
+	const bgVal = 140
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(140), sty.Height(80)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, sty.RGB(bgVal, bgVal, bgVal), 0)
+			box := ui.Rect{X: 24, Y: 20, W: 92, H: 36}
+			FloatingShadow(p, box, [4]float32{18, 18, 18, 18}, sty.RGB(0, 0, 0).Alpha(0.55), 1, OpticalGap)
+		})
+	}, 140, 80)
+	defer tt.Close()
+	tt.SetScale(2)
+	img := tt.Image()
+
+	// Sample vertical centerline (x = 70 DIP -> 140 px):
+	// Outer penumbra just below the projected bottom edge should darken the backdrop,
+	// while the inner focal caustic band should brighten it above bgVal.
+	minOuter := 255
+	maxInner := 0
+	for yDIP := 42; yDIP < 66; yDIP++ {
+		px := img.RGBAAt(140, yDIP*2)
+		lum := int(px.G)
+		if yDIP >= 44 && yDIP <= 54 {
+			if lum > maxInner {
+				maxInner = lum
+			}
+		}
+		if yDIP >= 59 && yDIP <= 64 {
+			if lum < minOuter {
+				minOuter = lum
+			}
+		}
+	}
+	if maxInner <= bgVal+6 {
+		t.Errorf("inner caustic band max luminance = %d, want > %d (luminous focal highlight)", maxInner, bgVal+6)
+	}
+	if minOuter >= bgVal-3 {
+		t.Errorf("outer penumbra min luminance = %d, want < %d (soft rim shadow)", minOuter, bgVal-3)
+	}
+}

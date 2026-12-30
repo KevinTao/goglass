@@ -151,6 +151,15 @@ const (
 	pageDataBrowser
 	pageSettingsForm
 	pagePicker
+	pageTagBar
+	pageVerticalText
+	pageEtching
+	pageTypography
+	pageSFSymbol
+	pageTransitions
+	pageMotion
+	pagePhotoGallery
+	pageDatePicker
 )
 
 var pageNames = []string{
@@ -163,6 +172,15 @@ var pageNames = []string{
 	"Data Browser",
 	"Form Settings",
 	"Picker",
+	"Tag Bar",
+	"Vertical Text",
+	"Glass Etching",
+	"Typography",
+	"SF Symbols",
+	"Transitions",
+	"Motion",
+	"Photo Gallery",
+	"Date Picker",
 }
 
 var pageNotes = []string{
@@ -221,6 +239,15 @@ var pageNotes = []string{
 	"Find a service, inspect its deployment, or remove it from this local sample.",
 	"Edit alert preferences and validate the same fields in a dialog.",
 	"Preview with the pointer, drag to choose or use the arrow keys.",
+	"Pick a tag or expand the glass bar to search, combine and manage tags without moving the photo grid.",
+	"Short vertical labels, album covers and mixed scripts in a single upright column.",
+	"Explore watermarks, engraving and embossing on a Lens card.",
+	"Nine text roles for titles, labels, captions and camera settings.",
+	"Native Apple SF Symbols with Monochrome GPU tint, Hierarchical, Palette, Multicolor and SVG fallback.",
+	"Reversible transitions for photos and panels in the same window.",
+	"Try springs, gestures and transitions on glass.",
+	"Browse 10,000 mixed-format photographs with a virtualized row and a linked index.",
+	"Calendar days with photo counts, tooltips and accessible descriptions.",
 }
 
 var pageIcons = []*ui.SVG{
@@ -233,6 +260,14 @@ var pageIcons = []*ui.SVG{
 	iconTable,
 	iconSettings,
 	iconStarOutline,
+	iconBadge,
+	iconTextArea,
+	iconSparkle,
+	iconTextArea,
+	iconSparkle,
+	iconModules,
+	iconSparkle,
+	iconCard, iconGrid,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -439,13 +474,16 @@ type demo struct {
 	// lighting holds the interactive specular tuning parameters for the Lighting page.
 	lighting     lightingState
 	lineLighting lineLightingState
+	etching      etchingState
 
 	// showcase holds the interactive state for the Daily Ritual app demo page.
 	showcase   showcaseState
 	photoCards photoCardDemo
 	filmstrip  filmstripDemo
 	glassPair  glassPairDemo
+	motionLab  motionDemo
 	choiceCard choiceCardDemo
+	tags       *tagDemo
 
 	softwareLens bool // full optics for offline snapshots
 	feedbackIdx  *ui.Signal[int]
@@ -596,6 +634,7 @@ func newDemo() *demo {
 	d.iridescent = newIridescentState()
 	d.lighting = newLightingState()
 	d.lineLighting = lineLightingState{glowHalo: ui.NewSignal(100.0), sweepHalo: ui.NewSignal(100.0), incidence: ui.NewSignal(54.0)}
+	d.etching = newEtchingState()
 	d.showcase = newShowcaseState()
 	if photo, err := ui.DecodeBitmap(backdropLightJPEG); err == nil {
 		d.photo = photo
@@ -618,7 +657,9 @@ func newDemo() *demo {
 	d.photoCards = newPhotoCardDemo(d.photo, d.photoDark)
 	d.filmstrip = newFilmstripDemo(d.photo, d.photoDark)
 	d.glassPair = newGlassPairDemo()
+	d.motionLab = newMotionDemo()
 	d.choiceCard = newChoiceCardDemo()
+	d.tags = newTagDemo()
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
 	d.light = theme.WithSurface(d.light, d.surfaceMode)
 	d.dark = theme.WithSurface(d.dark, d.surfaceMode)
@@ -699,7 +740,7 @@ func (app *demo) themeSkin() theme.Skin {
 
 func pageRebuildsOnSkin(page int) bool {
 	switch page {
-	case pagePopup, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting:
+	case pagePopup, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting, pageEtching:
 		return true
 	}
 	return false
@@ -805,6 +846,22 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.radios(c)
 	case pageChoiceCard:
 		app.choiceCardPage(c)
+	case pageTypography:
+		app.typographyPage(c)
+	case pageSFSymbol:
+		app.sfSymbolPage(c)
+	case pagePhotoGallery:
+		app.photoGalleryPage(c)
+	case pageDatePicker:
+		app.datePickerPage(c)
+	case pageTransitions:
+		app.transitionPage(c)
+	case pageMotion:
+		app.motionPage(c)
+	case pageVerticalText:
+		app.verticalTextPage(c)
+	case pageTagBar:
+		app.tagBarPage(c)
 	case pageBadge:
 		app.badges(c)
 	case pageDialog:
@@ -887,6 +944,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.iridescentLab(c)
 	case pageLighting:
 		app.lightingPage(c)
+	case pageEtching:
+		app.etchingLab(c)
 	case pageShowcase:
 		app.showcasePage(c)
 	case pageModules:
@@ -1224,6 +1283,20 @@ func (app *demo) overview(c *ui.Context) {
 				})
 			}
 		})
+	})
+
+	section(c, app.note(), "Photo albums", "Vertical Text, illustrated Empty, favorite feedback and a seasonal Time bar.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Center)).Children(func() {
+			ui.Column().Style(sty.Width(40)).Children(func() { albumLabel("江南纪行") })
+			ui.Column().Style(sty.Width(260)).Children(app.illustratedEmpty)
+		})
+		app.favoriteExamples()
+		app.seasonalTimeline()
+	})
+	app.albumTools(c)
+	app.photoLibraryOverview(c)
+	section(c, app.note(), "Tag Bar", "Expand the row to search or combine tags.", func() {
+		app.tags.bar(app.themeSkin)
 	})
 
 	// Toasts: one inline notification per face.
@@ -2157,6 +2230,7 @@ func (app *demo) timeBars(c *ui.Context) {
 	section(c, app.note(), "Auto-hide", "Out of the way until the page scrolls or the pointer finds it; two seconds after both stop, it goes.", func() {
 		app.timeBarAutoPanel(c)
 	})
+	section(c, app.note(), "Seasonal timeline", "365 dates, four seasons and a dot for each month.", app.seasonalTimeline)
 	section(c, app.note(), "Discrete ticks", "The app supplies a sparse list of dates and the current highlight.", func() {
 		app.timeBarDiscrete(c)
 	})
@@ -4961,6 +5035,7 @@ func (app *demo) empties(c *ui.Context) {
 		)
 	})
 
+	section(c, app.note(), "Landscape illustration", "A 156 × 64 DIP SVG with local title and description styles.", app.illustratedEmpty)
 	section(c, app.note(), "Compact & unframed", "Tighter padding for side panels, or bare without a card frame.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Start)).Children(func() {
 			ui.Column().Style(sty.Grow(1), sty.MinWidth(240)).Children(func() {

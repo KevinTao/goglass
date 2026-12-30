@@ -16,17 +16,40 @@ func sampleAt(t float32, returning bool) sample {
 	if returning {
 		track = closing
 	}
-	a := track[0]
-	for _, b := range track[1:] {
+	for i := 1; i < len(track); i++ {
+		a, b := track[i-1], track[i]
 		if t <= b.at {
-			u := max(0, t-a.at) / (b.at - a.at)
-			return sample{t, mix(a.cross, b.cross, u), mix(a.dip, b.dip, u),
-				mix(a.contract, b.contract, u), mix(a.grow, b.grow, u), mix(a.depth, b.depth, u),
-				mix(a.round, b.round, u), mix(a.tail, b.tail, u), mix(a.source, b.source, u), mix(a.content, b.content, u)}
+			prev, next := track[max(0, i-2)], track[min(len(track)-1, i+1)]
+			at := interpolator(t, prev.at, a.at, b.at, next.at)
+			return sample{t,
+				at(prev.cross, a.cross, b.cross, next.cross), at(prev.dip, a.dip, b.dip, next.dip),
+				at(prev.contract, a.contract, b.contract, next.contract), at(prev.grow, a.grow, b.grow, next.grow),
+				at(prev.depth, a.depth, b.depth, next.depth), at(prev.round, a.round, b.round, next.round),
+				at(prev.tail, a.tail, b.tail, next.tail), at(prev.source, a.source, b.source, next.source),
+				at(prev.content, a.content, b.content, next.content)}
 		}
-		a = b
 	}
-	return a
+	return track[len(track)-1]
+}
+
+// Interpolate nonuniform recording samples with a cubic Hermite segment.
+// A shared harmonic-mean velocity joins consecutive segments without adding
+// overshoot. Repeated endpoint times and changes of direction come to rest.
+func interpolator(t, prev, a, b, next float32) func(float32, float32, float32, float32) float32 {
+	h := b - a
+	u := min(1, max(0, (t-a)/h))
+	ease := u * u * (3 - 2*u)
+	tangent := func(d, other, dt float32) float32 {
+		if dt <= 0 || d*other <= 0 {
+			return 0
+		}
+		return 2 * d * other / (other + d*dt/h)
+	}
+	return func(p, x, y, q float32) float32 {
+		d := y - x
+		m0, m1 := tangent(d, x-p, a-prev), tangent(d, q-y, next-b)
+		return (1-ease)*x + ease*y + u*(1-u)*((1-u)*m0-u*m1)
+	}
 }
 
 func mix(a, b, t float32) float32 { return a + (b-a)*t }

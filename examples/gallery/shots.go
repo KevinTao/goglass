@@ -93,8 +93,30 @@ func writeShots(dir string, base *demo) error {
 		{name: "piechart", lens: true, page: pagePieChart, do: settleChart},
 		{name: "table", lens: true, page: pageTable},
 		{name: "pagination", lens: true, page: pagePagination},
+		{name: "photo-gallery", page: pagePhotoGallery, dark: true, lens: true},
+		{name: "picker-grid", page: pagePicker, lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Grouped palette") }},
+		{name: "datepicker-meta", page: pageDatePicker, lens: true, do: func(tt *ui.Tester) { _ = tt.Click("Archive date") }},
 		{name: "picker", lens: true, page: pagePicker},
 		{name: "picker-dark", dark: true, lens: true, page: pagePicker},
+		{name: "typography", page: pageTypography, lens: true},
+		{name: "transitions", page: pageTransitions, dark: true, lens: true},
+		{name: "filmstrip-chapters", page: pageFilmstrip, dark: true, lens: true, do: func(tt *ui.Tester) {
+			scrollDown(tt)
+			_ = tt.Focus("Lightbox photos")
+			for range 8 {
+				tt.Key(0, ui.KeyRight)
+			}
+			tt.Advance(time.Second)
+		}},
+		{name: "verticaltext", page: pageVerticalText, dark: true, lens: true},
+		{name: "empty-illustration", page: pageEmpty},
+		{name: "timebar-seasons", page: pageTimeBar, dark: true, do: func(tt *ui.Tester) { scrollToText(tt, "Seasonal timeline") }},
+		{name: "photocard-favorites", page: pagePhotoCard, lens: true, do: func(tt *ui.Tester) { scrollToText(tt, "Favorite feedback") }},
+		{name: "tagbar", lens: true, page: pageTagBar},
+		{name: "tagbar-open", dark: true, lens: true, page: pageTagBar, do: func(tt *ui.Tester) {
+			_ = tt.Click("All tags")
+			tt.Advance(400 * time.Millisecond)
+		}},
 	}
 
 	for _, s := range shots {

@@ -182,3 +182,56 @@ func TestIOSMorphPanelSkins(t *testing.T) {
 		t.Fatalf("expected progressively clearer faces, got Solid=%d Lens=%d Liquid=%d", solid, lens, liquid)
 	}
 }
+
+func TestIOSMorphAllPlacementsLiquidTrail(t *testing.T) {
+	cases := []struct {
+		name      string
+		placement popup.Placement
+		btnX      float32
+		btnY      float32
+		btnW      float32
+		btnH      float32
+		circle    bool
+		popW      float32
+	}{
+		{"bottom_start", popup.BottomStart, 24, 24, 32, 32, true, 170},
+		{"bottom_center", popup.BottomCenter, 120, 24, 80, 32, false, 200},
+		{"bottom_end", popup.BottomEnd, 180, 24, 120, 36, false, 236},
+		{"right_start", popup.RightStart, 24, 24, 88, 32, false, 260},
+		{"left_start", popup.LeftStart, 200, 24, 110, 36, false, 240},
+		{"top_end", popup.TopEnd, 200, 180, 100, 36, false, 260},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			progress := ui.NewSignal(0.095)
+			var pop *popup.Popup
+			tt := ui.NewTesterWith(func() {
+				ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(20, 24, 32))).Children(func() {
+					var btn button.Button
+					if tc.circle {
+						btn = button.New("+", button.Primary, button.Circle(true), button.MD)
+					} else {
+						btn = button.New("Sort", button.Glass, button.Pill(true), button.MD)
+					}
+					btn.Style(sty.Position(sty.Absolute), sty.Left(tc.btnX), sty.Top(tc.btnY), sty.Width(tc.btnW), sty.Height(tc.btnH))
+					pop = popup.New(btn, ui.NewSignal(true), func() { ui.Box().Style(sty.Height(90)) },
+						popup.IOSMorph(), tc.placement, popup.Width(tc.popW), popup.Radius(23),
+						popup.ManualProgress(progress))
+				})
+			}, 340, 240, ui.TesterOptions{Dark: true})
+			defer tt.Close()
+			tt.SetScale(1)
+			tt.Frame()
+			tt.Frame()
+			if pop.MergeRadius() <= 0 {
+				t.Fatalf("expected active liquid trail at 9.5%%, got MergeRadius=%g", pop.MergeRadius())
+			}
+			progress.Set(1.0)
+			tt.Frame()
+			tt.Frame()
+			if pop.MergeRadius() != 0 {
+				t.Fatalf("expected trail to settle at 100%%, got MergeRadius=%g", pop.MergeRadius())
+			}
+		})
+	}
+}

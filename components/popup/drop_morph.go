@@ -72,6 +72,10 @@ func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Ele
 				p.StrokePath(path, 1.5, t.Foreground.Alpha(f.Chevron))
 			}
 		})
+	} else if anchor.ReplaceSurface != nil {
+		// A custom anchor without label contraction regains its own
+		// painter as soon as the filament breaks.
+		anchor.ReplaceSurface(nil)
 	}
 	ready := open && (progress >= 1 || f.Content == 1)
 	panel.IgnoreInput(!ready).AccessHidden(!ready)

@@ -1,0 +1,419 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+
+	sty "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/segmented"
+	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/theme"
+)
+
+type etchingPreset struct {
+	mask          func() *ui.Bitmap
+	tint          sty.Color
+	name          string
+	subtitle      string
+	placement     liquid.EtchingPlacement
+	mode          liquid.EtchingMode
+	opacity       float64
+	depth         float64
+	refraction    float64
+	specular      float64
+	roughness     float64
+	fade          float64
+	scale         float64
+	bleed         float64
+	followLight   bool
+	pointerReveal float64
+}
+
+func (p etchingPreset) etching() *liquid.Etching {
+	return &liquid.Etching{
+		Mask: p.mask(), Color: p.tint, Mode: p.mode, Placement: p.placement,
+		Opacity: float32(p.opacity), Depth: float32(p.depth), Roughness: float32(p.roughness),
+		Refraction: float32(p.refraction), Specular: float32(p.specular),
+		Scale: float32(p.scale), Bleed: float32(p.bleed), Fade: float32(p.fade),
+		FollowLight: p.followLight, PointerReveal: float32(p.pointerReveal),
+	}
+}
+
+var etchingPresets = [...]etchingPreset{
+	{
+		name:          "远山",
+		mask:          landscapeMask(mountainInk),
+		subtitle:      "01 · 松壑云海",
+		placement:     liquid.EtchingBottom,
+		mode:          liquid.EtchingEtched,
+		opacity:       0.16,
+		depth:         0.55,
+		refraction:    1.2,
+		specular:      0.5,
+		roughness:     0.65,
+		fade:          0.34,
+		scale:         1,
+		bleed:         0,
+		followLight:   true,
+		pointerReveal: 0.0,
+	},
+	{
+		name:          "简山",
+		mask:          landscapeMask(jianshanInk),
+		tint:          sty.LightDark(sty.RGB(22, 76, 106), sty.RGB(163, 215, 237)),
+		subtitle:      "02 · 烟岚归舟",
+		placement:     liquid.EtchingBottom,
+		mode:          liquid.EtchingEtched,
+		opacity:       0.20,
+		depth:         0.45,
+		refraction:    0.8,
+		specular:      0.45,
+		roughness:     0.80,
+		fade:          0.12,
+		scale:         1.0,
+		bleed:         0,
+		followLight:   true,
+		pointerReveal: 0.0,
+	},
+	{
+		name:          "篆刻",
+		mask:          sync.OnceValue(func() *ui.Bitmap { return makeSealMask(240, 240) }),
+		subtitle:      "03 · 「圖卷」石印",
+		placement:     liquid.EtchingTopRight,
+		mode:          liquid.EtchingEmbossed,
+		opacity:       0.14,
+		depth:         0.60,
+		refraction:    1.2,
+		specular:      0.60,
+		roughness:     0.5,
+		fade:          0,
+		scale:         0.58,
+		bleed:         -10,
+		followLight:   true,
+		pointerReveal: 0.0,
+	},
+	{
+		name:          "冰裂",
+		mask:          sync.OnceValue(func() *ui.Bitmap { return makeIceCrackleMask(480, 340) }),
+		subtitle:      "04 · 青瓷开片",
+		placement:     liquid.EtchingEdges,
+		mode:          liquid.EtchingEtched,
+		opacity:       0.1,
+		depth:         0.85,
+		refraction:    1.6,
+		specular:      0.75,
+		roughness:     0.2,
+		fade:          0.28,
+		scale:         1.0,
+		bleed:         0,
+		followLight:   true,
+		pointerReveal: 0.0,
+	},
+	{
+		name:          "水纹",
+		mask:          sync.OnceValue(func() *ui.Bitmap { return makeWaterRippleMask(640, 480) }),
+		subtitle:      "05 · 雨落平湖",
+		placement:     liquid.EtchingFill,
+		mode:          liquid.EtchingEtched,
+		opacity:       0.13,
+		depth:         1.0,
+		refraction:    1.8,
+		specular:      0.85,
+		roughness:     0.15,
+		fade:          0,
+		scale:         1.0,
+		bleed:         0,
+		followLight:   true,
+		pointerReveal: 0.45,
+	},
+	{
+		name:          "宣纸",
+		mask:          sync.OnceValue(func() *ui.Bitmap { return makeXuanFiberMask(640, 480) }),
+		subtitle:      "06 · 皮纸纤维",
+		placement:     liquid.EtchingFill,
+		mode:          liquid.EtchingWatermark,
+		opacity:       0.14,
+		depth:         0.55,
+		refraction:    0.8,
+		specular:      0.55,
+		roughness:     0.40,
+		fade:          0.0,
+		scale:         1.0,
+		bleed:         0,
+		followLight:   false,
+		pointerReveal: 0.0,
+	},
+}
+
+var (
+	etchingPatternLabels = func() []segmented.Item {
+		names := make([]string, len(etchingPresets))
+		for i, preset := range etchingPresets {
+			names[i] = preset.name
+		}
+		return segmented.Labels(names...)
+	}()
+	etchingModeLabels = segmented.Labels("暗纹", "阴刻", "阳刻")
+)
+
+type etchingState struct {
+	pattern       *ui.Signal[int]
+	mode          *ui.Signal[int]
+	opacity       *ui.Signal[float64]
+	depth         *ui.Signal[float64]
+	refraction    *ui.Signal[float64]
+	specular      *ui.Signal[float64]
+	roughness     *ui.Signal[float64]
+	lightAngle    *ui.Signal[float64]
+	pointerReveal *ui.Signal[float64]
+	followLight   *ui.Signal[bool]
+	clearGlass    *ui.Signal[bool]
+}
+
+func newEtchingState() etchingState {
+	p := etchingPresets[0]
+	return etchingState{
+		pattern:       ui.NewSignal(0),
+		mode:          ui.NewSignal(int(p.mode)),
+		opacity:       ui.NewSignal(p.opacity),
+		depth:         ui.NewSignal(p.depth),
+		refraction:    ui.NewSignal(p.refraction),
+		specular:      ui.NewSignal(p.specular),
+		roughness:     ui.NewSignal(p.roughness),
+		lightAngle:    ui.NewSignal(-135.0),
+		pointerReveal: ui.NewSignal(p.pointerReveal),
+		followLight:   ui.NewSignal(p.followLight),
+		clearGlass:    ui.NewSignal(false),
+	}
+}
+
+func (s *etchingState) applyPreset(idx int) {
+	if idx < 0 || idx >= len(etchingPresets) {
+		idx = 0
+	}
+	p := etchingPresets[idx]
+	s.pattern.Set(idx)
+	s.mode.Set(int(p.mode))
+	s.opacity.Set(p.opacity)
+	s.depth.Set(p.depth)
+	s.refraction.Set(p.refraction)
+	s.specular.Set(p.specular)
+	s.roughness.Set(p.roughness)
+	s.pointerReveal.Set(p.pointerReveal)
+	s.followLight.Set(p.followLight)
+}
+
+func (app *demo) etchingLens(style liquid.Style, angle float32) liquid.Material {
+	return liquid.Material{
+		Style: style, Refraction: 44, Bezel: 20, BezelProfile: liquid.BezelSoft,
+		Specular: true, LightAngle: angle, SoftwareLens: app.softwareLens,
+	}.Enhanced()
+}
+
+// Zero requests the material default. The lab's zero tick means off.
+func etchingStrength(v float64) float32 {
+	if v <= 0 {
+		return -1
+	}
+	return float32(v)
+}
+
+func (app *demo) etchingPreview() ui.Material {
+	st := &app.etching
+	idx := st.pattern.Get()
+	preset := etchingPresets[idx]
+	style := liquid.Regular
+	if st.clearGlass.Get() {
+		style = liquid.Clear
+	}
+	angle := float32(st.lightAngle.Get())
+	if angle == 0 {
+		angle = 360 // Explicitly east. Zero inherits the default light.
+	}
+	mat := app.etchingLens(style, angle)
+	etch := preset.etching()
+	etch.Mode = liquid.EtchingMode(st.mode.Get())
+	etch.Opacity = float32(st.opacity.Get())
+	etch.FollowLight = st.followLight.Get()
+	etch.PointerReveal = float32(st.pointerReveal.Get())
+	if etch.Mode != liquid.EtchingWatermark {
+		etch.Depth = float32(st.depth.Get())
+		etch.Roughness = float32(st.roughness.Get())
+		etch.Refraction = etchingStrength(st.refraction.Get())
+		etch.Specular = etchingStrength(st.specular.Get())
+	}
+	mat.Etching = etch
+	if app.softwareLens && (etch.FollowLight || etch.PointerReveal > 0) {
+		mat = mat.WithPointer(180, 265, .85)
+	}
+	return mat
+}
+
+func (app *demo) etchingLab(c *ui.Context) {
+	readTheme := theme.Track(c)
+	st := &app.etching
+
+	section(c, app.note(), "「图卷」玻璃水印",
+		"选择纹样和刻法，再将指针移到左侧卡片上观察光影。", func() {
+			ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Start)).Children(func() {
+				card.New(
+					card.LiquidWithFunc(app.etchingPreview),
+					card.Feedback(app.feedbackPolicy),
+					card.Small(true),
+					card.Content(func() {
+						ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Justify(sty.SpaceBetween), sty.Gap(10)).Children(func() {
+							// Header with vermilion micro-seal 「图卷」.
+							ui.Column().Style(sty.Gap(10)).Children(func() {
+								ui.Row().Style(sty.Align(sty.Center), sty.Gap(9)).Children(func() {
+									ui.Box().Style(sty.Width(24), sty.Height(24), sty.Radius(6),
+										sty.Background(sty.RGB(184, 52, 46)),
+										sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+										ui.Text("卷").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(sty.RGB(252, 246, 240)))
+									})
+									ui.Column().Style(sty.Gap(1)).Children(func() {
+										ui.Text("图卷 · 打开你的照片资料库").Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
+										ui.Text(func() string {
+											return fmt.Sprintf("%s · %s", etchingPresets[st.pattern.Get()].subtitle, liquid.EtchingMode(st.mode.Get()))
+										}).Style(sty.FontSize(10.5), sty.TextColor(sty.Palette.TextMuted))
+									})
+								})
+
+								// Library list rows.
+								ui.Column().Style(sty.Gap(6), sty.Padding(2, 0, 0, 0)).Children(func() {
+									for _, lib := range []struct{ title, meta string }{
+										{"旅行与日常", "4,280 张照片 · 冰岛与川西"},
+										{"家庭相册", "1,940 张照片 · 2024–2026"},
+										{"摄影项目", "620 张照片 · 素墨系列"},
+									} {
+										ui.Row().Style(sty.Width(sty.Fill), sty.Padding(7, 11), sty.Radius(11),
+											sty.Dynamic(func() sty.Attr {
+												if readTheme().Dark {
+													return sty.Background(sty.RGB(255, 255, 255).Alpha(0.11))
+												}
+												return sty.Background(sty.RGB(18, 38, 60).Alpha(0.07))
+											}),
+											sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
+											ui.Column().Style(sty.Gap(1)).Children(func() {
+												ui.Text(lib.title).Style(sty.FontSize(12.5), sty.FontWeight(500), sty.TextColor(sty.Palette.Text))
+												ui.Text(lib.meta).Style(sty.FontSize(10), sty.TextColor(sty.Palette.TextMuted))
+											})
+											ui.Text("›").Style(sty.FontSize(15), sty.TextColor(sty.Palette.TextMuted))
+										})
+									}
+								})
+							})
+
+							// Bottom action buttons seated cleanly above the mountain etching band.
+							ui.Row().Style(sty.Gap(8), sty.Padding(0, 0, 32, 0)).Children(func() {
+								app.button(c, "新建资料库", button.Secondary, button.XS)
+								app.button(c, "打开其他", button.Ghost, button.XS)
+							})
+						})
+					}),
+				).Style(sty.Width(356), sty.Height(360))
+
+				// Right: Live parameter controls (Lens Card).
+				card.New(
+					card.LiquidWith(app.etchingLens(liquid.Regular, 0)),
+					card.Feedback(app.feedbackPolicy),
+					card.Title("水印参数"),
+					card.Small(true),
+					card.Action(func() {
+						app.button(c, "重置预设", button.Secondary, button.XS).OnClick(func() {
+							st.applyPreset(st.pattern.Peek())
+							st.lightAngle.Set(-135)
+							st.clearGlass.Set(false)
+						})
+					}),
+					card.Content(func() {
+						ui.Column().Style(sty.Gap(12)).Children(func() {
+							segmented.New(st.pattern, etchingPatternLabels, segmented.SM,
+								segmented.Name("Oriental etching pattern"),
+								segmented.OnSelect(func(idx int) { st.applyPreset(idx) }))
+							segmented.New(st.mode, etchingModeLabels, segmented.SM,
+								segmented.Name("Etching optical mode"),
+								segmented.OnSelect(func(idx int) { st.mode.Set(idx) }))
+							ui.Row().Style(sty.Wrap(true), sty.Gap(10)).Children(func() {
+								labSlider(c, app.note(), "不透明度", st.opacity, .01, .25, .005, func() string { return fmt.Sprintf("%.1f%%", st.opacity.Get()*100) }).Style(sty.Width(118))
+								labSlider(c, app.note(), "指针显现", st.pointerReveal, 0, 1, .05, func() string { return fmt.Sprintf("%.0f%%", st.pointerReveal.Get()*100) }).Style(sty.Width(118))
+							})
+							ui.DynamicOn(func() bool { return st.mode.Get() != int(liquid.EtchingWatermark) }, func(relief bool) {
+								if !relief {
+									return
+								}
+								ui.Row().Style(sty.Wrap(true), sty.Gap(10)).Children(func() {
+									labSlider(c, app.note(), "深度", st.depth, .1, 2, .05, func() string { return fmt.Sprintf("%.2f", st.depth.Get()) }).Style(sty.Width(118))
+									labSlider(c, app.note(), "折射", st.refraction, 0, 8, .2, func() string { return fmt.Sprintf("%.1f DIP", st.refraction.Get()) }).Style(sty.Width(118))
+									labSlider(c, app.note(), "高光", st.specular, 0, 2, .05, func() string { return fmt.Sprintf("%.2f", st.specular.Get()) }).Style(sty.Width(118))
+									labSlider(c, app.note(), "粗糙度", st.roughness, 0, 1, .05, func() string { return fmt.Sprintf("%.0f%%", st.roughness.Get()*100) }).Style(sty.Width(118))
+									labSlider(c, app.note(), "光照角度", st.lightAngle, -180, 180, 5, func() string { return fmt.Sprintf("%.0f°", st.lightAngle.Get()) }).Style(sty.Width(118))
+								})
+							})
+							ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+								for _, item := range []struct {
+									name  string
+									value *ui.Signal[bool]
+								}{{"跟随指针", st.followLight}, {"清透玻璃", st.clearGlass}} {
+									ui.Row().Style(sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+										toggle.New(item.value, toggle.Label(item.name), toggle.SM)
+										ui.Text(item.name).Style(sty.FontSize(12), sty.TextColor(sty.Palette.Text))
+									})
+								}
+							})
+						})
+					}),
+				).Style(sty.Grow(1), sty.MinWidth(270))
+			})
+		})
+
+	section(c, app.note(), "三种刻法",
+		"观察同一幅山水在暗纹、阴刻和阳刻下的亮边与阴影。", func() {
+			ui.Row().Style(sty.Wrap(true), sty.Gap(14), sty.Align(sty.Start)).Children(func() {
+				for _, item := range []struct {
+					title, desc string
+					mode        liquid.EtchingMode
+				}{
+					{"Watermark 暗纹", "单次采样 · 无折射扰动", liquid.EtchingWatermark},
+					{"Etched 阴刻", "凹陷微法线 · 远侧亮边", liquid.EtchingEtched},
+					{"Embossed 阳刻", "凸起浮雕 · 迎光面亮边", liquid.EtchingEmbossed},
+				} {
+					etch := etchingPresets[0].etching()
+					etch.Mode = item.mode
+					etch.FollowLight = false
+					card.New(
+						card.LiquidWith(app.etchingLens(liquid.Regular, -135)),
+						card.Etching(etch),
+						card.Small(true),
+						card.Title(item.title),
+						card.Description(item.desc),
+					).Style(sty.Width(208), sty.Height(136))
+				}
+			})
+		})
+
+	section(c, app.note(), "东方玻璃水印速览",
+		"点击卡片，将纹样载入上方的实验台。", func() {
+			ui.Row().Style(sty.Wrap(true), sty.Gap(14), sty.Align(sty.Start)).Children(func() {
+				for idx, preset := range etchingPresets {
+					etch := preset.etching()
+					if app.softwareLens {
+						etch.PointerReveal = 0
+					}
+					card.New(
+						card.LiquidWith(app.etchingLens(liquid.Regular, -135)),
+						card.Etching(etch),
+						card.Feedback(app.feedbackPolicy),
+						card.Small(true),
+						card.Title(preset.name),
+						card.Description(preset.subtitle),
+						card.OnClick(func() { st.applyPreset(idx) }),
+					).Style(sty.Width(208), sty.Height(132))
+				}
+			})
+		})
+}

@@ -79,28 +79,55 @@ func (s Style) Resolve(from, to Endpoint, dir Direction, t float32, returning bo
 		return base + (v-base)*s.Bounce/.12
 	}
 	contract, grow := bounce(k.contract), bounce(k.grow)
+	depthCurve, crossCurve := bounce(k.depth), bounce(k.cross)
 	drop := min(a.W, b.W) * (1 - s.Contraction)
 	span := mix(mix(a.W, drop, contract), b.W, grow)
 	delta := (b.X + b.W/2) - (a.X + a.W/2)
-	// The recording's wide toolbar can slide across the menu before its
-	// leading edge unfolds. Limit this travel for small or centered anchors.
-	lead := min(1, max(0, a.W-a.H)/max(1, b.H-a.H, 2*max(delta, -delta)))
-	pinch := mix(a.H, min(a.H, drop*1.25), contract)
-	depth := mix(mix(pinch, b.H, grow), mix(a.H, b.H, bounce(k.depth)), lead)
+	absDelta := max(delta, -delta)
+	// A wide, offset toolbar can slide across the menu along its own long
+	// edge before unfolding. Smaller, centered or sideways anchors keep the
+	// same elastic rhythm, bounded so the drop stays plump and anchored.
+	lead := min(1, max(0, a.W-a.H)/max(1, b.H-a.H, absDelta))
+	// When a wide button opens sideways (Right/Left), its local depth a.H
+	// exceeds its local span a.W. Pull its contraction toward a plump drop
+	// instead of stretching into a narrow bar.
+	plumpH := min(a.H, max(drop*1.25, min(a.H, a.W*1.35)*(1-s.Contraction)))
+	pinch := mix(a.H, plumpH, contract)
+	depthLead := mix(grow, depthCurve, .38)
+	baseDepth := mix(pinch, b.H, depthLead)
+	if cap := max(pinch*1.25, span*1.75); growth < 1 {
+		baseDepth = mix(min(baseDepth, cap), baseDepth, smooth(.15, .65, growth))
+	}
+	depth := mix(baseDepth, mix(a.H, b.H, depthCurve), lead)
 	span = max(span, .2*min(a.W, b.W))
 	depth = max(depth, .2*min(a.H, b.H))
-	center := a.X + a.W/2 + delta*mix(grow, bounce(k.cross), lead)
-	near := mix(mix(a.Y+(a.H-pinch)/2, b.Y, grow),
-		mix(a.Y, b.Y, min(1, max(0, k.depth)))+k.dip*max(0, b.H-a.H), lead)
+	earlyFloor := .25 * a.W / max(1, absDelta)
+	if a.W != a.H {
+		// Non-square buttons (including sideways pills and TopEnd/TopStart)
+		// glide along the diagonal earlier, matching the top-right toolbar feel.
+		earlyFloor = max(earlyFloor, min(.52, .45*max(a.W, a.H)/max(1, absDelta)))
+	}
+	earlyCross := min(1, max(lead, earlyFloor))
+	whip := 1 + (crossCurve-1)*min(1, .35+.65*lead)
+	crossProg := mix(mix(grow, crossCurve, earlyCross), whip, smooth(.08, .42, growth))
+	if lead >= 1 {
+		crossProg = crossCurve
+	}
+	center := a.X + a.W/2 + delta*crossProg
+	dipGain := min(1, s.Bounce/.12)
+	dipScale := min(max(0, b.H-a.H), mix(min(56, 1.1*min(a.W, a.H)+.35*max(a.W, a.H)), max(0, b.H-a.H), lead))
+	nearBase := mix(a.Y+(a.H-pinch)/2, b.Y, depthLead) + k.dip*dipScale*dipGain
+	nearLead := mix(a.Y, b.Y, min(1, max(0, k.depth))) + k.dip*max(0, b.H-a.H)*dipGain
+	near := mix(nearBase, nearLead, lead)
 	box := ui.Rect{X: center - span/2, Y: near, W: span, H: depth}
 	radius := mix(from.Radius, to.Radius, growth)
 	radius = min(min(span, depth)/2, mix(radius, min(span, depth)/2, k.round))
 	f := Frame{Bounds: box, Body: box, Radius: radius, Source: k.source, Content: k.content, Growth: growth}
 
-	// A wide, offset toolbar leaves part of its long edge behind. As
-	// that edge runs out of room, pull the drop along the opening axis
-	// instead. Both paths work in local space, including after a flip.
-	side := min(1, 4*max(delta, -delta)/max(1, a.W))
+	// A wide, offset toolbar leaves part of its long edge behind. Other
+	// shapes and directions trail a 2D directional liquid wake driven by the
+	// same asymmetric opening/closing tail curve.
+	side := min(1, 4*absDelta/max(1, a.W))
 	across := side * lead
 	axial := 1 - smooth(.3, .65, across)
 	tail := span * k.tail * s.Tail * across * (1 - axial)
@@ -118,9 +145,9 @@ func (s Style) Resolve(from, to Endpoint, dir Direction, t float32, returning bo
 		f.Body, f.Tail = body, bar
 		f.Merge = min(.82*a.H, bar.H) * join
 	}
-	pull := smooth(.10, .94, contract) * (1 - smooth(.18, .58, growth))
-	if axial*s.Tail*pull > 0 {
-		f.stretch(a, b, delta, pull, axial*s.Tail)
+	wake := min(1, k.tail/.40)
+	if axial*s.Tail*wake > 0 {
+		f.wake(a, delta, wake, axial*s.Tail)
 	}
 	f.Bounds, f.Body = dir.world(f.Bounds), dir.world(f.Body)
 	if f.Merge > 0 {
@@ -134,53 +161,67 @@ func smooth(lo, hi, x float32) float32 {
 	return u * u * (3 - 2*u)
 }
 
-// stretch advances the head while a smaller capsule lingers at the
-// original button. Once the panel catches up, it swallows the capsule.
-func (f *Frame) stretch(a, b ui.Rect, delta, pull, weight float32) {
+// wake trails a streamlined 2D liquid meniscus behind the advancing drop
+// along the true anchor-to-drop vector, using the recorded asymmetric tail
+// timing so opening snaps free cleanly and closing flows back into the trigger.
+func (f *Frame) wake(a ui.Rect, delta, wake, weight float32) {
 	box := f.Bounds
 	unit := min(a.W, a.H)
 	if unit <= 0 {
 		return
 	}
 	cx, cy := a.X+a.W/2, a.Y+a.H/2
-	skew := min(1, max(-1, delta/unit))
-	// A long button opening sideways needs to carry some of its length
-	// into the head, rather than collapsing to the thickness of the button.
-	extra := min(2*unit, a.H-unit)
-	dx := skew * (.30*unit + .22*(a.W-unit) + .26*extra)
-	dy := .56*unit + .30*extra + .35*min(unit, a.W-unit)
-	x := mix(box.X+box.W/2, cx+delta*f.Growth+dx, pull)
-	y := mix(box.Y+box.H/2, mix(cy, b.Y+b.H/2, f.Growth)+dy, pull)
-	// On an icon, reserve more of the original area for the head so a
-	// centered pull still has a visible waist.
-	compact := max(0, 2*unit-max(a.W, a.H))
-	w := box.W + (.34*extra+.16*compact)*pull
-	h := box.H + (.30*extra+.05*compact)*pull
-	body := ui.Rect{X: x - w/2, Y: y - h/2, W: w, H: h}
-	radius := min(w, h) / 2
-	// Follow the head back into its interior at both ends of the pull.
-	// Bound the separation by the two inscribed radii so even an offset
-	// panel or a very large gap cannot break the liquid connection.
-	r := min(.34*unit-.10*compact, radius)
-	tx, ty := mix(x, cx, pull), mix(y, cy, pull)
-	px := min(max(tx, body.X+radius), body.X+w-radius)
-	py := min(max(ty, body.Y+radius), body.Y+h-radius)
+	skew := min(1, max(-1, delta/max(1, max(a.W, a.H))))
+	extra := min(1.5*unit, max(0, a.H-unit))
+
+	// Gently advance the liquid head along the true 2D opening vector so the
+	// trailing wake forms a sleek tapered teardrop without an abrupt lurch.
+	dx := skew * (.22*unit + .08*extra) * wake
+	dy := (.24*unit + .08*extra) * wake
+	body := ui.Rect{X: box.X + dx, Y: box.Y + dy, W: box.W, H: box.H}
+	bx, by := body.X+body.W/2, body.Y+body.H/2
+	radius := min(body.W, body.H) / 2
+
+	// Keep the trailing meniscus visibly narrower than the plump head so the
+	// silhouette tapers cleanly into a teardrop along the motion vector.
+	r := min(.34*unit, radius*.78)
+	tw := min(body.W*.84, 2*r+.24*max(0, a.W-unit)*wake)
+	th := min(body.H*.84, 2*r+.20*extra*wake)
+
+	// Anchor the tail back toward the trigger's center along the true 2D
+	// displacement vector (bx-cx, by-cy), then clamp to a smooth metaball reach.
+	tx := mix(bx, cx, .82*wake)
+	behindY := body.Y + th/2 - max(.26*unit, .24*th)*wake
+	ty := min(behindY, mix(by, cy, .82*wake))
+	px := min(max(tx, body.X+radius), body.X+body.W-radius)
+	py := min(max(ty, body.Y+radius), body.Y+body.H-radius)
 	d := float32(math.Hypot(float64(tx-px), float64(ty-py)))
-	reach := .96 * (radius + r)
+	reach := .92 * (radius + r)
 	if d > reach {
 		tx, ty = mix(px, tx, reach/d), mix(py, ty, reach/d)
 	}
-	tw := 2*r + .27*(a.W-unit)*pull
-	th := 2*r + .42*extra*pull
+	// Guarantee overlap along both axes so the merged liquid bridge never detaches.
+	if ty+th/2 <= body.Y+1 {
+		ty = body.Y + 1 - th/2
+	}
+	if ty >= by-.5 {
+		ty = by - .5
+	}
+	if tx+tw/2 <= body.X+1 {
+		tx = body.X + 1 - tw/2
+	}
+	if tx-tw/2 >= body.X+body.W-1 {
+		tx = body.X + body.W - 1 + tw/2
+	}
 	bar := ui.Rect{X: tx - tw/2, Y: ty - th/2, W: tw, H: th}
 	if f.Merge == 0 {
 		f.Tail = ui.Rect{X: f.Body.X + f.Body.W/2 - r, Y: f.Body.Y + f.Body.H/2 - r, W: 2 * r, H: 2 * r}
 	}
 	f.Body = mixRect(f.Body, body, weight)
 	f.Tail = mixRect(f.Tail, bar, weight)
-	f.pull = weight * pull
+	f.pull = weight * wake
 	f.Radius = mix(f.Radius, radius, f.pull)
-	f.Merge = mix(f.Merge, 2*r*pull, weight)
+	f.Merge = mix(f.Merge, min(.92*unit, 2.2*r)*wake, weight)
 	x0, y0 := min(f.Body.X, f.Tail.X), min(f.Body.Y, f.Tail.Y)
 	x1, y1 := max(f.Body.X+f.Body.W, f.Tail.X+f.Tail.W), max(f.Body.Y+f.Body.H, f.Tail.Y+f.Tail.H)
 	f.Bounds = ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}

@@ -68,6 +68,8 @@ func DefaultColors() []Color {
 
 // ColorTag writes a zero-based palette index back to selected, or -1 on
 // clear. A nil palette uses DefaultColors. An empty slice shows no items.
+// Columns opts into grid navigation. Labeled "none" entries are ordinary
+// indices including zero. A filtered palette never rewrites selected.
 func ColorTag(selected *ui.Signal[int], palette []Color, opts ...Option) Picker {
 	if palette == nil {
 		palette = DefaultColors()
@@ -78,7 +80,8 @@ func ColorTag(selected *ui.Signal[int], palette []Color, opts ...Option) Picker 
 	for i, c := range palette {
 		labels[i] = c.Label
 	}
-	cfg := config{name: "Color tag", content: func(item Item) { swatch(item, palette[item.Index].Color) }}
+	cfg := config{name: "Color tag"}
+	cfg.colors = func() []Color { return palette }
 	return build(selected, labels, 0, cfg, opts)
 }
 

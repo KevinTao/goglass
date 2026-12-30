@@ -3,7 +3,6 @@ package timebar
 import (
 	"math"
 	"slices"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -70,6 +69,8 @@ func OnWheel(f func(ui.ScrollEvent) bool) Option {
 // An empty list has no marks or input. A single tick supports clicks and keys
 // with drag disabled.
 // The discrete rail defaults to SM and uses the labels and levels in ticks.
+// When ticks share a mark, nearby month boundaries use shorter strokes to
+// keep the longer marks distinct. All dates remain selectable.
 // Range-based options Scroll, OnSeek, Format, and ShowToday apply to New.
 func NewDiscrete(ticks []Tick, activeID *ui.Signal[string], opts ...Option) TimeBar {
 	c := ui.Current()
@@ -82,10 +83,17 @@ func NewDiscrete(ticks []Tick, activeID *ui.Signal[string], opts ...Option) Time
 		if activeID == nil {
 			activeID = ui.NewSignal("")
 		}
-		b.syncDiscrete(ticks, activeID.Peek())
+		b.initDiscrete(ticks, activeID.Peek())
 		loop := b.listen(c)
-		ui.Watch(activeID.Get, func(id, _ string) {
-			b.syncDiscrete(ticks, id)
+		if cfg.appearance != nil && b.days > 0 {
+			b.bindAppearance(c)
+		}
+		type selection struct {
+			id       string
+			disabled bool
+		}
+		ui.Watch(func() selection { return selection{activeID.Get(), b.cfg.isDisabled()} }, func(v, _ selection) {
+			b.updateDiscrete(v.id)
 			loop.Start()
 		})
 	}
@@ -94,6 +102,10 @@ func NewDiscrete(ticks []Tick, activeID *ui.Signal[string], opts ...Option) Time
 
 type discreteState struct {
 	items       []Tick
+	indices     map[string]int
+	count       *ui.Signal[int]
+	interaction *ui.Signal[tickInteraction]
+	styles      *ui.Memo[tickStyles]
 	months      []int
 	active      int
 	activeMoved bool
@@ -111,42 +123,38 @@ type discretePress struct {
 	onDrag func(DragEvent)
 }
 
-func (b *TimeBar) syncDiscrete(items []Tick, activeID string) {
-	s := b.st
-	if s.discrete == nil {
-		*s = state{lastIndex: -1, activeDay: -1, anchor: 0.5}
-		s.discrete = &discreteState{active: -1, keyIndex: -1}
+// The list is a mount-time snapshot. A new list gets a new rail and the
+// previous rail cancels its own drag on cleanup. Active changes only look up
+// the new ID, even on long compressed timelines.
+func (b *TimeBar) initDiscrete(items []Tick, activeID string) {
+	d := &discreteState{items: slices.Clone(items), active: -1, keyIndex: -1}
+	b.st.discrete = d
+	if len(items) > 0 {
+		d.indices = make(map[string]int, len(items))
 	}
-	d := s.discrete
-	replaced := !slices.Equal(d.items, items)
-	if replaced {
-		d.waitRelease = s.cancelDiscrete() || d.waitRelease
-		d.items = slices.Clone(items)
-		d.months = d.months[:0]
-		for i, tick := range d.items {
-			if tick.Level == TickMonth {
-				d.months = append(d.months, i)
-			}
+	for i, tick := range items {
+		d.indices[tick.ID] = i
+		if tick.Level == TickMonth {
+			d.months = append(d.months, i)
 		}
-		d.keyIndex = -1
-		s.keyNav = false
-		s.labelUntil = time.Time{}
-		s.labelShown = false
-		s.labelPrev = ""
-		s.ticks = s.ticks[:0]
-		s.activeDay = -1
 	}
+	b.updateDiscrete(activeID)
+	d.activeMoved = false
+}
+
+func (b *TimeBar) updateDiscrete(activeID string) {
+	s, d := b.st, b.st.discrete
 	if ui.Untrack(b.cfg.isDisabled) {
 		d.waitRelease = s.cancelDiscrete() || d.waitRelease
 	}
 	if !ui.Untrack(b.Focused) || ui.Untrack(b.cfg.isDisabled) {
 		d.keyIndex = -1
 	}
-	active := d.active
-	if replaced || active < 0 || d.items[active].ID != activeID {
-		active = slices.IndexFunc(d.items, func(tick Tick) bool { return tick.ID == activeID })
+	active, ok := d.indices[activeID]
+	if !ok {
+		active = -1
 	}
-	d.activeMoved = !replaced && active != d.active
+	d.activeMoved = active != d.active
 	d.active = active
 	if b.cfg.dock.vertical() {
 		b.Orientation(ui.Vertical)
@@ -343,6 +351,13 @@ func (b *TimeBar) paintDiscrete(c *ui.Context, t theme.Theme, m metrics) {
 	} else if s.labelShown {
 		s.hideLabel()
 	}
+	if d.interaction != nil {
+		preview := -1
+		if previewing {
+			preview = labelIndex
+		}
+		d.interaction.Set(tickInteraction{d.active, preview, dragging})
+	}
 	b.paintDiscreteTicks(c, t, m, dragging)
 }
 
@@ -353,7 +368,7 @@ func (b *TimeBar) paintDiscreteTicks(c *ui.Context, t theme.Theme, m metrics, dr
 	count := min(b.days, 1+int(m.span/b.cfg.marks.MinGap))
 	last := max(b.days-1, 1)
 	slot := func(index int) int {
-		return int(math.Round(float64(index) * float64(count-1) / float64(last)))
+		return slotOf(index, count, b.days)
 	}
 
 	// Neither the active ID nor a drag changes the spacing or month marks.
@@ -363,11 +378,26 @@ func (b *TimeBar) paintDiscreteTicks(c *ui.Context, t theme.Theme, m metrics, dr
 		for i := range count {
 			s.ticks = append(s.ticks, tick{day: i})
 		}
+		// On a compressed rail, a month boundary in every slot would turn
+		// the whole grid into long marks. Only emphasize real boundaries,
+		// leaving room for short marks between them.
+		stride := 1
+		if count < b.days {
+			const monthGap = 20 // DIPs, five default tick intervals
+			stride = max(2, int(math.Ceil(monthGap/float64(b.cfg.marks.MinGap))))
+		}
+		next := 0
 		for _, index := range d.months {
-			s.ticks[slot(index)].month = true
+			if i := slot(index); i >= next {
+				s.ticks[i].month = true
+				next = i + stride
+			}
 		}
 	}
 
+	if d.count != nil {
+		d.count.Set(count)
+	}
 	active := -1
 	if d.active >= 0 {
 		active = slot(d.active)

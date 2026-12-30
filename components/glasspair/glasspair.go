@@ -514,6 +514,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 	items := [2]Item{first, second}
 	var slots [2]*slotState
 	mergeScale := ui.NewAnimated(1, bridgeReconnect)
+	recoil := glassgroup.NewRecoil()
 
 	for i := range slots {
 		it := items[i]
@@ -537,7 +538,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 
 	// Compute live pose (translation + scale) for slot i, including sympathetic
 	// elastic pull from the sibling button when Merge > 0.
-	poseFor := func(i int, track bool) (tx, ty, sx, sy float32) {
+	poseFor := func(i int, track bool, rec float32) (tx, ty, sx, sy float32) {
 		sx, sy = 1, 1
 		if c.Preferences().ReduceMotion {
 			return 0, 0, 1, 1
@@ -571,7 +572,12 @@ func New(first, second Item, opts ...Option) GlassPair {
 			mergeVal = ui.Untrack(cfg.mergeVal)
 		}
 
-		return glassgroup.Pose(s.btn.LayoutBounds(), dx, dy, lift, odx, ody, mergeVal, gain)
+		tx, ty, sx, sy = glassgroup.Pose(s.btn.LayoutBounds(), dx, dy, lift, odx, ody, mergeVal, gain)
+		axisSign := float32(-1)
+		if i == 1 {
+			axisSign = 1
+		}
+		return glassgroup.ApplyRecoil(tx, ty, sx, sy, rec, axisSign, gain, cfg.orientation == Vertical)
 	}
 
 	root.Children(func() {
@@ -624,7 +630,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 				if s.Pressed.Get() {
 					z = 2
 				}
-				tx, ty, sx, sy := poseFor(idx, true)
+				tx, ty, sx, sy := poseFor(idx, true, recoil.Track())
 				if tx == 0 && ty == 0 && sx == 1 && sy == 1 {
 					return sty.ZIndex(z)
 				}
@@ -638,7 +644,11 @@ func New(first, second Item, opts ...Option) GlassPair {
 			btn.Style(sty.TextColor(textColor.Get))
 
 			btn.OnHover(s.rawHover.Set)
-			s.Pull.Bind(btn, isDisabled)
+			outward := ui.Point{X: float32(2*idx - 1)}
+			if cfg.orientation == Vertical {
+				outward.X, outward.Y = 0, outward.X
+			}
+			s.Pull.Bind(btn, isDisabled, outward)
 
 			if it.OnClick != nil {
 				btn.OnClick(func() {
@@ -698,6 +708,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 		cfg.pairDisabled()
 		resolvedFeedback.Get()
 		mergeScale.Get()
+		recoil.Track()
 		for i := range slots {
 			s := slots[i]
 			s.hoverMix.Get()
@@ -724,8 +735,8 @@ func New(first, second Item, opts ...Option) GlassPair {
 
 		// Apply live spring pose to each lobe so the liquid surface and meniscus
 		// move in exact lockstep with the button content.
-		tx0, ty0, sx0, sy0 := poseFor(0, false)
-		tx1, ty1, sx1, sy1 := poseFor(1, false)
+		tx0, ty0, sx0, sy0 := poseFor(0, false, recoil.Peek())
+		tx1, ty1, sx1, sy1 := poseFor(1, false, recoil.Peek())
 		box0 := glassgroup.TransformRect(glassgroup.ShiftRect(r0, bounds.X, bounds.Y), tx0, ty0, sx0, sy0)
 		box1 := glassgroup.TransformRect(glassgroup.ShiftRect(r1, bounds.X, bounds.Y), tx1, ty1, sx1, sy1)
 
@@ -764,8 +775,17 @@ func New(first, second Item, opts ...Option) GlassPair {
 		// Solid skin without an active liquid bridge (e.g. Merge(0) or fully
 		// disconnected): draw tactile frosted Solid controls.
 		scale := motion.Clamp01(mergeScale.Peek())
-		delta := gapBetween(r0, r1, cfg.orientation) - gapBetween(box0, box1, cfg.orientation)
-		mergeK := glassgroup.Bridge(baseMerge, scale, delta, max(pl0, pl1))
+		paintedGap := gapBetween(box0, box1, cfg.orientation)
+		pulledGap := paintedGap
+		if recoil.Peek() != 0 {
+			unrecoiled := func(i int, box ui.Rect) ui.Rect {
+				tx, ty, sx, sy := poseFor(i, false, 0)
+				return glassgroup.TransformRect(box, tx, ty, sx, sy)
+			}
+			pulledGap = gapBetween(unrecoiled(0, r0), unrecoiled(1, r1), cfg.orientation)
+		}
+		gain := resolvedFeedback.Peek().Gain
+		mergeK := recoil.Join(baseMerge, scale, gapBetween(r0, r1, cfg.orientation), pulledGap, paintedGap, max(pl0, pl1)*gain, gain)
 
 		if activeSkin == skinSolid && mergeK <= 0.5 {
 			if !rep0 {
@@ -793,6 +813,8 @@ func New(first, second Item, opts ...Option) GlassPair {
 			dir = ui.Point{X: 0, Y: 1}
 		}
 
+		// Classify circular anchors from layout, so a stretched circle
+		// never switches distance fields in the middle of a drag.
 		if rep0 || rep1 {
 			if !rep0 {
 				if t.Contact.A > 0 {
@@ -800,7 +822,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 				}
 				m0 := mat
 				m0.Tint = tint0
-				fromEllipse := cfg.pill && abs32(box1.W-box1.H) <= 1.5
+				fromEllipse := cfg.pill && abs32(r1.W-r1.H) <= 1.5
 				liquid.Morph{
 					Material:      m0,
 					From:          box1,
@@ -823,7 +845,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 				}
 				m1 := mat
 				m1.Tint = tint1
-				fromEllipse := cfg.pill && abs32(box0.W-box0.H) <= 1.5
+				fromEllipse := cfg.pill && abs32(r0.W-r0.H) <= 1.5
 				liquid.Morph{
 					Material:      m1,
 					From:          box0,
@@ -844,7 +866,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 		}
 
 		mat.Tint = tint1
-		fromEllipse := cfg.pill && abs32(box0.W-box0.H) <= 1.5
+		fromEllipse := cfg.pill && abs32(r0.W-r0.H) <= 1.5
 
 		// Subtle contact shadows beneath both lobes.
 		if t.Contact.A > 0 {

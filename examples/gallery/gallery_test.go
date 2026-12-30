@@ -396,6 +396,7 @@ func TestModeBar(t *testing.T) {
 func TestSidebarNavigates(t *testing.T) {
 	app := newDemo()
 	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
 	if app.page.Peek() != pageOverview {
 		t.Fatalf("the gallery starts on page %s", pageNames[app.page.Peek()])
 	}
@@ -404,7 +405,7 @@ func TestSidebarNavigates(t *testing.T) {
 	} else if a.Bounds.X > 60 {
 		t.Errorf("the sidebar starts at %v; want it at the window's left edge", a.Bounds.X)
 	}
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 100)
+	scrollToSidebarItem(t, tt, "Cards")
 	tt.Frame()
 	if err := tt.Click("Cards"); err != nil {
 		t.Fatal(err)
@@ -418,9 +419,7 @@ func TestSidebarNavigates(t *testing.T) {
 	if tt.HasText("Variants") {
 		t.Error("the Cards page still shows the buttons")
 	}
-	// Scroll from Basics to Navigation to bring Tab bars into view.
-	const sidebarScroll = 760
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, sidebarScroll-100)
+	scrollToSidebarItem(t, tt, "Tab bars")
 	tt.Frame()
 	if err := tt.Click("Tab bars"); err != nil {
 		t.Fatal(err)
@@ -428,8 +427,7 @@ func TestSidebarNavigates(t *testing.T) {
 	if app.page.Peek() != pageTabBars || !tt.HasText("Showing") {
 		t.Errorf("clicking Tab bars chose %s and shows %v", pageNames[app.page.Peek()], tt.HasText("Showing"))
 	}
-	// Leave Progress fully inside the clipped accessibility viewport.
-	tt.Scroll(ui.Point{X: 100, Y: height / 2}, 0, 120-sidebarScroll)
+	scrollToSidebarItem(t, tt, "Progress")
 	tt.Frame()
 	if err := tt.Click("Progress"); err != nil {
 		t.Fatal(err)
@@ -439,6 +437,14 @@ func TestSidebarNavigates(t *testing.T) {
 	}
 	if tt.HasText("Showing") {
 		t.Error("the Progress page still shows the tab bars")
+	}
+	scrollToSidebarItem(t, tt, "Glass Etching")
+	tt.Frame()
+	if err := tt.Click("Glass Etching"); err != nil {
+		t.Fatal(err)
+	}
+	if app.page.Peek() != pageEtching || !tt.HasText("水印参数") {
+		t.Error("Glass Etching did not open the watermark controls")
 	}
 }
 
@@ -496,7 +502,7 @@ func TestSidebarGroups(t *testing.T) {
 	for page, want := range map[string]string{
 		"Daily Ritual": "Start", "Buttons": "Basics", "Site Checks": "Advanced",
 		"Sidebar": "Navigation", "Time bar": "Navigation", "Line Chart": "Data & Charts",
-		"Liquid Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments",
+		"Liquid Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments", "Glass Etching": "Experiments",
 	} {
 		if got := groupOf[page]; got != want {
 			t.Errorf("%q is in %q, want %q", page, got, want)
@@ -848,6 +854,78 @@ func TestSiteCheckRecheckAndDetails(t *testing.T) {
 
 // TestNewComponentsPages checks dedicated component pages in the gallery.
 func TestNewComponentsPages(t *testing.T) {
+	t.Run("photo albums", func(t *testing.T) {
+		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
+			t.Run(skinNames[skin], func(t *testing.T) {
+				app := newDemo()
+				app.skin.Set(skin)
+				tt := ui.NewTester(app.view, width, height)
+				defer tt.Close()
+				scrollToSidebarItem(t, tt, "Vertical Text")
+				tt.Advance(200 * time.Millisecond)
+				if err := tt.Click("Vertical Text"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(time.Second)
+				click := func(name string) {
+					t.Helper()
+					if err := tt.Click(name); err != nil {
+						t.Fatal(err)
+					}
+					tt.Frame()
+				}
+				if _, ok := tt.AccessByRole(ui.RoleButton, "山海之间的漫长夏日"); !ok || !tt.HasText("…") {
+					t.Fatal("missing full cover name or ellipsis")
+				}
+				click("江南纪行")
+				if !tt.HasText("Opened · 江南纪行") {
+					t.Fatal("cover did not open")
+				}
+				if err := tt.Focus("西湖2026"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Key(0, ui.KeyEnter)
+				tt.Frame()
+				if !tt.HasText("Opened · 西湖2026") {
+					t.Fatal("keyboard did not open cover")
+				}
+				click("Rename")
+				if !tt.HasText("é") {
+					t.Fatal("lost combining mark")
+				}
+				app.page.Set(pageEmpty)
+				tt.Advance(time.Second)
+				if !tt.HasText("No photos in this album") {
+					t.Fatal("missing illustrated empty state")
+				}
+				app.page.Set(pageTimeBar)
+				tt.Advance(time.Second)
+				scrollToText(tt, "Seasonal timeline")
+				tt.Advance(time.Second)
+				rail, ok := tt.AccessByRole(ui.RoleSlider, "Seasonal timeline")
+				if !ok || rail.Max != 364 {
+					t.Fatal(rail)
+				}
+				tt.ClickAt(rail.Bounds.Center())
+				tt.Key(0, ui.KeyEnd)
+				tt.Frame()
+				if !tt.HasText("Winter · Feb 28") {
+					t.Fatal("seasonal seek failed", rail.Bounds)
+				}
+				app.page.Set(pagePhotoCard)
+				tt.Advance(time.Second)
+				scrollToText(tt, "Favorite feedback")
+				tt.Advance(time.Second)
+				click("Favorite Stamp")
+				if _, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite Stamp"); !ok {
+					t.Fatal("missing confirmed stamp")
+				}
+				if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) > 0 {
+					t.Fatal(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+				}
+			})
+		}
+	})
 	t.Run("site checks", func(t *testing.T) {
 		for _, skin := range []int{skinSolid, skinLiquid, skinLens} {
 			t.Run(skinNames[skin], func(t *testing.T) {
@@ -1496,5 +1574,303 @@ func TestPickerPage(t *testing.T) {
 	tt.Advance(time.Second)
 	if app.picker.view.Peek() != 3 {
 		t.Fatal("custom choice not retained")
+	}
+}
+
+func TestTagBarGallery(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageTagBar)
+	app.skin.Set(skinLens)
+	app.appearance.Set(appearanceDark)
+	app.backdrop.Set(backdropMesh)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	tt.SetScale(1)
+	tt.Advance(time.Second)
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+	}
+	if !tt.HasText("6 photos · 64 tags") {
+		t.Fatal(tt.Texts())
+	}
+	click("Merge tags")
+	tt.Type("Mist")
+	click("Mist")
+	click("Preview")
+	if !tt.HasText("8 distinct items after merging") {
+		t.Fatal(tt.Texts())
+	}
+	click("Keep Mist")
+	click("Confirm merge")
+	if !tt.HasText("8 photos · 63 tags") || !tt.HasText("Mist") {
+		t.Fatal(tt.Texts())
+	}
+	click("Undo")
+	if !tt.HasText("6 photos · 64 tags") {
+		t.Fatal("undo lost associations")
+	}
+	click("New tag")
+	tt.Type("  mist  ")
+	click("Save")
+	if !tt.HasText("A tag with this name already exists.") || len(app.tags.tags.Peek()) != 64 {
+		t.Fatal("duplicate name should not create a new tag")
+	}
+	click("Cancel")
+	click("New tag")
+	tt.Type("Test tag")
+	click("Save")
+	if !tt.HasText("0 photos · 65 tags") {
+		t.Fatal(tt.Texts())
+	}
+	click("Assign photos")
+	click("DSC_1426")
+	click("Done")
+	if !tt.HasText("1 photo · 65 tags") {
+		t.Fatal(tt.Texts())
+	}
+	click("Edit tag")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Edited tag")
+	click("Save")
+	if !tt.HasText("Edited tag") {
+		t.Fatalf("rename: %v", tt.Texts())
+	}
+	click("Edit tag")
+	click("Delete")
+	click("Delete tag")
+	if len(app.tags.tags.Peek()) != 64 {
+		t.Fatal("tag was not removed")
+	}
+	if r := tt.Untracked(); len(r) > 0 {
+		t.Errorf("untracked %v", r)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("writes %v", w)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("static %v", e)
+	}
+}
+
+func TestAlbumToolsPages(t *testing.T) {
+	app := newDemo()
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	for _, page := range []int{pageTypography, pageTransitions, pageFilmstrip} {
+		name := pageNames[page]
+		scrollToSidebarItem(t, tt, name)
+		tt.Advance(250 * time.Millisecond)
+		click(name)
+		tt.Advance(500 * time.Millisecond)
+		if app.page.Peek() != page || !tt.HasText(pageNotes[page]) {
+			t.Fatal(name, app.page.Peek())
+		}
+		switch page {
+		case pageTypography:
+			label, ok := tt.AccessByRole(ui.RoleText, "山海之间")
+			click("Resize title")
+			after, _ := tt.AccessByRole(ui.RoleText, "山海之间")
+			if !ok || after.Bounds.H <= label.Bounds.H || !tt.HasText("No edits yet") {
+				t.Fatal(label, after)
+			}
+		case pageTransitions:
+			click("Toggle photo")
+			tt.Advance(95 * time.Millisecond)
+			if err := tt.Focus("Toggle photo"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(300 * time.Millisecond)
+			if !tt.HasText("Shared · 0%") {
+				t.Fatal(tt.Texts())
+			}
+			click("Toggle zoom fallback")
+			click("Toggle photo")
+			tt.Advance(300 * time.Millisecond)
+			if !tt.HasText("Fade · 100%") {
+				t.Fatal(tt.Texts())
+			}
+			scrollToText(tt, "Effects")
+			click("Toggle effects")
+			tt.Advance(80 * time.Millisecond)
+			click("Toggle effects")
+		case pageFilmstrip:
+			scrollDown(tt)
+			tt.Advance(300 * time.Millisecond)
+			if err := tt.Focus("Lightbox photos"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(0, ui.KeyEnd)
+			tt.Advance(300 * time.Millisecond)
+			if app.filmstrip.active.Peek() != 2399 {
+				t.Fatal("chapter changed navigation")
+			}
+		}
+		for _, pref := range []ui.Preferences{{HighContrast: true}, {ReduceTransparency: true}, {ReduceMotion: true}, {}} {
+			tt.SetPreferences(pref)
+			tt.Frame()
+		}
+		if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+			t.Fatal(name, tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+		}
+	}
+}
+
+func TestSFSymbolPage(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageSFSymbol)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+
+	tt.Frame()
+	if _, ok := tt.Find("Interactive Playground"); !ok {
+		t.Fatal("missing Interactive Playground section")
+	}
+	if _, ok := tt.Find("Rendering Modes"); !ok {
+		t.Fatal("missing Rendering Modes section")
+	}
+
+	if err := tt.Click("heart.fill"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("40 DIP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Primary"); err != nil {
+		t.Fatal(err)
+	}
+	scrollToText(tt, "Symbol Effects & Animations")
+	if err := tt.Click("Bounce"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Wiggle"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Replace"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleImage, "heart.fill"); !ok {
+		t.Fatalf("expected active symbol label heart.fill, got %v", tt.AccessAll())
+	}
+	if img := tt.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("empty render on SF Symbols page")
+	}
+
+	for _, skin := range []int{skinLiquid, skinLens, skinSolid} {
+		app.skin.Set(skin)
+		tt.Frame()
+	}
+	for _, appearance := range []int{appearanceDark, appearanceLight} {
+		app.appearance.Set(appearance)
+		tt.Frame()
+	}
+
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}
+
+func TestPhotoLibraryPages(t *testing.T) {
+	app := newDemo()
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	tt.SetLocale("en-US")
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(350 * time.Millisecond)
+	}
+	open := func(page int) {
+		t.Helper()
+		name := pageNames[page]
+		scrollToSidebarItem(t, tt, name)
+		tt.Advance(250 * time.Millisecond)
+		click(name)
+		if app.page.Peek() != page || !tt.HasText(pageNotes[page]) {
+			t.Fatal(name, app.page.Peek())
+		}
+	}
+	open(pagePhotoGallery)
+	if !tt.HasText("8 / 10,000") {
+		t.Fatal(tt.Texts())
+	}
+	click("Summer")
+	if !tt.HasText("2501 / 10,000") {
+		t.Fatal(tt.Texts())
+	}
+	click("Reverse reading")
+	if err := tt.Focus("Year review photos"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("2502 / 10,000") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Focus("Year index"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Advance(400 * time.Millisecond)
+	if !tt.HasText("10000 / 10,000") {
+		t.Fatal(tt.Texts())
+	}
+	click("Empty / restore")
+	if !tt.HasText("No photos") {
+		t.Fatal(tt.Texts())
+	}
+	click("Empty / restore")
+	if !tt.HasText("10000 / 10,000") {
+		t.Fatal("lost position", tt.Texts())
+	}
+	open(pagePicker)
+	scrollToText(tt, "Grouped palette")
+	tt.Advance(300 * time.Millisecond)
+	click("Change columns")
+	if !tt.HasText("#E87A72") {
+		t.Fatal("missing hex")
+	}
+	click("Warm / all")
+	if _, ok := tt.AccessByRole(ui.RoleRadio, "竹青"); ok {
+		t.Fatal("filter")
+	}
+	click("琥珀")
+	if n, ok := tt.AccessByRole(ui.RoleRadio, "琥珀"); !ok || !n.Checked {
+		t.Fatal(n)
+	}
+	open(pageDatePicker)
+	click("Archive date")
+	if !tt.HasText("February 2024") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("No photos") || !tt.Focused("Archive date") {
+		t.Fatal(tt.Texts())
+	}
+	click("Toggle counts")
+	if !tt.HasText("Counts off") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
 	}
 }

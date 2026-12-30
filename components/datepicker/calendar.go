@@ -60,9 +60,25 @@ func moveMonth(day time.Time, delta int) time.Time {
 	return month.AddDate(0, 0, min(day.Day(), monthEnd(month).Day())-1)
 }
 
-func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, loc *time.Location, choose func(time.Time)) {
+func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, loc *time.Location, decorate func(DayState) DayMeta, choose func(time.Time)) {
 	readTheme := theme.Track(c)
+	height := float32(28)
+	if decorate != nil {
+		height = 40
+	}
+	today := civilDay(c.Now(), loc)
 	grid := ui.Column().Style(sty.Width(sty.Fill), sty.Gap(2)).Role(ui.RoleGrid).Focusable().AutoFocus()
+	if decorate != nil {
+		// Protect small counts and dates from the photograph behind the panel.
+		grid.Style(sty.Radius(9), sty.Background(func() sty.Color {
+			t := readTheme()
+			prefs := c.Preferences()
+			if prefs.HighContrast || prefs.ReduceTransparency {
+				return t.Background.Alpha(1)
+			}
+			return t.Background.Alpha(.84)
+		}))
+	}
 	// A new committed day supersedes the browsing cursor. A time change
 	// within the same civil day leaves the current preview intact.
 	current := ui.NewSignal(time.Time{})
@@ -108,18 +124,27 @@ func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, l
 		current.Set(limits.clamp(next))
 		return true
 	})
-	monthValue := ui.NewMemo(func() time.Time { return monthStart(current.Get()) })
+	type page struct {
+		month     time.Time
+		first     time.Weekday
+		direction ui.Direction
+		locale    string
+	}
+	monthValue := ui.NewMemo(func() page {
+		return page{monthStart(current.Get()), c.Region().Get().FirstWeekday, c.Direction(), c.Locale()}
+	})
 	grid.Children(func() {
-		ui.DynamicOn(monthValue.Get, func(month time.Time) {
+		ui.DynamicOn(monthValue.Get, func(view page) {
+			month := view.month
 			title := formatDate(c, month, "yMMMM")
 			grid.Label(title)
-			first := c.Region().Get().FirstWeekday
+			first := view.first
 
 			start := month.AddDate(0, 0, -((int(month.Weekday()) - int(first) + 7) % 7))
 
 			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(6), sty.Align(sty.Center)).Children(func() {
 				previous, next := "‹", "›"
-				if c.Direction() == ui.RightToLeft {
+				if view.direction == ui.RightToLeft {
 					previous, next = next, previous
 				}
 				button.New(previous, button.Ghost, button.SM, button.Name("Previous month"),
@@ -128,7 +153,7 @@ func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, l
 				button.New(next, button.Ghost, button.SM, button.Name("Next month"),
 					button.Disabled(!limits.max.IsZero() && !month.Before(monthStart(limits.max)))).KeepFocus().OnClick(func() { current.Set(limits.clamp(moveMonth(current.Peek(), 1))) })
 			})
-			names := i18n.Weekdays(c.Locale(), i18n.Short, true)
+			names := i18n.Weekdays(view.locale, i18n.Short, true)
 			ui.Row().Style(sty.Width(sty.Fill)).Role(ui.RoleRow).Children(func() {
 				for i := range 7 {
 					ui.Text(names[(int(first)+i)%7]).Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0)).
@@ -139,9 +164,9 @@ func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, l
 				ui.Row().Style(sty.Width(sty.Fill)).Role(ui.RoleRow).Children(func() {
 					for i := range 7 {
 						day := start.AddDate(0, 0, 7*week+i)
-						_, exists := localDay(day, loc)
+						local, exists := localDay(day, loc)
 						enabled := exists && limits.contains(day)
-						cell := ui.Box().Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0), sty.Height(28), sty.Align(sty.Center), sty.Justify(sty.Center)).KeepFocus().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).Role(ui.RoleButton).Label(formatDate(c, day, "yMMMMd")).
+						cell := ui.Box().Style(sty.Grow(1), sty.Basis(0), sty.MinWidth(0), sty.Height(height), sty.Align(sty.Center), sty.Justify(sty.Center)).KeepFocus().Style(sty.Radius(func() float32 { return readTheme().ControlRadius })).Role(ui.RoleButton).Label(formatDate(c, day, "yMMMMd")).
 							Checked(func() bool { return day.Equal(selected.Get()) }).Disabled(!enabled)
 						hovered := ui.NewSignal(false)
 						if enabled {
@@ -172,8 +197,8 @@ func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, l
 							}
 							return sty.Attr{}
 						}))
-						cell.Children(func() {
-							ui.Text(i18n.FormatNumber(c.Locale(), day.Day(), i18n.NumberOptions{})).Style(sty.FontSize(12), sty.TextColor(func() sty.Color {
+						number := func() {
+							text := ui.Text(i18n.FormatNumber(view.locale, day.Day(), i18n.NumberOptions{})).Style(sty.FontSize(12), sty.TextColor(func() sty.Color {
 								t := readTheme()
 								switch {
 								case !enabled:
@@ -186,7 +211,23 @@ func buildCalendar(c *ui.Context, selected *ui.Memo[time.Time], limits bounds, l
 									return t.Foreground
 								}
 							}))
-						})
+
+							if decorate != nil {
+								text.AccessHidden(true)
+							}
+						}
+						if decorate == nil || !exists {
+							cell.Children(number)
+						} else {
+							state := DayState{Date: local, InMonth: day.Month() == month.Month(), Today: today.Equal(day), Disabled: !enabled}
+							meta := ui.NewMemo(func() DayMeta {
+								s := state
+								s.Selected = day.Equal(selected.Get())
+								s.Current = day.Equal(current.Get())
+								return decorate(s)
+							})
+							decorateCell(cell, number, meta.Get, readTheme, func() bool { return day.Equal(selected.Get()) }, state)
+						}
 						cell.OnClick(func() { choose(day) })
 					}
 				})
