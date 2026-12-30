@@ -184,8 +184,10 @@ func PaletteColors(colors ...sty.Color) Option {
 	})
 }
 
-// Fallback supplies an SVG icon rendered when SF Symbols are unavailable
-// (non-Apple platforms, CGO disabled, or unknown symbol name).
+// Fallback supplies an explicit per-instance SVG icon used when SF Symbols
+// are unavailable (non-Apple platforms, CGO disabled, or unknown symbol name).
+// Common SF Symbols already resolve automatically via the built-in cross-platform
+// fallback table and RegisterFallback, so Fallback is optional.
 func Fallback(svg *ui.SVG) Option {
 	return optionFunc(func(c *config) { c.fallback = svg })
 }
@@ -441,8 +443,8 @@ func New[V ui.StringValue](name V, opts ...Option) SFSymbol {
 					}
 					return
 				}
-				if cfg.fallback != nil {
-					p.Icon(cfg.fallback, r, c.Alpha(alpha))
+				if fb := resolveFallback(name, cfg.fallback); fb != nil {
+					p.Icon(fb, r, c.Alpha(alpha))
 				}
 			}
 

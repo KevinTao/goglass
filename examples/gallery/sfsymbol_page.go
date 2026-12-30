@@ -67,7 +67,6 @@ func (app *demo) sfSymbolPage(c *ui.Context) {
 							sfsymbol.Weight(sfsymbol.WeightSemibold),
 							sfsymbol.Color(activeColor),
 							sfsymbol.Replace(true),
-							sfsymbol.Fallback(iconSparkle),
 							sfsymbol.Label(activeName),
 						)
 					})
@@ -321,8 +320,8 @@ func (app *demo) sfSymbolPage(c *ui.Context) {
 		})
 	})
 
-	// 4. Cross-Platform Fallback
-	section(c, note, "Cross-Platform Fallback", "Missing symbol names or non-Apple builds fall back cleanly to the provided *ui.SVG.", func() {
+	// 5. Cross-Platform Fallback
+	section(c, note, "Cross-Platform Fallback", "Common SF Symbols resolve automatically via built-in SVGs on non-Apple platforms; unknown names can also provide an explicit Fallback(*ui.SVG).", func() {
 		app.card(c, card.Content(func() {
 			ui.Row().Style(sty.Gap(16), sty.Align(sty.Center)).Children(func() {
 				sfsymbol.New("nonexistent.symbol.demo", sfsymbol.XL, sfsymbol.Fallback(iconSparkle), sfsymbol.Label("Fallback example"))

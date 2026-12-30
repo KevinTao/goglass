@@ -310,3 +310,61 @@ func TestSymbolEffectsAndReplace(t *testing.T) {
 			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
 	}
 }
+
+func TestBuiltinFallbacksValidAndAutoResolved(t *testing.T) {
+	// Every built-in fallback SVG must parse cleanly.
+	for name := range builtinFallbackSVGs {
+		if svg := resolveFallback(name, nil); svg == nil {
+			t.Fatalf("built-in fallback SVG for %q failed to parse", name)
+		}
+	}
+
+	// Common SF Symbol variants must automatically match without explicit Fallback().
+	for _, variant := range []string{
+		"gearshape.fill",
+		"bell.badge.fill",
+		"person.crop.circle.badge.checkmark",
+		"cloud.sun.rain.fill",
+		"battery.100.bolt",
+		"speaker.wave.3.fill",
+		"folder.fill.badge.plus",
+		"heart.circle.fill",
+		"lock.shield.fill",
+		"calendar.badge.clock",
+	} {
+		if svg := resolveFallback(variant, nil); svg == nil {
+			t.Fatalf("expected automatic built-in fallback for variant %q", variant)
+		}
+	}
+
+	// Custom RegisterFallback takes precedence over built-in, and explicit Fallback wins over both.
+	customSVG := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>`))
+	RegisterFallback("custom.demo.icon", customSVG)
+	defer RegisterFallback("custom.demo.icon", nil)
+
+	if got := resolveFallback("custom.demo.icon", nil); got != customSVG {
+		t.Fatal("expected registered custom fallback")
+	}
+	if got := resolveFallback("custom.demo.icon", testFallbackSVG); got != testFallbackSVG {
+		t.Fatal("expected explicit Fallback() to override registered fallback")
+	}
+
+	// Render without Fallback() when native rendering is unavailable.
+	ClearCache()
+	orig := rasterizeFn
+	rasterizeFn = func(cacheKey, float32, float32) *image.RGBA { return nil }
+	defer func() {
+		rasterizeFn = orig
+		ClearCache()
+	}()
+
+	tt := ui.NewTester(func() {
+		ui.Themed(theme.Light().UI()).Children(func() {
+			New("gearshape.fill", LG, Label("Settings"))
+		})
+	}, 100, 100)
+	defer tt.Close()
+	if tt.Image() == nil {
+		t.Fatal("expected automatic built-in fallback render on non-Apple platform")
+	}
+}

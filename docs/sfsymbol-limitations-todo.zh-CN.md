@@ -10,7 +10,7 @@
 - **4 种渲染模式**：`Monochrome`（纯白模板 + GPU `Tint` 零开销动态变色）、`Hierarchical`、`Palette`、`Multicolor`。
 - **原生分层变量进度**：`VariableValue(0..1)`（iOS 16+ / macOS 13+）及持续扫描动效 `EffectVariableColor`（Cumulative 累积点亮）。
 - **整体变换类 Symbol Effects**：`EffectBounce`、`EffectWiggle`、`EffectRotate`、`EffectPulse`、`EffectBreathe`（支持 `Active` 持续态与 `Trigger` 离散触发），以及整体缩放/淡入淡出过渡 `Replace(true)`，全部遵循 `ReduceMotion`。
-- **跨平台降级**：非 Apple 平台或 `CGO_ENABLED=0` 自动回退至 `Fallback(*ui.SVG)`。
+- **跨平台自动降级**：非 Apple 平台或 `CGO_ENABLED=0` 下自动通过内置常见 SF Symbols 开源 SVG 映射表（含 `.fill`/`.circle`/`.badge.*` 变体归一化）无缝渲染，开发者无需手动传 `Fallback`；同时支持 `RegisterFallback` 全局扩展与单实例 `Fallback(*ui.SVG)` 覆盖。
 
 ---
 
