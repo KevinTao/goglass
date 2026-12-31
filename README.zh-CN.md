@@ -539,6 +539,10 @@ goglass/
 
 - [GoGlass GPU 渲染与玻璃性能最佳实践指南](docs/glass-performance-guide.zh-CN.md) — 参考 iOS Liquid Glass 分层规范，提供 GPU 成本分级、组件皮肤选型矩阵、长列表虚拟化与零模糊极速模式建议。
 - [GoGlass 液态玻璃实现原理、组件设计与开发路线](docs/glass-lab/liquid-glass-roadmap.zh-CN.md) — 汇总 liquid_glass_widgets 与 Liquidum 的对照分析、渲染与交互设计、实验数据、组件补全计划和验收方法。
+- [Liquid Popup 动画封装与全组件 PopupMotion 使用说明](docs/popup-motion-guide.zh-CN.md) — 详解 `LiquidPreset` / `DropPreset` / `IOSPreset` / `CustomMotion` 封装参数、时间控制及全库 12 个组件的真 Morph 接入方式。
+- [Listbox 分组标题栏使用说明](docs/listbox-section-header.zh-CN.md) — 介绍 `SectionHeader` 保留玻璃背景、独立三选一皮肤（`SectionHeaderSkin`）及 `SectionHeaderFramed(false)` 贴边完全自绘用法。
+- [TagBar 组件化 API 使用说明](docs/tagbar-guide.zh-CN.md) — 涵盖 `Size` 预设、几何/浮层微调、`Framed(false)`、`Labels` 本地化、自定义插槽、`PopupMotion` 与事件回调。
+- [SF Symbols 未实现能力与演进 TODO](docs/sfsymbol-limitations-todo.zh-CN.md) — 记录原生 SF Symbols 能力边界、内置跨平台自动 SVG 回退机制与后续动效规划。
 
 [开发顺序](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#plan) · [实验结论](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#evidence) · [组件清单](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#components) · [复测命令](docs/glass-lab/liquid-glass-roadmap.zh-CN.md#reproduce)
 

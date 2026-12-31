@@ -48,20 +48,22 @@ popup.IOSPreset    // IOSMorph：触发器自身原地展开为面板（iOS 风�
 
 ## 二、已支持 `PopupMotion` 的全部组件（12 个）
 
-| 组件 | 选项名 | 默认行为（不传时 100% 兼容） |
-| --- | --- | --- |
-| `components/popup` | `popup.WithMotion(m)`（或直接传 `LiquidMotion` / `DropMotion` / `IOSMotion` / `CustomMotion`） | `LiquidMorph` |
-| `components/tagbar` | `tagbar.PopupMotion(m)` | `IOSMorph` |
-| `components/steps` | `steps.PopupMotion(m)` | `LiquidMorph`（`CardPopup` 模式） |
-| `components/popover` | `popover.PopupMotion(m)` | 默认轻缩放淡入 |
-| `components/datepicker` | `datepicker.PopupMotion(m)` | 透传给内部 `popover` |
-| `components/dialog` | `dialog.PopupMotion(m)` | `motion.Pop` 缩放淡入 |
-| `components/drawer` | `drawer.PopupMotion(m)` | `motion.Slide` 侧滑淡入 |
-| `components/command` | `command.PopupMotion(m)` | 轻下滑缩放淡入 |
-| `components/dropdown` | `dropdown.PopupMotion(m)` | `popSpring` 下拉展开 |
-| `components/menu` | `menu.PopupMotion(m)` | `motion.Pop` 下拉展开 |
-| `components/bubble` | `bubble.PopupMotion(m)` | `callout` 气泡弹簧展开 |
-| `components/contextmenu` | `contextmenu.PopupMotion(m)` | `callout` 右键菜单弹簧展开 |
+| 组件 | 选项名 | 默认行为（不传时 100% 兼容） | 传入 `PopupMotion` 后的行为 |
+| --- | --- | --- | --- |
+| `components/popup` | `popup.WithMotion(m)`（或直接传 `LiquidMotion` / `DropMotion` / `IOSMotion` / `CustomMotion`） | `LiquidMorph` | 直接运行对应的真液态 Morph 或自定义 `Frame` / `Apply` |
+| `components/tagbar` | `tagbar.PopupMotion(m)` | `IOSMorph` | 通过 `popup.NewAnchor` 运行真液态 Morph / 自定义动画 |
+| `components/steps` | `steps.PopupMotion(m)` | `LiquidMorph`（`CardPopup` 模式） | 通过 `popup.NewAnchor` 运行真液态 Morph / 自定义动画 |
+| `components/popover` | `popover.PopupMotion(m)` | 默认轻缩放淡入 | 自动切换至 `popup.NewAnchor` 运行真液态 Morph（`KindDrop` 默认 `BottomCenter` 正下方居中） |
+| `components/datepicker` | `datepicker.PopupMotion(m)` | 透传给内部 `popover` | 自动获得与 `popover` 相同的真液态 Morph |
+| `components/bubble` | `bubble.PopupMotion(m)` | `callout` 气泡弹簧展开 | 有锚点（`New`）时走 `popup.NewAnchor` 真液态 Morph；坐标模式（`NewAt`）沿用 callout 参数适配 |
+| `components/contextmenu` | `contextmenu.PopupMotion(m)` | `callout` 右键菜单弹簧展开 | 有目标锚点且未指定 `At` 坐标时走 `popup.NewAnchor` 真液态 Morph（`KindDrop` 默认 `BottomCenter`） |
+| `components/menu` | `menu.PopupMotion(m)` | `motion.Pop` 下拉展开 | 复用触发器样式，浮层走 `popup.NewAnchor` 真液态 Morph（`KindDrop` 默认 `BottomCenter` + 紧凑圆角） |
+| `components/dropdown` | `dropdown.PopupMotion(m)` | `popSpring` 下拉展开 | 复用触发器样式与 `MatchWidth`，浮层走 `popup.NewAnchor` 真液态 Morph + 紧凑圆角 |
+| `components/dialog` | `dialog.PopupMotion(m)` | `motion.Pop` 缩放淡入 | 无锚点居中弹窗，按 `Motion` 物理弹簧/时长或自定义 `Apply` / `Transition` 播放 |
+| `components/drawer` | `drawer.PopupMotion(m)` | `motion.Slide` 侧滑淡入 | 无锚点侧边抽屉，按 `Motion` 物理弹簧/时长或自定义 `Apply` / `Transition` 播放 |
+| `components/command` | `command.PopupMotion(m)` | 轻下滑缩放淡入 | 无锚点命令面板，按 `Motion` 物理弹簧/时长或自定义 `Apply` / `Transition` 播放 |
+
+> **DropMorph 对齐与圆角说明**：`DropMorph` 从触发器正中垂下液滴，因此 `menu`、`contextmenu` 与 `popover`（默认 placement）在传入 `KindDrop` 时会自动采用 `popup.BottomCenter`（位于按钮正下方），并透传各组件原有的紧凑圆角与 `10 DIP` 默认间距（`IOSMorph` 仍保持 `0 DIP` 原地展开），避免大圆角变形或中轴线错位。
 
 ---
 
