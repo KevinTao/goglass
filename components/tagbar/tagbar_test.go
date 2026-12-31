@@ -189,3 +189,135 @@ func TestLiveItems(t *testing.T) {
 	tt.Advance(time.Second)
 	checkReactive(t, tt)
 }
+
+func TestModularOptionsSlotsAndCallbacks(t *testing.T) {
+	sel := tagbar.NewSelection()
+	var bar *tagbar.TagBar
+	var changes []tagbar.Selection
+	var openEvents []bool
+	trailingClicks := 0
+
+	customItems := []tagbar.Item{
+		{ID: "a", Name: "Spring", Group: "Season", Count: 12},
+		{ID: "b", Name: "Summer", Group: "Season", Count: 8},
+		{ID: "c", Name: "Autumn", Group: "Season", Count: 5},
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(12)).Children(func() {
+			bar = tagbar.New(sel, customItems,
+				tagbar.SM,
+				tagbar.Height(46),
+				tagbar.ChipHeight(28),
+				tagbar.ChipGap(8),
+				tagbar.ChipMaxWidth(150),
+				tagbar.ChipRadius(8),
+				tagbar.Padding(2, 12),
+				tagbar.Framed(false),
+				tagbar.PopupSkin(theme.SkinLens),
+				tagbar.PopupRadius(16),
+				tagbar.PopupPadding(12),
+				tagbar.PopupDuration(180*time.Millisecond, 140*time.Millisecond),
+				tagbar.Tint(sty.RGB(255, 100, 80)),
+				tagbar.ShowTitle(false),
+				tagbar.ShowCounts(false),
+				tagbar.ShowSearch(false),
+				tagbar.ShowGroups(false),
+				tagbar.AllowCombine(false),
+				tagbar.AllowClear(false),
+				tagbar.PrioritizeSelected(false),
+				tagbar.WithLabels(tagbar.Labels{
+					All:               "全部",
+					AllTags:           "全部标签",
+					SearchPlaceholder: "搜索标签",
+					Empty:             "没有匹配的标签",
+					Close:             "关闭标签",
+				}),
+				tagbar.Leading(func() { ui.Text("Lead") }),
+				tagbar.Trailing(func() {
+					ui.ButtonBase().Label("Sort").OnClick(func() { trailingClicks++ }).Children(func() {
+						ui.Text("Sort")
+					})
+				}),
+				tagbar.PanelFooter(func() { ui.Text("CustomFooter") }),
+				tagbar.ChipContent(func(it tagbar.Item, active bool) {
+					prefix := "#"
+					if active {
+						prefix = "*"
+					}
+					ui.Text(prefix + it.Name)
+				}),
+				tagbar.OnChange(func(s tagbar.Selection) { changes = append(changes, s) }),
+				tagbar.OnOpenChange(func(open bool) { openEvents = append(openEvents, open) }),
+			)
+		})
+	}, 640, 480)
+	defer tt.Close()
+	tt.Advance(time.Second)
+
+	if bar.Bounds().H != 46 {
+		t.Fatalf("expected custom bar height 46, got %v", bar.Bounds().H)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleText, "Tags"); ok {
+		t.Fatal("ShowTitle(false) should hide built-in title text")
+	}
+	if !tt.HasText("Lead") || !tt.HasText("#Spring") {
+		t.Fatalf("missing leading or custom chip content: %v", tt.Texts())
+	}
+	if tt.HasText("12") {
+		t.Fatal("ShowCounts(false) and ChipContent should hide default counts")
+	}
+
+	// Clicking trailing slot works independently.
+	click(t, tt, "Sort")
+	if trailingClicks != 1 {
+		t.Fatalf("expected trailingClicks=1, got %d", trailingClicks)
+	}
+
+	// Programmatic Select & Clear trigger OnChange and respect PrioritizeSelected(false).
+	bar.Select("c")
+	tt.Frame()
+	if !slices.Equal(sel.Peek().IDs, []string{"c"}) || len(changes) != 1 {
+		t.Fatalf("unexpected selection/changes: %+v %+v", sel.Peek(), changes)
+	}
+	if !tt.HasText("*Autumn") {
+		t.Fatalf("expected active ChipContent *Autumn: %v", tt.Texts())
+	}
+
+	// Open via Toggle and check localized labels, hidden groups/combine/clear, custom footer.
+	bar.Toggle()
+	tt.Advance(500 * time.Millisecond)
+	if !ui.Untrack(bar.Expanded) {
+		t.Fatal("expected Toggle to open popup")
+	}
+	if !tt.HasText("CustomFooter") {
+		t.Fatalf("missing PanelFooter: %v", tt.Texts())
+	}
+	if tt.HasText("Season") || tt.HasText("Combine") || tt.HasText("Clear") {
+		t.Fatalf("expected groups/combine/clear to be hidden: %v", tt.Texts())
+	}
+
+	// SetQuery filters to empty state with localized empty text.
+	bar.SetQuery("nonexistent")
+	tt.Advance(100 * time.Millisecond)
+	if !tt.HasText("没有匹配的标签") {
+		t.Fatalf("expected localized empty text: %v", tt.Texts())
+	}
+
+	bar.Toggle()
+	tt.Advance(500 * time.Millisecond)
+	if ui.Untrack(bar.Expanded) {
+		t.Fatal("expected second Toggle to close popup")
+	}
+	if !slices.Equal(openEvents, []bool{true, false}) {
+		t.Fatalf("expected openEvents [true false], got %v", openEvents)
+	}
+
+	bar.Clear()
+	tt.Frame()
+	if len(sel.Peek().IDs) != 0 || len(changes) != 2 {
+		t.Fatalf("expected cleared selection and 2 change events, got %+v %+v", sel.Peek(), changes)
+	}
+
+	checkReactive(t, tt)
+}

@@ -23,6 +23,19 @@ func dropDirection(a, b ui.Rect, horizontal bool) (morph.Direction, ui.Point) {
 	return morph.Down, ui.Point{Y: 1}
 }
 
+func directionVector(d morph.Direction) ui.Point {
+	switch d {
+	case morph.Left:
+		return ui.Point{X: -1}
+	case morph.Right:
+		return ui.Point{X: 1}
+	case morph.Up:
+		return ui.Point{Y: -1}
+	default:
+		return ui.Point{Y: 1}
+	}
+}
+
 func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Element, cfg config, progress float32, open bool, fadeTrigger func(float32)) float32 {
 	trigger := anchor.Element
 	radius, cap := cfg.radius, anchor.CornerRadius
@@ -32,11 +45,17 @@ func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Ele
 	}
 	surface := morph.NewDropSurface(c, t, cfg.skin, applyOptics(lens, cfg))
 	contract := fadeTrigger != nil && anchor.ReplaceSurface != nil
-	resolve := func(a, b ui.Rect) (morph.DropFrame, ui.Point) {
-		d, v := dropDirection(a, b, cfg.placement.horizontal())
-		return morph.ResolveDrop(morph.Endpoint{Bounds: a, Radius: cap}, morph.Endpoint{Bounds: b, Radius: radius}, d, progress, contract), v
+	anchorBounds := func() ui.Rect {
+		if a := trigger.LayoutBounds(); a.W > 0 && a.H > 0 {
+			return a
+		}
+		return rectOf(trigger)
 	}
-	a, b := rectOf(trigger), panel.LayoutBounds()
+	resolve := func(a, b ui.Rect) (morph.DropFrame, ui.Point) {
+		d := morphDirection(trigger, panel, cfg.placement)
+		return morph.ResolveDrop(morph.Endpoint{Bounds: a, Radius: cap}, morph.Endpoint{Bounds: b, Radius: radius}, d, progress, contract), directionVector(d)
+	}
+	a, b := anchorBounds(), panel.LayoutBounds()
 	f, v := resolve(a, b)
 
 	// Replace only the face behind the button's custom label. Draw the
@@ -85,16 +104,19 @@ func applyDrop(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Ele
 		panel.Style(sty.Shadow(sty.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: t.Lift}))
 		surface.Control(c, panel, panel, radius)
 	} else {
+		panel.Material(nil)
 		panel.Draw(nil).Style(sty.Shadow(sty.BoxShadow{}))
-		if f.Scale > 0 {
+		if f.Scale > 0 && b.W > 0 && b.H > 0 {
 			r := f.Body
 			panel.Style(sty.Opacity(f.Content), sty.ScaleX(f.Scale), sty.ScaleY(f.Scale), sty.Translate(r.X-b.X+(r.W-b.W)/2, r.Y-b.Y+(r.H-b.H)/2))
 		} else {
-			panel.Style(sty.Opacity(0))
-
+			panel.Style(sty.Opacity(0), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0))
 		}
 		canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
-			a, b := rectOf(trigger), panel.LayoutBounds()
+			a, b := anchorBounds(), panel.LayoutBounds()
+			if b.W <= 0 || b.H <= 0 {
+				return
+			}
 			frame, v := resolve(a, b)
 			if frame.Joined() {
 				_, front := splitAtTrigger(a, b, v)

@@ -27,6 +27,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/callout"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/values"
@@ -307,8 +308,15 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy           face.SurfacePolicy
+	popupMotion      popup.Motion
 	title            func() string
 	description      func() string
 	footer           func()
@@ -342,10 +350,16 @@ type config struct {
 type Bubble struct {
 	ui.Element
 	anim *callout.Animation
+	pop  *popup.Popup
 }
 
 // Progress returns the current spring travel (0 closed, 1 open).
-func (b *Bubble) Progress() float32 { return b.anim.Progress() }
+func (b *Bubble) Progress() float32 {
+	if b.pop != nil {
+		return b.pop.Progress()
+	}
+	return b.anim.Progress()
+}
 
 var closeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`))
 
@@ -401,6 +415,9 @@ func NewAt(open *ui.Signal[bool], x, y float32, content func(), opts ...Option) 
 }
 func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, anchorEl ui.Element, content func(), cfg config) *Bubble {
 	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.hasCustomMat)
+	if anchorEl.Valid() && cfg.popupMotion.Valid() {
+		return newMorphBubble(anchorEl, open, content, cfg, readTheme)
+	}
 	targetRadiusFor := func(t theme.Theme) float32 {
 		if cfg.hasRadius {
 			return cfg.radius
@@ -412,7 +429,15 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 		arrowW, arrowH = callout.DefaultArrowW, callout.DefaultArrowH
 	}
 
-	anim := callout.Animate(open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
+	openDur, closeDur, bounce := cfg.openDuration, cfg.closeDuration, cfg.bounce
+	if cfg.popupMotion.Valid() {
+		openDur = cfg.popupMotion.OpenDurationOr(openDur)
+		closeDur = cfg.popupMotion.CloseDurationOr(closeDur)
+		if sp := cfg.popupMotion.Animation(true).Spring; sp.Duration > 0 {
+			bounce = sp.Bounce
+		}
+	}
+	anim := callout.Animate(open, openDur, closeDur, bounce)
 	out := &Bubble{anim: anim}
 	dismiss := func() {
 		if open.Peek() {
@@ -456,6 +481,11 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 			out.Element = panel
 			ui.OnCleanup(func() { out.Element = ui.Element{} })
 			anim.Bind(c, readTheme, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, cfg.surface)
+			if cfg.popupMotion.Kind == popup.KindCustom && cfg.popupMotion.Custom.Apply != nil {
+				ui.Effect(func() {
+					cfg.popupMotion.ApplyPanel(panel, anim.Progress(), open.Get())
+				})
+			}
 			panel.Children(func() {
 				if cfg.title != nil || cfg.description != nil || cfg.closable {
 					ui.Show(func() bool {
@@ -520,4 +550,107 @@ func buildBubble(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, an
 		})
 	})
 	return out
+}
+
+func newMorphBubble(anchor ui.Element, open *ui.Signal[bool], content func(), cfg config, readTheme func() theme.Theme) *Bubble {
+	popPlace := popup.BottomCenter
+	switch cfg.side {
+	case Top:
+		switch cfg.align {
+		case AlignStart:
+			popPlace = popup.TopStart
+		case AlignEnd:
+			popPlace = popup.TopEnd
+		default:
+			popPlace = popup.TopCenter
+		}
+	case Left:
+		if cfg.align == AlignCenter {
+			popPlace = popup.LeftCenter
+		} else {
+			popPlace = popup.LeftStart
+		}
+	case Right:
+		if cfg.align == AlignCenter {
+			popPlace = popup.RightCenter
+		} else {
+			popPlace = popup.RightStart
+		}
+	default:
+		switch cfg.align {
+		case AlignStart:
+			popPlace = popup.BottomStart
+		case AlignEnd:
+			popPlace = popup.BottomEnd
+		default:
+			popPlace = popup.BottomCenter
+		}
+	}
+
+	popOpts := []popup.Option{
+		popPlace,
+		popup.Padding(cfg.padding),
+		cfg.popupMotion.PopupOption(),
+	}
+	if cfg.width != nil {
+		if w := ui.Untrack(cfg.width); w > 0 {
+			popOpts = append(popOpts, popup.Width(w))
+		}
+	}
+	if cfg.hasRadius {
+		popOpts = append(popOpts, popup.Radius(cfg.radius))
+	}
+	if cfg.policy.Mode != nil {
+		popOpts = append(popOpts, popup.Surface(cfg.policy.Mode))
+	}
+	if cfg.hasCustomMat {
+		popOpts = append(popOpts, popup.LiquidWith(cfg.customMat))
+	} else if cfg.skin != nil {
+		popOpts = append(popOpts, popup.Skin(cfg.skin))
+	} else {
+		popOpts = append(popOpts, popup.Lens(true))
+	}
+	if cfg.tint.IsSet() {
+		popOpts = append(popOpts, popup.Tint(cfg.tint))
+	}
+	if cfg.softwareLens {
+		popOpts = append(popOpts, popup.SoftwareLens(true))
+	}
+	if cfg.closable {
+		popOpts = append(popOpts, popup.Closable(true))
+	}
+	if cfg.footer != nil {
+		popOpts = append(popOpts, popup.Footer(cfg.footer))
+	}
+	if cfg.onDismiss != nil {
+		popOpts = append(popOpts, popup.OnDismiss(cfg.onDismiss))
+	}
+
+	pop := popup.NewAnchor(popup.Anchor{Element: anchor}, open, func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Children(func() {
+			if cfg.title != nil || cfg.description != nil {
+				ui.Show(func() bool {
+					return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "")
+				}, func() {
+					ui.Column().Style(sty.Gap(3)).Children(func() {
+						if cfg.title != nil {
+							ui.Show(func() bool { return cfg.title() != "" }, func() {
+								ui.Text(cfg.title).Style(sty.FontSize(14.5), sty.FontWeight(600), sty.LineHeight(1.3), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							})
+						}
+						if cfg.description != nil {
+							ui.Show(func() bool { return cfg.description() != "" }, func() {
+								ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.LineHeight(1.4), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							})
+						}
+					})
+				})
+			}
+			if content != nil {
+				content()
+			}
+		})
+	}, popOpts...)
+
+	return &Bubble{Element: pop.Element, pop: pop}
 }

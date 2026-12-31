@@ -12,6 +12,7 @@ import (
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/popover"
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
@@ -42,6 +43,7 @@ type config struct {
 	decoration     func(DayState) DayMeta
 	button         button.Option
 	popover        popover.Option
+	popupMotion    popup.Motion
 }
 
 type optionFunc func(*config)
@@ -71,6 +73,12 @@ func Disabled[V ui.BoolValue](disabled V) Option {
 // OnChange runs once after the user chooses a different day.
 func OnChange(fn func(time.Time)) Option {
 	return optionFunc(func(cfg *config) { cfg.onChange = fn })
+}
+
+// PopupMotion selects the opening/closing animation for the calendar popover
+// (popup.LiquidPreset, popup.DropPreset, popup.IOSPreset, or custom Motion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
 }
 
 // Solid draws the picker using Solid Glass. Supports reactive ui.BoolValue.
@@ -179,7 +187,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 				cfg.onChange(value)
 			}
 		})
-	}, cfg.popover, cfg.panelSurface, popover.Width(width), popover.Padding(10), popover.OnDismiss(func() { trigger.Focus() }))
+	}, cfg.popover, cfg.panelSurface, popover.PopupMotion(cfg.popupMotion), popover.Width(width), popover.Padding(10), popover.OnDismiss(func() { trigger.Focus() }))
 	return picker
 }
 

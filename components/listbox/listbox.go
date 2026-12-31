@@ -222,9 +222,78 @@ func StickyHeaders(on bool) Option {
 
 // SectionHeader customizes how each section header (from Item.Section) is
 // rendered inside the sticky header bar. count is the number of visible items
-// in that section.
+// in that section. By default the bar keeps its glass surface and horizontal
+// padding so callers can customize typography or add trailing controls; pass
+// SectionHeaderFramed(false) to hide the built-in surface and padding and draw
+// a custom header skin edge-to-edge.
 func SectionHeader(fn func(title string, count int)) Option {
 	return optionFunc(func(cfg *config) { cfg.sectionHeader = fn })
+}
+
+// SectionHeaderFramed controls whether section header bars draw the built-in
+// surface (Solid, Liquid, or Lens) and standard horizontal padding (true by
+// default). Pass false to hide the built-in skin and padding so SectionHeader
+// can render an edge-to-edge custom skin or an invisible spacer. Supports
+// static or reactive ui.BoolValue.
+func SectionHeaderFramed[V ui.BoolValue](framed V) Option {
+	read := values.Bool(framed)
+	return optionFunc(func(cfg *config) { cfg.sectionHeaderFramed = read })
+}
+
+// SectionHeaderSkin overrides the surface skin (SkinSolid, SkinLiquid, or
+// SkinLens) used by section header bars independently of the listbox itself.
+// SkinDefault inherits the listbox's skin. Supports static or reactive
+// theme.SkinValue.
+func SectionHeaderSkin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.sectionHeaderSkinFunc = read
+		cfg.sectionHeaderFace = nil
+		cfg.sectionHeaderCustom = false
+	})
+}
+
+// SectionHeaderSolid draws section header bars with Solid Glass's smoky glass
+// surface. Supports reactive ui.BoolValue.
+func SectionHeaderSolid[V ui.BoolValue](solid V) Option {
+	read := values.Bool(solid)
+	return optionFunc(func(cfg *config) {
+		cfg.sectionHeaderSkinFunc = values.BoolSkin(read, theme.SkinSolid, theme.SkinDefault)
+		cfg.sectionHeaderFace = nil
+		cfg.sectionHeaderCustom = false
+	})
+}
+
+// SectionHeaderLiquid draws section header bars with mygo's native glass
+// plugin. Supports reactive ui.BoolValue.
+func SectionHeaderLiquid[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
+	return optionFunc(func(cfg *config) {
+		cfg.sectionHeaderSkinFunc = values.BoolSkin(read, theme.SkinLiquid, theme.SkinSolid)
+		cfg.sectionHeaderFace = nil
+		cfg.sectionHeaderCustom = false
+	})
+}
+
+// SectionHeaderLens draws section header bars with goglass's Liquid Glass.
+// Supports reactive ui.BoolValue.
+func SectionHeaderLens[V ui.BoolValue](on V) Option {
+	read := values.Bool(on)
+	return optionFunc(func(cfg *config) {
+		cfg.sectionHeaderSkinFunc = values.BoolSkin(read, theme.SkinLens, theme.SkinSolid)
+		cfg.sectionHeaderFace = nil
+		cfg.sectionHeaderCustom = false
+	})
+}
+
+// SectionHeaderLiquidWith draws section header bars with a caller-provided
+// ui.Material.
+func SectionHeaderLiquidWith(m ui.Material) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.sectionHeaderSkinFunc = nil
+		cfg.sectionHeaderFace = m
+		cfg.sectionHeaderCustom = true
+	})
 }
 
 // SectionHeaderHeight overrides the height in DIPs of section header bars
@@ -393,10 +462,14 @@ type config struct {
 	emptyText           func() string
 	checkmark           bool
 	highlight           bool
-	stickyHeaders       bool
-	sectionHeader       func(string, int)
-	sectionHeaderH      func() float32
-	sectionHeaderOffset func() float32
+	stickyHeaders         bool
+	sectionHeader         func(string, int)
+	sectionHeaderFramed   func() bool
+	sectionHeaderSkinFunc func() theme.Skin
+	sectionHeaderFace     ui.Material
+	sectionHeaderCustom   bool
+	sectionHeaderH        func() float32
+	sectionHeaderOffset   func() float32
 	pill                bool
 	frameless           bool
 	tint                sty.Color
@@ -474,6 +547,36 @@ func (cfg config) getSectionHeaderOffset() float32 {
 		}
 	}
 	return 0
+}
+
+func (cfg config) isSectionHeaderFramed() bool {
+	if cfg.sectionHeaderFramed != nil {
+		return cfg.sectionHeaderFramed()
+	}
+	return true
+}
+
+// resolveHeaderSkin returns the effective skin for section headers and whether
+// the caller explicitly overrode the header skin (so explicit Liquid/Lens
+// header skins are honoured even inside a framed listbox).
+func (cfg config) resolveHeaderSkin() (skin, ui.Material, bool) {
+	if cfg.policy.Flat() {
+		return skinSolid, nil, false
+	}
+	if cfg.sectionHeaderCustom {
+		return skinCustom, cfg.sectionHeaderFace, true
+	}
+	if cfg.sectionHeaderSkinFunc != nil {
+		switch cfg.sectionHeaderSkinFunc() {
+		case theme.SkinSolid:
+			return skinSolid, nil, true
+		case theme.SkinLiquid:
+			return skinLiquid, nil, true
+		case theme.SkinLens:
+			return skinLens, nil, true
+		}
+	}
+	return cfg.resolveSkin(), cfg.face, false
 }
 
 type metrics struct {
@@ -1013,7 +1116,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				}))
 				secCol.Children(func() {
 					if key.title != "" {
-						hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(cfg.getSectionHeaderH), sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0), sty.Cursor(func() sty.CursorShape {
+						hdr := ui.Row().Style(sty.Width(sty.Fill), sty.Height(cfg.getSectionHeaderH), sty.Align(sty.Center), sty.Gap(8), sty.Margin(0, 0, secHeaderGap, 0), sty.Cursor(func() sty.CursorShape {
 							if cfg.getMaxHeight() > 0 {
 								return sty.CursorPointer
 							}
@@ -1021,6 +1124,17 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						})).
 							Role(ui.RoleHeading).
 							Label(key.title)
+						if cfg.sectionHeaderFramed == nil {
+							hdr.Style(sty.Padding(0, hdrPadX), sty.Radius(func() float32 { return hdrRadiusFor(readTheme()) }), sty.Overflow(sty.Clip))
+						} else {
+							hdr.Style(sty.Dynamic(func() sty.Attr {
+								t := readTheme()
+								if cfg.isSectionHeaderFramed() {
+									return sty.Of(sty.Padding(0, hdrPadX), sty.Radius(hdrRadiusFor(t)), sty.Overflow(sty.Clip))
+								}
+								return sty.Of(sty.Padding(0), sty.Radius(0), sty.Overflow(sty.Visible))
+							}))
+						}
 						hdr.OnClick(func() {
 							if ui.Untrack(cfg.getMaxHeight) <= 0 {
 								return
@@ -1041,12 +1155,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						} else {
 							hdr.Style(sty.ZIndex(2))
 						}
+						applyHeaderSurface(c, hdr, cfg, readTheme, hdrRadiusFor)
 						if cfg.sectionHeader != nil {
 							hdr.Children(func() {
 								ui.DynamicOn(count, func(n int) { cfg.sectionHeader(key.title, n) })
 							})
 						} else {
-							applyHeaderSurface(c, hdr, cfg, readTheme, hdrRadiusFor)
 							hdr.Children(func() {
 								ui.Text(key.title).Style(sty.FontSize(m.fontSize), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
 								ui.Text(func() string { return strconv.Itoa(count()) }).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true), sty.Shrink(0))
@@ -1185,15 +1299,27 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 }
 
 func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme func() theme.Theme, radius func(theme.Theme) float32) {
-	var solid, flat bool
+	var framed, solid, flat bool
 	var prevMat ui.Material
 	ui.Effect(func() {
 		readTheme()
 		reduceTrans := c.Preferences().ReduceTransparency
-		sk := cfg.resolveSkin()
-		// Share a glass frame. Pinned headers obscure the cells with an opaque fill.
-		flat = !cfg.frameless && (sk == skinLiquid || sk == skinLens)
+		framed = cfg.isSectionHeaderFramed()
+		if !framed {
+			solid = false
+			flat = false
+			prevMat = nil
+			hdr.Material(nil)
+			hdr.Repaint()
+			return
+		}
+		sk, customFace, explicitSkin := cfg.resolveHeaderSkin()
+		// When inheriting the listbox's skin inside a glass frame, pinned headers
+		// flatten to an opaque fill to avoid glass-on-glass stacking. When the
+		// caller explicitly picks a header skin, honour their choice directly.
+		flat = !explicitSkin && !cfg.frameless && (sk == skinLiquid || sk == skinLens)
 		if flat {
+			solid = false
 			prevMat = nil
 			hdr.Material(nil)
 			hdr.Repaint()
@@ -1213,7 +1339,7 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 					AdaptiveRim: true,
 				}
 			case skinCustom:
-				mat = cfg.face
+				mat = customFace
 			}
 		}
 		if mat != nil {
@@ -1234,6 +1360,9 @@ func applyHeaderSurface(c *ui.Context, hdr ui.Element, cfg config, readTheme fun
 		hdr.Repaint()
 	})
 	hdr.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !framed {
+			return
+		}
 		if flat {
 			t := ui.Untrack(readTheme)
 			fill := t.Muted

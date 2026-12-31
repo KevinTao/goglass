@@ -17,6 +17,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
@@ -137,6 +138,12 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing popup animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy      face.SurfacePolicy
 	title       func() string
@@ -145,6 +152,7 @@ type config struct {
 	padding     float32
 	placement   Placement
 	onDismiss   func()
+	popupMotion popup.Motion
 	skin        skin
 	skinFunc    func() theme.Skin
 	face        ui.Material
@@ -185,6 +193,9 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 	}
 
 	readTheme := cfg.policy.Track(c, face.FloatingContainer, cfg.skin == skinCustom)
+	if cfg.popupMotion.Valid() {
+		return newMorphPopover(anchor, open, content, cfg, readTheme)
+	}
 	radius := func() float32 { return readTheme().Radius }
 
 	place := ui.Placement{Side: ui.SideBottom, Align: sty.Start, Offset: 6}
@@ -261,18 +272,22 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 		default:
 			enterOffset = sty.Y(-5)
 		}
-		panel.Style(
-			sty.Enter(enterOffset, sty.Scale(0.95), sty.Opacity(0)),
-			sty.Exit(enterOffset, sty.Scale(0.96), sty.Opacity(0)),
-			ui.Animate(&ui.Transition{
-				Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
-				Pose:         true,
-				Opacity:      true,
-				Flip:         true,
-				ExitDuration: 125 * time.Millisecond,
-				ExitEase:     ui.EaseOut,
-			}),
-		)
+		if cfg.popupMotion.Valid() {
+			cfg.popupMotion.ApplyOverlay(panel, enterOffset)
+		} else {
+			panel.Style(
+				sty.Enter(enterOffset, sty.Scale(0.95), sty.Opacity(0)),
+				sty.Exit(enterOffset, sty.Scale(0.96), sty.Opacity(0)),
+				ui.Animate(&ui.Transition{
+					Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+					Pose:         true,
+					Opacity:      true,
+					Flip:         true,
+					ExitDuration: 125 * time.Millisecond,
+					ExitEase:     ui.EaseOut,
+				}),
+			)
+		}
 		panel.Children(func() {
 			if cfg.title != nil || cfg.description != nil {
 				ui.Show(func() bool {
@@ -306,6 +321,91 @@ func New(anchor ui.Element, open *ui.Signal[bool], content func(), opts ...Optio
 		})
 	}
 	return view
+}
+
+func newMorphPopover(anchor ui.Element, open *ui.Signal[bool], content func(), cfg config, readTheme func() theme.Theme) *Popover {
+	popPlace := popup.BottomStart
+	switch cfg.placement {
+	case BottomEnd:
+		popPlace = popup.BottomEnd
+	case TopStart:
+		popPlace = popup.TopStart
+	case TopEnd:
+		popPlace = popup.TopEnd
+	case RightStart:
+		popPlace = popup.RightStart
+	case LeftStart:
+		popPlace = popup.LeftStart
+	default:
+		if cfg.popupMotion.Kind == popup.KindDrop {
+			popPlace = popup.BottomCenter
+		}
+	}
+
+	popOpts := []popup.Option{
+		popPlace,
+		popup.Padding(cfg.padding),
+		popup.Radius(ui.Untrack(readTheme).Radius),
+	}
+	if cfg.popupMotion.Kind != popup.KindIOS {
+		popOpts = append(popOpts, popup.Gap(10))
+	}
+	popOpts = append(popOpts, cfg.popupMotion.PopupOption())
+	if cfg.width != nil {
+		if w := ui.Untrack(cfg.width); w > 0 {
+			popOpts = append(popOpts, popup.Width(w))
+		}
+	}
+	if cfg.policy.Mode != nil {
+		popOpts = append(popOpts, popup.Surface(cfg.policy.Mode))
+	}
+	if cfg.skinFunc != nil {
+		popOpts = append(popOpts, popup.Skin(cfg.skinFunc))
+	} else {
+		switch cfg.skin {
+		case skinSolid:
+			popOpts = append(popOpts, popup.Solid(true))
+		case skinLiquid:
+			popOpts = append(popOpts, popup.Liquid(true))
+		case skinLens:
+			popOpts = append(popOpts, popup.Lens(true))
+		case skinCustom:
+			if lm, ok := cfg.face.(liquid.Material); ok {
+				popOpts = append(popOpts, popup.LiquidWith(lm))
+			}
+		}
+	}
+	if cfg.onDismiss != nil {
+		popOpts = append(popOpts, popup.OnDismiss(cfg.onDismiss))
+	}
+
+	pop := popup.NewAnchor(popup.Anchor{Element: anchor}, open, func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Children(func() {
+			if cfg.title != nil || cfg.description != nil {
+				ui.Show(func() bool {
+					return (cfg.title != nil && cfg.title() != "") || (cfg.description != nil && cfg.description() != "")
+				}, func() {
+					ui.Column().Style(sty.Gap(2)).Children(func() {
+						if cfg.title != nil {
+							ui.Show(func() bool { return cfg.title() != "" }, func() {
+								ui.Text(cfg.title).Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
+							})
+						}
+						if cfg.description != nil {
+							ui.Show(func() bool { return cfg.description() != "" }, func() {
+								ui.Text(cfg.description).Style(sty.FontSize(12.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+							})
+						}
+					})
+				})
+			}
+			if content != nil {
+				content()
+			}
+		})
+	}, popOpts...)
+
+	return &Popover{Element: pop.Element}
 }
 
 func materialFor(cfg config) ui.Material {

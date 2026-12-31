@@ -5020,6 +5020,75 @@ func (app *demo) listboxPage(c *ui.Context) {
 			)
 		})
 	})
+
+	section(c, app.note(), "Custom Section Headers & Skins",
+		"SectionHeader preserves the glass surface by default, supports independent Solid / Liquid / Lens skins, or hides the built-in frame with SectionHeaderFramed(false) for edge-to-edge custom headers.", func() {
+			hdrSkinIdx := ui.NewSignal(2)
+			hdrFramed := ui.NewSignal(true)
+			hdrSel := ui.NewSignal(0)
+			hdrActionNote := ui.NewSignal("Click a section action button or toggle framed mode.")
+			hdrSkinSig := ui.NewMemo(func() theme.Skin {
+				switch hdrSkinIdx.Get() {
+				case 0:
+					return theme.SkinSolid
+				case 1:
+					return theme.SkinLiquid
+				default:
+					return theme.SkinLens
+				}
+			})
+			hdrItems := []listbox.Item{
+				{ID: "s1", Section: "立春", Label: "湖畔晨雾", Meta: "24 photos"},
+				{ID: "s2", Section: "立春", Label: "青石长桥", Meta: "18 photos"},
+				{ID: "s3", Section: "谷雨", Label: "雨后茶山", Meta: "31 photos"},
+				{ID: "s4", Section: "谷雨", Label: "竹林微光", Meta: "12 photos"},
+			}
+			ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10)).Children(func() {
+				ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+					segmented.New(hdrSkinIdx, segmented.Labels("Solid", "Liquid", "Lens"), segmented.SM,
+						segmented.Name("Section header skin"),
+						segmented.OnSelect(func(i int) { hdrSkinIdx.Set(i) }))
+					ui.Row().Style(sty.Gap(6), sty.Align(sty.Center)).Children(func() {
+						toggle.New(hdrFramed, toggle.SM, toggle.Label("Built-in header frame"))
+						ui.Text("Built-in frame").Style(sty.FontSize(12), sty.TextColor(sty.Palette.Text))
+					})
+					ui.Text(hdrActionNote).Style(sty.FontSize(12), sty.TextColor(app.note()))
+				})
+				listbox.New(hdrSel, hdrItems,
+					listbox.Frameless(true),
+					listbox.Columns(2),
+					listbox.MaxHeight(220),
+					listbox.StickyHeaders(true),
+					listbox.SectionHeaderFramed(hdrFramed),
+					listbox.SectionHeaderSkin(hdrSkinSig),
+					listbox.SectionHeader(func(title string, count int) {
+						ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center), sty.Gap(8), sty.Dynamic(func() sty.Attr {
+							if hdrFramed.Get() {
+								return sty.Attr{}
+							}
+							return sty.Of(sty.Padding(0, 12), sty.Radius(10), sty.Background(sty.RGB(24, 34, 46).Alpha(.86)))
+						})).Children(func() {
+							ui.Text("节气 · "+title).Style(sty.FontSize(12.5), sty.FontWeight(600), sty.Grow(1), sty.Shrink(1),
+								sty.TextColor(func() sty.Color {
+									if !hdrFramed.Get() {
+										return sty.RGB(248, 245, 238)
+									}
+									return theme.Resolve(c).Foreground
+								}))
+							ui.Text(fmt.Sprintf("%d 项", count)).Style(sty.FontSize(11), sty.TextColor(func() sty.Color {
+								if !hdrFramed.Get() {
+									return sty.RGB(200, 214, 224)
+								}
+								return theme.Resolve(c).MutedText
+							}))
+							app.button(c, "全部", button.XS, button.Ghost, button.OnClick(func() {
+								hdrActionNote.Set("Opened section · " + title)
+							}))
+						})
+					}),
+				)
+			})
+		})
 }
 
 func (app *demo) empties(c *ui.Context) {

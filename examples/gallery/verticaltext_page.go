@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,11 +13,53 @@ import (
 	"github.com/kevintao/goglass/components/photocard"
 	"github.com/kevintao/goglass/components/timebar"
 	"github.com/kevintao/goglass/components/verticaltext"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
 
 func albumLabel(name string) {
 	verticaltext.New(name, verticaltext.GlyphGap(3), verticaltext.MaxGlyphs(6)).Style(sty.Width(26))
+}
+
+func (app *demo) applyCoverGlass(c *ui.Context, el ui.Element) {
+	ui.Effect(func() {
+		sk := app.skin.Get()
+		if c.Preferences().ReduceTransparency {
+			el.Material(nil)
+			el.Style(
+				sty.Background(sty.RGB(20, 32, 36).Alpha(.92)),
+				sty.BorderColor(sty.RGB(255, 255, 255).Alpha(.26)),
+				sty.BorderWidth(1),
+			)
+			return
+		}
+		switch sk {
+		case skinLens:
+			el.Material(liquid.Material{
+				Style:        liquid.Clear,
+				Refraction:   12,
+				Bezel:        6,
+				Specular:     true,
+				AdaptiveRim:  true,
+				Tint:         sty.RGB(18, 30, 34).Alpha(.40),
+				SoftwareLens: app.softwareLens,
+			})
+			el.Style(sty.Background(sty.Transparent), sty.BorderWidth(0))
+		case skinLiquid:
+			el.Material(glass.Glass{
+				Style: glass.Clear,
+				Tint:  sty.RGB(18, 30, 34).Alpha(.46),
+			})
+			el.Style(sty.Background(sty.Transparent), sty.BorderWidth(0))
+		default:
+			el.Material(glass.Blur{Radius: 12})
+			el.Style(
+				sty.Background(sty.RGB(18, 30, 34).Alpha(.62)),
+				sty.BorderColor(sty.RGB(255, 255, 255).Alpha(.22)),
+				sty.BorderWidth(1),
+			)
+		}
+	})
 }
 
 func (app *demo) verticalTextPage(c *ui.Context) {
@@ -26,16 +69,20 @@ func (app *demo) verticalTextPage(c *ui.Context) {
 			for i, name := range []string{"江南纪行", "西湖2026", "山海之间的漫长夏日"} {
 				photocard.New(app.photoCards.items[i].bmp, app.photoCardFace(), photocard.Title(name),
 					photocard.PhotoHeight(208), photocard.BottomLeft(func() {
-						ui.Text([]string{"128 photos", "36 photos", "72 photos"}[i]).Style(sty.FontSize(11), sty.FontWeight(500),
-							sty.TextColor(sty.RGB(255, 255, 255)), sty.Background(sty.RGB(22, 37, 39).Alpha(.86)), sty.Radius(10), sty.Padding(3, 8))
+						pill := ui.Box().Style(sty.Radius(10), sty.Padding(3, 8), sty.Overflow(sty.Clip)).Children(func() {
+							ui.Text([]string{"128 photos", "36 photos", "72 photos"}[i]).Style(sty.FontSize(11), sty.FontWeight(500),
+								sty.TextColor(sty.RGB(255, 255, 255)))
+						})
+						app.applyCoverGlass(c, pill)
 					}),
 					photocard.OnClick(func() { opened.Set("Opened · " + name) }),
 					photocard.Overlay(func() {
-						verticaltext.New(name, verticaltext.Decorative(true), verticaltext.GlyphGap(3),
+						tag := verticaltext.New(name, verticaltext.Decorative(true), verticaltext.GlyphGap(3),
 							verticaltext.MaxGlyphs(6), verticaltext.LatinMode(verticaltext.Pairs),
 							verticaltext.TextStyle(sty.TextColor(sty.RGB(250, 248, 239)))).
 							Style(sty.Position(sty.Absolute), sty.Top(12), sty.Right(12), sty.Width(26),
-								sty.Padding(10, 0), sty.Radius(4), sty.Background(sty.RGB(22, 37, 39).Alpha(.88)))
+								sty.Padding(10, 0), sty.Radius(8), sty.Overflow(sty.Clip))
+						app.applyCoverGlass(c, tag)
 					})).Role(ui.RoleButton).Style(sty.Width([]float32{252, 166, 206}[i]))
 			}
 		})

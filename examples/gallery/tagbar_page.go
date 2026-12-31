@@ -10,7 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/photocard"
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/tagbar"
 	"github.com/kevintao/goglass/theme"
 )
@@ -249,4 +251,51 @@ func (app *demo) tagBarPage(c *ui.Context) {
 			}
 		})
 	})
+
+	section(c, app.note(), "Modular Options, Localization & PopupMotion",
+		"Compact SM density, Framed(false) embedded inside a glass card, localized Chinese labels, custom Trailing slot, and DropPreset popup motion.", func() {
+			modSel := tagbar.NewSelection("spring")
+			modStatus := ui.NewSignal("Selected: spring")
+			modItems := []tagbar.Item{
+				{ID: "spring", Name: "春山", Group: "时节", Count: 18, Tint: sty.RGB(52, 199, 89)},
+				{ID: "rain", Name: "烟雨", Group: "时节", Count: 12, Tint: sty.RGB(0, 122, 255)},
+				{ID: "lake", Name: "西湖", Group: "地点", Count: 24, Tint: sty.RGB(255, 149, 0)},
+				{ID: "night", Name: "夜景", Group: "光线", Count: 9, Tint: sty.RGB(175, 82, 222)},
+			}
+			app.card(c, card.Content(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Gap(10)).Children(func() {
+					var modBar *tagbar.TagBar
+					modBar = tagbar.New(modSel, modItems,
+						tagbar.SM,
+						tagbar.Framed(false),
+						tagbar.PopupSkin(app.themeSkin),
+						tagbar.PopupMotion(popup.DropPreset),
+						tagbar.Tint(sty.RGB(232, 112, 74)),
+						tagbar.ShowTitle(false),
+						tagbar.PrioritizeSelected(false),
+						tagbar.WithLabels(tagbar.Labels{
+							All:               "全部",
+							AllTags:           "全部标签",
+							SearchPlaceholder: "搜索标签",
+							Empty:             "没有匹配的标签",
+							Combine:           "多选组合",
+							Clear:             "清空",
+							Apply:             "应用",
+							Cancel:            "取消",
+						}),
+						tagbar.Trailing(func() {
+							app.button(c, "重置", button.XS, button.Ghost, button.OnClick(func() { modBar.Clear() }))
+						}),
+						tagbar.OnChange(func(s tagbar.Selection) {
+							if len(s.IDs) == 0 {
+								modStatus.Set("Selected: none")
+								return
+							}
+							modStatus.Set("Selected: " + fmt.Sprint(s.IDs))
+						}),
+					)
+					ui.Text(modStatus).Style(sty.FontSize(12), sty.TextColor(app.note()))
+				})
+			})).Style(sty.Width(sty.Fill))
+		})
 }

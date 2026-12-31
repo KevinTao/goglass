@@ -22,6 +22,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -171,6 +172,12 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy      face.SurfacePolicy
 	side        Side
@@ -181,6 +188,7 @@ type config struct {
 	width       func() float32
 	closable    bool
 	onDismiss   func()
+	popupMotion popup.Motion
 	skin        skin
 	skinFn      func() theme.Skin
 	face        ui.Material
@@ -293,17 +301,21 @@ func New(open *ui.Signal[bool], opts ...Option) *Drawer {
 		if cfg.side == Left {
 			sign = -1
 		}
-		panel.Style(
-			sty.Enter(sty.X(48*sign), sty.Opacity(0)),
-			sty.Exit(sty.X(24*sign), sty.Opacity(0)),
-			ui.Animate(&ui.Transition{
-				Animation:    motion.Slide,
-				Pose:         true,
-				Opacity:      true,
-				ExitDuration: 200 * time.Millisecond,
-				ExitEase:     ui.CubicBezier(0.23, 1, 0.32, 1),
-			}),
-		)
+		if cfg.popupMotion.Valid() {
+			cfg.popupMotion.ApplyOverlay(panel, sty.X(48*sign))
+		} else {
+			panel.Style(
+				sty.Enter(sty.X(48*sign), sty.Opacity(0)),
+				sty.Exit(sty.X(24*sign), sty.Opacity(0)),
+				ui.Animate(&ui.Transition{
+					Animation:    motion.Slide,
+					Pose:         true,
+					Opacity:      true,
+					ExitDuration: 200 * time.Millisecond,
+					ExitEase:     ui.CubicBezier(0.23, 1, 0.32, 1),
+				}),
+			)
+		}
 		const pad = float32(20)
 		panel.Children(func() {
 			if cfg.title != nil || cfg.description != nil || cfg.closable {

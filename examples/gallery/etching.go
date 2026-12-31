@@ -11,6 +11,7 @@ import (
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/components/verticaltext"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -393,6 +394,128 @@ func (app *demo) etchingLab(c *ui.Context) {
 						card.Description(item.desc),
 					).Style(sty.Width(208), sty.Height(136))
 				}
+			})
+		})
+
+	section(c, app.note(), "竖排文字浮雕",
+		"将 VerticalText 竖排字形实时绘制到离屏 Canvas 作为 liquid.Etching 高度图，在玻璃内部形成可随光照变化的阴刻、阳刻与暗纹文字浮雕。", func() {
+			phrases := []string{"江南纪行", "山海之间", "清风徐来", "西湖2026"}
+			phraseIdx := ui.NewSignal(0)
+			vtMode := ui.NewSignal(int(liquid.EtchingEmbossed))
+			phraseLabels := segmented.Labels(phrases...)
+
+			// Shared GPU canvas updated lazily whenever the active phrase changes.
+			const maskW, maskH = 180, 420
+			cv := ui.NewCanvas(maskW, maskH)
+			drawnText := ""
+
+			drawVerticalMask := func(p *ui.Painter, text string) {
+				if text == drawnText {
+					return
+				}
+				drawnText = text
+				runes := []rune(text)
+				cv.Draw(p, func(cp *ui.Painter) {
+					if len(runes) == 0 {
+						return
+					}
+					fontSize := float32(62)
+					if len(runes) >= 6 {
+						fontSize = 48
+					}
+					st := sty.Of(sty.FontSize(fontSize), sty.FontWeight(700))
+					gap := float32(10)
+					layouts := make([]*ui.TextLayout, len(runes))
+					totalH := float32(0)
+					for i, ch := range runes {
+						l := p.ShapeText(string(ch), st, 0)
+						layouts[i] = l
+						totalH += l.Height
+					}
+					totalH += gap * float32(len(runes)-1)
+					y := (float32(maskH) - totalH) / 2
+					white := sty.RGB(255, 255, 255)
+					for _, l := range layouts {
+						x := (float32(maskW) - l.Width) / 2
+						cp.Text(l, x, y, white)
+						y += l.Height + gap
+					}
+				})
+			}
+
+			ui.Column().Style(sty.Gap(12), sty.Width(sty.Fill)).Children(func() {
+				// Controls for phrase and relief mode.
+				ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+					segmented.New(phraseIdx, phraseLabels, segmented.SM,
+						segmented.Name("Vertical text phrase"),
+						segmented.OnSelect(func(idx int) { phraseIdx.Set(idx) }))
+					segmented.New(vtMode, etchingModeLabels, segmented.SM,
+						segmented.Name("Vertical text relief mode"),
+						segmented.OnSelect(func(idx int) { vtMode.Set(idx) }))
+				})
+
+				// Three glass plaques: Embossed, Etched, and Live interactive vertical relief.
+				ui.Row().Style(sty.Wrap(true), sty.Gap(14), sty.Align(sty.Start)).Children(func() {
+					// Hidden 1x1 painter hook to rasterize the active phrase into cv before cards sample it.
+					baker := ui.Box().Style(sty.Width(1), sty.Height(1)).AccessHidden(true)
+					ui.Effect(func() {
+						_ = phraseIdx.Get()
+						baker.Repaint()
+					})
+					baker.Draw(func(p *ui.Painter, _ ui.Rect) {
+						drawVerticalMask(p, phrases[phraseIdx.Peek()])
+					})
+
+					for _, spec := range []struct {
+						title, desc string
+						mode        func() liquid.EtchingMode
+						follow      bool
+					}{
+						{"实时竖排浮雕", "随上方词句与刻法即时重绘", func() liquid.EtchingMode { return liquid.EtchingMode(vtMode.Get()) }, true},
+						{"阳刻 · Embossed", "凸起竖排字形 · 迎光面亮边", func() liquid.EtchingMode { return liquid.EtchingEmbossed }, true},
+						{"阴刻 · Etched", "凹陷蚀刻字形 · 远侧折射亮边", func() liquid.EtchingMode { return liquid.EtchingEtched }, false},
+					} {
+						modeFn := spec.mode
+						follow := spec.follow
+						card.New(
+							card.LiquidWithFunc(func() ui.Material {
+								_ = phraseIdx.Get()
+								m := app.etchingLens(liquid.Regular, -135)
+								m.Etching = &liquid.Etching{
+									Mask:        cv.Bitmap(),
+									Mode:        modeFn(),
+									Placement:   liquid.EtchingTopRight,
+									Opacity:     0.22,
+									Depth:       0.95,
+									Refraction:  1.8,
+									Specular:    0.85,
+									Roughness:   0.35,
+									Scale:       0.92,
+									Bleed:       -10,
+									FollowLight: follow,
+								}
+								if app.softwareLens && follow {
+									m = m.WithPointer(140, 120, .85)
+								}
+								return m
+							}),
+							card.Feedback(app.feedbackPolicy),
+							card.Small(true),
+							card.Title(spec.title),
+							card.Description(spec.desc),
+							card.Content(func() {
+								ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.End), sty.Justify(sty.Start)).Children(func() {
+									verticaltext.New(func() string { return phrases[phraseIdx.Get()] },
+										verticaltext.GlyphGap(2),
+										verticaltext.MaxGlyphs(6),
+										verticaltext.LatinMode(verticaltext.Pairs),
+										verticaltext.TextStyle(sty.FontSize(12), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().MutedText })),
+									)
+								})
+							}),
+						).Style(sty.Width(216), sty.Height(210))
+					}
+				})
 			})
 		})
 

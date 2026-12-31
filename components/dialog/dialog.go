@@ -20,6 +20,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -151,6 +152,12 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy      face.SurfacePolicy
 	title       func() string
@@ -161,6 +168,7 @@ type config struct {
 	alert       bool
 	closable    bool
 	onDismiss   func()
+	popupMotion popup.Motion
 	skin        skin
 	skinFn      func() theme.Skin
 	face        ui.Material
@@ -268,17 +276,21 @@ func New(open *ui.Signal[bool], opts ...Option) *Dialog {
 		})
 
 		// Entrance scale from 96% to 100%, asymmetric exit 100% -> 97% with fade.
-		panel.Style(
-			sty.Enter(sty.Scale(0.96), sty.Opacity(0)),
-			sty.Exit(sty.Scale(0.97), sty.Opacity(0)),
-			ui.Animate(&ui.Transition{
-				Animation:    motion.Pop,
-				Pose:         true,
-				Opacity:      true,
-				ExitDuration: 150 * time.Millisecond,
-				ExitEase:     ui.EaseOut,
-			}),
-		)
+		if cfg.popupMotion.Valid() {
+			cfg.popupMotion.ApplyOverlay(panel, sty.Y(-6))
+		} else {
+			panel.Style(
+				sty.Enter(sty.Scale(0.96), sty.Opacity(0)),
+				sty.Exit(sty.Scale(0.97), sty.Opacity(0)),
+				ui.Animate(&ui.Transition{
+					Animation:    motion.Pop,
+					Pose:         true,
+					Opacity:      true,
+					ExitDuration: 150 * time.Millisecond,
+					ExitEase:     ui.EaseOut,
+				}),
+			)
+		}
 		const pad = float32(20)
 		panel.Style(sty.Gap(14))
 		if cfg.footer != nil {

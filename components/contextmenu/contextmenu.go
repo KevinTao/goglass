@@ -30,6 +30,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/callout"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
@@ -303,8 +304,15 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy        face.SurfacePolicy
+	popupMotion   popup.Motion
 	size          Size
 	side          Side
 	align         Align
@@ -334,10 +342,16 @@ type config struct {
 type ContextMenu struct {
 	ui.Element
 	anim *callout.Animation
+	pop  *popup.Popup
 }
 
 // Progress returns the current spring travel (0 closed, 1 open).
-func (b *ContextMenu) Progress() float32 { return b.anim.Progress() }
+func (b *ContextMenu) Progress() float32 {
+	if b.pop != nil {
+		return b.pop.Progress()
+	}
+	return b.anim.Progress()
+}
 
 type metrics struct {
 	itemH, padX, padY, gap, font, icon, gutter, radius float32
@@ -380,6 +394,9 @@ func New(target ui.Element, open *ui.Signal[bool], items []Item, opts ...Option)
 			open.Set(true)
 		}
 	})
+	if cfg.popupMotion.Valid() && !cfg.hasAt {
+		return newMorphContextMenu(c, target, open, items, cfg)
+	}
 	return buildMenu(c, open, func() ui.Rect {
 		if cfg.hasAt {
 			return ui.Rect{X: cfg.atX, Y: cfg.atY}
@@ -444,7 +461,15 @@ func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, item
 	}
 
 	hasGutter := itemsHaveGutter(items)
-	anim := callout.Animate(open, cfg.openDuration, cfg.closeDuration, cfg.bounce)
+	openDur, closeDur, bounce := cfg.openDuration, cfg.closeDuration, cfg.bounce
+	if cfg.popupMotion.Valid() {
+		openDur = cfg.popupMotion.OpenDurationOr(openDur)
+		closeDur = cfg.popupMotion.CloseDurationOr(closeDur)
+		if sp := cfg.popupMotion.Animation(true).Spring; sp.Duration > 0 {
+			bounce = sp.Bounce
+		}
+	}
+	anim := callout.Animate(open, openDur, closeDur, bounce)
 	out := &ContextMenu{anim: anim}
 	dismiss := func() {
 		if open.Peek() {
@@ -470,6 +495,11 @@ func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, item
 				ui.OnCleanup(func() { out.Element = ui.Element{} })
 				surface := callout.SurfaceOptions{Skin: cfg.skin, CustomMat: cfg.customMat, HasCustomMat: cfg.hasCustomMat, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
 				bindCallout(c, readTheme, anim, open, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, surface)
+				if cfg.popupMotion.Kind == popup.KindCustom && cfg.popupMotion.Custom.Apply != nil {
+					ui.Effect(func() {
+						cfg.popupMotion.ApplyPanel(panel, anim.Progress(), open.Get())
+					})
+				}
 				active, sub, child := ui.NewSignal(-1), ui.NewSignal(-1), ui.NewSignal(-1)
 				mainRows := make([]ui.Element, len(items))
 				expand := func(idx int, keyboard bool) {
@@ -867,4 +897,86 @@ func stepEnabled(items []Item, cur, delta int) int {
 		}
 	}
 	return cur
+}
+
+func newMorphContextMenu(c *ui.Context, target ui.Element, open *ui.Signal[bool], items []Item, cfg config) *ContextMenu {
+	readTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.hasCustomMat)
+	mt := metricsFor(cfg.size, ui.Untrack(readTheme))
+	hasGutter := itemsHaveGutter(items)
+
+	popPlace := popup.BottomStart
+	if cfg.popupMotion.Kind == popup.KindDrop {
+		popPlace = popup.BottomCenter
+	}
+	popOpts := []popup.Option{
+		popPlace,
+		popup.Width(cfg.width),
+		popup.Padding(mt.padY),
+		popup.Radius(mt.radius),
+	}
+	if cfg.popupMotion.Kind != popup.KindIOS {
+		popOpts = append(popOpts, popup.Gap(10))
+	}
+	popOpts = append(popOpts, cfg.popupMotion.PopupOption())
+	if cfg.hasRadius {
+		popOpts = append(popOpts, popup.Radius(cfg.radius))
+	}
+	if cfg.policy.Mode != nil {
+		popOpts = append(popOpts, popup.Surface(cfg.policy.Mode))
+	}
+	if cfg.hasCustomMat {
+		popOpts = append(popOpts, popup.LiquidWith(cfg.customMat))
+	} else {
+		switch cfg.skin {
+		case callout.SkinSolid:
+			popOpts = append(popOpts, popup.Solid(true))
+		case callout.SkinLiquid:
+			popOpts = append(popOpts, popup.Liquid(true))
+		default:
+			popOpts = append(popOpts, popup.Lens(true))
+		}
+	}
+	if cfg.tint.IsSet() {
+		popOpts = append(popOpts, popup.Tint(cfg.tint))
+	}
+	if cfg.softwareLens {
+		popOpts = append(popOpts, popup.SoftwareLens(true))
+	}
+	if cfg.onDismiss != nil {
+		popOpts = append(popOpts, popup.OnDismiss(cfg.onDismiss))
+	}
+
+	pop := popup.NewAnchor(popup.Anchor{Element: target}, open, func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(2)).Role(ui.RoleMenu).Label(cfg.name).Children(func() {
+			var lastGroup string
+			for idx, item := range items {
+				it := item
+				if it.Divider && idx > 0 {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Margin(4, mt.padX), sty.Dynamic(func() sty.Attr {
+						t := readTheme()
+						return sty.Of(sty.Height(t.Hairline), sty.Background(theme.Solid(t.Foreground, 14)))
+					})).AccessHidden(true)
+				}
+				if it.Group != "" && it.Group != lastGroup {
+					lastGroup = it.Group
+					ui.Text(it.Group).Style(sty.FontSize(max(mt.font-2.5, 10)), sty.FontWeight(600), sty.LetterSpacing(0.4), sty.TextColor(func() sty.Color { return theme.Solid(readTheme().Foreground, 46) }), sty.Padding(4, mt.padX, 2, mt.padX), sty.SingleLine(true)).
+						Role(ui.RoleHeading).Level(2)
+				}
+				row := renderMenuItem(readTheme, mt, it, hasGutter)
+				if !it.Disabled {
+					hov := ui.NewSignal(false)
+					row.OnHover(hov.Set).Style(sty.Radius(8), sty.Background(func() sty.Color {
+						if hov.Get() {
+							return readTheme().Hover
+						}
+						return sty.Transparent
+					})).OnClick(func() {
+						activateItem(it, open)
+					})
+				}
+			}
+		})
+	}, popOpts...)
+
+	return &ContextMenu{Element: pop.Element, pop: pop}
 }

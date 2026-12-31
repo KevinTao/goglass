@@ -94,7 +94,8 @@ func ResolveDrop(from, to Endpoint, dir Direction, progress float32, contract bo
 	if f.shape != pullLong {
 		f.Neck *= 1 - .45*smooth(36, 180, ms)
 	}
-	gap := max(0, b.Y-a.Y-a.H)
+	rawGap := b.Y - a.Y - a.H
+	gap := max(0, rawGap)
 	f.bar *= unit
 	if !contract {
 		f.bar = a.W
@@ -110,8 +111,12 @@ func ResolveDrop(from, to Endpoint, dir Direction, progress float32, contract bo
 	f.Radius = min(f.width/2, h/2, max(0, f.Radius+(to.Radius-31)*smooth(307, 560, ms)))
 	cx := a.X + a.W/2
 	f.offset = (b.X + b.W/2 - cx) * smooth(80, 347, ms)
+	// If window-edge clamping pulls b back toward/over a (rawGap < 0), smoothly
+	// shift the emerging body toward b.Y so progress -> 1 lands on to.Bounds
+	// without jumping.
+	yShift := min(0, rawGap) * smooth(80, 560, ms)
 	f.Bar = dir.world(ui.Rect{X: cx - f.bar/2, Y: a.Y, W: f.bar, H: a.H})
-	f.Body = dir.world(ui.Rect{X: cx + f.offset - f.width/2, Y: a.Y + a.H + f.gap, W: f.width, H: h})
+	f.Body = dir.world(ui.Rect{X: cx + f.offset - f.width/2, Y: a.Y + a.H + f.gap + yShift, W: f.width, H: h})
 	f.Label = 1 - smooth(108, 275, ms)
 	if f.shape == pullShort {
 		f.Label = 1 - smooth(36, 147, ms)

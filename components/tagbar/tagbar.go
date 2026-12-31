@@ -59,11 +59,73 @@ type optionFunc func(*config)
 func (f optionFunc) apply(c *config) { f(c) }
 
 type config struct {
-	skin    func() theme.Skin
-	surface func() theme.SurfaceMode
-	custom  *liquid.Material
-	rows    int
-	manage  Management
+	size            Size
+	skin            func() theme.Skin
+	popupSkin       func() theme.Skin
+	surface         func() theme.SurfaceMode
+	custom          *liquid.Material
+	popupCustom     *liquid.Material
+	popupMotion     popup.Motion
+	framed          bool
+	tint            sty.Color
+	rows            int
+	height          func() float32
+	chipH           float32
+	chipGap         float32
+	hasChipGap      bool
+	chipMaxW        float32
+	chipRad         float32
+	hasChipRad      bool
+	padY            float32
+	padX            float32
+	hasPad          bool
+	popupRadius     float32
+	hasPopupRadius  bool
+	popupPadding    float32
+	hasPopupPadding bool
+	openDur         time.Duration
+	closeDur        time.Duration
+	showTitle       bool
+	showCounts      bool
+	showSearch      bool
+	showAllButton   bool
+	showGroups      bool
+	allowCombine    bool
+	allowClear      bool
+	prioritize      bool
+	searchShortcut  bool
+	labels          Labels
+	icons           Icons
+	leading         func()
+	trailing        func()
+	panelFooter     func()
+	chipContent     func(it Item, active bool)
+	onChange        func(Selection)
+	onOpenChange    func(bool)
+	manage          Management
+}
+
+func (c config) resolvedMetrics() barMetrics {
+	m := metricsFor(c.size)
+	if c.chipH > 0 {
+		m.chipH = c.chipH
+	}
+	if c.hasChipGap {
+		m.chipGap = c.chipGap
+	}
+	if c.chipMaxW > 0 {
+		m.chipMaxW = c.chipMaxW
+	}
+	if c.hasChipRad {
+		m.chipRad = c.chipRad
+	} else if c.chipH > 0 {
+		m.chipRad = c.chipH / 2
+	}
+	if c.hasPad {
+		m.padY = c.padY
+		m.padX = c.padX
+	}
+	return m
 }
 
 // Rows limits the scrolling portion of the popup. Default 4, minimum 1.
@@ -120,6 +182,7 @@ type TagBar struct {
 	overlay                      *popup.Popup
 	ordered                      *ui.Memo[[]Item]
 	cfg                          config
+	m                            barMetrics
 	ctx                          *ui.Context
 	tokens                       func() theme.Theme
 	items                        func() []Item
@@ -132,9 +195,28 @@ type TagBar struct {
 }
 
 // New shows selected tags first, then recent picks and finally the input
-// order. Pass nil for an internal selection, or NewSelection to share it.
+// order (unless PrioritizeSelected(false) is passed). Pass nil for an internal
+// selection, or NewSelection to share it.
 func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ...Option) *TagBar {
-	cfg := config{rows: 4, skin: func() theme.Skin { return theme.SkinSolid }}
+	cfg := config{
+		size:           MD,
+		rows:           4,
+		framed:         true,
+		skin:           func() theme.Skin { return theme.SkinSolid },
+		openDur:        300 * time.Millisecond,
+		closeDur:       210 * time.Millisecond,
+		showTitle:      true,
+		showCounts:     true,
+		showSearch:     true,
+		showAllButton:  true,
+		showGroups:     true,
+		allowCombine:   true,
+		allowClear:     true,
+		prioritize:     true,
+		searchShortcut: true,
+		labels:         defaultLabels(),
+		icons:          resolveIcons(Icons{}),
+	}
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&cfg)
@@ -144,8 +226,9 @@ func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ..
 		selection = NewSelection()
 	}
 	c := ui.Current()
+	m := cfg.resolvedMetrics()
 	b := &TagBar{
-		ctx: c, cfg: cfg, tokens: theme.Track(c),
+		ctx: c, cfg: cfg, m: m, tokens: theme.Track(c),
 		selection:    selection,
 		items:        values.List[Item](items),
 		recent:       ui.NewSignalFunc([]string(nil), slices.Equal[[]string]),
@@ -159,31 +242,81 @@ func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ..
 		target:       ui.NewSignal(""),
 	}
 	b.ordered = ui.NewMemoFunc(b.prioritize, slices.Equal[[]Item])
-	pane := []card.Option{card.Skin(cfg.skin)}
-	if cfg.custom != nil {
-		pane = append(pane, card.LiquidWith(*cfg.custom))
+	if cfg.framed {
+		pane := []card.Option{card.Skin(cfg.skin)}
+		if cfg.custom != nil {
+			pane = append(pane, card.LiquidWith(*cfg.custom))
+		}
+		if cfg.surface != nil {
+			pane = append(pane, card.Surface(cfg.surface))
+		}
+		b.Element = card.New(pane...).Element
+	} else {
+		b.Element = ui.Box()
 	}
-	if cfg.surface != nil {
-		pane = append(pane, card.Surface(cfg.surface))
+
+	if cfg.height != nil {
+		b.Style(sty.Height(func() float32 {
+			if h := cfg.height(); h > 0 {
+				return h
+			}
+			return m.barH
+		}))
+	} else {
+		b.Style(sty.Height(m.barH))
 	}
-	b.Element = card.New(pane...).Element
-	b.Style(sty.Width(sty.Fill), sty.Height(barHeight), sty.Padding(0, 10), sty.Direction(sty.Horizontal), sty.Gap(chipGap), sty.Align(sty.Center)).
-		Role(ui.RoleGroup).Label("Tags").AccessHidden(b.open).OnShortcut(0, ui.KeySlash, b.Open).Children(b.toolbar)
+	b.Style(sty.Width(sty.Fill), sty.Padding(m.padY, m.padX), sty.Direction(sty.Horizontal), sty.Gap(m.chipGap), sty.Align(sty.Center)).
+		Role(ui.RoleGroup).Label(cfg.labels.Title).AccessHidden(b.open)
+	if cfg.searchShortcut {
+		b.OnShortcut(0, ui.KeySlash, b.Open)
+	}
+	b.Children(b.toolbar)
 	b.popup()
+	if cfg.onOpenChange != nil {
+		ui.Watch(b.open.Get, func(open, prev bool) {
+			if open != prev {
+				cfg.onOpenChange(open)
+			}
+		})
+	}
 	return b
 }
 
 func (b *TagBar) popup() {
+	popRad := float32(21)
+	if b.cfg.hasPopupRadius {
+		popRad = b.cfg.popupRadius
+	}
+	popPad := float32(14)
+	if b.cfg.hasPopupPadding {
+		popPad = b.cfg.popupPadding
+	}
 	opts := []popup.Option{
-		popup.IOSMorph(), popup.MatchWidth(), popup.Radius(21), popup.Padding(14),
-		popup.OpenDuration(300 * time.Millisecond), popup.CloseDuration(210 * time.Millisecond),
+		popup.MatchWidth(), popup.Radius(popRad), popup.Padding(popPad),
+		popup.OpenDuration(b.cfg.openDur), popup.CloseDuration(b.cfg.closeDur),
+	}
+	if b.cfg.popupMotion.Valid() {
+		opts = append(opts, b.cfg.popupMotion.PopupOption())
+	} else {
+		opts = append(opts, popup.IOSMorph())
 	}
 	if b.cfg.surface != nil {
 		opts = append(opts, popup.Surface(b.cfg.surface))
 	}
-	if b.cfg.custom != nil {
+	switch {
+	case b.cfg.popupCustom != nil:
+		opts = append(opts, popup.LiquidWith(*b.cfg.popupCustom))
+	case b.cfg.popupSkin != nil:
+		opts = append(opts, popup.Skin(func() theme.Skin {
+			s := b.cfg.popupSkin()
+			if s == theme.SkinDefault {
+				return theme.SkinSolid
+			}
+			return s
+		}))
+	case b.cfg.custom != nil:
 		opts = append(opts, popup.LiquidWith(*b.cfg.custom))
-	} else {
+	default:
 		opts = append(opts, popup.Skin(func() theme.Skin {
 			s := b.cfg.skin()
 			if s == theme.SkinDefault {
@@ -192,11 +325,36 @@ func (b *TagBar) popup() {
 			return s
 		}))
 	}
-	b.overlay = popup.NewAnchor(popup.Anchor{Element: b.Element, CornerRadius: 20}, b.open, b.panel, opts...)
+	anchorRad := max(0, popRad-1)
+	b.overlay = popup.NewAnchor(popup.Anchor{Element: b.Element, CornerRadius: anchorRad}, b.open, b.panel, opts...)
 }
 
 // Open expands the bar and focuses its search field.
 func (b *TagBar) Open() { b.start(browse) }
+
+// Toggle opens the popup when closed or closes it when expanded.
+func (b *TagBar) Toggle() {
+	if b.open.Peek() {
+		b.Close()
+		return
+	}
+	b.Open()
+}
+
+// Select replaces the current selection with valid IDs and triggers OnChange.
+func (b *TagBar) Select(ids ...string) {
+	b.selectIDs(ids, false)
+}
+
+// Clear empties the current selection and triggers OnChange.
+func (b *TagBar) Clear() {
+	b.selectIDs(nil, false)
+}
+
+// SetQuery programmatically updates the popup's search filter text.
+func (b *TagBar) SetQuery(q string) {
+	b.query.Set(q)
+}
 
 // Edit opens the editor for a single selected tag when editing is enabled.
 func (b *TagBar) Edit() {
@@ -215,7 +373,12 @@ func (b *TagBar) Merge() {
 }
 
 // Close dismisses the popup without applying pending changes.
-func (b *TagBar) Close() { b.open.Set(false); b.more.Focus() }
+func (b *TagBar) Close() {
+	b.open.Set(false)
+	if b.cfg.showAllButton {
+		b.more.Focus()
+	}
+}
 
 // Expanded tracks whether the popup is open.
 func (b *TagBar) Expanded() bool { return b.open.Get() }
@@ -235,7 +398,11 @@ func (b *TagBar) selectIDs(ids []string, anyMatch bool) {
 	ids = validIDs(ids, b.items())
 	recent := validIDs(slices.Concat(ids, b.recent.Peek()), b.items())
 	b.recent.Set(recent[:min(len(recent), 20)])
-	b.selection.Set(Selection{IDs: ids, Any: anyMatch && len(ids) > 1})
+	next := Selection{IDs: ids, Any: anyMatch && len(ids) > 1}
+	b.selection.Set(next)
+	if b.cfg.onChange != nil {
+		b.cfg.onChange(next)
+	}
 	if b.open.Peek() {
 		b.Close()
 	}
@@ -260,6 +427,9 @@ func validIDs(ids []string, items []Item) []string {
 // chips under the pointer while combining or merging.
 func (b *TagBar) prioritize() []Item {
 	items := b.items()
+	if !b.cfg.prioritize {
+		return items
+	}
 	ids := slices.Concat(b.selection.Get().IDs, b.recent.Get())
 	if len(ids) == 0 {
 		return items
@@ -283,15 +453,30 @@ func (b *TagBar) prioritize() []Item {
 	return out
 }
 
+func (b *TagBar) accentColor(t theme.Theme) sty.Color {
+	if b.cfg.tint.IsSet() {
+		return b.cfg.tint
+	}
+	return t.Link
+}
+
 func (b *TagBar) toolbar() {
 	size := b.Element.Size()
-	ui.Show(func() bool { return size.Get().Width >= 440 }, func() {
-		ui.Row().Style(sty.Align(sty.Center), sty.Gap(6), sty.Padding(0, 4)).Children(func() {
-			ui.Icon(tagIcon).Style(sty.Width(17), sty.Height(17))
-			ui.Text("Tags").Style(sty.FontSize(14), sty.FontWeight(600))
+	m := b.m
+	lbl := b.cfg.labels
+	icons := b.cfg.icons
+	if b.cfg.showTitle {
+		ui.Show(func() bool { return size.Get().Width >= 440 }, func() {
+			ui.Row().Style(sty.Align(sty.Center), sty.Gap(6), sty.Padding(0, 4)).Children(func() {
+				ui.Icon(icons.Tag).Style(sty.Width(17), sty.Height(17))
+				ui.Text(lbl.Title).Style(sty.FontSize(m.titleSize), sty.FontWeight(600))
+			})
 		})
-	})
-	rail := ui.Row().Style(sty.Grow(1), sty.Width(0), sty.Gap(chipGap), sty.Align(sty.Center), sty.Overflow(sty.Clip))
+	}
+	if b.cfg.leading != nil {
+		b.cfg.leading()
+	}
+	rail := ui.Row().Style(sty.Grow(1), sty.Width(0), sty.Gap(m.chipGap), sty.Align(sty.Center), sty.Overflow(sty.Clip))
 	space := rail.Size()
 	type entry struct {
 		item  Item
@@ -300,7 +485,7 @@ func (b *TagBar) toolbar() {
 	}
 	quick := ui.NewMemoFunc(func() []entry {
 		left := space.Get().Width
-		count := size.Get().Width >= 480
+		count := b.cfg.showCounts && size.Get().Width >= 480
 		var out []entry
 		for _, it := range b.ordered.Get() {
 			w := b.chipWidth(it, count)
@@ -311,7 +496,7 @@ func (b *TagBar) toolbar() {
 				break
 			}
 			out = append(out, entry{it, w, count})
-			left -= w + chipGap
+			left -= w + m.chipGap
 		}
 		return out
 	}, slices.Equal[[]entry])
@@ -322,19 +507,26 @@ func (b *TagBar) toolbar() {
 			}
 		})
 	})
-	b.more = button.New(func() string {
-		left := len(b.items()) - len(quick.Get())
-		if left > 0 {
-			return "+" + strconv.Itoa(left)
-		}
-		return "All"
-	}, button.Secondary, button.SM, button.Pill(true), button.Surface(theme.SurfaceFlat),
-		button.Name("All tags"), button.Tooltip("Show all tags"), button.Trailing(downIcon), button.OnClick(b.Open)).Element
-	// Reserve enough room for both “All” and “+1” when the last chip just fits.
-	b.more.Style(sty.MinWidth(60)).Role(ui.RolePopUpButton).HasPopup(ui.PopupDialog).Expanded(b.open)
-	iconButton("Search tags", searchIcon, b.Open)
+	if b.cfg.showAllButton {
+		b.more = button.New(func() string {
+			left := len(b.items()) - len(quick.Get())
+			if left > 0 {
+				return "+" + strconv.Itoa(left)
+			}
+			return lbl.All
+		}, button.Secondary, button.SM, button.Pill(true), button.Surface(theme.SurfaceFlat),
+			button.Name(lbl.AllTags), button.Tooltip(lbl.ShowAllTags), button.Trailing(icons.Down), button.OnClick(b.Open)).Element
+		// Reserve enough room for both “All” and “+1” when the last chip just fits.
+		b.more.Style(sty.MinWidth(60)).Role(ui.RolePopUpButton).HasPopup(ui.PopupDialog).Expanded(b.open)
+	}
+	if b.cfg.showSearch {
+		iconButton(lbl.SearchPlaceholder, icons.Search, b.Open)
+	}
 	if b.cfg.manage.Create != nil {
-		button.New("", button.Icon, button.Primary, button.Circle(true), button.Leading(plusIcon), button.Name("New tag"), button.Tooltip("New tag"), button.Surface(theme.SurfaceFlat), button.OnClick(func() { b.start(create) }))
+		button.New("", button.Icon, button.Primary, button.Circle(true), button.Leading(icons.Plus), button.Name(lbl.NewTag), button.Tooltip(lbl.NewTag), button.Surface(theme.SurfaceFlat), button.OnClick(func() { b.start(create) }))
+	}
+	if b.cfg.trailing != nil {
+		b.cfg.trailing()
 	}
 }
 
@@ -343,14 +535,17 @@ func iconButton(name string, icon *ui.SVG, click func()) {
 }
 
 func (b *TagBar) chipWidth(it Item, count bool) float32 {
-	w := float32(20+14+5) + b.ctx.ShapeText(it.Name, sty.Of(sty.FontSize(13), sty.FontWeight(500)), 0).Width
-	if count && it.Count >= 0 {
-		w += 6 + b.ctx.ShapeText(strconv.Itoa(it.Count), sty.FontSize(11), 0).Width
+	m := b.m
+	w := float32(m.chipPadX*2+m.iconSize+5) + b.ctx.ShapeText(it.Name, sty.Of(sty.FontSize(m.fontSize), sty.FontWeight(500)), 0).Width
+	if count && b.cfg.showCounts && it.Count >= 0 {
+		w += 6 + b.ctx.ShapeText(strconv.Itoa(it.Count), sty.FontSize(m.metaSize), 0).Width
 	}
-	return min(188, float32(math.Ceil(float64(w)))+2)
+	return min(m.chipMaxW, float32(math.Ceil(float64(w)))+2)
 }
 
 func (b *TagBar) chip(it Item, width float32, count, quick bool) {
+	m := b.m
+	icons := b.cfg.icons
 	active := func() bool {
 		if quick {
 			return slices.Contains(b.selection.Get().IDs, it.ID)
@@ -358,8 +553,8 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 		return slices.Contains(b.draft.Get(), it.ID)
 	}
 	el := ui.ButtonBase().Label(it.Name).Checked(active).Style(
-		sty.Width(width), sty.Height(chipHeight), sty.Shrink(0), sty.Radius(15), sty.Gap(5),
-		sty.Padding(0, 9), sty.Align(sty.Center), sty.Direction(sty.Horizontal), sty.Cursor(sty.CursorPointer))
+		sty.Width(width), sty.Height(m.chipH), sty.Shrink(0), sty.Radius(m.chipRad), sty.Gap(5),
+		sty.Padding(0, m.chipPadX), sty.Align(sty.Center), sty.Direction(sty.Horizontal), sty.Cursor(sty.CursorPointer))
 	hover := ui.NewSignal(false)
 	el.OnHover(hover.Set).OnClick(func() {
 		if quick || b.mode.Peek() == browse {
@@ -370,13 +565,14 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 	})
 	el.Style(sty.Scale(motion.PressScale(el, .96).Get), sty.Dynamic(func() sty.Attr {
 		t := b.tokens()
+		accent := b.accentColor(t)
 		fill, edge := t.Control, t.Border
 		if hover.Get() {
 			fill = t.Hover
 		}
 		if active() {
-			fill = t.Link.Alpha(.19)
-			edge = t.Link.Alpha(.68)
+			fill = accent.Alpha(.19)
+			edge = accent.Alpha(.68)
 		}
 		if b.ctx.Preferences().HighContrast {
 			edge = t.Foreground
@@ -384,14 +580,18 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 		return sty.Of(sty.Background(fill), sty.BorderColor(edge), sty.BorderWidth(t.Hairline), sty.TextColor(t.Foreground))
 	}))
 	el.Children(func() {
+		if b.cfg.chipContent != nil {
+			ui.DynamicOn(active, func(on bool) { b.cfg.chipContent(it, on) })
+			return
+		}
 		ui.DynamicOn(active, func(on bool) {
-			icon := tagIcon
+			icon := icons.Tag
 			if on {
-				icon = checkIcon
+				icon = icons.Check
 			}
-			ui.Icon(icon).Style(sty.Width(14), sty.Height(14), sty.Shrink(0), sty.TextColor(func() sty.Color {
+			ui.Icon(icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0), sty.TextColor(func() sty.Color {
 				if on {
-					return b.tokens().Link
+					return b.accentColor(b.tokens())
 				}
 				if it.Tint.A > 0 {
 					return it.Tint
@@ -399,9 +599,9 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 				return b.tokens().MutedText
 			}))
 		})
-		ui.Text(it.Name).Style(sty.FontWeight(500), sty.FontSize(13), sty.SingleLine(true), sty.Shrink(1), sty.Ellipsis("…")).TooltipTruncated()
-		if count && it.Count >= 0 {
-			ui.Text(strconv.Itoa(it.Count)).Style(sty.FontSize(11), sty.Shrink(0), sty.TextColor(func() sty.Color { return b.tokens().MutedText }))
+		ui.Text(it.Name).Style(sty.FontWeight(500), sty.FontSize(m.fontSize), sty.SingleLine(true), sty.Shrink(1), sty.Ellipsis("…")).TooltipTruncated()
+		if count && b.cfg.showCounts && it.Count >= 0 {
+			ui.Text(strconv.Itoa(it.Count)).Style(sty.FontSize(m.metaSize), sty.Shrink(0), sty.TextColor(func() sty.Color { return b.tokens().MutedText }))
 		}
 	})
 }

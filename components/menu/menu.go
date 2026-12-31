@@ -19,6 +19,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -176,18 +177,25 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening animation for the menu popup panel
+// (popup.LiquidPreset, popup.DropPreset, popup.IOSPreset, or custom Motion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
-	policy     face.SurfacePolicy
-	size       Size
-	leading    *ui.SVG
-	name       string
-	disabled   func() bool
-	open       *ui.Signal[bool]
-	popupWidth float32
-	pill       bool
-	skin       skin
-	skinFunc   func() theme.Skin
-	face       Face
+	policy      face.SurfacePolicy
+	size        Size
+	leading     *ui.SVG
+	name        string
+	disabled    func() bool
+	open        *ui.Signal[bool]
+	popupWidth  float32
+	pill        bool
+	popupMotion popup.Motion
+	skin        skin
+	skinFunc    func() theme.Skin
+	face        Face
 }
 
 func (cfg config) resolveSkin() skin {
@@ -261,8 +269,19 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 			openPtr.Set(false)
 		}
 	})
-	parts := ui.MenuBase(openPtr)
-	el := parts.Trigger
+	var parts *ui.MenuParts
+	var el ui.Element
+	if cfg.popupMotion.Valid() {
+		el = ui.ButtonBase().Style(sty.Direction(sty.Horizontal)).HasPopup(ui.PopupMenu).Expanded(openPtr)
+		el.OnClick(func() {
+			if !cfg.isDisabled() {
+				openPtr.Set(!openPtr.Peek())
+			}
+		})
+	} else {
+		parts = ui.MenuBase(openPtr)
+		el = parts.Trigger
+	}
 	if !el.Valid() {
 		return Menu{Element: el, open: openPtr}
 	}
@@ -409,11 +428,16 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 		ui.Icon(chevronIcon).Style(sty.Width(mt.icon-2), sty.Height(mt.icon-2), sty.Rotate(angle.Get), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 	})
 
-	parts.Popup(func(panel ui.Element) {
-		layer := cfg
-		layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
-		buildPopup(layerTheme, mt, layer, panel, parts, items)
-	})
+	if cfg.popupMotion.Valid() {
+		layerTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+		mountMorphMenuPopup(el, openPtr, layerTheme, mt, cfg, items)
+	} else {
+		parts.Popup(func(panel ui.Element) {
+			layer := cfg
+			layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+			buildPopup(layerTheme, mt, layer, panel, parts, items)
+		})
+	}
 
 	follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
 	return Menu{Element: el, open: openPtr}
@@ -456,11 +480,20 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 		face.PopoverEdge(p, r, rad, t, t.PopoverEdge)
 	})
 
-	enter := motion.Enter(panel, motion.Pop)
-	panel.Style(sty.Dynamic(func() sty.Attr {
-		v := enter.Get()
-		return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(0, -4*(1-v)), sty.Scale(.95+.05*v), sty.Origin(.5, 0))
-	}))
+	if cfg.popupMotion.Valid() {
+		enter := ui.NewAnimated(0, cfg.popupMotion.Animation(true))
+		enter.Set(1)
+		panel.Style(sty.Origin(.5, 0))
+		ui.Effect(func() {
+			cfg.popupMotion.ApplyPanel(panel, enter.Get(), true)
+		})
+	} else {
+		enter := motion.Enter(panel, motion.Pop)
+		panel.Style(sty.Dynamic(func() sty.Attr {
+			v := enter.Get()
+			return sty.Of(sty.Opacity(motion.Clamp01(v)), sty.Translate(0, -4*(1-v)), sty.Scale(.95+.05*v), sty.Origin(.5, 0))
+		}))
+	}
 	hasIconCol := false
 	for _, it := range items {
 		if it.Leading != nil || it.Checked != nil {
@@ -568,4 +601,128 @@ func materials(t theme.Theme, cfg config) (trigger, popup ui.Material) {
 		}
 	}
 	return nil, nil
+}
+
+func mountMorphMenuPopup(trigger ui.Element, openPtr *ui.Signal[bool], readTheme func() theme.Theme, mt metrics, cfg config, items []Item) {
+	panelRad := ui.Untrack(readTheme).ControlRadius
+	if cfg.pill {
+		panelRad = mt.itemH/2 + 4
+	}
+	popPlace := popup.BottomStart
+	if cfg.popupMotion.Kind == popup.KindDrop {
+		popPlace = popup.BottomCenter
+	}
+	popOpts := []popup.Option{
+		popPlace,
+		popup.Width(cfg.popupWidth),
+		popup.Padding(6),
+		popup.Radius(panelRad),
+	}
+	if cfg.popupMotion.Kind != popup.KindIOS {
+		popOpts = append(popOpts, popup.Gap(10))
+	}
+	popOpts = append(popOpts, cfg.popupMotion.PopupOption())
+	if cfg.policy.Mode != nil {
+		popOpts = append(popOpts, popup.Surface(cfg.policy.Mode))
+	}
+	if cfg.skinFunc != nil {
+		popOpts = append(popOpts, popup.Skin(cfg.skinFunc))
+	} else {
+		switch cfg.skin {
+		case skinSolid:
+			popOpts = append(popOpts, popup.Solid(true))
+		case skinLiquid:
+			popOpts = append(popOpts, popup.Liquid(true))
+		case skinLens:
+			popOpts = append(popOpts, popup.Lens(true))
+		case skinCustom:
+			if cfg.face != nil {
+				if _, popMat := cfg.face(ui.Untrack(readTheme)); popMat != nil {
+					if lm, ok := popMat.(liquid.Material); ok {
+						popOpts = append(popOpts, popup.LiquidWith(lm))
+					}
+				}
+			}
+		}
+	}
+
+	hasIconCol := false
+	for _, it := range items {
+		if it.Leading != nil || it.Checked != nil {
+			hasIconCol = true
+			break
+		}
+	}
+
+	popup.NewAnchor(popup.Anchor{Element: trigger, CornerRadius: mt.radius}, openPtr, func() {
+		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(2)).Role(ui.RoleMenu).Children(func() {
+			var lastGroup string
+			for idx, it := range items {
+				item := it
+				if item.Divider && idx > 0 {
+					ui.Box().Style(sty.Width(sty.Fill), sty.Height(1), sty.Margin(4, 6), sty.Background(func() sty.Color { return readTheme().Border })).AccessHidden(true)
+				}
+				if item.Group != "" && item.Group != lastGroup {
+					lastGroup = item.Group
+					ui.Text(item.Group).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.Padding(4, 8, 2, 8), sty.SingleLine(true)).
+						Role(ui.RoleHeading).Level(2)
+				}
+				hov := ui.NewSignal(false)
+				row := ui.ButtonBase().Role(ui.RoleMenuItem).Label(item.Label).Disabled(item.Disabled).OnHover(hov.Set).Style(
+					sty.Width(sty.Fill), sty.Height(mt.itemH), sty.Padding(0, 8), sty.Gap(8), sty.Radius(8),
+					sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Cursor(sty.CursorPointer),
+					sty.Background(func() sty.Color {
+						if hov.Get() && !item.Disabled {
+							return readTheme().Hover
+						}
+						return sty.Transparent
+					}),
+					sty.Opacity(func() float32 {
+						if item.Disabled {
+							return 0.45
+						}
+						return 1
+					}),
+				)
+				row.Children(func() {
+					if hasIconCol {
+						ui.Box().Style(sty.Width(mt.icon), sty.Height(mt.icon), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+							if item.Checked != nil {
+								ui.Show(item.Checked.Get, func() {
+									ui.Icon(checkIcon).Style(sty.Width(mt.icon-1), sty.Height(mt.icon-1), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+								})
+							} else if item.Leading != nil {
+								ui.Icon(item.Leading).Style(sty.Width(mt.icon), sty.Height(mt.icon), sty.TextColor(func() sty.Color {
+									if item.Destructive {
+										return readTheme().Destructive
+									}
+									return readTheme().MutedText
+								}))
+							}
+						})
+					}
+					ui.Text(item.Label).Style(sty.FontSize(mt.font), sty.FontWeight(450), sty.Grow(1), sty.Shrink(1), sty.SingleLine(true), sty.Ellipsis("…"), sty.TextColor(func() sty.Color {
+						if item.Destructive {
+							return readTheme().Destructive
+						}
+						return readTheme().Foreground
+					}))
+					if item.Shortcut != "" {
+						ui.Text(item.Shortcut).Style(sty.FontSize(11.5), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.SingleLine(true))
+					}
+				})
+				if !item.Disabled {
+					row.OnClick(func() {
+						if item.Checked != nil {
+							item.Checked.Set(!item.Checked.Peek())
+						}
+						if item.OnSelect != nil && !ui.Untrack(cfg.isDisabled) {
+							item.OnSelect()
+						}
+						openPtr.Set(false)
+					})
+				}
+			}
+		})
+	}, popOpts...)
 }

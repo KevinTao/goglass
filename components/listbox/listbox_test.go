@@ -597,3 +597,127 @@ func TestSectionHeaderClickScrollsToSectionStart(t *testing.T) {
 		})
 	}
 }
+
+func TestSectionHeaderKeepsSurfaceAndCustomContent(t *testing.T) {
+	items := []Item{
+		{ID: "1", Section: "立春", Label: "Item 1"},
+		{ID: "2", Section: "立春", Label: "Item 2"},
+	}
+
+	var actionClicks int
+	var framedChild ui.Element
+	sel := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(20, 40, 80))).Children(func() {
+			New(sel, items,
+				Frameless(true),
+				MaxHeight(200),
+				SectionHeader(func(title string, count int) {
+					framedChild = ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(8)).Children(func() {
+						ui.Text("节气 · "+title).Style(sty.Grow(1), sty.Shrink(1), sty.TextColor(sty.RGB(200, 210, 220)))
+						ui.ButtonBase().Label("More").OnClick(func() { actionClicks++ }).Children(func() {
+							ui.Text("More")
+						})
+					})
+				}),
+			)
+		})
+	}, 360, 220)
+	defer tt.Close()
+	tt.Frame()
+
+	hdr, ok := tt.AccessByRole(ui.RoleHeading, "立春")
+	if !ok {
+		t.Fatal("missing section heading")
+	}
+	// Default framed SectionHeader keeps the standard horizontal padding (10 DIP for MD).
+	cb := framedChild.LayoutBounds()
+	if cb.X < hdr.Bounds.X+8 || cb.W > hdr.Bounds.W-16 {
+		t.Fatalf("expected framed SectionHeader to keep horizontal padding: hdr=%+v child=%+v", hdr.Bounds, cb)
+	}
+	// Header background pixel at the left padding region must differ from the
+	// underlying blue backdrop because the built-in glass surface is rendered.
+	img := tt.Image()
+	px := img.RGBAAt(int(hdr.Bounds.X+4), int(hdr.Bounds.Y+hdr.Bounds.H/2))
+	if px.R == 20 && px.G == 40 && px.B == 80 {
+		t.Fatalf("expected built-in header surface to paint over backdrop, got raw backdrop pixel %+v", px)
+	}
+
+	if err := tt.Click("More"); err != nil {
+		t.Fatalf("clicking custom trailing button in SectionHeader: %v", err)
+	}
+	if actionClicks != 1 {
+		t.Fatalf("expected actionClicks=1, got %d", actionClicks)
+	}
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}
+
+func TestSectionHeaderSkinOverrideAndFramedToggle(t *testing.T) {
+	items := []Item{
+		{ID: "1", Section: "Spring", Label: "Item 1"},
+		{ID: "2", Section: "Spring", Label: "Item 2"},
+	}
+
+	sel := ui.NewSignal(0)
+	hdrSkin := ui.NewSignal(theme.SkinSolid)
+	hdrFramed := ui.NewSignal(false)
+	var customBox ui.Element
+
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(20, 40, 80))).Children(func() {
+			New(sel, items,
+				Frameless(true),
+				MaxHeight(200),
+				SectionHeaderFramed(hdrFramed),
+				SectionHeaderSkin(hdrSkin),
+				SectionHeader(func(title string, count int) {
+					customBox = ui.Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Align(sty.Center)).Children(func() {
+						ui.Text(title)
+					})
+				}),
+			)
+		})
+	}, 360, 220)
+	defer tt.Close()
+	tt.Frame()
+
+	hdr, ok := tt.AccessByRole(ui.RoleHeading, "Spring")
+	if !ok {
+		t.Fatal("missing section heading")
+	}
+	// When SectionHeaderFramed(false), outer padding is 0 so custom skin fills edge-to-edge.
+	cb := customBox.LayoutBounds()
+	if cb.X != hdr.Bounds.X || cb.W != hdr.Bounds.W {
+		t.Fatalf("expected unframed SectionHeader child to fill edge-to-edge: hdr=%+v child=%+v", hdr.Bounds, cb)
+	}
+	// With SectionHeaderFramed(false) and no custom background, backdrop shows through untouched.
+	img := tt.Image()
+	px := img.RGBAAt(int(hdr.Bounds.X+hdr.Bounds.W-4), int(hdr.Bounds.Y+hdr.Bounds.H/2))
+	if px.R != 20 || px.G != 40 || px.B != 80 {
+		t.Fatalf("expected unframed SectionHeader to hide built-in surface, got pixel %+v", px)
+	}
+
+	// Re-enable framing and cycle through all three skins: Solid -> Liquid -> Lens.
+	hdrFramed.Set(true)
+	tt.Frame()
+	cb = customBox.LayoutBounds()
+	if cb.X < hdr.Bounds.X+8 || cb.W > hdr.Bounds.W-16 {
+		t.Fatalf("expected re-framed SectionHeader to restore padding: hdr=%+v child=%+v", hdr.Bounds, cb)
+	}
+
+	for _, sk := range []theme.Skin{theme.SkinSolid, theme.SkinLiquid, theme.SkinLens} {
+		hdrSkin.Set(sk)
+		tt.Frame()
+		if tt.Image() == nil {
+			t.Fatalf("empty render for header skin %v", sk)
+		}
+	}
+
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}

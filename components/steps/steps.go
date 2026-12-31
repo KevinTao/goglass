@@ -203,6 +203,12 @@ func PopupOpen(open *ui.Signal[bool]) Option {
 	return optionFunc(func(cfg *config) { cfg.popupOpen = open })
 }
 
+// PopupMotion selects the opening/closing animation for CardPopup mode
+// (popup.LiquidPreset, popup.DropPreset, popup.IOSPreset, or custom Motion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 // Content renders the body of the attached glass callout card for the active
 // step index. Per-item Item.Content takes precedence when set.
 func Content(build func(index int)) Option {
@@ -329,6 +335,7 @@ type config struct {
 	errorIcon          *ui.SVG
 	cardMode           CardMode
 	popupOpen          *ui.Signal[bool]
+	popupMotion        popup.Motion
 	content            func(int)
 	cardWidth          float32
 	cardPadding        float32
@@ -790,6 +797,17 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 							if cardW <= 0 {
 								cardW = 320
 							}
+							popOpts := []popup.Option{
+								popup.BottomCenter, popup.Width(cardW), popup.Padding(cfg.cardPadding), popup.Gap(34), popupFaceOption(cfg),
+								popup.OnDismiss(func() {
+									if current.Peek() == i {
+										cfg.popupOpen.Set(false)
+									}
+								}),
+							}
+							if cfg.popupMotion.Valid() {
+								popOpts = append(popOpts, cfg.popupMotion.PopupOption())
+							}
 							popup.NewAnchor(popup.Anchor{
 								Element:      inner,
 								CornerRadius: m.circle / 2,
@@ -811,11 +829,7 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 										inner.Material(nodeMaterial(cfg, ui.Untrack(cfg.resolveSkin), ui.Untrack(c.Preferences), t, status.Peek(), accentFor(t)))
 									}
 								},
-							}, open, itemBody, popup.BottomCenter, popup.Width(cardW), popup.Padding(cfg.cardPadding), popup.Gap(34), popupFaceOption(cfg), popup.OnDismiss(func() {
-								if current.Peek() == i {
-									cfg.popupOpen.Set(false)
-								}
-							}))
+							}, open, itemBody, popOpts...)
 						}
 						hasTitle := item.Title != "" || item.TitleFunc != nil
 						hasDesc := item.Description != "" || item.DescriptionFunc != nil

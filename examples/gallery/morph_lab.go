@@ -9,7 +9,13 @@ import (
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/dialog"
+	"github.com/kevintao/goglass/components/drawer"
+	"github.com/kevintao/goglass/components/dropdown"
+	"github.com/kevintao/goglass/components/menu"
+	"github.com/kevintao/goglass/components/popover"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/stepper"
 	"github.com/kevintao/goglass/components/tabs"
@@ -136,6 +142,89 @@ func (app *demo) morphExamples(c *ui.Context) {
 	if app.popupMode.Peek() == popupIOS {
 		app.morphTuning(c)
 	}
+	app.sharedPopupMotionDemo(c)
+}
+
+func (app *demo) sharedPopupMotionDemo(c *ui.Context) {
+	section(c, app.note(), "Shared PopupMotion across components",
+		"Switch between Liquid, Drop, iOS, or Custom motion for any overlay component.", func() {
+			motionIdx := ui.NewSignal(0)
+			motionItems := segmented.Labels("Liquid", "Drop", "iOS", "Custom")
+			popOpen := ui.NewSignal(false)
+			dlgOpen := ui.NewSignal(false)
+			drwOpen := ui.NewSignal(false)
+			ddSel := ui.NewSignal(0)
+
+			motionFor := func(idx int) popup.Motion {
+				switch idx {
+				case 1:
+					return popup.DropPreset
+				case 2:
+					return popup.IOSPreset
+				case 3:
+					return popup.CustomMorphMotion(popup.CustomMotion{
+						OpenDuration: 260 * time.Millisecond,
+						Apply: func(panel ui.Element, p float32, open bool) {
+							panel.Style(sty.Opacity(p), sty.Scale(0.86+0.14*p), sty.Translate(0, (1-p)*14))
+						},
+					})
+				default:
+					return popup.LiquidPreset
+				}
+			}
+
+			app.card(c, card.Content(func() {
+				ui.Column().Style(sty.Width(sty.Fill), sty.Gap(14)).Children(func() {
+					ui.Row().Style(sty.Align(sty.Center), sty.Gap(10), sty.Wrap(true)).Children(func() {
+						ui.Text("PopupMotion").Style(sty.FontSize(12), sty.FontWeight(600), sty.TextColor(app.note()))
+						segmented.New(motionIdx, motionItems, segmented.SM, segmented.Name("Shared popup motion preset"),
+							segmented.OnSelect(func(i int) { motionIdx.Set(i) }))
+					})
+
+					ui.DynamicOn(motionIdx.Get, func(idx int) {
+						m := motionFor(idx)
+						ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(14), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Padding(4, 0, 8, 0)).Children(func() {
+							popBtn := app.button(c, "Popover", button.SM, button.OnClick(func() { popOpen.Set(!popOpen.Peek()) }))
+							popover.New(popBtn.Element, popOpen, func() {
+								ui.Text("Opened with PopupMotion("+m.Kind.String()+").").Style(sty.FontSize(13))
+							}, popover.Title("Shared Popover"), popover.PopupMotion(m), popover.Skin(app.themeSkin))
+
+							menu.New("Menu", []menu.Item{
+								{Label: "Inspect Motion"},
+								{Label: "Reset View"},
+							}, menu.SM, menu.PopupMotion(m), menu.Skin(app.themeSkin))
+
+							dropdown.New(ddSel, []dropdown.Item{
+								{Label: "Liquid Preset"},
+								{Label: "Drop Preset"},
+								{Label: "iOS Preset"},
+							}, dropdown.SM, dropdown.PopupMotion(m), dropdown.Skin(app.themeSkin)).Style(sty.Width(160))
+
+							app.button(c, "Dialog", button.SM, button.OnClick(func() { dlgOpen.Set(true) }))
+							dialog.New(dlgOpen,
+								dialog.Title("PopupMotion Dialog"),
+								dialog.Description("Uses "+m.Kind.String()+" opening motion."),
+								dialog.PopupMotion(m),
+								dialog.Skin(app.themeSkin),
+								dialog.Footer(func() {
+									app.button(c, "Close", button.Primary, button.SM, button.OnClick(func() { dlgOpen.Set(false) }))
+								}),
+							)
+
+							app.button(c, "Drawer", button.SM, button.OnClick(func() { drwOpen.Set(true) }))
+							drawer.New(drwOpen,
+								drawer.Title("PopupMotion Drawer"),
+								drawer.PopupMotion(m),
+								drawer.Skin(app.themeSkin),
+								drawer.Content(func() {
+									ui.Text("Opened using "+m.Kind.String()+" motion.").Style(sty.FontSize(13))
+								}),
+							)
+						})
+					})
+				})
+			})).Style(sty.Width(sty.Fill))
+		})
 }
 
 func (app *demo) morphTrigger(c *ui.Context, i int, ex morphExample) {
@@ -157,7 +246,18 @@ func (app *demo) morphTrigger(c *ui.Context, i int, ex morphExample) {
 			opts = append(opts, popup.LiquidMorph())
 		case popupDrop:
 			duration := morph.DropDuration << app.cardPull.speed.Get()
-			opts = append(opts, popup.DropMorph(), popup.OpenDuration(duration), popup.CloseDuration(duration))
+			dropPlace := ex.placement
+			switch dropPlace {
+			case popup.BottomStart, popup.BottomEnd:
+				dropPlace = popup.BottomCenter
+			case popup.TopStart, popup.TopEnd:
+				dropPlace = popup.TopCenter
+			case popup.LeftStart:
+				dropPlace = popup.LeftCenter
+			case popup.RightStart:
+				dropPlace = popup.RightCenter
+			}
+			opts = append(opts, dropPlace, popup.DropMorph(), popup.OpenDuration(duration), popup.CloseDuration(duration))
 		case popupIOS:
 			opts = append(opts, popup.IOSMorph(), popup.MorphContraction(float32(lab.contraction.Get())),
 				popup.MorphTail(float32(lab.tail.Get())), popup.MorphBlur(float32(lab.blur.Get())), popup.MorphCurve(app.iosPopup.timingCurve()),

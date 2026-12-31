@@ -353,6 +353,7 @@ const (
 	liquidMode animation = iota
 	dropMode
 	iosMode
+	customMode
 )
 
 // LiquidMorph joins the trigger and panel with one spring-driven liquid bridge.
@@ -374,6 +375,7 @@ type config struct {
 	mode           animation
 	morphStyle     morph.Style
 	morphBlur      float32
+	customMotion   CustomMotion
 	title          string
 	description    string
 	footer         func()
@@ -832,12 +834,16 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 		cfg.openDuration = morph.OpenDuration
 		if cfg.mode == dropMode {
 			cfg.openDuration = morph.DropDuration
+		} else if cfg.mode == customMode {
+			cfg.openDuration = 280 * time.Millisecond
 		}
 	}
 	if cfg.closeDuration == 0 {
 		cfg.closeDuration = morph.CloseDuration
 		if cfg.mode == dropMode {
 			cfg.closeDuration = morph.DropDuration
+		} else if cfg.mode == customMode {
+			cfg.closeDuration = 200 * time.Millisecond
 		}
 	}
 	clock := morph.Transition{}
@@ -880,12 +886,14 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				}
 			})
 			type timedInputs struct {
-				skin       morph.Skin
-				t          theme.Theme
-				v          morph.Transition
-				opened     bool
-				fromRadius float32
-				tint       sty.Color
+				skin         morph.Skin
+				t            theme.Theme
+				v            morph.Transition
+				opened       bool
+				fromRadius   float32
+				tint         sty.Color
+				anchorBounds ui.Rect
+				panelBounds  ui.Rect
 			}
 			ui.WatchFunc(func() timedInputs {
 				t := readTheme()
@@ -894,11 +902,13 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				c.Size().Get()
 				panel.AttachedPlacement()
 				in := timedInputs{
-					skin:       cfg.resolveSkin(),
-					t:          t,
-					v:          sample.Get(),
-					opened:     open.Get(),
-					fromRadius: anchor.cornerRadius(t.ControlRadius),
+					skin:         cfg.resolveSkin(),
+					t:            t,
+					v:            sample.Get(),
+					opened:       open.Get(),
+					fromRadius:   anchor.cornerRadius(t.ControlRadius),
+					anchorBounds: anchor.Element.LayoutBounds(),
+					panelBounds:  panel.LayoutBounds(),
 				}
 				if cfg.mode != dropMode {
 					in.tint = anchor.surfaceTint()
@@ -914,6 +924,8 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				curAnchor.CornerRadius = in.fromRadius
 				if curCfg.mode == dropMode {
 					pop.mergeRadius.Set(applyDrop(c, t, curAnchor, canvas, panel, curCfg, v.Progress(), in.opened, fadeTrigger))
+				} else if curCfg.mode == customMode {
+					pop.mergeRadius.Set(applyCustom(c, t, curAnchor, canvas, panel, curCfg, &v, in.opened))
 				} else {
 					curAnchor.SurfaceTint = in.tint
 					pop.mergeRadius.Set(applyIOS(c, t, curAnchor, canvas, panel, curCfg, &v, in.opened))

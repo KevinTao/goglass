@@ -63,19 +63,22 @@ func (b *TagBar) filtered() []Item {
 
 func (b *TagBar) picker(mode panelMode) {
 	manage := b.cfg.manage
+	lbl := b.cfg.labels
+	icons := b.cfg.icons
+	m := b.m
 	results := ui.NewMemoFunc(b.filtered, slices.Equal[[]Item])
 	ui.Row().Style(sty.Align(sty.Center), sty.Gap(6)).Children(func() {
 		ui.Show(func() bool { return b.Size().Get().Width > 430 }, func() {
-			title := "All tags"
+			title := lbl.AllTags
 			if mode == combine {
-				title = "Combine tags"
+				title = lbl.CombineTitle
 			} else if mode == merging {
-				title = "Merge tags"
+				title = lbl.MergeTitle
 			}
 			ui.Text(title).Style(sty.FontSize(15), sty.FontWeight(600))
 			ui.Text(func() string { return fmt.Sprint(len(results.Get())) }).Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted))
 		})
-		field := input.New(b.query, input.Name("Search tags"), input.Placeholder("Search tags"), input.Leading(searchIcon), input.Clearable(true), input.Surface(theme.SurfaceFlat), input.Pill(true),
+		field := input.New(b.query, input.Name(lbl.SearchPlaceholder), input.Placeholder(lbl.SearchPlaceholder), input.Leading(icons.Search), input.Clearable(true), input.Surface(theme.SurfaceFlat), input.Pill(true),
 			input.OnSubmit(func(string) {
 				if list := ui.Untrack(results.Get); len(list) > 0 {
 					if mode == browse {
@@ -88,49 +91,51 @@ func (b *TagBar) picker(mode panelMode) {
 		field.Style(sty.Width(0), sty.Grow(1))
 		b.focusOnOpen(field.Control())
 		if mode == browse && manage.Create != nil {
-			iconButton("New tag", plusIcon, func() { b.mode.Set(create) })
+			iconButton(lbl.NewTag, icons.Plus, func() { b.mode.Set(create) })
 		}
-		iconButton("Close tags", closeIcon, b.Close)
+		iconButton(lbl.Close, icons.Close, b.Close)
 	})
-	ui.Dynamic(func() {
-		// A group strip should never add more rows to the popup.
-		groups := []string{""}
-		for _, it := range b.items() {
-			if !slices.Contains(groups, it.Group) {
-				groups = append(groups, it.Group)
-			}
-		}
-		if len(groups) == 1 {
-			return
-		}
-		ui.ScrollView().Style(sty.Width(sty.Fill), sty.Height(32)).ScrollbarAxes(true, false).Children(func() {
-			ui.Row().Style(sty.Gap(4)).Children(func() {
-				for _, g := range groups {
-					name := g
-					if g == "" {
-						name = "All"
-					}
-					active := func() bool { return !b.onlySelected.Get() && b.group.Get() == g }
-					action(name, func() { b.group.Set(g); b.onlySelected.Set(false) }, button.Ghost).Selected(active).Style(sty.Background(func() sty.Color {
-						if active() {
-							return b.tokens().State
-						}
-						return sty.Transparent
-					}))
+	if b.cfg.showGroups {
+		ui.Dynamic(func() {
+			// A group strip should never add more rows to the popup.
+			groups := []string{""}
+			for _, it := range b.items() {
+				if !slices.Contains(groups, it.Group) {
+					groups = append(groups, it.Group)
 				}
+			}
+			if len(groups) == 1 {
+				return
+			}
+			ui.ScrollView().Style(sty.Width(sty.Fill), sty.Height(32)).ScrollbarAxes(true, false).Children(func() {
+				ui.Row().Style(sty.Gap(4)).Children(func() {
+					for _, g := range groups {
+						name := g
+						if g == "" {
+							name = lbl.All
+						}
+						active := func() bool { return !b.onlySelected.Get() && b.group.Get() == g }
+						action(name, func() { b.group.Set(g); b.onlySelected.Set(false) }, button.Ghost).Selected(active).Style(sty.Background(func() sty.Color {
+							if active() {
+								return b.tokens().State
+							}
+							return sty.Transparent
+						}))
+					}
+				})
 			})
 		})
-	})
+	}
 	ui.Dynamic(func() {
 		list := results.Get()
 		if len(list) == 0 {
-			ui.Text("No matching tags").Style(sty.Padding(14), sty.FontSize(13), sty.TextColor(sty.Palette.TextMuted))
+			ui.Text(lbl.Empty).Style(sty.Padding(14), sty.FontSize(13), sty.TextColor(sty.Palette.TextMuted))
 			return
 		}
 		scroll := ui.NewScrollState()
 		view := ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(func() float32 {
-			h := float32(b.cfg.rows*(chipHeight+chipGap) + 6)
-			return max(chipHeight+6, min(h, b.ctx.Size().Get().Height-198))
+			h := float32(b.cfg.rows)*float32(m.chipH+m.chipGap) + 6
+			return max(m.chipH+6, min(h, b.ctx.Size().Get().Height-198))
 		})).TrackScroll(scroll).ScrollbarAxes(false, true)
 		ui.Watch(func() bool { return scroll.MaxY()-scroll.Y() > 1 && !b.ctx.Preferences().HighContrast }, func(fade, _ bool) {
 			if !fade {
@@ -141,7 +146,7 @@ func (b *TagBar) picker(mode panelMode) {
 			view.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: solid}, {Color: solid, At: .91}, {Color: sty.Transparent, At: 1}}}})
 		})
 		view.Children(func() {
-			ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(chipGap), sty.Padding(3, 9, 3, 2)).Children(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(m.chipGap), sty.Padding(3, 9, 3, 2)).Children(func() {
 				for _, it := range list {
 					b.chip(it, b.chipWidth(it, true), true, false)
 				}
@@ -150,18 +155,25 @@ func (b *TagBar) picker(mode panelMode) {
 	})
 	ui.Row().Style(sty.Gap(6), sty.Align(sty.Center), sty.Wrap(true), sty.Padding(6, 0, 0, 0), sty.BorderWidth(1, 0, 0, 0), sty.BorderColor(func() sty.Color { return b.tokens().Border })).Children(func() {
 		if mode == browse {
-			action("Combine", func() { b.mode.Set(combine) })
+			if b.cfg.allowCombine {
+				action(lbl.Combine, func() { b.mode.Set(combine) })
+			}
 			if manage.Merge != nil {
-				action("Merge", func() { b.mode.Set(merging) }, button.Disabled(func() bool { return len(b.items()) < 2 }))
+				action(lbl.Merge, func() { b.mode.Set(merging) }, button.Disabled(func() bool { return len(b.items()) < 2 }))
 			}
 			if manage.Edit != nil || manage.Delete != nil {
-				ui.Show(func() bool { return len(b.draft.Get()) == 1 }, func() { action("Edit", func() { b.mode.Set(edit) }) })
+				ui.Show(func() bool { return len(b.draft.Get()) == 1 }, func() { action(lbl.Edit, func() { b.mode.Set(edit) }) })
+			}
+			if b.cfg.panelFooter != nil {
+				b.cfg.panelFooter()
 			}
 			ui.Spacer()
-			action("Clear", func() { b.selectIDs(nil, false) }, button.Ghost)
+			if b.cfg.allowClear {
+				action(lbl.Clear, func() { b.selectIDs(nil, false) }, button.Ghost)
+			}
 			return
 		}
-		action(func() string { return fmt.Sprintf("Selected %d", len(b.draft.Get())) }, func() {
+		action(func() string { return fmt.Sprintf(lbl.SelectedFormat, len(b.draft.Get())) }, func() {
 			b.onlySelected.Set(!b.onlySelected.Peek())
 			b.group.Set("")
 			b.query.Set("")
@@ -169,17 +181,17 @@ func (b *TagBar) picker(mode panelMode) {
 		if mode == combine {
 			action(func() string {
 				if b.anyMatch.Get() {
-					return "Match any"
+					return lbl.MatchAny
 				}
-				return "Match all"
+				return lbl.MatchAll
 			}, func() { b.anyMatch.Set(!b.anyMatch.Peek()) }, button.Ghost)
 		}
 		ui.Spacer()
-		action("Cancel", b.Close, button.Ghost)
+		action(lbl.Cancel, b.Close, button.Ghost)
 		if mode == combine {
-			action("Apply", func() { b.selectIDs(b.draft.Peek(), b.anyMatch.Peek()) }, button.Primary)
+			action(lbl.Apply, func() { b.selectIDs(b.draft.Peek(), b.anyMatch.Peek()) }, button.Primary)
 		} else {
-			action("Preview", func() {
+			action(lbl.Preview, func() {
 				ids := validIDs(b.draft.Peek(), b.items())
 				if len(ids) >= 2 {
 					b.draft.Set(ids)
@@ -213,6 +225,7 @@ func heading(text string) {
 
 func (b *TagBar) editor(mode panelMode) {
 	m := b.cfg.manage
+	lbl := b.cfg.labels
 	initial := Item{Name: strings.TrimSpace(b.query.Peek()), Group: b.group.Peek()}
 	if mode == edit {
 		var ok bool
@@ -221,9 +234,9 @@ func (b *TagBar) editor(mode panelMode) {
 			b.missing()
 			return
 		}
-		heading("Edit tag")
+		heading(lbl.EditTitle)
 	} else {
-		heading("New tag")
+		heading(lbl.NewTag)
 	}
 	name, group, fault := ui.NewSignal(initial.Name), ui.NewSignal(initial.Group), ui.NewSignal("")
 	submit := func() {
@@ -247,7 +260,7 @@ func (b *TagBar) editor(mode panelMode) {
 			}
 		} else {
 			if _, ok := lookup(b.items(), id); !ok {
-				fault.Set("Selection no longer available.")
+				fault.Set(lbl.MissingSelection + ".")
 				return
 			}
 			m.Edit(id, n, g)
@@ -256,9 +269,9 @@ func (b *TagBar) editor(mode panelMode) {
 	}
 	if mode == create || m.Edit != nil {
 		onSubmit := input.OnSubmit(func(string) { submit() })
-		field := input.New(name, input.Name("Tag name"), input.Placeholder("Tag name"), input.Surface(theme.SurfaceFlat), onSubmit)
+		field := input.New(name, input.Name(lbl.NamePlaceholder), input.Placeholder(lbl.NamePlaceholder), input.Surface(theme.SurfaceFlat), onSubmit)
 		b.focusOnOpen(field.Control())
-		input.New(group, input.Name("Tag group"), input.Placeholder("Group (optional)"), input.Surface(theme.SurfaceFlat), onSubmit)
+		input.New(group, input.Name(lbl.GroupPlaceholder), input.Placeholder(lbl.GroupPlaceholder), input.Surface(theme.SurfaceFlat), onSubmit)
 		ui.Show(func() bool { return fault.Get() != "" }, func() {
 			ui.Text(fault).Style(sty.TextColor(func() sty.Color { return b.tokens().Destructive }), sty.FontSize(12))
 		})
@@ -267,32 +280,33 @@ func (b *TagBar) editor(mode panelMode) {
 	}
 	ui.Row().Style(sty.Align(sty.Center), sty.Gap(6), sty.Wrap(true)).Children(func() {
 		if mode == edit && m.Delete != nil {
-			action("Delete", func() { b.mode.Set(deleting) }, button.Destructive)
+			action(lbl.Delete, func() { b.mode.Set(deleting) }, button.Destructive)
 		}
 		ui.Spacer()
-		action("Cancel", b.Close, button.Ghost)
+		action(lbl.Cancel, b.Close, button.Ghost)
 		if mode == create || m.Edit != nil {
-			action("Save", submit, button.Primary)
+			action(lbl.Save, submit, button.Primary)
 		}
 	})
 }
 
 func (b *TagBar) missing() {
-	heading("Selection no longer available")
-	action("Close", b.Close)
+	heading(b.cfg.labels.MissingSelection)
+	action(b.cfg.labels.CloseAction, b.Close)
 }
 
 func (b *TagBar) confirmDelete() {
+	lbl := b.cfg.labels
 	it, ok := b.current()
 	if !ok {
 		b.missing()
 		return
 	}
-	heading("Delete “" + it.Name + "”?")
-	ui.Text("Only the tag and its associations will be removed.").Style(sty.FontSize(13))
+	heading(lbl.Delete + " “" + it.Name + "”?")
+	ui.Text(lbl.DeleteHint).Style(sty.FontSize(13))
 	ui.Row().Style(sty.Justify(sty.End), sty.Gap(6)).Children(func() {
-		action("Cancel", func() { b.mode.Set(edit) }, button.Ghost)
-		action("Delete tag", func() {
+		action(lbl.Cancel, func() { b.mode.Set(edit) }, button.Ghost)
+		action(lbl.DeleteTag, func() {
 			if _, ok := lookup(b.items(), it.ID); ok {
 				b.cfg.manage.Delete(it.ID)
 			}
@@ -303,7 +317,8 @@ func (b *TagBar) confirmDelete() {
 
 func (b *TagBar) confirmMerge() {
 	m := b.cfg.manage
-	heading("Choose the tag to keep")
+	lbl := b.cfg.labels
+	heading(lbl.KeepTitle)
 	ui.Dynamic(func() {
 		items := b.items()
 		ids := b.draft.Get()
@@ -312,14 +327,14 @@ func (b *TagBar) confirmMerge() {
 			return
 		}
 		ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(116)).ScrollbarAxes(false, true).Children(func() {
-			ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(chipGap), sty.Padding(3, 9, 3, 2)).Children(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Wrap(true), sty.Gap(b.m.chipGap), sty.Padding(3, 9, 3, 2)).Children(func() {
 				for _, id := range ids {
 					it, _ := lookup(items, id)
 					selected := func() bool { return b.target.Get() == id }
 					choice := action(it.Name, func() { b.target.Set(id) }, button.Name("Keep "+it.Name))
 					choice.Selected(selected).Style(sty.MaxWidth(190), sty.Background(func() sty.Color {
 						if selected() {
-							return b.tokens().Link.Alpha(.28)
+							return b.accentColor(b.tokens()).Alpha(.28)
 						}
 						return sty.Transparent
 					}))
@@ -337,8 +352,8 @@ func (b *TagBar) confirmMerge() {
 			ui.Text(fmt.Sprintf("%d distinct items after merging", m.UnionCount(slices.Clone(ids)))).Style(sty.FontSize(13), sty.FontWeight(600))
 		}
 		ui.Row().Style(sty.Gap(6), sty.Justify(sty.End)).Children(func() {
-			action("Back", func() { b.mode.Set(merging) }, button.Ghost)
-			action("Confirm merge", func() {
+			action(lbl.Back, func() { b.mode.Set(merging) }, button.Ghost)
+			action(lbl.ConfirmMerge, func() {
 				keep := b.target.Peek()
 				if !slices.Contains(ids, keep) || len(validIDs(ids, b.items())) != len(ids) {
 					return

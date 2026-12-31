@@ -41,6 +41,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	gpopup "github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -280,6 +281,12 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening animation for the dropdown menu panel
+// (popup.LiquidPreset, popup.DropPreset, popup.IOSPreset, or custom Motion).
+func PopupMotion(m gpopup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy            face.SurfacePolicy
 	highlightMode     func() theme.HighlightMode
@@ -293,6 +300,7 @@ type config struct {
 	searchable        bool
 	searchPlaceholder string
 	pill              bool
+	popupMotion       gpopup.Motion
 	skin              skin
 	skinFunc          func() theme.Skin
 	face              Face
@@ -439,8 +447,22 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			}
 		})
 	}
-	parts := ui.SelectBaseOpen(selected, opened)
-	el := parts.Trigger
+	var parts *ui.SelectParts[int]
+	var el ui.Element
+	var openFn func() bool
+	if cfg.popupMotion.Valid() {
+		el = ui.ButtonBase().Style(sty.Direction(sty.Horizontal)).Role(ui.RoleComboBox).HasPopup(ui.PopupListBox).Expanded(opened)
+		el.OnClick(func() {
+			if !cfg.isDisabled() {
+				opened.Set(!opened.Peek())
+			}
+		})
+		openFn = opened.Get
+	} else {
+		parts = ui.SelectBaseOpen(selected, opened)
+		el = parts.Trigger
+		openFn = parts.Open
+	}
 	if !el.Valid() {
 		return Dropdown{selected: selected, parts: parts}
 	}
@@ -633,12 +655,17 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 		})
 	}
 
-	triggerContent(readTheme, m, el, selected, items, cfg, icons, parts.Open, a)
-	parts.Popup(func(panel ui.Element) {
-		layer := cfg
-		layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
-		popup(c, layerTheme, resolvedMetrics, m, layer, panel, parts, items, selected, icons)
-	})
+	triggerContent(readTheme, m, el, selected, items, cfg, icons, openFn, a)
+	if cfg.popupMotion.Valid() {
+		layerTheme := cfg.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+		mountMorphDropdownPopup(c, el, opened, layerTheme, m, cfg, items, selected, icons)
+	} else {
+		parts.Popup(func(panel ui.Element) {
+			layer := cfg
+			layerTheme := layer.policy.Track(c, face.FloatingSurface, cfg.skin == skinCustom)
+			popup(c, layerTheme, resolvedMetrics, m, layer, panel, parts, items, selected, icons)
+		})
+	}
 	follow.Apply(c, el, hit, follow.Options{
 		Max:        1.2,
 		Deform:     0.035,
@@ -753,12 +780,21 @@ func popup(c *ui.Context, readTheme func() theme.Theme, resolvedMetrics func(the
 
 	// The pane unfolds from the trigger as it opens, rather than appearing
 	// whole: it starts a little smaller and higher, and eases out to its box.
-	enter := ui.NewAnimated(0, popSpring)
-	enter.Set(1)
-	panel.Style(sty.Dynamic(func() sty.Attr {
-		v := enter.Get()
-		return sty.Of(sty.Opacity(clamp(v, 0, 1)), sty.Translate(0, -4*(1-v)), sty.Scale(1-popScale+popScale*v), sty.Origin(.5, 0))
-	}))
+	if cfg.popupMotion.Valid() {
+		enter := ui.NewAnimated(0, cfg.popupMotion.Animation(true))
+		enter.Set(1)
+		panel.Style(sty.Origin(.5, 0))
+		ui.Effect(func() {
+			cfg.popupMotion.ApplyPanel(panel, enter.Get(), true)
+		})
+	} else {
+		enter := ui.NewAnimated(0, popSpring)
+		enter.Set(1)
+		panel.Style(sty.Dynamic(func() sty.Attr {
+			v := enter.Get()
+			return sty.Of(sty.Opacity(clamp(v, 0, 1)), sty.Translate(0, -4*(1-v)), sty.Scale(1-popScale+popScale*v), sty.Origin(.5, 0))
+		}))
+	}
 	search := ui.NewSignal("")
 	if cfg.searchable {
 		placeholder := cfg.searchPlaceholder
@@ -1058,4 +1094,133 @@ func clamp(v, lo, hi float32) float32 {
 		lo, hi = hi, lo
 	}
 	return min(max(v, lo), hi)
+}
+
+func mountMorphDropdownPopup(c *ui.Context, trigger ui.Element, opened *ui.Signal[bool], readTheme func() theme.Theme, m metrics, cfg config, items []Item, selected *ui.Signal[int], icons bool) {
+	popOpts := []gpopup.Option{
+		gpopup.BottomStart,
+		gpopup.MatchWidth(),
+		gpopup.Padding(m.panelPadding),
+		gpopup.Radius(m.panelRadius),
+	}
+	if cfg.popupMotion.Kind != gpopup.KindIOS {
+		popOpts = append(popOpts, gpopup.Gap(10))
+	}
+	popOpts = append(popOpts, cfg.popupMotion.PopupOption())
+	if cfg.policy.Mode != nil {
+		popOpts = append(popOpts, gpopup.Surface(cfg.policy.Mode))
+	}
+	if cfg.skinFunc != nil {
+		popOpts = append(popOpts, gpopup.Skin(cfg.skinFunc))
+	} else {
+		switch cfg.skin {
+		case skinSolid:
+			popOpts = append(popOpts, gpopup.Solid(true))
+		case skinLiquid:
+			popOpts = append(popOpts, gpopup.Liquid(true))
+		case skinLens:
+			popOpts = append(popOpts, gpopup.Lens(true))
+		case skinCustom:
+			if cfg.face != nil {
+				if _, popMat, _ := cfg.face(ui.Untrack(readTheme)); popMat != nil {
+					if lm, ok := popMat.(liquid.Material); ok {
+						popOpts = append(popOpts, gpopup.LiquidWith(lm))
+					}
+				}
+			}
+		}
+	}
+
+	gpopup.NewAnchor(gpopup.Anchor{Element: trigger, CornerRadius: m.radius}, opened, func() {
+		search := ui.NewSignal("")
+		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(m.panelGap)).Role(ui.RoleListBox).Children(func() {
+			if cfg.searchable {
+				placeholder := cfg.searchPlaceholder
+				if placeholder == "" {
+					placeholder = "Search…"
+				}
+				field := ui.Row().Style(sty.Height(m.itemHeight), sty.Padding(0, m.itemPadX), sty.Gap(m.itemGap), sty.Align(sty.Center))
+				field.Children(func() {
+					ui.Icon(searchIcon).Style(sty.Width(m.icon-2), sty.Height(m.icon-2), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					ui.TextInputBase(search).Style(sty.Grow(1), sty.Height(sty.Fill), sty.Padding(2, 0), sty.Background(sty.Transparent), sty.BorderWidth(0), sty.TextColor(func() sty.Color { return readTheme().Foreground })).Placeholder(placeholder).FocusRing(false).Label("Search options")
+				})
+			}
+			scroll := ui.ScrollView().Style(sty.Width(sty.Fill), sty.MaxHeight(func() float32 {
+				window := c.Size().Get().Height
+				maxH := cfg.getMaxHeight()
+				if window > 0 {
+					maxH = min(maxH, window*0.6)
+				}
+				return maxH
+			})).ScrollbarAxes(false, true).Style(sty.Gap(m.panelGap))
+			scroll.Children(func() {
+				ui.Dynamic(func() {
+					q := strings.ToLower(strings.TrimSpace(search.Get()))
+					var lastGroup string
+					shown := 0
+					for i, it := range items {
+						idx, item := i, it
+						if q != "" && !strings.Contains(strings.ToLower(item.Label), q) && !strings.Contains(strings.ToLower(item.Group), q) {
+							continue
+						}
+						if item.Divider && shown > 0 {
+							ui.Box().Style(sty.Width(sty.Fill), sty.Height(1), sty.Margin(4, 6), sty.Background(func() sty.Color { return readTheme().Border })).AccessHidden(true)
+						}
+						if item.Group != "" && item.Group != lastGroup {
+							lastGroup = item.Group
+							ui.Text(item.Group).Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().MutedText }), sty.Padding(4, m.itemPadX, 2, m.itemPadX), sty.SingleLine(true))
+						}
+						shown++
+						hov := ui.NewSignal(false)
+						isSel := func() bool { return selected.Get() == idx }
+						row := ui.ButtonBase().Role(ui.RoleOption).Label(item.Label).Selected(isSel).Disabled(item.Disabled).OnHover(hov.Set).Style(
+							sty.Width(sty.Fill), sty.Height(m.itemHeight), sty.Padding(0, m.itemPadX), sty.Gap(m.itemGap), sty.Radius(m.itemRadius),
+							sty.Direction(sty.Horizontal), sty.Align(sty.Center), sty.Cursor(sty.CursorPointer),
+							sty.Background(func() sty.Color {
+								if isSel() {
+									return readTheme().State
+								}
+								if hov.Get() && !item.Disabled {
+									return readTheme().Hover
+								}
+								return sty.Transparent
+							}),
+							sty.Opacity(func() float32 {
+								if item.Disabled {
+									return 0.45
+								}
+								return 1
+							}),
+						)
+						row.Children(func() {
+							if icons {
+								ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+									if item.Leading != nil {
+										ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+									}
+								})
+							}
+							ui.Text(item.Label).Style(sty.FontSize(m.font), sty.Grow(1), sty.Shrink(1), sty.SingleLine(true), sty.Ellipsis("…"), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							ui.Show(isSel, func() {
+								ui.Icon(check).Style(sty.Width(m.check-2), sty.Height(m.check-2), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+							})
+						})
+						if !item.Disabled {
+							row.OnClick(func() {
+								prev := selected.Peek()
+								selected.Set(idx)
+								opened.Set(false)
+								if idx != prev {
+									trigger.SetChanged()
+								}
+							})
+						}
+					}
+					if shown == 0 {
+						ui.Text("No matches").Style(sty.Padding(8, m.itemPadX), sty.FontSize(m.font-1), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					}
+				})
+			})
+		})
+	}, popOpts...)
 }

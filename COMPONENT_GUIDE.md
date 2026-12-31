@@ -163,7 +163,7 @@ var Sizes = []Size{SM, MD, LG}
 | P1 · [Table](components/table/table.go) | 选中行用 `Row.Tint` 平铺，缺省取 `t.Progress`。 | 普通点选只移动选中底色。仅拖动排序时抬起整行透镜。 |
 | P2 · [Slider](components/slider/slider.go)、[Toggle](components/toggle/toggle.go) | 用 [`face.FlatKnob`](internal/face/knob.go) 绘制旋钮。为方便抓取，保留定位细线和接触阴影。滑块沿用进度色，开关用白色旋钮，轨道表达开关状态。 | 保留端点可见性、步进、抓取偏移、甩动和取消行为。旋钮的透明度与尺寸弹簧分开控制。 |
 | [Dropdown](components/dropdown/dropdown.go)、[Command](components/command/command.go) | 焦点行或当前命令复用扁平选中块。 | 保留滑动定位、键盘导航和裁切。勾选标记与命令侧条独立表达状态。 |
-| [Listbox](components/listbox/listbox.go) | 选中单元格合入强调色，框内内置分组标题共享外框材质。 | 固定标题用实色遮住滚动内容。无框模式保留独立标题材质。 |
+| [Listbox](components/listbox/listbox.go) | 选中单元格合入强调色，框内内置分组标题共享外框材质。 | 固定标题默认在框内用实色遮住滚动内容，无框模式保留独立标题材质；`SectionHeader` 默认保留内置表面，可用 `SectionHeaderSkin` / `SectionHeaderSolid` / `SectionHeaderLiquid` / `SectionHeaderLens` / `SectionHeaderLiquidWith` 独立指定皮肤，或用 `SectionHeaderFramed(false)` 隐藏内置皮肤并去内边距贴边自绘（见 [Listbox 分组标题栏说明](docs/listbox-section-header.zh-CN.md)）。 |
 | [Progress](components/progress/progress.go)、[Capsule](components/capsule/capsule.go) | 轨道或外壳承担折射，内部用进度色或半透明波形填充。 | 保留不定进度的裁切、反向布局、波峰细线和跟手形变。 |
 
 **高亮与皮肤独立设置。** 例如，`tabs.Lens(true)` 选择外框皮肤，`tabs.Highlight(tabs.Glass)` 选择静止高亮。

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/internal/corner"
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/values"
@@ -166,6 +167,12 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// PopupMotion selects the opening/closing animation (popup.LiquidPreset,
+// popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
+func PopupMotion(m popup.Motion) Option {
+	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
+}
+
 type config struct {
 	policy        face.SurfacePolicy
 	highlightMode func() theme.HighlightMode
@@ -175,6 +182,7 @@ type config struct {
 	maxHeight     func() float32
 	onSelect      func(int)
 	onDismiss     func()
+	popupMotion   popup.Motion
 	skin          skin
 	skinFn        func() theme.Skin
 	face          ui.Material
@@ -295,17 +303,21 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 
 		// Lightweight GPU-friendly entrance/exit: Pose + Opacity only (no per-frame
 		// shadow re-blurring, 3D tilt, jelly deformation, or per-row animations).
-		panel.Style(
-			sty.Enter(sty.Opacity(0), sty.Y(-10), sty.Scale(0.96)),
-			sty.Exit(sty.Opacity(0), sty.Y(-6), sty.Scale(0.98)),
-			ui.Animate(&ui.Transition{
-				Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
-				Pose:         true,
-				Opacity:      true,
-				ExitDuration: 120 * time.Millisecond,
-				ExitEase:     ui.EaseOut,
-			}),
-		)
+		if cfg.popupMotion.Valid() {
+			cfg.popupMotion.ApplyOverlay(panel, sty.Y(-10))
+		} else {
+			panel.Style(
+				sty.Enter(sty.Opacity(0), sty.Y(-10), sty.Scale(0.96)),
+				sty.Exit(sty.Opacity(0), sty.Y(-6), sty.Scale(0.98)),
+				ui.Animate(&ui.Transition{
+					Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
+					Pose:         true,
+					Opacity:      true,
+					ExitDuration: 120 * time.Millisecond,
+					ExitEase:     ui.EaseOut,
+				}),
+			)
+		}
 		query := ui.NewSignal("")
 		current := ui.NewSignal(-1)
 		var filtered []int
