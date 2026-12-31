@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
-	"github.com/kevintao/goglass/components/dialog"
 	"github.com/kevintao/goglass/components/input"
 	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/theme"
@@ -83,46 +82,11 @@ func TestSurfaceInheritance(t *testing.T) {
 	}
 }
 
+func (b Button) SurfaceRestoreForTest() ui.Material { return b.surface.restore }
+
 type surfaceCounter struct{ paints int }
 
 func (m *surfaceCounter) PaintMaterial(*ui.Painter, ui.Rect, [4]float32) { m.paints++ }
-
-func TestSurfaceScopedDefaultsAndFloatingBoundary(t *testing.T) {
-	mode := ui.NewSignal(theme.SurfaceAuto)
-	panel := ui.NewSignal(theme.SurfaceAuto)
-	var nested, fixed, inDialog Button
-	var builds int
-	tt := ui.NewTester(func() {
-		ui.Themed(theme.WithSurface(theme.Light().UI(), mode.Get)).Children(func() {
-			card.New(card.Lens(true), card.Content(func() {
-				nested = New("Nested", Lens(true))
-				fixed = New("Fixed", Lens(true), Surface(theme.SurfaceGlass))
-				dialog.New(ui.NewSignal(true), dialog.Lens(true), dialog.Surface(panel), dialog.Content(func() {
-					builds++
-					inDialog = New("Dialog action", Lens(true))
-				}))
-			}))
-		})
-	}, 480, 400)
-	defer tt.Close()
-	check := func(wantNested, wantDialog bool) {
-		t.Helper()
-		tt.Advance(300 * time.Millisecond)
-		if builds != 1 || fixed.surface.restore == nil || (nested.surface.restore != nil) != wantNested || (inDialog.surface.restore != nil) != wantDialog {
-			t.Fatalf("builds %d, fixed %T, nested %T, dialog %T", builds, fixed.surface.restore, nested.surface.restore, inDialog.surface.restore)
-		}
-	}
-	check(false, false)
-	panel.Set(theme.SurfaceFlat)
-	check(false, true) // The outer card does not cover the floating layer.
-	mode.Set(theme.SurfaceFlat)
-	check(false, false)
-	mode.Set(theme.SurfaceGlass)
-	check(true, true)
-	mode.Set(theme.SurfaceAuto)
-	panel.Set(theme.SurfaceAuto)
-	check(false, false)
-}
 
 func TestSurfaceCustomMaterial(t *testing.T) {
 	mode := ui.NewSignal(theme.SurfaceFlat)
