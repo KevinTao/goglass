@@ -2,14 +2,19 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"sync"
+	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/pulsoicon"
 	"github.com/kevintao/goglass/components/segmented"
+	"github.com/kevintao/goglass/components/sfsymbol"
 	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/components/verticaltext"
 	"github.com/kevintao/goglass/liquid"
@@ -515,6 +520,247 @@ func (app *demo) etchingLab(c *ui.Context) {
 							}),
 						).Style(sty.Width(216), sty.Height(210))
 					}
+				})
+			})
+		})
+
+	section(c, app.note(), "动态图标蚀刻（PulsoIcon & SF Symbol）",
+		"悬停左侧卡片或点击播放按钮，观察 PulsoIcon 微动效在玻璃内部实时折射；右侧切换 SF Symbol 体验呼吸浮雕与 Wi-Fi 逐层信号蚀刻。", func() {
+			pulsoItems := []struct {
+				name string
+				icon *pulsoicon.Icon
+			}{
+				{"Bell", icons.Bell()},
+				{"Heart", icons.Heart()},
+				{"Sparkles", icons.Sparkles()},
+				{"Send", icons.Send()},
+				{"Settings", icons.Settings()},
+			}
+			sfItems := []struct {
+				label    string
+				symbol   string
+				variable bool
+			}{
+				{"sparkles", "sparkles", false},
+				{"wifi", "wifi", true},
+				{"applelogo", "applelogo", false},
+				{"mountain", "mountain.2.fill", false},
+				{"sun.max", "sun.max.fill", false},
+			}
+
+			iconMode := ui.NewSignal(int(liquid.EtchingEtched))
+			pulsoIdx := ui.NewSignal(0)
+			pulsoSolid := ui.NewSignal(true)
+			pulsoStep := ui.NewSignal(0)
+			pulsoHovered := ui.NewSignal(false)
+
+			sfIdx := ui.NewSignal(0)
+			sfAnimate := ui.NewSignal(true)
+			sfHovered := ui.NewSignal(false)
+			sfPhase := ui.NewSignal(0.0)
+
+			// PulsoIcon frame-cached playback loop (plays on hover or button trigger).
+			var pulsoLoop *ui.FrameLoop
+			var pulsoStart time.Time
+			var pulsoPlaying bool
+			startPulso := func() {
+				if c.Preferences().ReduceMotion {
+					pulsoStep.Set(0)
+					return
+				}
+				pulsoStart = time.Time{}
+				pulsoPlaying = true
+				if pulsoLoop != nil {
+					pulsoLoop.Start()
+				}
+			}
+			pulsoLoop = ui.OnFrame(func(f ui.Frame) bool {
+				if c.Preferences().ReduceMotion || !pulsoPlaying {
+					pulsoPlaying = false
+					if pulsoStep.Peek() != 0 {
+						pulsoStep.Set(0)
+					}
+					return false
+				}
+				if pulsoStart.IsZero() {
+					pulsoStart = f.Now
+				}
+				ic := pulsoItems[pulsoIdx.Peek()].icon
+				d := ic.Duration()
+				if d <= 0 {
+					d = 500 * time.Millisecond
+				}
+				elapsed := f.Now.Sub(pulsoStart)
+				if elapsed >= d {
+					if pulsoHovered.Peek() {
+						// Loop smoothly while the pointer remains on the card.
+						pulsoStart = f.Now
+						pulsoStep.Set(1)
+						return true
+					}
+					pulsoPlaying = false
+					pulsoStep.Set(0)
+					return false
+				}
+				step := min(pulsoEtchSteps, max(1, int(math.Round(float64(elapsed)/float64(d)*float64(pulsoEtchSteps)))))
+				if pulsoStep.Peek() != step {
+					pulsoStep.Set(step)
+				}
+				return true
+			})
+
+			// SF Symbol breathing / VariableColor loop.
+			var sfLoop *ui.FrameLoop
+			var sfOrigin time.Time
+			sfLoop = ui.OnFrame(func(f ui.Frame) bool {
+				active := !c.Preferences().ReduceMotion && (sfAnimate.Peek() || sfHovered.Peek())
+				if !active {
+					sfOrigin = time.Time{}
+					if sfPhase.Peek() != 0 {
+						sfPhase.Set(0)
+					}
+					return false
+				}
+				if sfOrigin.IsZero() {
+					sfOrigin = f.Now
+				}
+				sfPhase.Set(f.Now.Sub(sfOrigin).Seconds())
+				return true
+			})
+			ui.Watch(func() bool {
+				return !c.Preferences().ReduceMotion && (sfAnimate.Get() || sfHovered.Get())
+			}, func(on, _ bool) {
+				if on && sfLoop != nil {
+					sfLoop.Start()
+				}
+			})
+
+			pulsoLabels := segmented.Labels("Bell", "Heart", "Sparkles", "Send", "Settings")
+			sfLabels := segmented.Labels("sparkles", "wifi", "applelogo", "mountain", "sun.max")
+
+			ui.Column().Style(sty.Gap(12), sty.Width(sty.Fill)).Children(func() {
+				// Shared relief mode + quick toggles.
+				ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+					segmented.New(iconMode, etchingModeLabels, segmented.SM,
+						segmented.Name("Dynamic icon etching mode"),
+						segmented.OnSelect(func(idx int) { iconMode.Set(idx) }))
+					app.button(c, "播放 PulsoIcon", button.SM, button.Primary, button.OnClick(startPulso))
+					ui.Row().Style(sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+						toggle.New(pulsoSolid, toggle.Label("PulsoIcon Solid"), toggle.SM)
+						ui.Text("Solid 实心").Style(sty.FontSize(12), sty.TextColor(sty.Palette.Text))
+					})
+					ui.Row().Style(sty.Align(sty.Center), sty.Gap(6)).Children(func() {
+						toggle.New(sfAnimate, toggle.Label("SF Symbol 呼吸动画"), toggle.SM)
+						ui.Text("SF 动效").Style(sty.FontSize(12), sty.TextColor(sty.Palette.Text))
+					})
+				})
+
+				// Two side-by-side interactive etching cards.
+				ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Start)).Children(func() {
+					// Card 1: PulsoIcon hover-animated glass etching.
+					// Wrap in an outer Box for OnHover so card.New keeps its own
+					// OnHover handler for liquid.Etching FollowLight tracking.
+					ui.Box().OnHover(func(over bool) {
+						pulsoHovered.Set(over)
+						if over {
+							startPulso()
+						}
+					}).Children(func() {
+						card.New(
+							card.LiquidWithFunc(func() ui.Material {
+								ic := pulsoItems[pulsoIdx.Get()].icon
+								solid := pulsoSolid.Get()
+								step := pulsoStep.Get()
+								m := app.etchingLens(liquid.Regular, -135)
+								m.Etching = &liquid.Etching{
+									Mask:        pulsoEtchFrame(ic, solid, step),
+									Mode:        liquid.EtchingMode(iconMode.Get()),
+									Placement:   liquid.EtchingCenter,
+									Opacity:     0.22,
+									Depth:       0.90,
+									Refraction:  2.0,
+									Specular:    0.90,
+									Roughness:   0.32,
+									Scale:       0.88,
+									FollowLight: true,
+								}
+								if app.softwareLens {
+									m = m.WithPointer(165, 130, .85)
+								}
+								return m
+							}),
+							card.Feedback(app.feedbackPolicy),
+							card.Small(true),
+							card.Title("PulsoIcon 动态蚀刻"),
+							card.Description("悬停此卡片触发玻璃内微动效与追光"),
+							card.Content(func() {
+								ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Justify(sty.End), sty.Gap(8)).Children(func() {
+									segmented.New(pulsoIdx, pulsoLabels, segmented.SM,
+										segmented.Name("PulsoIcon etching icon"),
+										segmented.OnSelect(func(idx int) {
+											pulsoIdx.Set(idx)
+											startPulso()
+										}))
+								})
+							}),
+						).Style(sty.Width(332), sty.Height(240))
+					})
+
+					// Card 2: SF Symbol breathing / VariableColor glass etching.
+					ui.Box().OnHover(sfHovered.Set).Children(func() {
+						card.New(
+							card.LiquidWithFunc(func() ui.Material {
+								item := sfItems[sfIdx.Get()]
+								phase := sfPhase.Get()
+								var mask *ui.Bitmap
+								scale := float32(0.76)
+								opacity := float32(0.22)
+								if item.variable {
+									// Cycle VariableValue across quantized wave layers (0 -> 1).
+									v := float32(1)
+									if phase > 0 {
+										v = float32(math.Mod(phase*0.65, 1.0))
+									}
+									mask = sfsymbol.Bitmap(item.symbol, 220, sfsymbol.Weight(sfsymbol.WeightSemibold), sfsymbol.VariableValue(v))
+								} else {
+									mask = sfsymbol.Bitmap(item.symbol, 220, sfsymbol.Weight(sfsymbol.WeightSemibold))
+									if phase > 0 {
+										wave := float32(0.5 - 0.5*math.Cos(phase*2.4))
+										scale = 0.72 + 0.12*wave
+										opacity = 0.17 + 0.09*wave
+									}
+								}
+								m := app.etchingLens(liquid.Regular, -135)
+								m.Etching = &liquid.Etching{
+									Mask:        mask,
+									Mode:        liquid.EtchingMode(iconMode.Get()),
+									Placement:   liquid.EtchingCenter,
+									Opacity:     opacity,
+									Depth:       0.90,
+									Refraction:  2.0,
+									Specular:    0.90,
+									Roughness:   0.32,
+									Scale:       scale,
+									FollowLight: true,
+								}
+								if app.softwareLens {
+									m = m.WithPointer(165, 130, .85)
+								}
+								return m
+							}),
+							card.Feedback(app.feedbackPolicy),
+							card.Small(true),
+							card.Title("SF Symbol 动态蚀刻"),
+							card.Description("原生符号呼吸浮雕 · wifi 逐层信号波浪"),
+							card.Content(func() {
+								ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Justify(sty.End), sty.Gap(8)).Children(func() {
+									segmented.New(sfIdx, sfLabels, segmented.SM,
+										segmented.Name("SF Symbol etching icon"),
+										segmented.OnSelect(func(idx int) { sfIdx.Set(idx) }))
+								})
+							}),
+						).Style(sty.Width(332), sty.Height(240))
+					})
 				})
 			})
 		})

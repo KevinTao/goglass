@@ -283,6 +283,7 @@ go run ./examples/gallery -shot ./out
 | `components/avatar` | 画像/イニシャルアバター、プレゼンスドット、重ね表示グループ |
 | `components/skeleton` | シマー光沢アニメーション付きスケルトンローダー |
 | `components/sfsymbol` | テーマ色と代替 SVG に対応した Apple のネイティブシンボル |
+| `components/pulsoicon` | `mygo-pulsoicon` による 10,380 種のマイクロアニメーション付きベクターアイコン（Outline/Solid・`Within` 連動・リアクティブオプション対応） |
 | `components/verticaltext` | 書記素単位の省略、英数字のペア表示、読み上げ用の名前に対応した縦書きラベル |
 | `components/empty` | 幅に合わせたイラストまたはアイコン、個別に装飾できる見出しと説明、操作ボタン |
 | `components/separator` | 水平・ラベル付き・垂直のヘアライン区切り線 |

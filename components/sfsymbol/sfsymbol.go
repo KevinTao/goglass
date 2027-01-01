@@ -8,6 +8,8 @@
 package sfsymbol
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"strconv"
 	"time"
@@ -243,6 +245,55 @@ func Replace(v bool) Option {
 // Supported reports whether native SF Symbol rendering is available on the
 // current build target.
 func Supported() bool { return nativeSupported() }
+
+// Bitmap rasterizes name into a cached white-alpha *ui.Bitmap of pxSize pixels
+// suitable for GPU tinting or liquid.Etching masks. Weight, Scale,
+// VariableValue, and Fallback options are respected; non-Apple targets fall
+// back to rasterizing the resolved fallback SVG.
+func Bitmap(name string, pxSize int, opts ...Option) *ui.Bitmap {
+	if name == "" || pxSize <= 0 {
+		return nil
+	}
+	if pxSize > 512 {
+		pxSize = 512
+	}
+	cfg := config{
+		size:   MD,
+		weight: WeightRegular,
+		scale:  ScaleMedium,
+		mode:   Monochrome,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt.apply(&cfg)
+		}
+	}
+	varBucket := int8(-1)
+	if cfg.varValue != nil {
+		varBucket = quantizeVariable(cfg.varValue())
+	}
+	key := cacheKey{
+		name:      name,
+		pxSize:    pxSize,
+		weight:    cfg.weight,
+		scale:     cfg.scale,
+		mode:      Monochrome,
+		varBucket: varBucket,
+	}
+	if bmp := cachedBitmap(key, float32(pxSize), 1); bmp != nil {
+		return bmp
+	}
+	if fb := resolveFallback(name, cfg.fallback); fb != nil {
+		img := fb.Image(pxSize, pxSize, color.White)
+		if img != nil {
+			return ui.NewBitmap(img)
+		}
+	}
+	return nil
+}
+
+// Unused reference guard when image is only needed by platform helpers.
+var _ image.Image
 
 // New mounts an SF Symbol element bound to name (static string or reactive
 // ui.StringValue). It follows the active goglass theme automatically and

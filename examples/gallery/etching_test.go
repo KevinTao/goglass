@@ -148,3 +148,28 @@ func TestEtchingMaskCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestEtchingDynamicIcons(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageEtching)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+
+	scrollToText(tt, "动态图标蚀刻（PulsoIcon & SF Symbol）")
+	tt.Frame()
+	if !tt.HasText("PulsoIcon 动态蚀刻") || !tt.HasText("SF Symbol 动态蚀刻") {
+		t.Fatal("missing dynamic icon etching cards")
+	}
+	if err := tt.Click("播放 PulsoIcon"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if err := tt.Click("wifi"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}

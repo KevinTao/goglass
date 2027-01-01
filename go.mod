@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/KevinTao/mygo-pulsoicon v0.1.0 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
 	golang.org/x/crypto v0.57.0 // indirect

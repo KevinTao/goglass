@@ -21,7 +21,7 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 			pageButtons, pageGlassPair, pageFields, pageSettingsForm, pageSelects, pageTextArea, pageSwitch,
 			pageCheckbox, pageRadio, pageChoiceCard, pagePicker, pageDatePicker, pageSlider, pageStepper,
 			pageCards, pagePhotoCard, pageBadge, pageProgress, pageAlert, pageAvatar,
-			pageSkeleton, pageEmpty, pageVerticalText, pageTypography, pageSFSymbol, pageSeparator,
+			pageSkeleton, pageEmpty, pageVerticalText, pageTypography, pageSFSymbol, pagePulsoIcon, pageSeparator,
 		}},
 		{"Advanced", []int{
 			pageAccordion, pageMenu, pageContextMenu, pagePopover, pageBubble, pageDialog, pageDrawer,

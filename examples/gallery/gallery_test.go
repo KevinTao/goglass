@@ -1785,6 +1785,60 @@ func TestSFSymbolPage(t *testing.T) {
 	}
 }
 
+func TestPulsoIconPage(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pagePulsoIcon)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+
+	tt.Frame()
+	if _, ok := tt.Find("Interactive Playground"); !ok {
+		t.Fatal("missing Interactive Playground section")
+	}
+	if _, ok := tt.Find("Hover Micro-Animations"); !ok {
+		t.Fatal("missing Hover Micro-Animations section")
+	}
+
+	if err := tt.Click("Heart"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("28 DIP"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Primary"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Play Once"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Variant: Outline"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleImage, "Heart"); !ok {
+		t.Fatalf("expected active PulsoIcon label Heart, got %v", tt.AccessAll())
+	}
+	if img := tt.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("empty render on PulsoIcon page")
+	}
+
+	for _, skin := range []int{skinLiquid, skinLens, skinSolid} {
+		app.skin.Set(skin)
+		tt.Frame()
+	}
+	for _, appearance := range []int{appearanceDark, appearanceLight} {
+		app.appearance.Set(appearance)
+		tt.Frame()
+	}
+
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}
+
 func TestPhotoLibraryPages(t *testing.T) {
 	app := newDemo()
 	tt := ui.NewTester(app.view, width, height)

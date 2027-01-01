@@ -7,8 +7,12 @@ import (
 	"math"
 	"math/rand"
 	"sync"
+	"time"
 
+	upstream "github.com/KevinTao/mygo-pulsoicon"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/kevintao/goglass/components/pulsoicon"
 )
 
 // Both landscapes store ink density in alpha. Filtering before packing
@@ -221,4 +225,81 @@ func makeXuanFiberMask(w, h int) *ui.Bitmap {
 		}
 	}
 	return ui.NewBitmap(m)
+}
+
+const pulsoEtchSteps = 24
+
+type pulsoEtchKey struct {
+	key   string
+	solid bool
+	step  int
+}
+
+var (
+	pulsoEtchMu    sync.Mutex
+	pulsoEtchStore = make(map[pulsoEtchKey]*ui.Bitmap)
+)
+
+// pulsoEtchFrame lazily rasterizes and caches one softened alpha mask frame of
+// a PulsoIcon animation. step == 0 returns the rest pose; step in 1..pulsoEtchSteps
+// samples the icon's native timeline via icon.At.
+func pulsoEtchFrame(ic *pulsoicon.Icon, solid bool, step int) *ui.Bitmap {
+	if ic == nil {
+		return nil
+	}
+	if step < 0 || step > pulsoEtchSteps {
+		step = 0
+	}
+	k := pulsoEtchKey{key: ic.Key(), solid: solid, step: step}
+	pulsoEtchMu.Lock()
+	if bmp, ok := pulsoEtchStore[k]; ok {
+		pulsoEtchMu.Unlock()
+		return bmp
+	}
+	pulsoEtchMu.Unlock()
+
+	opts := upstream.Options{Size: 24, Solid: solid, StrokeWidth: 2.2}
+	var svg *ui.SVG
+	if step == 0 {
+		svg = ic.SVG(opts)
+	} else {
+		d := ic.Duration(opts)
+		if d <= 0 {
+			svg = ic.SVG(opts)
+		} else {
+			elapsed := time.Duration(float64(d) * float64(step) / float64(pulsoEtchSteps))
+			svg = ic.At(elapsed, opts)
+		}
+	}
+	if svg == nil {
+		return nil
+	}
+
+	// PulsoIcon SVGs include a 24-unit animation pad around the 24-unit glyph
+	// (72x72 total). Rasterize at 360x360 and keep a fixed 200x200 center crop
+	// so the motif fills the glass slot while leaving generous motion headroom.
+	const fullSize = 360
+	const cropSize = 200
+	const offset = (fullSize - cropSize) / 2
+	src := svg.Image(fullSize, fullSize, color.White)
+	raw := image.NewAlpha(image.Rect(0, 0, cropSize, cropSize))
+	for y := range cropSize {
+		for x := range cropSize {
+			raw.Pix[y*cropSize+x] = src.RGBAAt(x+offset, y+offset).A
+		}
+	}
+	// Soften the cut shoulder by 1 texel for smooth glass relief normals.
+	soft := image.NewAlpha(raw.Rect)
+	for y := 1; y < cropSize-1; y++ {
+		for x := 1; x < cropSize-1; x++ {
+			i := y*cropSize + x
+			soft.Pix[i] = uint8((4*int(raw.Pix[i]) + int(raw.Pix[i-1]) + int(raw.Pix[i+1]) + int(raw.Pix[i-cropSize]) + int(raw.Pix[i+cropSize])) / 8)
+		}
+	}
+	bmp := ui.NewBitmap(soft)
+
+	pulsoEtchMu.Lock()
+	pulsoEtchStore[k] = bmp
+	pulsoEtchMu.Unlock()
+	return bmp
 }

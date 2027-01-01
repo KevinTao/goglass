@@ -283,6 +283,7 @@ go run ./examples/gallery -shot ./out
 | `components/avatar` | 图片/首字母头像，支持在线状态点与重叠头像组 |
 | `components/skeleton` | 带玻璃扫光动画的骨架屏占位符 |
 | `components/sfsymbol` | 原生 Apple 符号，支持主题着色与 SVG 回退 |
+| `components/pulsoicon` | 集成 `mygo-pulsoicon` 的 10,380 个微动效矢量图标，支持 Outline/Solid、祖先 `Within` 悬停联动与响应式选项 |
 | `components/verticaltext` | 单列竖排题签，按字素簇省略，支持数字并排和完整读屏名称 |
 | `components/empty` | 居中空状态，支持等比插画或图标、标题与说明样式、操作按钮 |
 | `components/separator` | 水平、带标签及垂直玻璃发丝分割线 |

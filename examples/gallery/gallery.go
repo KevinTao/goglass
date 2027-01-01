@@ -156,6 +156,7 @@ const (
 	pageEtching
 	pageTypography
 	pageSFSymbol
+	pagePulsoIcon
 	pageTransitions
 	pageMotion
 	pagePhotoGallery
@@ -177,6 +178,7 @@ var pageNames = []string{
 	"Glass Etching",
 	"Typography",
 	"SF Symbols",
+	"PulsoIcon",
 	"Transitions",
 	"Motion",
 	"Photo Gallery",
@@ -244,6 +246,7 @@ var pageNotes = []string{
 	"Explore watermarks, engraving and embossing on a Lens card.",
 	"Nine text roles for titles, labels, captions and camera settings.",
 	"Native Apple SF Symbols with Monochrome GPU tint, Hierarchical, Palette, Multicolor and SVG fallback.",
+	"10,380 micro-animated vector icons from mygo-pulsoicon with Outline/Solid, Within coordination and reactive options.",
 	"Reversible transitions for photos and panels in the same window.",
 	"Try springs, gestures and transitions on glass.",
 	"Browse 10,000 mixed-format photographs with a virtualized row and a linked index.",
@@ -264,6 +267,7 @@ var pageIcons = []*ui.SVG{
 	iconTextArea,
 	iconSparkle,
 	iconTextArea,
+	iconSparkle,
 	iconSparkle,
 	iconModules,
 	iconSparkle,
@@ -850,6 +854,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.typographyPage(c)
 	case pageSFSymbol:
 		app.sfSymbolPage(c)
+	case pagePulsoIcon:
+		app.pulsoIconPage(c)
 	case pagePhotoGallery:
 		app.photoGalleryPage(c)
 	case pageDatePicker:

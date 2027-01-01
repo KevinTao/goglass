@@ -283,6 +283,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/avatar` | Photo & initials avatars with presence dots & overlapping groups |
 | `components/skeleton` | Glass shimmer loading placeholders |
 | `components/sfsymbol` | Native Apple symbols with theme tint and SVG fallback |
+| `components/pulsoicon` | 10,380 micro-animated vector icons powered by `mygo-pulsoicon`, with Outline/Solid, `Within` hover coordination, and reactive options |
 | `components/verticaltext` | Single-column labels with grapheme-safe truncation, digit pairing and one accessible name |
 | `components/empty` | Responsive illustration or icon, locally styled title and description, optional action |
 | `components/separator` | Horizontal, labeled & vertical glass hairline dividers |
