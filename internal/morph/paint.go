@@ -93,7 +93,7 @@ func (f Frame) Paint(p *ui.Painter, t theme.Theme, surface Surface, blur float32
 			return
 		}
 		liquid.Morph{Material: mat, From: bar, FromRadii: corner.Capsule(bar.W, bar.H),
-			To: f.Body, ToRadii: corner.Uniform(f.Radius), AnchorAlpha: 1,
+			To: f.Body, ToRadii: corner.Uniform(f.Radius), AnchorAlpha: 1 - f.tailFade,
 			GroupBlend: true, Merge: f.Merge, Dispersion: mat.Dispersion}.Paint(p)
 		return
 	}

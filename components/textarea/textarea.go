@@ -315,7 +315,7 @@ func New(value *ui.Signal[string], opts ...Option) TextArea {
 		}
 		return 1
 	}))
-	glowAt := glow.Track(field)
+	glowAt := glow.TrackFeedback(field, cfg.feedbackSource)
 	ui.Effect(func() { readTheme(); cfg.isDisabled(); border.Get(); el.Repaint() })
 	drawGlow := func(p *ui.Painter, t theme.Theme, r, inner ui.Rect) {
 		gs, gx, gy := glowAt()

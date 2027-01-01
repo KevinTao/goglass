@@ -669,10 +669,10 @@ func (b *Button) build(m metrics) {
 	}
 	focused := func() bool { return el.FocusVisible() && !inactive() }
 	a := ui.Animation{Duration: transition, Ease: ui.EaseOut}
-	focus := ui.AnimateTo(func() float32 { return boolFloat(focused()) }, a)
+	focus := ui.AnimateTo(func() float32 { return boolFloat(focused()) }, motion.Color)
 	on := func() float32 { return boolFloat(!b.cfg.disabled()) }
 	if b.cfg.dynamicDisabled {
-		on = ui.AnimateTo(on, a).Get
+		on = ui.AnimateTo(on, motion.Color).Get
 	}
 	el.Style(sty.Opacity(func() float32 {
 		if opacity := on(); opacity < 1 {
@@ -995,7 +995,20 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 		}
 		hasLastBlur = false
 		over := sk == skinCustom && hover.Get()
-		b.surface.restore = liquidglass.PreserveInteraction(b.liquidLook(t, over).material, b.surface.restore)
+		next := b.liquidLook(t, over).material
+		// Built-in materials grow independently of follow.Apply. Keep the
+		// original glass finish when feedback or spatial motion is disabled.
+		if sk != skinCustom && opts.Gain() == 0 {
+			switch m := next.(type) {
+			case face.Liquid:
+				m.Interactive = false
+				next = m
+			case liquidglass.Material:
+				m.Interactive = false
+				next = m
+			}
+		}
+		b.surface.restore = liquidglass.PreserveInteraction(next, b.surface.restore)
 		if !b.surface.custom.Peek() {
 			el.Material(b.surface.restore)
 		}

@@ -447,21 +447,21 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 type config struct {
-	policy              face.SurfacePolicy
-	highlightMode       func() theme.HighlightMode
-	size                Size
-	columns             func() int
-	minColW             func() float32
-	rowH                func() float32
-	maxHeight           func() float32
-	items               func() []Item
-	scroll              *ui.ScrollState
-	scrollbars          func() bool
-	scrollbarInsets     func() sty.Edges
-	filter              func() string
-	emptyText           func() string
-	checkmark           bool
-	highlight           bool
+	policy                face.SurfacePolicy
+	highlightMode         func() theme.HighlightMode
+	size                  Size
+	columns               func() int
+	minColW               func() float32
+	rowH                  func() float32
+	maxHeight             func() float32
+	items                 func() []Item
+	scroll                *ui.ScrollState
+	scrollbars            func() bool
+	scrollbarInsets       func() sty.Edges
+	filter                func() string
+	emptyText             func() string
+	checkmark             bool
+	highlight             bool
 	stickyHeaders         bool
 	sectionHeader         func(string, int)
 	sectionHeaderFramed   func() bool
@@ -470,16 +470,16 @@ type config struct {
 	sectionHeaderCustom   bool
 	sectionHeaderH        func() float32
 	sectionHeaderOffset   func() float32
-	pill                bool
-	frameless           bool
-	tint                sty.Color
-	animated            bool
-	onSelect            func(int)
-	name                string
-	skin                skin
-	skinFunc            func() theme.Skin
-	face                ui.Material
-	feedbackSource      feedback.Source
+	pill                  bool
+	frameless             bool
+	tint                  sty.Color
+	animated              bool
+	onSelect              func(int)
+	name                  string
+	skin                  skin
+	skinFunc              func() theme.Skin
+	face                  ui.Material
+	feedbackSource        feedback.Source
 }
 
 func (cfg config) resolveSkin() skin {
@@ -869,10 +869,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			}
 			sel := ui.AnimateTo(func() float32 { return motion.Bool(isSelected()) }, anim)
 			if cfg.highlight {
-				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.Disabled) }, anim)
+				hov := ui.AnimateTo(func() float32 {
+					return motion.Bool(hover.Get() && !item.Disabled && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
+				}, anim)
 				var track func() (float32, float32, float32)
 				if cfg.animated && !item.Disabled {
-					track = glow.Track(cell)
+					track = glow.TrackFeedback(cell, cfg.feedbackSource)
 				}
 				ui.Effect(func() {
 					readTheme()

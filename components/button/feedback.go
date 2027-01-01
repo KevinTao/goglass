@@ -46,8 +46,6 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 	c := b.c
 	pressGlow := glow.TrackSample(el)
 	pressed := ui.NewSignal(false)
-	dwellReady := ui.NewSignal(false)
-	var dwell motion.Dwell
 	hoverAmt := ui.NewAnimated(0, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 	hoverX := ui.NewAnimated(0, btnHoverPosSpring)
 	hoverY := ui.NewAnimated(0, btnHoverPosSpring)
@@ -63,12 +61,8 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 		switch ev.Kind {
 		case ui.PointerPress:
 			pressed.Set(true)
-			dwell.Clear()
 		case ui.PointerRelease, ui.PointerCancel:
 			pressed.Set(false)
-			if !rawHover.Peek() {
-				dwellReady.Set(false)
-			}
 		}
 	})
 	el.OnPointerMove(func(x, y float32) {
@@ -82,26 +76,20 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 		}
 		el.Repaint()
 	})
-	ui.Watch(rawHover.Get, func(over, _ bool) {
-		if !over {
-			dwell.Clear()
-			dwellReady.Set(false)
-		}
+	// Let an attached morph own the anchor geometry while the panel moves.
+	ready := motion.HoverReady(c, func() bool {
+		res := resolvedFeedback.Get()
+		return rawHover.Get() && !pressed.Get() && !b.surface.custom.Get() &&
+			res.Hover == feedback.Strong && !res.Static && b.cfg.pressScale >= 1
 	})
-	ui.OnCleanup(dwell.Clear)
-
-	// Effect 1: drive animation targets from input signals only (never reads
-	// the animated outputs or mutates dwellReady synchronously).
 	ui.Effect(func() {
 		over := rawHover.Get()
-		isDown := pressed.Get()
 		res := resolvedFeedback.Get()
 		if over {
 			lastRes = res
 		}
 		switch {
 		case res.Hover == feedback.None || c.Preferences().ReduceMotion:
-			dwell.Clear()
 			hoverAmt.Jump(0)
 		case over:
 			if res.Static {
@@ -117,11 +105,8 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 			}
 		}
 
-		// An attached morph positions its panel from the displayed bounds.
-		// Let it own the surface without a second hover scale on the anchor.
-		eligible := over && !isDown && !b.surface.custom.Get() && res.Hover == feedback.Strong && !res.Static && b.cfg.pressScale >= 1
 		switch {
-		case eligible:
+		case ready():
 			lb := el.LayoutBounds()
 			tx := float32(1.04)
 			ty := float32(1.04)
@@ -165,7 +150,9 @@ func (b *Button) trackButtonHover(el ui.Element, rawHover ui.Reader[bool], resol
 		if b.cfg.variant == Glass {
 			pt.Peak = 0
 		}
-		return glow.MergeHoverLight(hoverX.Peek(), hoverY.Peek(), pt.Peak, pressGlow())
+		press := pressGlow()
+		press.Strength *= resolvedFeedback.Peek().Gain
+		return glow.MergeHoverLight(hoverX.Peek(), hoverY.Peek(), pt.Peak, press)
 	}
 	return getGlow, sx.Get, sy.Get
 }

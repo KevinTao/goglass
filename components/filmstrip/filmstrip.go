@@ -33,6 +33,7 @@ import (
 	"image"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
@@ -204,7 +205,8 @@ func OnScrubStart(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onScrubStart = fn })
 }
 
-// OnScrubEnd runs fn when a scrubbing drag finishes and the pointer releases.
+// OnScrubEnd runs once when a scrubbing drag ends, including cancellation,
+// disabling the strip, or clearing its items during the drag.
 func OnScrubEnd(fn func(index int)) Option {
 	return optionFunc(func(cfg *config) { cfg.onScrubEnd = fn })
 }
@@ -988,7 +990,23 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		pressIdx:   -1,
 		badgeCache: make(map[string]*ui.TextLayout),
 	}
-	tray.Style(sty.Scale(st.lift.Get))
+	type stripFeedback struct {
+		enabled, lens bool
+		response      feedback.Result
+	}
+	fx := ui.NewMemo(func() stripFeedback {
+		prefs := c.Preferences()
+		enabled := !cfg.disabled() && total() > 0
+		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, enabled, prefs)
+		return stripFeedback{enabled, enabled && cfg.animated && cfg.scrubLens() && !res.Static && res.Gain > 0, res}
+	})
+	tray.Style(sty.Scale(func() float32 {
+		f := fx.Get()
+		if !f.lens {
+			return 1
+		}
+		return 1 + (st.lift.Get()-1)*f.response.Gain
+	}))
 
 	transitionGap := func(next int, immediate bool) {
 		if next == st.curGapIdx {
@@ -1212,7 +1230,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		hov := ui.NewSignal(false)
 		btn.OnHover(hov.Set)
 		mix := ui.AnimateTo(func() float32 {
-			return motion.Bool(hov.Get() && !isDisabled() && !cfg.disabled())
+			return motion.Bool(hov.Get() && !isDisabled() && !cfg.disabled() && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
 		}, motion.Color)
 		iconColor := ui.AnimateColorTo(func() sty.Color {
 			t := readTheme()
@@ -1234,9 +1252,9 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			}
 			return t.Foreground.Alpha(0.88)
 		}, motion.Color)
-		scale := motion.PressScale(btn, 0.9)
+		scale := motion.PressFeedback(btn, 0.9, cfg.feedbackSource)
 		btn.Style(
-			sty.Scale(scale.Get),
+			sty.Scale(scale),
 			sty.Background(func() sty.Color {
 				if isOrb() {
 					return sty.Transparent
@@ -1352,6 +1370,54 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		}
 	})
 
+	setLens := func(raised bool) {
+		if raised {
+			st.bloom.Animate(1, motion.Bloom)
+			st.glass.Animate(1, motion.Bloom)
+			st.lift.Animate(motion.StripScale, motion.BarLift)
+		} else {
+			// Shape may recoil, optical strength must only fall on release.
+			st.bloom.Animate(0, motion.BloomBack)
+			st.glass.Animate(0, motion.FastFade)
+			st.lift.Animate(1, motion.BarLiftBack)
+		}
+	}
+	finishPress := func(release bool) {
+		if !st.pressed {
+			return
+		}
+		wasScrub, idx := st.scrubbing, st.pressIdx
+		st.pressed, st.scrubbing, st.pressIdx = false, false, -1
+		if wasScrub {
+			setLens(false)
+			if release {
+				centerOn(active.Peek(), false)
+			}
+			if cfg.onScrubEnd != nil {
+				cfg.onScrubEnd(active.Peek())
+			}
+		} else if release && idx >= 0 {
+			setActive(idx, true)
+		}
+		if st.loop != nil {
+			st.loop.Start()
+		}
+	}
+	// A disabled or empty track may never receive its captured release.
+	ui.Watch(fx.Get, func(next, prev stripFeedback) {
+		if !next.enabled {
+			finishPress(false)
+			setHovered(-1)
+		} else if st.scrubbing && next.lens != prev.lens {
+			setLens(next.lens)
+			if st.loop != nil {
+				st.loop.Start()
+			}
+		}
+		track.Repaint()
+		tray.Repaint()
+	})
+
 	// Pointer interactions on the track: click-to-select and drag-to-scrub.
 	track.OnPointer(func(ev ui.PointerEvent) {
 		if ui.Untrack(cfg.disabled) {
@@ -1373,10 +1439,8 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 					if cfg.onScrubStart != nil {
 						cfg.onScrubStart(active.Peek())
 					}
-					if ui.Untrack(cfg.scrubLens) && cfg.animated && !c.Preferences().ReduceMotion {
-						st.bloom.Animate(1, motion.Bloom)
-						st.glass.Animate(1, motion.Bloom)
-						st.lift.Animate(motion.StripScale, motion.BarLift)
+					if fx.Peek().lens {
+						setLens(true)
 					}
 				}
 				if st.scrubbing {
@@ -1386,7 +1450,11 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 					if idx >= 0 {
 						setActive(idx, false)
 						targetCX := st.trackRect.X + offX + lay.itemCenterX(idx)
-						st.lensCX.Animate(targetCX, motion.Track)
+						if fx.Peek().lens {
+							st.lensCX.Animate(targetCX, motion.Track)
+						} else {
+							st.lensCX.Jump(targetCX)
+						}
 					}
 					if st.loop != nil {
 						st.loop.Start()
@@ -1414,32 +1482,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 				st.loop.Start()
 			}
 		case ui.PointerRelease, ui.PointerCancel:
-			if !st.pressed {
-				return
-			}
-			wasScrub := st.scrubbing
-			idx := st.pressIdx
-			st.pressed = false
-			st.scrubbing = false
-			st.pressIdx = -1
-			st.bloom.Animate(0, motion.BloomBack)
-			st.glass.Animate(0, motion.BloomBack)
-			st.lift.Animate(1, motion.BarLiftBack)
-			if ev.Kind == ui.PointerRelease {
-				if wasScrub {
-					centerOn(active.Peek(), false)
-					if cfg.onScrubEnd != nil {
-						cfg.onScrubEnd(active.Peek())
-					}
-				} else if idx >= 0 {
-					setActive(idx, true)
-				}
-			} else if wasScrub && cfg.onScrubEnd != nil {
-				cfg.onScrubEnd(active.Peek())
-			}
-			if st.loop != nil {
-				st.loop.Start()
-			}
+			finishPress(ev.Kind == ui.PointerRelease)
 		}
 	})
 
@@ -1490,14 +1533,18 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			}
 		}
 
-		// Edge auto-scroll during pointer scrubbing near track ends.
+		// A stationary drag needs frames only while the edge can scroll
+		// or the geometry is settling. The next pointer move wakes the loop.
+		scrolling := false
 		if st.scrubbing && st.viewW > 0 {
 			n := ui.Untrack(total)
 			lay := layoutFor(n, active.Peek(), st)
 			minS, maxS := lay.minScroll(st.viewW), lay.maxScroll(st.viewW)
 			const edgeZone = float32(44)
-			const edgeSpeed = float32(10)
+			// Match 10 DIP/frame at 60 Hz and cap catch-up after a long pause.
+			edgeSpeed := 600 * float32(min(frame.Delta, 50*time.Millisecond).Seconds())
 			if st.pointerX < edgeZone && st.scrollX.Peek() > minS {
+				scrolling = true
 				factor := (edgeZone - max(float32(0), st.pointerX)) / edgeZone
 				next := max(minS, st.scrollX.Peek()-edgeSpeed*factor)
 				st.scrollX.Jump(next)
@@ -1506,6 +1553,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 					setActive(idx, false)
 				}
 			} else if st.pointerX > st.viewW-edgeZone && st.scrollX.Peek() < maxS {
+				scrolling = true
 				factor := (min(st.viewW, st.pointerX) - (st.viewW - edgeZone)) / edgeZone
 				next := min(maxS, st.scrollX.Peek()+edgeSpeed*factor)
 				st.scrollX.Jump(next)
@@ -1518,7 +1566,9 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 
 		// Keep the settling lens locked to the active thumbnail's live screen X
 		// as the strip scrolls to center after release.
-		if !st.scrubbing && st.glass.Peek() > 0.005 && st.viewW > 0 {
+		f := fx.Peek()
+		visible := f.lens && (st.scrubbing || st.glass.Peek() > 0.005)
+		if visible && !st.scrubbing && st.viewW > 0 {
 			n := ui.Untrack(total)
 			if n > 0 {
 				cur := active.Peek()
@@ -1529,17 +1579,17 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			}
 		}
 
-		res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences())
-		vel := st.lensCX.Velocity()
-		st.stretch, st.lead = st.flex.Step(frame.Now, vel, thumbW, motion.PaginationFlex, c.Preferences().ReduceMotion || !cfg.animated || res.Gain == 0)
-		st.stretch *= res.Gain
-		st.lead *= res.Gain
+		// Jump retains its last velocity. Retire the deformation with the
+		// lens so an invisible, nonzero velocity cannot keep the frame loop alive.
+		st.stretch, st.lead = st.flex.Step(frame.Now, st.lensCX.Velocity(), thumbW, motion.PaginationFlex, !visible)
+		st.stretch *= f.response.Gain
+		st.lead *= f.response.Gain
 
 		track.Repaint()
 		if st.scrubbing || st.glass.Peek() > 0.005 || !st.lift.Settled() {
 			tray.Repaint()
 		}
-		return st.scrubbing || !st.scrollX.Settled() || !st.curGapW.Settled() || !st.prevGapW.Settled() || !st.lensCX.Settled() || !st.bloom.Settled() || !st.glass.Settled() || !st.lift.Settled() || !st.flex.Settled()
+		return scrolling || !st.scrollX.Settled() || !st.curGapW.Settled() || !st.prevGapW.Settled() || !st.lensCX.Settled() || !st.bloom.Settled() || !st.glass.Settled() || !st.lift.Settled() || !st.flex.Settled()
 	})
 
 	// Wake and re-center when external signal changes active or count.
@@ -1589,7 +1639,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		if activeSkin == skinSolid {
 			face.TrayEdge(p, r, corner.Uniform(rad), t)
 		}
-		if st.inTrack && !ui.Untrack(cfg.disabled) {
+		if st.inTrack && fx.Peek().response.Hover >= feedback.Medium {
 			glow.Draw(p, r, rad, r.X+st.trackRect.X+st.hoverX, r.Y+st.trackRect.Y+st.hoverY, 0.42, t.Dark)
 		}
 	})
@@ -1648,7 +1698,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 				it = item(i)
 			}
 			activeMix := lay.itemActiveWeight(i)
-			isHovered := i == st.hoveredIdx && !st.scrubbing
+			isHovered := i == st.hoveredIdx && !st.scrubbing && fx.Peek().response.Hover != feedback.None
 
 			// Compute edge fade factor near left/right boundaries when overflowing
 			// (disabled in Curved mode so thumbnails extend cleanly into the bottom edge).
@@ -1736,11 +1786,12 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		}
 
 		// Lifted clear aspheric lens while scrubbing.
-		b := st.glass.Peek()
-		if !ui.Untrack(cfg.scrubLens) || b <= 0.01 || p.Preferences().HighContrast || p.Preferences().ReduceTransparency {
+		f := fx.Peek()
+		b := st.glass.Peek() * f.response.Gain
+		if !f.lens || b <= 0.01 {
 			return
 		}
-		bloom := st.bloom.Peek()
+		bloom := st.bloom.Peek() * f.response.Gain
 		grow := 2 * m.bloomOver * bloom
 		cm := curveMix.Peek()
 		ls := liveScale()

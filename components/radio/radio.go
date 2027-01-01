@@ -344,11 +344,11 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Group {
 					hoverMix.Animate(target, res.Fade(over, false))
 				}
 			})
-			press := motion.PressScale(row, .92)
+			press := motion.PressFeedback(row, .92, cfg.feedbackSource)
 
 			row.Children(func() {
 				circle := ui.Box().Style(sty.Width(m.ring), sty.Height(m.ring), sty.Shrink(0), sty.Radius(m.ring/2), sty.Align(sty.Center), sty.Justify(sty.Center))
-				circle.Style(sty.Scale(press.Get))
+				circle.Style(sty.Scale(press))
 				if item.Description != "" {
 					circle.Style(sty.Margin(2, 0, 0, 0))
 				}

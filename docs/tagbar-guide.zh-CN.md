@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | `Skin(v)` / `Solid(on)` / `Liquid(on)` / `Lens(on)` / `LiquidWith(mat)` | 设置工具栏（及默认浮层）的玻璃皮肤或自定义材质 | `SkinSolid` |
 | `PopupSkin(v)` / `PopupLiquidWith(mat)` | **独立**指定展开浮层的皮肤或自定义材质 | 继承工具栏皮肤 |
-| `PopupMotion(m)` | 选择浮层打开/关闭动画（`popup.LiquidPreset`、`popup.DropPreset`、`popup.IOSPreset` 或 `popup.CustomMorphMotion`） | `IOSMorph` |
+| `PopupMotion(m)` | 选择浮层打开/关闭动画（`popup.LiquidPreset`、`popup.DropPreset`、`popup.IOSPreset` 或 `popup.CustomMorphMotion`） | `IOSMorph` 配合 `MorphPull`，标签栏收缩并拉出浮层，浮层再回弹覆盖标签栏 |
 | `Surface(mode)` | 设置共享 / 扁平 / 独立玻璃表面模式 | 跟随主题 |
 | `Framed(on)` | 控制收起态工具栏是否绘制自身外框玻璃卡；设为 `false` 可直接嵌入已有玻璃容器，浮层仍保持完整玻璃质感 | `true` |
 | `Tint(color)` / `Accent(color)` | 覆盖选中芯片与图标的强调色 | `theme.Link` |

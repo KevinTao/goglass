@@ -320,15 +320,17 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 	background := func(btn ui.Element, hidden func() bool) *ui.Signal[bool] {
 		hover := ui.NewSignal(false)
 		btn.OnHover(hover.Set)
-		mix := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !hidden()) }, motion.Color)
+		mix := ui.AnimateTo(func() float32 {
+			return motion.Bool(hover.Get() && !hidden() && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
+		}, motion.Color)
 		btn.Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(mix.Get()) }))
 		return hover
 	}
 	arrow := func(label string, icon *ui.SVG, delta int, disabled func() bool) {
 		btn := button().Style(sty.Width(btnW)).Label(label).Disabled(disabled)
 		background(btn, disabled)
-		scale := motion.PressScale(btn, .9)
-		btn.Style(sty.Scale(scale.Get), sty.TextColor(func() sty.Color {
+		scale := motion.PressFeedback(btn, .9, cfg.feedbackSource)
+		btn.Style(sty.Scale(scale), sty.TextColor(func() sty.Color {
 			t := readTheme()
 			if disabled() {
 				return t.MutedText.Alpha(.45)
@@ -359,7 +361,7 @@ func New[V values.IntValue](page *ui.Signal[int], totalPages V, opts ...Option) 
 				hover := background(btn, active)
 				color := ui.AnimateColorTo(func() sty.Color {
 					t := readTheme()
-					if active() || hover.Get() {
+					if active() || hover.Get() && feedback.Read(cfg.feedbackSource).Hover != feedback.None {
 						return t.Foreground
 					}
 					return theme.Solid(t.Foreground, 65)

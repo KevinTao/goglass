@@ -10,6 +10,7 @@ import (
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/input"
 	"github.com/kevintao/goglass/components/progress"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -188,5 +189,53 @@ func TestSurfaceZeroBlurAndSkinChange(t *testing.T) {
 	appearance.Set(theme.Dark().UI())
 	check(false)
 	appearance.Set(zero.UI())
+	check(true)
+}
+
+func TestStandaloneSkinsRespectPreferences(t *testing.T) {
+	var buttons []Button
+	tt := ui.NewTester(func() {
+		for _, opt := range []Option{Solid(true), Liquid(true), Lens(true)} {
+			buttons = append(buttons, New("Save", Secondary, opt))
+		}
+	}, 300, 180)
+	defer tt.Close()
+	for _, prefs := range []ui.Preferences{{}, {HighContrast: true}, {}, {ReduceTransparency: true}, {}} {
+		tt.SetPreferences(prefs)
+		tt.Frame()
+		for i, b := range buttons {
+			if (b.surface.restore == nil) != (prefs.HighContrast || prefs.ReduceTransparency) {
+				t.Errorf("skin %d contrast=%t reduce transparency=%t material=%T", i, prefs.HighContrast, prefs.ReduceTransparency, b.surface.restore)
+			}
+		}
+	}
+}
+
+func TestBuiltInGlassRespectsPressFeedback(t *testing.T) {
+	policy := ui.NewSignal(feedback.Full)
+	var buttons []Button
+	tt := ui.NewTester(func() {
+		for _, opt := range []Option{Liquid(true), Lens(true)} {
+			buttons = append(buttons, New("Action", Primary, opt, Feedback(policy.Get)))
+		}
+	}, 300, 180)
+	defer tt.Close()
+	check := func(want bool) {
+		t.Helper()
+		tt.Frame()
+		for _, b := range buttons {
+			if b.surface.restore == nil || isInteractiveMaterial(b.surface.restore) != want {
+				t.Fatalf("unexpected interaction for %T, want interactive=%t", b.surface.restore, want)
+			}
+		}
+	}
+	check(true)
+	policy.Set(feedback.Off)
+	check(false)
+	policy.Set(feedback.Full)
+	check(true)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	check(false)
+	tt.SetPreferences(ui.Preferences{})
 	check(true)
 }

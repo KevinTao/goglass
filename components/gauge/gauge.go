@@ -1704,6 +1704,11 @@ func drawZones(p *ui.Painter, t theme.Theme, cfg config, g dial,
 func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 	dialBox ui.Rect, dialRadii [4]float32,
 ) {
+	// A flat, opaque cover would paint over the zones and progress arc.
+	if prefs := p.Preferences(); prefs.ReduceTransparency || prefs.HighContrast {
+		p.Border(dialBox, t.Edge, max(t.Hairline, 1/p.Scale()), g.radius)
+		return
+	}
 	if cfg.skin == chart.SkinSolid {
 		// The clear cover sits above the scale. Leave the track lights visible.
 		face.Control(p, dialBox, g.radius, t.Hairline, t.Control.Alpha(0.08), t.Edge,
@@ -1711,7 +1716,7 @@ func drawCover(p *ui.Painter, t theme.Theme, cfg config, g dial, cx, cy float32,
 		return
 	}
 	if glassy(cfg) {
-		if (!cfg.frameless && !cfg.glassDetails) || p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+		if !cfg.frameless && !cfg.glassDetails {
 			// The card already supplies the glass. Do not cover the scale
 			// with an opaque fallback when transparency is disabled.
 			p.Border(dialBox, t.Edge, max(t.Hairline, 1/p.Scale()), g.radius)

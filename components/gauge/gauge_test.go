@@ -413,6 +413,7 @@ func TestGaugeReduceTransparency(t *testing.T) {
 		name string
 		opt  gauge.Option
 	}{
+		{"solid", gauge.Solid(true)},
 		{"liquid", gauge.Liquid(true)},
 		{"lens", gauge.Lens(true)},
 	} {
@@ -431,31 +432,34 @@ func TestGaugeReduceTransparency(t *testing.T) {
 				skin.opt,
 			)
 		}, 420, 420)
-		tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
-		tt.Frame()
+		defer tt.Close()
+		for _, prefs := range []ui.Preferences{{ReduceTransparency: true}, {HighContrast: true}} {
+			tt.SetPreferences(prefs)
+			tt.Frame()
 
-		info, ok := tt.AccessByRole(ui.RoleProgress, "Opaque Dial")
-		if !ok {
-			t.Fatalf("%s: no gauge", skin.name)
-		}
-		r := info.Bounds
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		radius := min(r.W, r.H)/2 - 4
-		bandW := max(7, min(16, radius*0.095))
-		bandOuter := radius - max(9, min(21, radius*0.13))
-		bandInner := bandOuter - bandW
-		bandMid := (bandOuter + bandInner) / 2
-		img := tt.Image()
-		if img == nil {
-			t.Fatalf("%s: no image", skin.name)
-		}
-		// The upper left of the band is green, away from the needle at the top.
-		x := cx + bandMid*float32(math.Cos(225*math.Pi/180))
-		y := cy + bandMid*float32(math.Sin(225*math.Pi/180))
-		red, green, blue, _ := img.At(int(x), int(y)).RGBA()
-		if green < 0x6000 || green <= red || green <= blue {
-			t.Errorf("%s: the zone under the opaque cover at (%.0f, %.0f) reads r=%d g=%d b=%d; want its green",
-				skin.name, x, y, red>>8, green>>8, blue>>8)
+			info, ok := tt.AccessByRole(ui.RoleProgress, "Opaque Dial")
+			if !ok {
+				t.Fatalf("%s: no gauge", skin.name)
+			}
+			r := info.Bounds
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			radius := min(r.W, r.H)/2 - 4
+			bandW := max(7, min(16, radius*0.095))
+			bandOuter := radius - max(9, min(21, radius*0.13))
+			bandInner := bandOuter - bandW
+			bandMid := (bandOuter + bandInner) / 2
+			img := tt.Image()
+			if img == nil {
+				t.Fatalf("%s: no image", skin.name)
+			}
+			// The upper left of the band is green, away from the needle at the top.
+			x := cx + bandMid*float32(math.Cos(225*math.Pi/180))
+			y := cy + bandMid*float32(math.Sin(225*math.Pi/180))
+			red, green, blue, _ := img.At(int(x), int(y)).RGBA()
+			if green < 0x6000 || green <= red || green <= blue {
+				t.Errorf("%s: the zone under the opaque cover at (%.0f, %.0f) reads r=%d g=%d b=%d; want its green",
+					skin.name, x, y, red>>8, green>>8, blue>>8)
+			}
 		}
 	}
 }

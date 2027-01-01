@@ -329,11 +329,11 @@ func New(checked *ui.Signal[bool], opts ...Option) Checkbox {
 			hoverMix.Animate(target, res.Fade(over, false))
 		}
 	})
-	press := motion.PressScale(el, .92)
-	glowAt := glow.Track(el)
+	press := motion.PressFeedback(el, .92, cfg.feedbackSource)
+	glowAt := glow.TrackFeedback(el, cfg.feedbackSource)
 	el.Children(func() {
 		box := ui.Box().Style(sty.Width(m.box), sty.Height(m.box), sty.Shrink(0), sty.Radius(m.radius), sty.Align(sty.Center), sty.Justify(sty.Center))
-		box.Style(sty.Scale(press.Get))
+		box.Style(sty.Scale(press))
 		if cfg.description != nil {
 			box.Style(sty.Dynamic(func() sty.Attr {
 				if cfg.description() != "" {

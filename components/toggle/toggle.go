@@ -459,8 +459,6 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	})
 	glowAt := glow.TrackSample(el)
 	hoverOver := ui.NewSignal(false)
-	dwellReady := ui.NewSignal(false)
-	var dwell motion.Dwell
 	hoverAmt := ui.NewAnimated(0, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 	hoverX := ui.NewAnimated(0, hoverPosSpring)
 	hoverY := ui.NewAnimated(0, hoverPosSpring)
@@ -470,12 +468,10 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		return feedback.Resolve(feedback.Read(sw.cfg.feedbackSource), feedback.Strong, feedback.Strong, !sw.cfg.isDisabled(), c.Preferences())
 	})
 	lastRes := resolvedFeedback.Peek()
-	el.OnHover(func(over bool) {
-		hoverOver.Set(over)
-		if !over {
-			dwell.Clear()
-			dwellReady.Set(false)
-		}
+	el.OnHover(hoverOver.Set)
+	ready := motion.HoverReady(c, func() bool {
+		res := resolvedFeedback.Get()
+		return hoverOver.Get() && !held.Get() && !inFlight.Get() && res.Hover == feedback.Strong && !res.Static
 	})
 	el.OnPointerMove(func(x, y float32) {
 		if !located {
@@ -488,7 +484,6 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		}
 		el.Repaint()
 	})
-	ui.OnCleanup(dwell.Clear)
 	fade := ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	opaque := ui.AnimateTo(func() float32 { return boolFloat(!expanded.Get() && !inFlight.Get()) }, fade)
 	focus := ui.AnimateTo(func() float32 { return boolFloat(el.FocusVisible()) }, ui.Animation{Duration: transition, Ease: ui.EaseOut, NonMotion: true})
@@ -553,7 +548,10 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		switch e.Kind {
 		case ui.PointerPress:
 			s.startX = e.X
-			startFrac = boolFloat(sw.on.Peek())
+			// Catch the displayed thumb, even in the middle of a reversal.
+			startFrac = trackWeight(pos.Peek(), rtl.Peek())
+			pos.Stop()
+			drag.Set(startFrac)
 			dragged = false
 
 			trail = flickTrail{}
@@ -605,17 +603,40 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		}
 
 	})
-	ui.Watch(target, func(v, _ float32) {
-		spring := slideSpring
-		if drag.Peek() >= 0 {
-			spring = motion.Track
+	// The pointer owns placement during a drag. Keep the filtered velocity
+	// for stretch, then launch the settling spring from the displayed point.
+	type thumbTarget struct {
+		x        float32
+		dragging bool
+	}
+	ui.Watch(func() thumbTarget {
+		return thumbTarget{target(), drag.Get() >= 0}
+	}, func(next, prev thumbTarget) {
+		if next.dragging {
+			pos.Animate(next.x, motion.Track)
+			return
 		}
-		pos.Animate(v, spring)
+		anim := slideSpring
+		if prev.dragging {
+			velocity := pos.Velocity()
+			pos.Jump(prev.x)
+			pos.Stop()
+			if velocity*(next.x-prev.x) > 0 {
+				anim.Spring.Velocity = velocity
+			}
+		}
+		pos.Animate(next.x, anim)
 	})
+	display := func() float32 {
+		if drag.Get() >= 0 {
+			return target()
+		}
+		return pos.Get()
+	}
 	var trackMat, knobMat ui.Material
 	ui.Effect(func() {
 		t := readTheme()
-		w := trackWeight(pos.Get(), rtl.Get())
+		w := trackWeight(display(), rtl.Get())
 		trackMat, knobMat = materials(t, sw.cfg, m, tintFor(t), w)
 		el.Repaint()
 	})
@@ -625,7 +646,6 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	type hoverInput struct {
 		res          feedback.Result
 		over         bool
-		eligible     bool
 		ready        bool
 		reduceMotion bool
 	}
@@ -635,8 +655,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		return hoverInput{
 			res:          res,
 			over:         over,
-			eligible:     over && !held.Get() && !inFlight.Get() && res.Hover == feedback.Strong && !res.Static,
-			ready:        dwellReady.Get(),
+			ready:        ready(),
 			reduceMotion: c.Preferences().ReduceMotion,
 		}
 	}, func(in, _ hoverInput) {
@@ -653,7 +672,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		}
 
 		switch {
-		case in.eligible:
+		case in.ready:
 			hoverScale.Animate(1.07, hoverSwellIn)
 		case in.res.Static:
 			hoverScale.Jump(1)
@@ -662,10 +681,15 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 		}
 	})
 	flexStretch := ui.NewAnimated(0, motion.Jelly)
-	// Drive stretch and detect arrival from the knob position.
-	ui.Effect(func() {
-		p := pos.Get()
-		isRTL := rtl.Get()
+	// Only the watch apply callback can end a flight and write signals.
+	type flightSample struct {
+		pos, velocity, gain float32
+		rtl                 bool
+	}
+	ui.Watch(func() flightSample {
+		return flightSample{pos.Get(), pos.Velocity(), resolvedFeedback.Get().Gain, rtl.Get()}
+	}, func(sample, _ flightSample) {
+		p, isRTL := sample.pos, sample.rtl
 		if inFlight.Peek() && !held.Peek() {
 			want := boolFloat(sw.on.Peek())
 			if isRTL {
@@ -676,15 +700,14 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 				expanded.Set(false)
 			}
 		}
-		res := resolvedFeedback.Get()
-		if c.Preferences().ReduceMotion || res.Gain == 0 {
+		if sample.gain == 0 {
 			stopFlight()
 			if flexStretch.Peek() != 0 || flexStretch.Target() != 0 {
 				flexStretch.Jump(0)
 			}
 			return
 		}
-		rawStretch, _ := motion.VelocityDeform(pos.Velocity()*travel, switchDeform)
+		rawStretch, _ := motion.VelocityDeform(sample.velocity*travel, switchDeform)
 		if rawStretch != flexStretch.Target() {
 			flexStretch.Animate(rawStretch, motion.Jelly)
 		}
@@ -692,7 +715,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	// Sample the animations for paint without changing their targets.
 	ui.Effect(func() {
 		readTheme()
-		p := pos.Get()
+		p := display()
 		s.pos = p
 		s.opaque = opaque.Get()
 		s.onMix = trackWeight(p, rtl.Get())
@@ -727,6 +750,7 @@ func (sw *Switch) updateAndPaint(c *ui.Context, readTheme func() theme.Theme, m 
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		s.glow = glowAt()
+		s.glow.Strength *= resolvedFeedback.Peek().Gain
 		sw.draw(p, r, t, m, s, tintFor(t), trackMat, knobMat)
 	})
 }

@@ -391,8 +391,13 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 			})
 
 			vessel.OnHover(hovered.Set)
-			hover := ui.AnimateTo(func() float32 { return motion.Bool(hovered.Get()) }, motion.Color)
-			glowAt := glow.Track(vessel)
+			response := ui.NewMemo(func() feedback.Result {
+				return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Strong, feedback.Strong, true, c.Preferences())
+			})
+			hover := ui.AnimateTo(func() float32 {
+				return motion.Bool(hovered.Get() && response.Get().Hover != feedback.None)
+			}, motion.Color)
+			glowAt := glow.TrackFeedback(vessel, cfg.feedbackSource)
 			drag := ui.NewAnimated(0, sloshDecaySpring)
 			tilt := ui.NewAnimated(0, sloshDecaySpring)
 			var last ui.Point
@@ -433,6 +438,7 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 				level()
 				read()
 				hover.Get()
+				response.Get()
 				drag.Get()
 				tilt.Get()
 				vessel.Repaint()
@@ -441,13 +447,14 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 				t := ui.Untrack(readTheme)
 				_, frac := normalizeFraction(read())
 				displayFrac := level()
-				hoverGlow, dragTilt := hover.Peek(), tilt.Peek()
+				gain := response.Peek().Gain
+				hoverGlow, dragTilt := hover.Peek(), tilt.Peek()*gain
 				pressGlow, glowX, glowY := glowAt()
 				if !held {
 					glowX, glowY = pointer.X, pointer.Y
 				}
 				glowStrength := max(pressGlow, hoverGlow*.32)
-				slosh := math.Abs(float64(displayFrac)-frac) + float64(max(0, drag.Peek())) + float64(hoverGlow)*.08
+				slosh := math.Abs(float64(displayFrac)-frac) + float64(max(0, drag.Peek())*gain) + float64(hoverGlow)*.08
 
 				tint := resolveTint(t, displayFrac, cfg)
 				var fillMat ui.Material
@@ -521,11 +528,11 @@ func New[V ui.FloatValue](value V, opts ...Option) Capsule {
 			// Solid Glass buttons and cards. If a custom material already grows
 			// on press, disable follow's own grow to avoid double-scaling.
 			follow.Apply(c, vessel, vessel, follow.Options{
-				Max:    2.0,
-				Deform: 0.09,
-				NoGrow: isInteractiveMaterial(initialShell),
+				Max:        2.0,
+				Deform:     0.09,
+				NoGrowFunc: func() bool { return isInteractiveMaterial(shellMat) },
 				Gain: func() float32 {
-					return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Strong, feedback.Strong, true, c.Preferences()).Gain
+					return response.Get().Gain
 				},
 			})
 		})
@@ -667,37 +674,42 @@ func drawCapsule(
 		inner := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
 		innerRadii := corner.Capsule(inner.W, inner.H)
 
-		corner.Clip(p, inner, innerRadii, func() {
-			paintFill := func() {
-				if mode == Flat || mode == Glass && (prefs.HighContrast || prefs.ReduceTransparency) {
-					fill := tint.Alpha(.38)
-					if prefs.HighContrast || prefs.ReduceTransparency {
-						fill = p.Theme().Resolve(fill).Over(p.Theme().Background)
-						fill.A = 255
+		flat := mode == Flat || mode == Glass && (prefs.HighContrast || prefs.ReduceTransparency)
+		top, bottom := tint.Alpha(.32), tint.Alpha(.42)
+		if flat {
+			top = tint.Alpha(.38)
+			if prefs.HighContrast || prefs.ReduceTransparency {
+				top = p.Theme().Resolve(top).Over(p.Theme().Background)
+				top.A = 255
+			}
+			bottom = top
+		}
+		light := theme.Mix(t.PrimaryRim, t.Inner, 65).Alpha(min(float32(1), 0.70+0.20*hoverGlow))
+		if level < 1 && p.Accelerated() && (flat || fillMat == nil) {
+			waveFor(inner, level, phase, slosh, dragTilt).draw(p, inner, top, bottom, light)
+		} else {
+			corner.Clip(p, inner, innerRadii, func() {
+				paintFill := func() {
+					if flat {
+						p.Fill(inner, top, 0)
+					} else if fillMat != nil && !prefs.ReduceTransparency {
+						fillMat.PaintMaterial(p, inner, innerRadii)
+					} else {
+						p.FillGradient(inner, ui.LinearGradient{From: top, To: bottom, Angle: 180}, 0)
 					}
-					p.Fill(inner, fill, 0)
+				}
+				if level >= 1 {
+					paintFill()
 					return
 				}
-				if fillMat != nil && !prefs.ReduceTransparency {
-					fillMat.PaintMaterial(p, inner, innerRadii)
-					return
-				}
-				p.FillGradient(inner, ui.LinearGradient{
-					From: tint.Alpha(0.32), To: tint.Alpha(0.42), Angle: 180,
-				}, 0)
-			}
-			if level >= 1 {
-				paintFill()
-				return
-			}
 
-			area, crest := buildWavePaths(inner, level, phase, slosh, dragTilt)
-			p.ClipPath(area, paintFill)
+				area, crest := buildWavePaths(inner, level, phase, slosh, dragTilt)
+				p.ClipPath(area, paintFill)
 
-			// The wave carries its own one-device-pixel highlight.
-			light := theme.Mix(t.PrimaryRim, t.Inner, 65).Alpha(min(float32(1), 0.70+0.20*hoverGlow))
-			p.StrokePath(crest, 1/p.Scale(), light)
-		})
+				// The wave carries its own one-device-pixel highlight.
+				p.StrokePath(crest, 1/p.Scale(), light)
+			})
+		}
 	}
 
 	// Pointer-following radial glass glow on hover and press.
@@ -715,12 +727,7 @@ func drawCapsule(
 
 func buildWavePaths(r ui.Rect, level, phase, slosh, dragTilt float64) (area, crest *ui.Path) {
 	const steps = 32
-	// Reduce the amplitude near the ends so the surface settles into the
-	// rounded caps. A level change or drag briefly increases the wave's amplitude.
-	taper := min(1, min(level, 1-level)/0.12)
-	amp := float64(min(r.W*0.075, r.H*0.05)) * taper * (1 + min(slosh*3.2, 0.95))
-	tiltAmp := float64(r.W) * 0.14 * dragTilt * taper
-	baseY := float64(r.Y) + float64(r.H)*(1-level)
+	w := waveFor(r, level, phase, slosh, dragTilt)
 	x0 := r.X - 2
 	span := r.W + 4
 	bottom := r.Y + r.H + 2
@@ -729,9 +736,9 @@ func buildWavePaths(r ui.Rect, level, phase, slosh, dragTilt float64) (area, cre
 	crest = (&ui.Path{}).Join(ui.RoundJoin)
 	for i := 0; i <= steps; i++ {
 		u := float64(i) / steps
-		theta := u*math.Pi*1.45 + phase
+		theta := u * math.Pi * 1.45
 		x := x0 + float32(u)*span
-		y := float32(baseY + amp*(math.Sin(theta)+0.18*math.Sin(theta*1.75+0.8)) + (u-0.5)*tiltAmp)
+		y := float32(float64(r.Y) + w.base + w.amplitude*(math.Sin(theta+w.phase)+0.18*math.Sin(theta*1.75+w.harmonic)) + (u-0.5)*w.tilt)
 		if i == 0 {
 			area.MoveTo(x, y)
 			crest.MoveTo(x, y)

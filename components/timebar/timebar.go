@@ -199,7 +199,9 @@ const (
 )
 
 // Surface selects automatic inheritance, a flat fill, or the configured
-// glass skin. A reactive mode updates the existing component in place.
+// glass skin. Auto keeps glass on the active mark, today and the pointer
+// wave on dense rails. SurfaceGlass gives every mark its own glass sampling.
+// A reactive mode updates the existing component in place.
 func Surface[V theme.SurfaceValue](mode V) Option {
 	read := values.Surface(mode)
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
@@ -265,9 +267,9 @@ func Solid[V ui.BoolValue](solid V) Option {
 	})
 }
 
-// Liquid draws the marks with mygo's glass plugin: each is a capsule of clear
+// Liquid draws the marks with mygo's glass plugin: highlights use clear
 // glass, tinted in the day's ink, so that what is behind the rail reads
-// through it. Lengths, the days and accessibility are unchanged. Supports
+// through it. See Surface for dense rails. Lengths and days are unchanged. Supports
 // reactive ui.BoolValue.
 func Liquid[V ui.BoolValue](liquid V) Option {
 	read := values.Bool(liquid)
@@ -279,7 +281,7 @@ func Liquid[V ui.BoolValue](liquid V) Option {
 
 // Lens draws the marks with goglass's own Liquid Glass, the reference
 // implementation's optics, tinted in the day's ink: a tiny lens on the page
-// rather than a line of it. Supports reactive ui.BoolValue.
+// rather than a line of it. See Surface for dense rails. Supports reactive ui.BoolValue.
 func Lens[V ui.BoolValue](lens V) Option {
 	read := values.Bool(lens)
 	return optionFunc(func(cfg *config) {
@@ -579,6 +581,9 @@ func options(size Size, opts []Option) config {
 }
 
 func (b *TimeBar) mount(c *ui.Context) {
+	if b.cfg.policy.Mode == nil {
+		b.cfg.policy.Mode = theme.SurfaceDefault(ui.Untrack(c.Theme))
+	}
 	b.readTheme = b.cfg.policy.Track(c, face.InlineSurface, b.cfg.skin == skinCustom)
 	el := ui.Box()
 	b.Element = el
@@ -715,6 +720,9 @@ func (b *TimeBar) listen(c *ui.Context) *ui.FrameLoop {
 	bounds := el.Size()
 	ui.Effect(func() {
 		bounds.Get()
+		if b.cfg.policy.Mode != nil {
+			b.cfg.policy.Mode() // Auto and Glass can share a skin but differ in tick sampling.
+		}
 		b.cfg.resolveSkin()
 		b.readTheme()
 		c.Preferences()
@@ -1224,6 +1232,9 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 		radius: min(float32(14), m.thickness/2),
 		skin:   ui.Untrack(b.cfg.resolveSkin), tickFace: b.cfg.face.Tick, dock: b.cfg.dock,
 	}
+	if b.cfg.policy.Mode != nil {
+		frame.surface = ui.Untrack(b.cfg.policy.Mode)
+	}
 	if d := s.discrete; d != nil {
 		frame.styles = d.styles
 	}
@@ -1325,6 +1336,7 @@ type frame struct {
 	today    int
 	radius   float32
 	skin     skin
+	surface  theme.SurfaceMode
 	tickFace func(sty.Color) ui.Material
 	dock     Dock
 }
@@ -1396,7 +1408,7 @@ func (f frame) draw(p *ui.Painter, r ui.Rect) {
 			// Today's own mark, in the progress color rather than the day's ink.
 			color = todayInk
 		}
-		f.mark(p, f.box(r, at, length, width, p.Scale()), color)
+		f.mark(p, f.box(r, at, length, width, p.Scale()), color, f.markSkin(w, tick.day == f.today))
 		if local.Marker {
 			diameter := min(f.marks.MinGap-1, max(width, 3), f.m.thickness)
 			tip := f.box(r, at, min(length+diameter, f.m.thickness), diameter, p.Scale())
@@ -1507,14 +1519,24 @@ func (f frame) box(r ui.Rect, at, length, width, scale float32) ui.Rect {
 	return ui.Rect{X: start(r.X), Y: y, W: width, H: length}
 }
 
-// mark paints one tick in the face the bar wears.
-func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color) {
+// A rail with more marks than the full pointer wave would otherwise
+// interrupt the render pass for every hairline. Ordinary marks keep the
+// same ink, geometry and glint. Custom materials own all their marks.
+func (f frame) markSkin(weight float32, today bool) skin {
+	if f.surface == theme.SurfaceAuto && (f.skin == skinLens || f.skin == skinLiquid) &&
+		len(f.ticks) > 2*waveSpan+1 && !today && weight <= 0 {
+		return skinSolid
+	}
+	return f.skin
+}
+
+func (f frame) mark(p *ui.Painter, box ui.Rect, color sty.Color, sk skin) {
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
 	radius := min(box.W, box.H) / 2
 	radii := [4]float32{radius, radius, radius, radius}
-	switch f.skin {
+	switch sk {
 	case skinLiquid:
 		face.Liquid{Style: glass.Clear, Tint: color}.
 			PaintMaterial(p, box, radii)

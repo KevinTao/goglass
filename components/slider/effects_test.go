@@ -95,3 +95,62 @@ func TestKnobTracksTheValue(t *testing.T) {
 		})
 	}
 }
+
+func TestSliderDwellAndDirectDrag(t *testing.T) {
+	v := ui.NewSignal(0.5)
+	var s Slider
+	tt := ui.NewTester(func() { s = New(v, 0, 1) }, 300, 64)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	pt := s.Bounds().Center()
+	tt.MoveTo(pt)
+	tt.Frame()
+	if s.st.hoverSX != 1 || s.st.hoverSY != 1 {
+		t.Errorf("thumb expanded on entry: %v %v", s.st.hoverSX, s.st.hoverSY)
+	}
+	tt.Advance(150 * time.Millisecond)
+	if s.st.hoverSX <= 1 || s.st.hoverSY <= 1 {
+		t.Error("missing sustained hover feedback")
+	}
+	v.Set(.1)
+	tt.Advance(time.Second)
+	if s.st.hoverSX != 1 || s.st.hoverSY != 1 {
+		t.Error("hover followed the thumb away from a stationary pointer")
+	}
+	v.Set(.5)
+	tt.Advance(time.Second)
+	tt.Press(pt, 0)
+	pt.X += 65
+	tt.MoveTo(pt)
+	if got, want := s.st.frac, float32(v.Peek()); got != want {
+		t.Errorf("drag trails the input: got %v, want %v", got, want)
+	}
+	tt.Release(pt)
+	tt.Advance(time.Second)
+	if s.st.stretch != 0 || s.st.lead != 0 {
+		t.Error("drag deformation did not settle")
+	}
+}
+
+func TestSliderDirectDragRTL(t *testing.T) {
+	v := ui.NewSignal(.5)
+	var s Slider
+	tt := ui.NewTester(func() { s = New(v, 0, 1) }, 300, 64)
+	defer tt.Close()
+	tt.SetDirection(ui.RightToLeft)
+	tt.Advance(time.Second)
+	pt := s.Bounds().Center()
+	tt.Press(pt, 0)
+	for _, delta := range []float32{65, -125, 40} {
+		pt.X += delta
+		tt.MoveTo(pt)
+		if got, want := s.st.frac, fraction(v.Peek(), 0, 1, true); got != want {
+			t.Errorf("RTL drag trails input: got %v, want %v", got, want)
+		}
+	}
+	tt.Release(pt)
+	tt.Advance(time.Second)
+	if s.st.frac != fraction(v.Peek(), 0, 1, true) || s.st.stretch != 0 || s.st.lead != 0 {
+		t.Error("RTL release did not settle at the input")
+	}
+}

@@ -62,7 +62,7 @@ var (
 // Apply installs one gesture and one reactive pose on the target. The
 // distance is measured in window space, independent of the target's motion.
 func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
-	if !target.Valid() || !pressed.Valid() || o.NoFollow && o.NoGrow && o.NoGrowFunc == nil && o.OffsetY == nil && o.Scale == nil {
+	if !target.Valid() || !pressed.Valid() || o.NoFollow && o.NoGrow && o.NoGrowFunc == nil && o.OffsetY == nil && o.Scale == nil && o.ScaleX == nil && o.ScaleY == nil {
 		return
 	}
 	xAnim := ui.NewAnimated(0, trackSpring)
@@ -131,10 +131,10 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 		grow *= gain
 		offset, scale, scaleX, scaleY := float32(0), float32(1), float32(1), float32(1)
 		if o.OffsetY != nil {
-			offset = o.OffsetY()
+			offset = o.OffsetY() * gain
 		}
 		if o.Scale != nil {
-			scale = o.Scale()
+			scale = 1 + (o.Scale()-1)*gain
 		}
 		if o.ScaleX != nil {
 			scaleX = o.ScaleX()
@@ -150,8 +150,8 @@ func Apply(c *ui.Context, target, pressed ui.Element, o Options) {
 			return sty.Attr{}
 		}
 		limit, deform, _ := parameters(o, max(b.W, b.H))
-		ox := strain(x, xAnim.Velocity(), limit, deform)
-		oy := strain(y, yAnim.Velocity(), limit, deform)
+		ox := strain(x, xAnim.Velocity()*gain, limit, deform)
+		oy := strain(y, yAnim.Velocity()*gain, limit, deform)
 		sx := (1 + ox) / float32(math.Sqrt(float64(1+oy)))
 		sy := (1 + oy) / float32(math.Sqrt(float64(1+ox)))
 

@@ -658,7 +658,7 @@ func New(first, second Item, opts ...Option) GlassPair {
 				})
 			}
 
-			s.glowSample = glow.Track(btn)
+			s.glowSample = glow.TrackFeedback(btn, cfg.feedbackSource)
 			s.btn = btn
 			btn.Draw(func(p *ui.Painter, box ui.Rect) {
 				if s.replacePaint != nil {

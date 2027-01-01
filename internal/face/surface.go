@@ -18,14 +18,17 @@ func GlassAncestor(c *ui.Context) func() bool {
 	return read
 }
 
-// FlatSurface leaves standalone built-in skins on their native accessibility
-// path. Custom materials need an explicit guard even outside a themed scope.
+// FlatSurface tracks accessibility even for a standalone built-in skin.
+// The native material may still sample its backdrop under HighContrast.
 func FlatSurface(c *ui.Context, mode func() theme.SurfaceMode, ancestor func() bool, custom bool) func() bool {
 	if mode == nil {
 		mode = theme.SurfaceDefault(ui.Untrack(c.Theme))
 	}
 	if mode == nil && ancestor == nil && !custom {
-		return nil
+		return func() bool {
+			prefs := c.Preferences()
+			return prefs.ReduceTransparency || prefs.HighContrast
+		}
 	}
 	return ui.NewMemo(func() bool {
 		prefs := c.Preferences()

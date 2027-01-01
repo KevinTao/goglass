@@ -119,3 +119,67 @@ func TestHoverUnhoverDuringScrollHasNoReactiveCycle(t *testing.T) {
 		tt.Advance(200 * time.Millisecond)
 	}
 }
+
+func TestHoverSwellNeedsContinuousDwell(t *testing.T) {
+	policy := ui.NewSignal(feedback.Full)
+	var btn button.Button
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Padding(16)).Children(func() {
+			btn = button.New("Preview", button.Primary, button.Feedback(policy.Get))
+		})
+	}, 200, 100)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	rest := btn.Bounds()
+	tt.MoveTo(rest.Center())
+	tt.Frame()
+	if btn.Bounds() != rest {
+		t.Errorf("quick fly-over changed bounds %v -> %v", rest, btn.Bounds())
+	}
+	tt.MoveTo(ui.Point{})
+	tt.Advance(90 * time.Millisecond)
+	if btn.Bounds() != rest {
+		t.Error("stale dwell after leaving button")
+	}
+	tt.MoveTo(rest.Center())
+	policy.Set(feedback.Off)
+	tt.Advance(100 * time.Millisecond)
+	if btn.Bounds() != rest {
+		t.Error("disabled feedback still expanded button")
+	}
+	policy.Set(feedback.Full)
+	tt.Advance(150 * time.Millisecond)
+	if btn.Bounds().W <= rest.W {
+		t.Error("sustained hover did not expand button")
+	}
+}
+
+func TestFeedbackOffKeepsPressGeometry(t *testing.T) {
+	policy := ui.NewSignal(feedback.Off)
+	var btn button.Button
+	var clicks int
+	tt := ui.NewTester(func() {
+		ui.Row().Style(sty.Padding(16)).Children(func() {
+			btn = button.New("Save", button.Primary, button.PressScale(.92),
+				button.Feedback(policy.Get), button.OnClick(func() { clicks++ }))
+		})
+	}, 200, 100)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	rest := btn.Bounds()
+	pt := rest.Center()
+	tt.Press(pt, 0)
+	tt.Advance(250 * time.Millisecond)
+	if btn.Bounds() != rest {
+		t.Errorf("feedback off moved button %v -> %v", rest, btn.Bounds())
+	}
+	policy.Set(feedback.Full)
+	tt.Advance(300 * time.Millisecond)
+	if btn.Bounds().W >= rest.W {
+		t.Error("restoring feedback while held did not restore press scale")
+	}
+	tt.Release(pt)
+	if clicks != 1 {
+		t.Fatalf("got %d clicks, want 1", clicks)
+	}
+}

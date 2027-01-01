@@ -21,7 +21,7 @@ import (
 
 // FlatFill resolves the fill of a pane drawn without backdrop blur.
 func FlatFill(c *ui.Context, fill sty.Color) sty.Color {
-	if !c.Preferences().ReduceTransparency {
+	if prefs := c.Preferences(); !prefs.ReduceTransparency && !prefs.HighContrast {
 		return fill
 	}
 	background := c.Theme().Background
@@ -103,12 +103,13 @@ type pane struct {
 }
 
 func (m pane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
-	if m.blur.Radius > 0 {
-		m.blur.PaintMaterial(p, r, radii)
-	} else if p.Preferences().ReduceTransparency || p.Preferences().HighContrast {
+	prefs := p.Preferences()
+	if prefs.ReduceTransparency || prefs.HighContrast {
 		bg := p.Theme().Background
 		bg.A = 255
 		m.fill = m.fill.Over(bg)
+	} else if m.blur.Radius > 0 {
+		m.blur.PaintMaterial(p, r, radii)
 	}
 	p.FillRadii(r, radii, m.fill)
 }
@@ -119,17 +120,7 @@ type themedPane struct {
 
 func (m themedPane) PaintMaterial(p *ui.Painter, r ui.Rect, radii [4]float32) {
 	blur, fill := m.spec(theme.FromUI(p.Theme()))
-	if blur > 0 {
-		glass.Blur{Radius: blur}.PaintMaterial(p, r, radii)
-		p.FillRadii(r, radii, fill)
-		return
-	}
-	if p.Preferences().ReduceTransparency {
-		bg := p.Theme().Background
-		bg.A = 255
-		fill = fill.Over(bg)
-	}
-	p.FillRadii(r, radii, fill)
+	pane{blur: glass.Blur{Radius: blur}, fill: fill}.PaintMaterial(p, r, radii)
 }
 
 // FocusInsetFrom paints the keyboard focus ring inside a clipped control using

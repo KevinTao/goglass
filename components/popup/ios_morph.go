@@ -15,6 +15,24 @@ import (
 // popup separates from the trigger as usual.
 func IOSMorph() Option { return optionFunc(func(cfg *config) { cfg.mode = iosMode }) }
 
+// MorphPull draws a panel out of the edge of its shrinking trigger, then
+// springs back over it. Use with IOSMorph for wide anchors such as a tag bar.
+// Pass the full-size child that paints the trigger. Its parent stays fixed
+// so the attached panel measures against the resting width.
+func MorphPull(face ui.Element) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.pullFace = face
+		cfg.morphStyle.Pull = face.Valid()
+	})
+}
+
+func (cfg config) iosFace(trigger ui.Element) ui.Element {
+	if cfg.morphStyle.Pull {
+		return cfg.pullFace
+	}
+	return trigger
+}
+
 // MorphContraction sets the fraction of the narrower cross-axis span
 // lost at the tightest part of IOSMorph (0..0.8, default 0.366).
 func MorphContraction(fraction float32) Option {
@@ -87,25 +105,51 @@ func applyIOS(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Elem
 
 	// Keep the real trigger mounted for layout, focus and reversal.
 	// Flow its pixels with the morphing glass as it dissolves into the drop.
-	trigger.Style(sty.Opacity(frame.Source), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
-	canvas.Style(sty.Opacity(frame.SurfaceOpacity(anchor.SurfaceTint)))
+	face := cfg.iosFace(trigger)
+	face.Style(sty.Opacity(frame.Source), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
+	opacity := frame.SurfaceOpacity(anchor.SurfaceTint)
+	if cfg.morphStyle.Pull && !t.FlatSurface && !c.Preferences().ReduceTransparency {
+		// The shader fades just the upper lobe over the live trigger.
+		// Give the emerging body its own coverage as soon as it clears the bar.
+		opacity = min(1, 6*frame.Growth)
+	}
+	canvas.Style(sty.Opacity(opacity))
 	if frame.Source > 0 && frame.Source < 1 {
 		fade := 1 - frame.Source
-		trigger.Blur(3 * fade)
+		face.Blur(3 * fade)
 		r, clipRadius := frame.TriggerClip()
-		if a := anchorBounds(); a.W > 0 && a.H > 0 && r.W > 0 && r.H > 0 {
-			scale := 1 + .14*fade
-			dx := (frame.Bounds.X + frame.Bounds.W/2 - (a.X + a.W/2)) * .35 * fade
-			dy := (frame.Bounds.Y + frame.Bounds.H/2 - (a.Y + a.H/2)) * .35 * fade
-			cx, cy := a.X+a.W/2+dx, a.Y+a.H/2+dy
-			left := (r.X-cx)/scale + a.W/2
-			top := (r.Y-cy)/scale + a.H/2
-			right := a.W - ((r.X+r.W-cx)/scale + a.W/2)
-			bottom := a.H - ((r.Y+r.H-cy)/scale + a.H/2)
-			trigger.Style(
-				sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(dx, dy),
-				sty.ClipInset(sty.Inset{Top: top, Right: right, Bottom: bottom, Left: left, Radius: clipRadius / scale}),
-			)
+		a := anchorBounds()
+		if cfg.morphStyle.Pull && a.W > 0 && a.H > 0 {
+			// Carry the entire label with the shrinking lobe, without cropping it.
+			bar := frame.Tail
+			face.Style(sty.ScaleX(bar.W/a.W), sty.ScaleY(bar.H/a.H),
+				sty.Translate(bar.X-a.X+(bar.W-a.W)/2, bar.Y-a.Y+(bar.H-a.H)/2))
+		} else if a.W > 0 && a.H > 0 && r.W > 0 && r.H > 0 {
+			if face == trigger {
+				// Never translate or scale the anchor element itself: ui.AttachTo
+				// reads shownBox(trigger), so moving the anchor feeds back into
+				// panel placement and causes vertical flicker near window edges.
+				left := r.X - a.X
+				top := r.Y - a.Y
+				right := (a.X + a.W) - (r.X + r.W)
+				bottom := (a.Y + a.H) - (r.Y + r.H)
+				face.Style(
+					sty.ClipInset(sty.Inset{Top: top, Right: right, Bottom: bottom, Left: left, Radius: clipRadius}),
+				)
+			} else {
+				scale := 1 + .14*fade
+				dx := (frame.Bounds.X + frame.Bounds.W/2 - (a.X + a.W/2)) * .35 * fade
+				dy := (frame.Bounds.Y + frame.Bounds.H/2 - (a.Y + a.H/2)) * .35 * fade
+				cx, cy := a.X+a.W/2+dx, a.Y+a.H/2+dy
+				left := (r.X-cx)/scale + a.W/2
+				top := (r.Y-cy)/scale + a.H/2
+				right := a.W - ((r.X+r.W-cx)/scale + a.W/2)
+				bottom := a.H - ((r.Y+r.H-cy)/scale + a.H/2)
+				face.Style(
+					sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(dx, dy),
+					sty.ClipInset(sty.Inset{Top: top, Right: right, Bottom: bottom, Left: left, Radius: clipRadius / scale}),
+				)
+			}
 		}
 	}
 	inert := !open || frame.Content < .95
@@ -113,12 +157,21 @@ func applyIOS(c *ui.Context, t theme.Theme, anchor Anchor, canvas, panel ui.Elem
 	if target := panel.LayoutBounds(); target.W > 0 && target.H > 0 {
 		r := frame.Bounds
 		scale := 1 + .5*(1-frame.Content)
+		if cfg.morphStyle.Pull {
+			// Keep the content inside the growing body, clear of the neck.
+			r = frame.Body
+			panel.Style(sty.Origin(.5, .5))
+			scale = max(.01, min(r.W/target.W, r.H/target.H))
+		}
 		x, y := (target.W-r.W/scale)/2, (target.H-r.H/scale)/2
-		panel.Style(sty.ClipInset(sty.Inset{Top: y, Right: x, Bottom: y, Left: x, Radius: frame.Radius / scale}), sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(r.X-target.X+(r.W-target.W)/2, r.Y-target.Y+(r.H-target.H)/2)).
+		clip := sty.Inset{Top: y, Right: x, Bottom: y, Left: x, Radius: frame.Radius / scale}
+		if !clip.IsSet() {
+			clip.Percent = true // explicitly clear the last animated inset
+		}
+		panel.Style(sty.ClipInset(clip), sty.ScaleX(scale), sty.ScaleY(scale), sty.Translate(r.X-target.X+(r.W-target.W)/2, r.Y-target.Y+(r.H-target.H)/2)).
 			Blur(5 * (1 - frame.Content))
 	} else if frame.Content < 1 {
 		panel.Style(sty.Opacity(0))
-
 	}
 	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 		// Read the final layout again so scroll, resize and content

@@ -1003,9 +1003,11 @@ func drawNodeCapsule(
 	hover := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	box.OnHover(hover.Set).OnPress(pressed.Set)
-	hoverAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && clickable && !nd.isDisabled()) }, motion.Color)
+	hoverAmt := ui.AnimateTo(func() float32 {
+		return motion.Bool(hover.Get() && clickable && !nd.isDisabled() && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
+	}, motion.Color)
 	ui.Effect(func() { readTheme(); cfg.resolveSkin(); isSelected(); hoverAmt.Get(); box.Repaint() })
-	track := glow.Track(box)
+	track := glow.TrackFeedback(box, cfg.feedbackSource)
 	box.Style(sty.ZIndex(func() int {
 		if pressed.Get() {
 			return 2
@@ -1271,9 +1273,11 @@ func drawCollapseCapsule(
 	hover := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	btn.OnHover(hover.Set).OnPress(pressed.Set)
-	hoverAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+	hoverAmt := ui.AnimateTo(func() float32 {
+		return motion.Bool(hover.Get() && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
+	}, motion.Color)
 	ui.Effect(func() { readTheme(); cfg.resolveSkin(); hoverAmt.Get(); btn.Repaint() })
-	track := glow.Track(btn)
+	track := glow.TrackFeedback(btn, cfg.feedbackSource)
 	btn.Style(sty.ZIndex(func() int {
 		if pressed.Get() {
 			return 2
@@ -1329,7 +1333,9 @@ func drawCollapseCapsule(
 		}), sty.SingleLine(true))
 	})
 
-	follow.Apply(c, btn, btn, follow.Options{})
+	follow.Apply(c, btn, btn, follow.Options{Gain: func() float32 {
+		return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences()).Gain
+	}})
 
 	btn.OnClick(func() {
 		if cfg.onExpand != nil {

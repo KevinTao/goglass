@@ -545,15 +545,13 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	})
 	glowAt := glow.TrackSample(el)
 	hoverOver := ui.NewSignal(false)
-	dwellReady := ui.NewSignal(false)
-	var dwell motion.Dwell
 	hoverAmt := ui.NewAnimated(0, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 	hoverX := ui.NewAnimated(0, hoverPosSpring)
 	hoverY := ui.NewAnimated(0, hoverPosSpring)
 	hoverSX := ui.NewAnimated(1, hoverSwellIn)
 	hoverSY := ui.NewAnimated(1, hoverSwellIn)
 	located := false
-	wasNear := false
+	near := ui.NewSignal(false)
 	resolvedFeedback := ui.NewMemo(func() feedback.Result {
 		return feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Strong, feedback.Strong, !b.cfg.isDisabled(), c.Preferences())
 	})
@@ -568,7 +566,21 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		return 1
 	}))
 	target := func() float32 { return fraction(b.value.Get(), b.lo, b.hi, c.Direction() == ui.RightToLeft) }
+	// During direct manipulation only deformation needs the filtered velocity.
+	// On release retire the filter at the actual value, with no trailing slide.
 	frac := ui.NewAnimated(ui.Untrack(target), settleSpring)
+	display := func() float32 {
+		if held.Get() {
+			return target()
+		}
+		return frac.Get()
+	}
+	ui.Watch(held.Get, func(down, wasDown bool) {
+		if !down && wasDown {
+			frac.Jump(target())
+			frac.Stop()
+		}
+	})
 	ui.Watch(target, func(v, _ float32) {
 		spring := settleSpring
 		if held.Peek() {
@@ -587,14 +599,8 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		return color
 	}, fade)
 	size := el.Size()
-	el.OnHover(func(over bool) {
-		hoverOver.Set(over)
-		if !over {
-			wasNear = false
-			dwell.Clear()
-			dwellReady.Set(false)
-		}
-	})
+	pointer := ui.NewSignal(ui.Point{})
+	el.OnHover(hoverOver.Set)
 	el.OnPointerMove(func(x, y float32) {
 		if !located {
 			hoverX.Jump(x)
@@ -604,22 +610,28 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 			hoverX.Animate(x, hoverPosSpring)
 			hoverY.Animate(y, hoverPosSpring)
 		}
-		sz := size.Peek()
-		trackW := max(sz.Width-2*m.pad, 0)
-		cx := m.pad + trackW*clamp(frac.Peek(), 0, 1)
-		rest := ui.Rect{X: cx - m.knobW/2, Y: sz.Height/2 - m.knobH/2, W: m.knobW, H: m.knobH}
-		wasNear = nearThumb(x, y, rest, wasNear)
-		res := resolvedFeedback.Peek()
-		over := hoverOver.Peek()
-		eligible := over && wasNear && !held.Peek() && res.Hover == feedback.Strong && !res.Static
-		dwell.Clear()
-		dwellReady.Set(eligible)
+		pointer.Set(ui.Point{X: x, Y: y})
 		el.Repaint()
 	})
-	ui.OnCleanup(dwell.Clear)
+	// A keyboard or programmatic update can move the thumb away from a
+	// stationary pointer. Test proximity against the same center we paint.
+	centerX := func() float32 {
+		return m.pad + max(size.Get().Width-2*m.pad, 0)*clamp(display(), 0, 1)
+	}
+	ui.Watch(func() bool {
+		if !hoverOver.Get() || held.Get() {
+			return false
+		}
+		pt := pointer.Get()
+		rest := ui.Rect{X: centerX() - m.knobW/2, Y: size.Get().Height/2 - m.knobH/2, W: m.knobW, H: m.knobH}
+		return nearThumb(pt.X, pt.Y, rest, near.Peek())
+	}, func(v, _ bool) { near.Set(v) })
+	ready := motion.HoverReady(c, func() bool {
+		res := resolvedFeedback.Get()
+		return hoverOver.Get() && near.Get() && !held.Get() && res.Hover == feedback.Strong && !res.Static
+	})
 	// Effect 1: drive hover/swell animation targets from input signals only.
 	ui.Effect(func() {
-		isHeld := held.Get()
 		over := hoverOver.Get()
 		res := resolvedFeedback.Get()
 		if over {
@@ -627,7 +639,6 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		}
 		switch {
 		case res.Hover == feedback.None || c.Preferences().ReduceMotion:
-			dwell.Clear()
 			hoverAmt.Jump(0)
 		case over:
 			if res.Static {
@@ -642,12 +653,8 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 				hoverAmt.Animate(0, lastRes.Fade(false, false))
 			}
 		}
-		if isHeld {
-			dwell.Clear()
-		}
-		ready := dwellReady.Get() && over && !isHeld && res.Hover == feedback.Strong && !res.Static
 		switch {
-		case ready:
+		case ready():
 			hoverSX.Animate(1.06, hoverSwellIn)
 			hoverSY.Animate(1.08, hoverSwellIn)
 		case res.Static:
@@ -704,7 +711,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		s.hoverX, s.hoverY = hoverX.Get(), hoverY.Get()
 		s.hoverSX, s.hoverSY = hoverSX.Get(), hoverSY.Get()
 		s.held = isHeld
-		s.frac, s.opaque, s.fill = frac.Get(), opaque.Get(), ink.Get()
+		s.frac, s.opaque, s.fill = display(), opaque.Get(), ink.Get()
 		s.bloom, s.focus = bloom.Get(), focus.Get()
 		if c.Preferences().ReduceMotion || res.Gain == 0 {
 			s.opaque = 1
@@ -719,10 +726,9 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 		tip := ui.AnimateTo(func() float32 { return boolFloat((held.Get() || el.FocusVisible()) && !b.cfg.isDisabled()) }, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true})
 		el.Children(func() {
 			ui.Show(func() bool { return tip.Get() > .01 }, func() {
-				cx := func() float32 { return m.pad + max(size.Get().Width-2*m.pad, 0)*clamp(frac.Get(), 0, 1) }
 				text := func() string { return formatValue(b.value.Get(), b.cfg.format) }
 
-				ui.Box().Style(sty.Position(sty.Absolute), sty.Left(cx), sty.Top(-26), sty.TranslatePercent(-50, 0), sty.Padding(2, 7), sty.Radius(6), sty.Dynamic(func() sty.Attr {
+				ui.Box().Style(sty.Position(sty.Absolute), sty.Left(centerX), sty.Top(-26), sty.TranslatePercent(-50, 0), sty.Padding(2, 7), sty.Radius(6), sty.Dynamic(func() sty.Attr {
 					t := readTheme()
 					edge := t.PopoverEdge
 					if b.cfg.resolveSkin() == skinSolid {
@@ -744,6 +750,7 @@ func (b *Slider) paint(c *ui.Context, readTheme func() theme.Theme, m metrics, s
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Untrack(readTheme)
 		s.glow = glowAt()
+		s.glow.Strength *= resolvedFeedback.Peek().Gain
 		b.draw(p, r, t, m, s, fromRight, tintFor(t), track, fill, knob)
 	})
 }

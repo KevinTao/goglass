@@ -374,6 +374,7 @@ type config struct {
 	policy         face.SurfacePolicy
 	mode           animation
 	morphStyle     morph.Style
+	pullFace       ui.Element
 	morphBlur      float32
 	customMotion   CustomMotion
 	title          string
@@ -882,7 +883,7 @@ func newTimedPopup(c *ui.Context, anchor Anchor, open *ui.Signal[bool], content 
 				if cfg.mode == iosMode && anchor.Element.Valid() {
 					// A zero Inset is an unset style attribute and leaves the last
 					// animated clip in place. Zero percent explicitly spans the anchor.
-					anchor.Element.Style(sty.Opacity(1), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
+					cfg.iosFace(anchor.Element).Style(sty.Opacity(1), sty.ScaleX(1), sty.ScaleY(1), sty.Translate(0, 0), sty.ClipInset(sty.Inset{Percent: true})).Blur(0)
 				}
 			})
 			type timedInputs struct {

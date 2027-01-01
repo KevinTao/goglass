@@ -226,3 +226,43 @@ func TestDropFilament(t *testing.T) {
 		}
 	}
 }
+
+func TestPullReboundsOverAnchor(t *testing.T) {
+	style := DefaultStyle()
+	style.Pull = true
+	for _, width := range []float32{160, 334, 804, 1800} {
+		for _, dir := range []Direction{Down, Up} {
+			a := ui.Rect{X: 14, Y: 14, W: width, H: 52}
+			b := ui.Rect{X: 14, Y: 14, W: width, H: 230}
+			from, to := Endpoint{dir.world(a), 20}, Endpoint{dir.world(b), 21}
+			resolve := func(p float32) Frame { return style.Resolve(from, to, dir, p, false) }
+
+			mid := resolve(.3)
+			bar, body := dir.local(mid.Tail), dir.local(mid.Body)
+			if bar.W >= a.W || bar.H >= a.H || body.Y <= a.Y+a.H/2 || body.Y+body.H <= a.Y+a.H {
+				t.Fatalf("expected a shrinking bar feeding the drop: %+v", mid)
+			}
+			if peak := dir.local(resolve(.66).Body); peak.Y >= a.Y || peak.W <= b.W {
+				t.Fatalf("missing rebound: %+v", peak)
+			}
+			checkRect(t, resolve(1).Bounds, to.Bounds)
+			prev := resolve(0)
+			for i := 1; i <= 200; i++ {
+				p := float32(i) / 200
+				f := resolve(p)
+				back := style.Resolve(from, to, dir, 1-p, true)
+				checkRect(t, back.Bounds, f.Bounds)
+				if f.Merge > 0 {
+					bar, body := dir.local(f.Tail), dir.local(f.Body)
+					if bar.Y+bar.H <= body.Y || bar.Y >= body.Y+body.H {
+						t.Fatalf("disconnected at %g: %+v", p, f)
+					}
+				}
+				if math.Abs(float64(f.Bounds.W-prev.Bounds.W)) > float64(width)*.025 || math.Abs(float64(f.Bounds.H-prev.Bounds.H)) > 6 {
+					t.Fatalf("jump at %g: %+v -> %+v", p, prev.Bounds, f.Bounds)
+				}
+				prev = f
+			}
+		}
+	}
+}

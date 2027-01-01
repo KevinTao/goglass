@@ -441,21 +441,19 @@ func New(opts ...Option) Card {
 	sections(readTheme, el, cfg, spacing)
 	// A press on the card's own surface lights it where the pointer is;
 	// a press on a control inside it lights that control instead.
-	glowAt := glow.Track(el)
+	glowAt := glow.TrackFeedback(el, cfg.feedbackSource)
 	var hover, focus float32
 	lightPtr := func() light.PointerState { return light.PointerState{} }
 	if ownsPointer {
 		// MyGo stores one listener per event. Share it across feedback, the
 		// pointer rim and etching, even when a reactive skin changes.
-		h := ui.NewAnimated(0, motion.Color)
+		overCard := ui.NewSignal(false)
+		h := ui.AnimateTo(func() float32 {
+			return motion.Bool(overCard.Get() && (!cfg.interactive || feedback.Read(cfg.feedbackSource).Hover != feedback.None))
+		}, motion.Color)
 		var pos light.PointerState
 		el.OnHover(func(over bool) {
-			active := over
-			if cfg.interactive && over {
-				r := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, true, c.Preferences())
-				active = r.Hover != feedback.None
-			}
-			h.Set(motion.Bool(active))
+			overCard.Set(over)
 			if lm, ok := mat.(liquid.Material); ok && lm.UpdatePointer(pos.X, pos.Y, over) {
 				el.Repaint()
 			}

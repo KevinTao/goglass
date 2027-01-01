@@ -40,6 +40,50 @@ func checkReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
+func TestMorphPullStaysConnected(t *testing.T) {
+	var bar *tagbar.TagBar
+	tt := ui.NewTesterWith(func() {
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill),
+			sty.Background(sty.RGB(255, 0, 0)), sty.Padding(12)).Children(func() {
+			bar = tagbar.New(nil, items()[:8], tagbar.Surface(theme.SurfaceFlat))
+		})
+	}, 540, 320, ui.TesterOptions{Dark: true})
+	defer tt.Close()
+	tt.Advance(time.Second)
+	r := bar.LayoutBounds()
+	start := tt.Now()
+	// Inspect the centre line against red. The ends are meant to recede,
+	// but the shrinking bar and the growing panel must stay connected.
+	check := func(frames int) {
+		t.Helper()
+		for range frames {
+			tt.Frame()
+			img := tt.Image()
+			x := int(r.X + r.W/2)
+			for y := int(r.Y + r.H/2); y < int(r.Y+r.H)-2; y++ {
+				p := img.RGBAAt(x, y)
+				if int(p.R)-int(p.G) > 200 {
+					t.Fatalf("gap at y=%d after %v: %v", y, tt.Now().Sub(start), p)
+				}
+			}
+		}
+	}
+	bar.Open()
+	check(5)
+	im := tt.Image()
+	edge := im.RGBAAt(int(r.X+12), int(r.Y+r.H/2))
+	body := im.RGBAAt(int(r.X+r.W/2), int(r.Y+r.H+20))
+	if int(edge.R)-int(edge.G) < 200 || int(body.R)-int(body.G) > 200 {
+		t.Fatalf("expected a contracted bar and a growing drop, edge=%v body=%v", edge, body)
+	}
+	bar.Close()
+	check(3)
+	bar.Open()
+	check(20)
+	bar.Close()
+	check(15)
+}
+
 func TestFloating(t *testing.T) {
 	sel := tagbar.NewSelection("mist")
 	var bar *tagbar.TagBar

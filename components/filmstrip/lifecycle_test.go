@@ -1,6 +1,7 @@
 package filmstrip_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/filmstrip"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -91,5 +93,91 @@ func TestLifecycleDynamicCountAndReactiveSkin(t *testing.T) {
 	tt.Frame()
 	if tt.Image() == nil {
 		t.Fatal("nil image after remount")
+	}
+}
+
+func TestScrubInterruptedByDisableOrEmpty(t *testing.T) {
+	for _, why := range []string{"disable", "empty"} {
+		t.Run(why, func(t *testing.T) {
+			active, count := ui.NewSignal(0), ui.NewSignal(50)
+			disabled := ui.NewSignal(false)
+			starts, ends := 0, 0
+			tt := ui.NewTester(func() {
+				ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+					filmstrip.New(active, count, nil, filmstrip.Disabled(disabled),
+						filmstrip.OnScrubStart(func(int) { starts++ }),
+						filmstrip.OnScrubEnd(func(int) { ends++ })).Style(sty.Width(520))
+				})
+			}, 560, 140)
+			defer tt.Close()
+			tt.Advance(time.Second)
+			tt.Press(ui.Point{X: 100, Y: 50}, 0)
+			pt := ui.Point{X: 380, Y: 50}
+			tt.MoveTo(pt)
+			tt.Advance(180 * time.Millisecond)
+			if starts != 1 || ends != 0 {
+				t.Fatalf("expected one active scrub, got %d/%d", starts, ends)
+			}
+			if why == "disable" {
+				disabled.Set(true)
+			} else {
+				count.Set(0)
+			}
+			tt.Frame()
+			if ends != 1 {
+				t.Errorf("scrub still active after %s", why)
+			}
+			tt.Release(pt)
+			tt.Advance(2 * time.Second)
+			if ends != 1 || tt.FrameRequested() {
+				t.Errorf("scrub ends %d, frame requested %t", ends, tt.FrameRequested())
+			}
+		})
+	}
+}
+
+func TestScrubRestsAndWakesWithoutLosingCapture(t *testing.T) {
+	active := ui.NewSignal(0)
+	policy := ui.NewSignal(feedback.Full)
+	thumb := sampleThumb(60, 115, 160)
+	ends := 0
+	tt := ui.NewTester(func() {
+		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
+			filmstrip.New(active, 50, func(int) filmstrip.Item { return filmstrip.Item{Image: thumb} },
+				filmstrip.Feedback(policy.Get), filmstrip.OnScrubEnd(func(int) { ends++ })).Style(sty.Width(520))
+		})
+	}, 560, 140)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	tt.Press(ui.Point{X: 100, Y: 50}, 0)
+	tt.MoveTo(ui.Point{X: 280, Y: 50})
+	rest := func() []byte {
+		tt.Advance(2 * time.Second)
+		if tt.FrameRequested() {
+			t.Error("still requesting frames with stationary pointer")
+		}
+		return tt.Image().Pix
+	}
+	full := rest()
+	current := active.Peek()
+	policy.Set(feedback.Off)
+	off := rest()
+	if bytes.Equal(full, off) {
+		t.Error("disabling feedback left the loupe unchanged")
+	}
+	policy.Set(feedback.Full)
+	if bytes.Equal(rest(), off) || active.Peek() != current || ends != 0 {
+		t.Error("feedback change lost the lens or interrupted the drag")
+	}
+	tt.MoveTo(ui.Point{X: 550, Y: 50})
+	edge := active.Peek()
+	tt.Advance(450 * time.Millisecond)
+	if active.Peek() <= edge {
+		t.Errorf("edge scroll did not resume: %d -> %d", edge, active.Peek())
+	}
+	tt.CancelPress()
+	tt.Advance(2 * time.Second)
+	if ends != 1 || tt.FrameRequested() {
+		t.Errorf("cancel left %d ends, frame requested %t", ends, tt.FrameRequested())
 	}
 }

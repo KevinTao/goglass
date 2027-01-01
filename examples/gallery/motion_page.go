@@ -97,10 +97,11 @@ func formatDollars(v int) string {
 
 func (app *demo) motionPage(c *ui.Context) {
 	m := &app.motionLab
-	progressColor := func() sty.Color { return theme.Resolve(c).Progress }
-	accentColor := func() sty.Color { return theme.Resolve(c).Accent }
-	fgColor := func() sty.Color { return theme.Resolve(c).Foreground }
-	mutedColor := func() sty.Color { return theme.Resolve(c).MutedText }
+	readTheme := theme.Track(c)
+	progressColor := func() sty.Color { return readTheme().Progress }
+	accentColor := func() sty.Color { return readTheme().Accent }
+	fgColor := func() sty.Color { return readTheme().Foreground }
+	mutedColor := func() sty.Color { return readTheme().MutedText }
 
 	// Keep instructions readable even in the narrowest gallery window.
 	group := func(title, hint string, body func()) {
@@ -113,14 +114,14 @@ func (app *demo) motionPage(c *ui.Context) {
 		})
 	}
 	well := sty.Dynamic(func() sty.Attr {
-		t := theme.Resolve(c)
+		t := readTheme()
 		return sty.Of(sty.Background(t.Accent), sty.Shadow(
 			sty.BoxShadow{Inset: true, Y: 1, Blur: 3, Color: t.WellShade},
 			sty.BoxShadow{Inset: true, Y: -1, Color: t.WellRim},
 		))
 	})
 	lens := sty.Dynamic(func() sty.Attr {
-		t := theme.Resolve(c)
+		t := readTheme()
 		return sty.Of(sty.Background(t.Progress), sty.Shadow(
 			sty.BoxShadow{Inset: true, Y: 1, Color: t.Rim},
 			sty.BoxShadow{Y: 2, Blur: 4, Color: t.Contact},
@@ -570,7 +571,7 @@ func (app *demo) motionPage(c *ui.Context) {
 		func() {
 			// Opaque pages keep the covered text from showing through during a swipe.
 			panelBg := func() sty.Color {
-				color := theme.Resolve(c).Card
+				color := readTheme().Card
 				color.A = 255
 				return color
 			}
@@ -628,7 +629,7 @@ func (app *demo) motionPage(c *ui.Context) {
 	// 7. motion/page Multi-Detent Sheet (Stacked Background Scale)
 	group("Sheet", "Drag the handle between heights or flick down to dismiss.",
 		func() {
-			bgSurface := func() sty.Color { return theme.Resolve(c).Card }
+			bgSurface := func() sty.Color { return readTheme().Card }
 			ui.Row().Style(sty.Align(sty.Center), sty.Gap(8), sty.Wrap(true)).Children(func() {
 				button.New(func() string {
 					if m.sheetOpen.Get() {

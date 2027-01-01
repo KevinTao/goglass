@@ -360,7 +360,7 @@ func PopupLiquidWith(m liquid.Material) Option {
 
 // PopupMotion selects the opening/closing popup animation (popup.LiquidPreset,
 // popup.DropPreset, popup.IOSPreset, or a caller-provided popup.CustomMotion).
-// When omitted, TagBar uses IOSMorph.
+// When omitted, TagBar uses IOSMorph with MorphPull to draw the panel out of the bar.
 func PopupMotion(m popup.Motion) Option {
 	return optionFunc(func(c *config) { c.popupMotion = m })
 }

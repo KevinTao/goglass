@@ -45,6 +45,7 @@ type Endpoint struct {
 type Style struct {
 	Contraction, Tail, Bounce float32
 	Curve                     ui.Easing
+	Pull                      bool
 }
 
 func DefaultStyle() Style { return Style{Contraction: .366, Tail: 1, Bounce: .12} }
@@ -54,6 +55,7 @@ type Frame struct {
 	Radius, Merge      float32
 	Source, Content    float32
 	Growth             float32 // panel expansion, independent of label visibility and overshoot
+	tailFade           float32 // live trigger visibility under the joined surface
 	pull               float32 // fraction of the trigger drawn into the trailing capsule
 }
 
@@ -62,6 +64,12 @@ type Frame struct {
 func (s Style) Resolve(from, to Endpoint, dir Direction, t float32, returning bool) Frame {
 	if s.Curve != nil && t > 0 && t < 1 {
 		t = min(1, max(0, s.Curve(t)))
+	}
+	if s.Pull {
+		if returning {
+			t = 1 - t
+		}
+		return s.resolvePull(from, to, dir, t)
 	}
 	k := sampleAt(t, returning)
 	growth := min(1, max(0, k.grow))

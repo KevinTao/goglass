@@ -93,6 +93,7 @@ func TestZeroBlurSurfacesReduceTransparency(t *testing.T) {
 					pane = tc.build()
 				})
 			}, 720, 440)
+			defer tt.Close()
 			tt.SetScale(1)
 			if tc.click != "" {
 				if err := tt.Click(tc.click); err != nil {
@@ -131,11 +132,18 @@ func TestZeroBlurSurfacesReduceTransparency(t *testing.T) {
 			if translucentOnBlack == translucentOnWhite {
 				t.Fatalf("sample should show the backdrop through the regular surface, got %v", translucentOnBlack)
 			}
-			tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
-			opaqueOnWhite := sample()
-			backdrop.Set(black)
-			if opaqueOnBlack := sample(); opaqueOnBlack != opaqueOnWhite {
-				t.Fatalf("surface should hide the backdrop under ReduceTransparency, got %v and %v", opaqueOnBlack, opaqueOnWhite)
+			for _, prefs := range []ui.Preferences{{ReduceTransparency: true}, {HighContrast: true}} {
+				tt.SetPreferences(prefs)
+				backdrop.Set(white)
+				opaqueOnWhite := sample()
+				backdrop.Set(black)
+				if opaqueOnBlack := sample(); opaqueOnBlack != opaqueOnWhite {
+					t.Errorf("surface should hide the backdrop (high contrast %t), got %v and %v", prefs.HighContrast, opaqueOnBlack, opaqueOnWhite)
+				}
+			}
+			tt.SetPreferences(ui.Preferences{})
+			if got := sample(); got != translucentOnBlack {
+				t.Errorf("restoring preferences changed surface from %v to %v", translucentOnBlack, got)
 			}
 		})
 	}

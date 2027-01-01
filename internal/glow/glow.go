@@ -9,6 +9,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 )
 
@@ -28,6 +29,10 @@ var (
 // TrackSample captures press highlight intensity and radial spread with an
 // 80ms minimum visibility window for brief taps (skipped on PointerCancel).
 func TrackSample(el ui.Element) func() Sample {
+	return trackSample(el, nil)
+}
+
+func trackSample(el ui.Element, src feedback.Source) func() Sample {
 	c := ui.Current()
 	var position ui.Point
 	var cancelHold func()
@@ -52,15 +57,15 @@ func TrackSample(el ui.Element) func() Sample {
 		switch ev.Kind {
 		case ui.PointerPress:
 			clearHold()
-			pressedAt = time.Now()
+			pressedAt = c.Now()
 			if intensity.Peek() <= 0.004 {
 				spread.Jump(0.65)
 			}
 			intensity.Animate(1, glowOnAnim)
 			spread.Animate(1, glowSpreadAnim)
 		case ui.PointerRelease:
-			rem := 80*time.Millisecond - time.Since(pressedAt)
-			if rem > 0 && c != nil {
+			rem := 80*time.Millisecond - c.Now().Sub(pressedAt)
+			if rem > 0 {
 				clearHold()
 				cancelHold = c.After(rem, fadeOut)
 			} else {
@@ -75,8 +80,12 @@ func TrackSample(el ui.Element) func() Sample {
 		el.Repaint()
 	})
 	ui.OnCleanup(clearHold)
+	var strength float32
 	ui.Effect(func() {
-		intensity.Get()
+		strength = intensity.Get()
+		if strength > 0 && src != nil {
+			strength *= feedback.Resolve(feedback.Read(src), feedback.None, feedback.None, true, c.Preferences()).Gain
+		}
 		spread.Get()
 		el.Repaint()
 	})
@@ -84,7 +93,7 @@ func TrackSample(el ui.Element) func() Sample {
 		return Sample{
 			X:        position.X,
 			Y:        position.Y,
-			Strength: intensity.Peek(),
+			Strength: strength,
 			Spread:   spread.Peek(),
 		}
 	}
@@ -112,7 +121,12 @@ func MergeHoverLight(x, y, peak float32, press Sample) Sample {
 // Track captures the highlight on press and keeps the last position for
 // the fade-out. The returned sampler is read by the element's Draw callback.
 func Track(el ui.Element) func() (strength, x, y float32) {
-	read := TrackSample(el)
+	return TrackFeedback(el, nil)
+}
+
+// TrackFeedback follows live accent changes while the press light is visible.
+func TrackFeedback(el ui.Element, src feedback.Source) func() (strength, x, y float32) {
+	read := trackSample(el, src)
 	return func() (float32, float32, float32) {
 		s := read()
 		return s.Strength, s.X, s.Y

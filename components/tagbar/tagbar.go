@@ -242,17 +242,17 @@ func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ..
 		target:       ui.NewSignal(""),
 	}
 	b.ordered = ui.NewMemoFunc(b.prioritize, slices.Equal[[]Item])
-	if cfg.framed {
-		pane := []card.Option{card.Skin(cfg.skin)}
-		if cfg.custom != nil {
-			pane = append(pane, card.LiquidWith(*cfg.custom))
-		}
-		if cfg.surface != nil {
-			pane = append(pane, card.Surface(cfg.surface))
-		}
-		b.Element = card.New(pane...).Element
+	var face ui.Element
+	if cfg.popupMotion.Valid() && cfg.popupMotion.Kind != popup.KindIOS {
+		b.Element = b.pane()
+		face = b.Element
 	} else {
-		b.Element = ui.Box()
+		// Attach to a stable layout box. Scaling the attachment itself would
+		// rewrap the panel's rows at every intermediate width and feed back
+		// into ui.AttachTo's placement.
+		b.Element = ui.Box().Style(sty.Shrink(0)).Children(func() {
+			face = b.pane().Style(sty.Width(sty.Fill), sty.Height(sty.Fill))
+		})
 	}
 
 	if cfg.height != nil {
@@ -265,13 +265,13 @@ func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ..
 	} else {
 		b.Style(sty.Height(m.barH))
 	}
-	b.Style(sty.Width(sty.Fill), sty.Padding(m.padY, m.padX), sty.Direction(sty.Horizontal), sty.Gap(m.chipGap), sty.Align(sty.Center)).
+	b.Style(sty.Width(sty.Fill)).
 		Role(ui.RoleGroup).Label(cfg.labels.Title).AccessHidden(b.open)
 	if cfg.searchShortcut {
 		b.OnShortcut(0, ui.KeySlash, b.Open)
 	}
-	b.Children(b.toolbar)
-	b.popup()
+	face.Style(sty.Padding(m.padY, m.padX), sty.Direction(sty.Horizontal), sty.Gap(m.chipGap), sty.Align(sty.Center)).Children(b.toolbar)
+	b.popup(face)
 	if cfg.onOpenChange != nil {
 		ui.Watch(b.open.Get, func(open, prev bool) {
 			if open != prev {
@@ -282,7 +282,22 @@ func New[V ui.ListValue[Item]](selection *ui.Signal[Selection], items V, opts ..
 	return b
 }
 
-func (b *TagBar) popup() {
+func (b *TagBar) pane() ui.Element {
+	cfg := b.cfg
+	if cfg.framed {
+		pane := []card.Option{card.Skin(cfg.skin)}
+		if cfg.custom != nil {
+			pane = append(pane, card.LiquidWith(*cfg.custom))
+		}
+		if cfg.surface != nil {
+			pane = append(pane, card.Surface(cfg.surface))
+		}
+		return card.New(pane...).Element
+	}
+	return ui.Box()
+}
+
+func (b *TagBar) popup(face ui.Element) {
 	popRad := float32(21)
 	if b.cfg.hasPopupRadius {
 		popRad = b.cfg.popupRadius
@@ -295,10 +310,14 @@ func (b *TagBar) popup() {
 		popup.MatchWidth(), popup.Radius(popRad), popup.Padding(popPad),
 		popup.OpenDuration(b.cfg.openDur), popup.CloseDuration(b.cfg.closeDur),
 	}
+	anchor := popup.Anchor{Element: b.Element, CornerRadius: max(0, popRad-1)}
 	if b.cfg.popupMotion.Valid() {
 		opts = append(opts, b.cfg.popupMotion.PopupOption())
+		if b.cfg.popupMotion.Kind == popup.KindIOS && face.Valid() {
+			opts = append(opts, popup.MorphPull(face))
+		}
 	} else {
-		opts = append(opts, popup.IOSMorph())
+		opts = append(opts, popup.IOSMorph(), popup.MorphPull(face))
 	}
 	if b.cfg.surface != nil {
 		opts = append(opts, popup.Surface(b.cfg.surface))
@@ -325,8 +344,7 @@ func (b *TagBar) popup() {
 			return s
 		}))
 	}
-	anchorRad := max(0, popRad-1)
-	b.overlay = popup.NewAnchor(popup.Anchor{Element: b.Element, CornerRadius: anchorRad}, b.open, b.panel, opts...)
+	b.overlay = popup.NewAnchor(anchor, b.open, b.panel, opts...)
 }
 
 // Open expands the bar and focuses its search field.
