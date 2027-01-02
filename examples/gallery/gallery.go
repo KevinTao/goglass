@@ -5000,28 +5000,66 @@ func (app *demo) listboxPage(c *ui.Context) {
 		}
 	}
 
-	section(c, app.note(), "Compact multi-column node grid", "Noise-free unselected rows with responsive columns, live filtering, and virtualized scrolling.", func() {
+	liveItems := ui.NewSignalFunc(items, func(_, _ []listbox.Item) bool { return false })
+	liveCols := ui.NewSignal(0) // 0=Auto, 2, 3
+	nextInserted := 1
+
+	section(c, app.note(), "Compact multi-column node grid", "Noise-free unselected rows with iOS-style spring reflow on insert, delete, filter, and column resize.", func() {
 		ui.Column().Style(sty.Width(sty.Fill), sty.Gap(12)).Children(func() {
-			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(10), sty.Align(sty.Center), sty.Wrap(true)).Children(func() {
 				app.field(c, app.listboxFilter,
 					input.SM,
 					input.Placeholder("Filter nodes or latency…"),
 					input.Name("Filter nodes"),
 					input.Clearable(true),
 					input.Pill(true),
-				).Style(sty.Width(200))
+				).Style(sty.Width(190))
 				tabOpts := append([]tabs.Option{tabs.SM}, app.baseTabOptions()...)
 				tabs.New(app.listboxSize, []tabs.Item{
 					{Label: "SM"}, {Label: "MD"}, {Label: "LG"},
 				}, tabOpts...)
 				app.highlightPicker(c)
-				ui.DynamicOn(app.listboxSel.Get, func(_ int) {
-					if app.listboxSel.Peek() >= 0 && app.listboxSel.Peek() < len(items) {
-						cur := items[app.listboxSel.Peek()]
-						ui.Text(fmt.Sprintf("%s (%s)", cur.Label, cur.Meta)).Style(sty.FontSize(12.5), sty.TextColor(app.note()), sty.SingleLine(true), sty.Ellipsis("…"), sty.MinWidth(0))
+				app.button(c, "+ Insert", button.Secondary, button.SM, button.OnClick(func() {
+					cur := liveItems.Peek()
+					id := fmt.Sprintf("NEW-%02d", nextInserted)
+					nextInserted++
+					item := listbox.Item{
+						ID:        id,
+						Label:     fmt.Sprintf("Edge %s", id),
+						Badge:     "NEW",
+						Meta:      "24 ms",
+						MetaColor: fastRegion,
 					}
-
-				})
+					next := make([]listbox.Item, 0, len(cur)+1)
+					next = append(next, item)
+					next = append(next, cur...)
+					liveItems.Set(next)
+				}))
+				app.button(c, "− Remove", button.Ghost, button.SM, button.OnClick(func() {
+					cur := liveItems.Peek()
+					if len(cur) > 1 {
+						liveItems.Set(cur[1:])
+					}
+				}))
+				button.New(func() string {
+					switch liveCols.Get() {
+					case 2:
+						return "Cols: 2"
+					case 3:
+						return "Cols: 3"
+					default:
+						return "Cols: Auto"
+					}
+				}, app.buttonOptions(button.Ghost, button.SM, button.OnClick(func() {
+					switch liveCols.Peek() {
+					case 0:
+						liveCols.Set(2)
+					case 2:
+						liveCols.Set(3)
+					default:
+						liveCols.Set(0)
+					}
+				}))...)
 			})
 
 			ui.DynamicOn(app.listboxSize.Get, func(_ int) {
@@ -5033,7 +5071,9 @@ func (app *demo) listboxPage(c *ui.Context) {
 					sz = listbox.LG
 				}
 
-				listbox.New(app.listboxSel, items,
+				listbox.New(app.listboxSel, nil,
+					listbox.Items(liveItems),
+					listbox.Columns(liveCols),
 					listbox.SelectionHighlight(app.highlight),
 					faceOpt,
 					sz,

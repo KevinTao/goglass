@@ -744,7 +744,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		st.scroll = ui.NewScrollState()
 	}
 	size := root.Size()
-	columns := ui.NewMemo(func() int {
+	contentWidth := ui.NewMemo(func() float32 {
 		w := size.Get().Width
 		if w <= 0 {
 			w = c.Size().Get().Width
@@ -752,7 +752,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		if !cfg.frameless {
 			w = max(0, w-2*baseMetrics.framePad)
 		}
-		return resolveColumns(cfg.getColumns(), w, minColWFunc(), baseMetrics.colGap)
+		return w
+	})
+	columns := ui.NewMemo(func() int {
+		return resolveColumns(cfg.getColumns(), contentWidth.Get(), minColWFunc(), baseMetrics.colGap)
 	})
 	viewHFunc := func() float32 {
 		mh := cfg.getMaxHeight()
@@ -773,11 +776,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		indexes    []int
 		sections   []section
 		hasHeaders bool
+		ver        int
 	}
+	viewVer := 0
 	view := ui.NewMemo(func() *listView {
 		items := st.items.Get()
 		query := strings.ToLower(strings.TrimSpace(cfg.filter()))
-		v := &listView{items: items, indexes: make([]int, 0, len(items))}
+		viewVer++
+		v := &listView{items: items, indexes: make([]int, 0, len(items)), ver: viewVer}
 		for i, item := range items {
 			if query != "" && !itemMatches(item, query) {
 				continue
@@ -822,42 +828,43 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 		cells := make(map[int]ui.Element)
 		pendingFocus := -1
 		var reveal func(vi int)
-		buildCell := func(vi, orig int) {
-			item := st.items.Peek()[orig]
-			isSelected := func() bool { return selected != nil && selected.Get() == orig }
+		buildCell := func(entry *gridCellEntry) {
+			initData := entry.data.Peek()
+			initItem := initData.item
+			isSelected := func() bool { return selected != nil && selected.Get() == entry.data.Get().orig }
+			isDisabled := func() bool { return entry.data.Get().item.Disabled }
 			cellPadX := m.padX
-			if !cfg.highlight && (item.Render != nil || item.RenderReactive != nil) {
+			if !cfg.highlight && (initItem.Render != nil || initItem.RenderReactive != nil) {
 				cellPadX = 0
 			}
 
 			cell := ui.ButtonBase().
 				FocusRing(false).
-				DimDisabled(false).Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(rowHFunc), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
+				DimDisabled(false).Style(sty.Width(sty.Fill), sty.MinWidth(0), sty.Height(rowHFunc), sty.Padding(0, cellPadX), sty.Radius(func() float32 { return itemRadiusFor(readTheme()) }), sty.Align(sty.Center), sty.Gap(m.gap)).
 				Role(ui.RoleOption).
-				Label(item.Label).
+				Label(func() string { return entry.data.Get().item.Label }).
 				Checked(isSelected).
 				AccessSelected(isSelected)
 
-			if item.Meta != "" {
-				cell.Description(item.Meta)
+			if initItem.Meta != "" {
+				cell.Description(func() string { return entry.data.Get().item.Meta })
 			}
 
-			if item.Tooltip != "" {
-				cell.Tooltip(item.Tooltip)
+			if initItem.Tooltip != "" {
+				cell.Tooltip(initItem.Tooltip)
 			}
 
-			if item.Disabled {
-				cell.Disabled(true).Style(sty.Opacity(0.5), sty.ZIndex(1))
-			} else {
-				cell.Style(sty.Cursor(sty.CursorPointer))
+			cell.Disabled(isDisabled).Style(sty.Dynamic(func() sty.Attr {
+				if isDisabled() {
+					return sty.Of(sty.Opacity(0.5), sty.Cursor(sty.CursorDefault))
+				}
+				return sty.Of(sty.Opacity(1), sty.Cursor(sty.CursorPointer))
+			}))
+			if !initItem.Disabled {
 				face.FocusInsetFrom(cell, readTheme, itemRadiusFor)
 			}
 
-			if item.ID != "" {
-				cell.Key(item.ID)
-			} else {
-				cell.Key(orig)
-			}
+			cell.Key(entry.key)
 			pressed, hover := ui.NewSignal(false), ui.NewSignal(false)
 			cell.OnPress(pressed.Set).OnHover(hover.Set).Style(sty.ZIndex(func() int {
 				if pressed.Get() {
@@ -869,13 +876,18 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 			if !cfg.animated {
 				anim = ui.Animation{}
 			}
-			sel := ui.AnimateTo(func() float32 { return motion.Bool(isSelected()) }, anim)
+			var sel *ui.Animated
+			if selected != nil {
+				sel = ui.AnimateTo(func() float32 { return motion.Bool(isSelected()) }, anim)
+			} else {
+				sel = ui.NewAnimated(0, ui.Animation{})
+			}
 			if cfg.highlight {
 				hov := ui.AnimateTo(func() float32 {
-					return motion.Bool(hover.Get() && !item.Disabled && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
+					return motion.Bool(hover.Get() && !isDisabled() && feedback.Read(cfg.feedbackSource).Hover != feedback.None)
 				}, anim)
 				var track func() (float32, float32, float32)
-				if cfg.animated && !item.Disabled {
+				if cfg.animated && !initItem.Disabled {
 					track = glow.TrackFeedback(cell, cfg.feedbackSource)
 				}
 				ui.Effect(func() {
@@ -903,12 +915,27 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				})
 			}
 			cell.Children(func() {
-				if item.RenderReactive != nil {
-					item.RenderReactive(isSelected)
+				if initItem.RenderReactive != nil {
+					initItem.RenderReactive(isSelected)
 					return
 				}
-				if item.Render != nil {
-					ui.DynamicOn(isSelected, item.Render)
+				if initItem.Render != nil {
+					ui.DynamicOn(func() struct {
+						sel  bool
+						orig int
+					} {
+						return struct {
+							sel  bool
+							orig int
+						}{isSelected(), entry.data.Get().orig}
+					}, func(st struct {
+						sel  bool
+						orig int
+					}) {
+						if fn := entry.data.Peek().item.Render; fn != nil {
+							fn(st.sel)
+						}
+					})
 					return
 				}
 
@@ -917,14 +944,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				}
 
 				switch {
-				case item.Leading != nil:
+				case initItem.Leading != nil:
 					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
-						item.Leading()
+						initItem.Leading()
 					})
-				case item.IconSpec.IsSet():
+				case initItem.IconSpec.IsSet():
 					ic := func() sty.Color {
-						if item.IconColor.A != 0 {
-							return item.IconColor
+						if c := entry.data.Get().item.IconColor; c.A != 0 {
+							return c
 						}
 						t := readTheme()
 						if isSelected() {
@@ -932,19 +959,19 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						}
 						return t.Foreground.Alpha(.85)
 					}
-					item.IconSpec.Mount(icon.MountOptions{
+					initItem.IconSpec.Mount(icon.MountOptions{
 						Size:     m.iconSize,
 						Color:    ic,
 						Hovered:  hover.Get,
 						Feedback: cfg.feedbackSource,
 					})
-				case item.Icon != nil:
-					if item.RawIcon {
-						ui.Image(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0)).Role(ui.RoleNone)
+				case initItem.Icon != nil:
+					if initItem.RawIcon {
+						ui.Image(initItem.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0)).Role(ui.RoleNone)
 					} else {
 						ic := func() sty.Color {
-							if item.IconColor.A != 0 {
-								return item.IconColor
+							if c := entry.data.Get().item.IconColor; c.A != 0 {
+								return c
 							}
 							t := readTheme()
 							if isSelected() {
@@ -952,10 +979,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 							}
 							return t.Foreground.Alpha(.85)
 						}
-						ui.Icon(item.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.TextColor(ic), sty.Shrink(0))
+						ui.Icon(initItem.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.TextColor(ic), sty.Shrink(0))
 					}
-				case item.Badge != "":
-					ui.Text(item.Badge).Style(sty.FontSize(m.badgeSize), sty.Shrink(0)).Role(ui.RoleNone)
+				case initItem.Badge != "":
+					ui.Text(func() string { return entry.data.Get().item.Badge }).Style(sty.FontSize(m.badgeSize), sty.Shrink(0)).Role(ui.RoleNone)
 				}
 
 				labelWeight := func() sty.Weight {
@@ -966,17 +993,17 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				}
 				labelColor := func() sty.Color {
 					t := readTheme()
-					if isSelected() || item.Disabled {
+					if isSelected() || isDisabled() {
 						return t.Foreground
 					}
 					return t.Foreground.Alpha(.92)
 				}
-				ui.Text(item.Label).Style(sty.FontSize(m.fontSize), sty.FontWeight(labelWeight), sty.TextColor(labelColor), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
+				ui.Text(func() string { return entry.data.Get().item.Label }).Style(sty.FontSize(m.fontSize), sty.FontWeight(labelWeight), sty.TextColor(labelColor), sty.SingleLine(true), sty.Ellipsis("…"), sty.Grow(1), sty.Shrink(1), sty.MinWidth(0))
 
-				if item.Meta != "" {
+				ui.Show(func() bool { return entry.data.Get().item.Meta != "" }, func() {
 					mc := func() sty.Color {
-						if item.MetaColor.A != 0 {
-							return item.MetaColor
+						if c := entry.data.Get().item.MetaColor; c.A != 0 {
+							return c
 						}
 						t := readTheme()
 						if isSelected() {
@@ -984,59 +1011,84 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						}
 						return t.MutedText
 					}
-					ui.Text(item.Meta).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(mc), sty.SingleLine(true), sty.Shrink(0))
-				}
+					ui.Text(func() string { return entry.data.Get().item.Meta }).Style(sty.FontSize(m.metaSize), sty.FontWeight(500), sty.TextColor(mc), sty.SingleLine(true), sty.Shrink(0))
+				})
 
-				if item.Trailing != nil {
+				if initItem.Trailing != nil {
 					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
-						item.Trailing()
+						initItem.Trailing()
 					})
 				}
 			})
 
-			if !item.Disabled && cfg.animated {
+			if !initItem.Disabled && cfg.animated {
 				follow.Apply(c, cell, cell, follow.Options{
 					Gain: func() float32 {
-						return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !item.Disabled, c.Preferences()).Gain
+						return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Medium, !isDisabled(), c.Preferences()).Gain
 					},
 				})
 			}
 
-			// Click and 2D keyboard arrow navigation.
-			if !item.Disabled {
-				cells[orig] = cell
-				ui.OnCleanup(func() {
-					if cells[orig] == cell {
-						delete(cells, orig)
+			// Click and 2D keyboard arrow navigation (tracks live orig/vi/columns across reflows).
+			trackedOrig := -1
+			ui.Effect(func() {
+				d := entry.data.Get()
+				if trackedOrig >= 0 && trackedOrig != d.orig && cells[trackedOrig] == cell {
+					delete(cells, trackedOrig)
+				}
+				if d.item.Disabled || entry.exitingSig.Get() {
+					if trackedOrig >= 0 && cells[trackedOrig] == cell {
+						delete(cells, trackedOrig)
 					}
-				})
-				if pendingFocus == orig {
+					trackedOrig = -1
+					return
+				}
+				trackedOrig = d.orig
+				cells[trackedOrig] = cell
+				if pendingFocus == trackedOrig {
 					pendingFocus = -1
 					cell.Focus()
 				}
-				cell.OnClick(func() { selectIndex(orig) })
-				move := func(step int) func() {
-					return func() {
-						v := view.Peek()
-						for next := vi + step; next >= 0 && next < len(v.indexes); next += step {
-							target := v.indexes[next]
-							if v.items[target].Disabled {
-								continue
-							}
-							pendingFocus = target
-							reveal(next)
-							if el := cells[target]; el.Valid() {
-								pendingFocus = -1
-								el.Focus()
-							}
-							selectIndex(target)
-							return
+			})
+			ui.OnCleanup(func() {
+				if trackedOrig >= 0 && cells[trackedOrig] == cell {
+					delete(cells, trackedOrig)
+				}
+			})
+			cell.OnClick(func() {
+				if entry.exitingSig.Peek() {
+					return
+				}
+				selectIndex(entry.data.Peek().orig)
+			})
+			move := func(stepFn func() int) func() {
+				return func() {
+					if entry.exitingSig.Peek() {
+						return
+					}
+					step := stepFn()
+					v := view.Peek()
+					vi := entry.data.Peek().vi
+					for next := vi + step; next >= 0 && next < len(v.indexes); next += step {
+						target := v.indexes[next]
+						if v.items[target].Disabled {
+							continue
 						}
+						pendingFocus = target
+						reveal(next)
+						if el := cells[target]; el.Valid() {
+							pendingFocus = -1
+							el.Focus()
+						}
+						selectIndex(target)
+						return
 					}
 				}
-				cols := columns.Peek()
-				cell.OnShortcut(0, ui.KeyRight, move(1)).OnShortcut(0, ui.KeyLeft, move(-1)).OnShortcut(0, ui.KeyUp, move(-cols)).OnShortcut(0, ui.KeyDown, move(cols))
 			}
+			cell.OnShortcut(0, ui.KeyRight, move(func() int { return 1 })).
+				OnShortcut(0, ui.KeyLeft, move(func() int { return -1 })).
+				OnShortcut(0, ui.KeyUp, move(func() int { return -columns.Peek() })).
+				OnShortcut(0, ui.KeyDown, move(func() int { return columns.Peek() }))
 		}
 		ui.Show(func() bool { return len(view.Get().indexes) == 0 }, func() {
 			ui.Row().Style(sty.Width(sty.Fill), sty.Padding(24, m.padX), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
@@ -1216,73 +1268,75 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 						start, end := visibleRowWindow(top, viewH, rowStride, sec.rows)
 						return window{start, end}
 					})
-					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
-						sec := size()
-						n := visible.Get().start
-						if n == sec.rows {
-							return sec.bodyH
+					gridAnim := newSectionGridAnimator(c, cfg.animated)
+					ui.OnCleanup(gridAnim.clearAll)
+
+					bodyH := ui.NewAnimated(max(0, ui.Untrack(func() float32 { return size().bodyH })), gridReflowSpring)
+					firstBodyH := true
+					ui.Watch(func() float32 { return max(0, size().bodyH) }, func(next, _ float32) {
+						if firstBodyH {
+							firstBodyH = false
+							bodyH.Jump(next)
+							return
 						}
-						return float32(n) * sec.stride
-					})).Role(ui.RoleNone)
-					rows := func() []int {
-						w := visible.Get()
-						indexes := make([]int, w.end-w.start)
-						for i := range indexes {
-							indexes[i] = i + w.start
+						if next <= 0 || !cfg.animated || c.Preferences().ReduceMotion {
+							bodyH.Jump(next)
+						} else {
+							bodyH.Animate(next, gridReflowSpring)
 						}
-						return indexes
+					})
+
+					type gridSnap struct {
+						ver, winStart, winEnd, cols int
+						cw, stride                  float32
 					}
-					ui.For(rows, func(index int) int { return index }, func(rowIdx int) {
-						rowEl := ui.Row().Style(sty.Width(sty.Fill), sty.Gap(m.colGap), sty.Align(sty.Center), sty.MarginBottom(func() float32 {
-							if rowIdx < size().rows-1 {
-								return m.rowGap
-							}
-							return 0
-						}))
-						rowEl.Children(func() {
-							// RenderReactive owns its bindings for the lifetime of the
-							// keyed cell. Legacy callbacks must see each replacement.
-							type slot struct {
-								col, cols, vi, orig int
-								item                Item
-								reactive            bool
-							}
-							slots := func() []slot {
-								v, sec, cols := view.Get(), current(), columns.Get()
-								start := sec.start + rowIdx*cols
-								if start >= sec.end {
-									return nil
-								}
-								cells := make([]slot, cols)
-								for col := range cols {
-									vi := start + col
-									cells[col] = slot{col: col, cols: cols, vi: vi, orig: -1}
-									if vi >= sec.end {
-										continue
-									}
-									orig := v.indexes[vi]
-									item := v.items[orig]
-									if item.ID != "" && item.RenderReactive != nil {
-										cells[col].reactive = true
-										item.RenderReactive = nil
-									}
-									cells[col].orig, cells[col].item = orig, item
-								}
-								return cells
-							}
-							ui.For(slots, func(cell slot) int { return cell.col }, func(cell slot) {
-								if cell.orig < 0 {
-									ui.Box().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Height(rowHFunc)).Role(ui.RoleNone)
-									return
-								}
-								buildCell(cell.vi, cell.orig)
+					runSync := func() {
+						v := view.Peek()
+						if key.index >= len(v.sections) {
+							gridAnim.clearAll()
+							gridAnim.rev.Set(gridAnim.rev.Peek() + 1)
+							return
+						}
+						sec := v.sections[key.index]
+						w := visible.Peek()
+						cols := columns.Peek()
+						cw := contentWidth.Peek()
+						stride := ui.Untrack(rowHFunc) + m.rowGap
+						gridAnim.sync(v.items, v.indexes, sec.start, sec.end, w.start, w.end, cols, cw, m.colGap, stride, v.ver)
+					}
+					// Populate initial visible cells synchronously without writing
+					// signals during build, then watch subsequent layout/data changes.
+					runSync()
+					ui.Watch(func() gridSnap {
+						v := view.Get()
+						w := visible.Get()
+						return gridSnap{
+							ver:      v.ver,
+							winStart: w.start,
+							winEnd:   w.end,
+							cols:     columns.Get(),
+							cw:       contentWidth.Get(),
+							stride:   rowHFunc() + m.rowGap,
+						}
+					}, func(_, _ gridSnap) {
+						runSync()
+					})
+
+					gridBox := ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
+						return max(0, bodyH.Get())
+					}))
+					gridBox.Children(func() {
+						ui.For(func() []*gridCellEntry {
+							gridAnim.rev.Get()
+							return gridAnim.ordered
+						}, func(e *gridCellEntry) string { return e.key }, func(entry *gridCellEntry) {
+							wrapper := ui.Box()
+							attachGridCellMotion(c, wrapper, entry, cfg.animated)
+							wrapper.Children(func() {
+								buildCell(entry)
 							})
 						})
 					})
-					ui.Box().Style(sty.Width(sty.Fill), sty.Height(func() float32 {
-						sec := size()
-						return max(0, float32(sec.rows-visible.Get().end)*sec.stride-m.rowGap)
-					})).Role(ui.RoleNone)
 				})
 			})
 		}
