@@ -445,9 +445,11 @@ func animatePopup(c *ui.Context, visible *ui.Signal[bool], cfg config, pop *Popu
 	channel := func() *ui.Animated { return ui.NewAnimated(0, ui.Animation{}) }
 	pos, area, bridge, neck := channel(), channel(), channel(), channel()
 
-	ui.Watch(visible.Get, func(open, _ bool) {
+	drive := func(open bool) {
 		pop.start = c.Now()
-		pop.elapsed.Set(0)
+		if pop.elapsed.Peek() != 0 {
+			pop.elapsed.Set(0)
+		}
 		travel := ui.Animation{Spring: ui.SpringOptions{Duration: cfg.closeDuration}}
 		size := travel
 		// As the panel returns, delay the adhesion until the gap has narrowed.
@@ -467,7 +469,11 @@ func animatePopup(c *ui.Context, visible *ui.Signal[bool], cfg config, pop *Popu
 		area.Animate(target, size)
 		bridge.Animate(target, adhesion)
 		neck.Animate(target, root)
-	})
+	}
+	ui.Watch(visible.Get, func(open, _ bool) { drive(open) })
+	if visible.Peek() {
+		drive(true)
+	}
 	return func() popupMotion {
 		return popupMotion{pos.Get(), area.Get(), bridge.Get(), neck.Get()}
 	}

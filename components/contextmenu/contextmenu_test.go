@@ -236,3 +236,29 @@ func TestReactiveSkinSwitchesInPlace(t *testing.T) {
 		t.Errorf("effects without dependencies: %v", effects)
 	}
 }
+
+func TestMountInitiallyOpenIsInteractive(t *testing.T) {
+	open := ui.NewSignal(true)
+	clicked := false
+	var menu *contextmenu.ContextMenu
+
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(28, 36, 48))).Children(func() {
+			menu = contextmenu.NewAt(open, 80, 60, []contextmenu.Item{
+				{Label: "Copy", OnSelect: func() { clicked = true }},
+			})
+		})
+	}, 360, 260)
+	defer tt.Close()
+
+	tt.Advance(600 * time.Millisecond)
+	if menu == nil || menu.Progress() < 0.9 {
+		t.Fatalf("initially open contextmenu did not animate open: progress=%v", menu.Progress())
+	}
+	if err := tt.Click("Copy"); err != nil {
+		t.Fatalf("initially open contextmenu item not clickable: %v", err)
+	}
+	if !clicked || open.Peek() {
+		t.Fatalf("expected Copy click to fire and close menu: clicked=%v open=%v", clicked, open.Peek())
+	}
+}

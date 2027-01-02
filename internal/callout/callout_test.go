@@ -2,6 +2,7 @@ package callout_test
 
 import (
 	"testing"
+	"time"
 
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -122,5 +123,30 @@ func TestSolidArrowJoinsBody(t *testing.T) {
 			}
 			tt.Close()
 		}
+	}
+}
+
+func TestAnimateStartsOpenWhenInitiallyVisible(t *testing.T) {
+	open := ui.NewSignal(true)
+	var anim *callout.Animation
+	tt := ui.NewTester(func() {
+		anim = callout.Animate(open, 0, 0, callout.DefaultBounce)
+		ui.Box().Style(sty.Width(40), sty.Height(40))
+	}, 80, 80)
+	defer tt.Close()
+
+	tt.Advance(600 * time.Millisecond)
+	m := anim.Motion()
+	if anim.Progress() < 0.9 || m.ContentAlpha < 0.9 {
+		t.Fatalf("callout mounted with visible=true stayed closed: progress=%v motion=%+v", anim.Progress(), m)
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
 	}
 }

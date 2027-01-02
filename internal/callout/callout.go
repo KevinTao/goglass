@@ -285,7 +285,7 @@ func Animate(visible *ui.Signal[bool], openDur, closeDur time.Duration, bounce f
 		closeDur = DefaultCloseDuration
 	}
 
-	ui.Watch(visible.Get, func(open, _ bool) {
+	drive := func(open bool) {
 		travelAnim := ui.Animation{Spring: ui.SpringOptions{Duration: closeDur}}
 		sizeAnim := ui.Animation{Spring: ui.SpringOptions{Duration: max(1, closeDur-closeDur/4)}}
 		if open {
@@ -296,7 +296,11 @@ func Animate(visible *ui.Signal[bool], openDur, closeDur time.Duration, bounce f
 		target := motion.Bool(open)
 		a.travel.Animate(target, travelAnim)
 		a.size.Animate(target, sizeAnim)
-	})
+	}
+	ui.Watch(visible.Get, func(open, _ bool) { drive(open) })
+	if visible.Peek() {
+		drive(true)
+	}
 	return a
 }
 func (a *Animation) Visible() bool {

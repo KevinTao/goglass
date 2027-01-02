@@ -655,3 +655,32 @@ func TestReactiveBoolSkinSwitchesInPlace(t *testing.T) {
 		t.Errorf("effects without dependencies: %v", effects)
 	}
 }
+
+func TestMountInitiallyOpenAnimatesToOpen(t *testing.T) {
+	open := ui.NewSignal(true)
+	var pop *popup.Popup
+
+	tt := ui.NewTester(func() {
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			trig := button.New("Open", button.Secondary)
+			pop = popup.New(trig, open, func() {
+				ui.Text("Initially open")
+			}, popup.Width(180))
+		})
+	}, 320, 240)
+	defer tt.Close()
+
+	tt.Advance(700 * time.Millisecond)
+	if pop == nil || pop.Progress() < 0.9 {
+		t.Fatalf("initially open popup did not animate open: progress=%v", pop.Progress())
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+}

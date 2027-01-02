@@ -354,6 +354,10 @@ func New[V ui.StringValue](caption V, opts ...Option) Badge {
 		face.Control(p, r, radiusFor(t), t.Hairline, fill, border, insets, t)
 	})
 
+	iconColor := func() sty.Color {
+		_, _, _, text, _ := colorsFor(readTheme(), cfg)
+		return text
+	}
 	el.Children(func() {
 		if cfg.dot != nil {
 			ui.Show(cfg.dot, func() {
@@ -367,13 +371,13 @@ func New[V ui.StringValue](caption V, opts ...Option) Badge {
 			})
 		}
 		if spec := icon.Resolve(cfg.leadingSpec, cfg.leading); spec.IsSet() {
-			spec.Mount(icon.MountOptions{Size: m.icon})
+			spec.Mount(icon.MountOptions{Size: m.icon, Color: iconColor})
 		}
 		ui.Show(func() bool { return label() != "" }, func() {
 			ui.Text(label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 		})
 		if spec := icon.Resolve(cfg.trailingSpec, cfg.trailing); spec.IsSet() {
-			spec.Mount(icon.MountOptions{Size: m.icon})
+			spec.Mount(icon.MountOptions{Size: m.icon, Color: iconColor})
 		}
 		if cfg.onDismiss != nil {
 			btn := ui.ButtonBase().Style(sty.Width(m.icon+2), sty.Height(m.icon+2), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).

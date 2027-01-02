@@ -455,6 +455,7 @@ type Button struct {
 	readTheme  func() theme.Theme
 	tint       func() sty.Color
 	tintTrack  func() sty.Color
+	ink        func() sty.Color
 	opacity    *ui.Signal[float32]
 	surface    *surface
 }
@@ -780,7 +781,8 @@ func (b *Button) paintSolid(readTheme func() theme.Theme, hover ui.Reader[bool],
 	ink := ui.AnimateColorTo(func() sty.Color { return look().text }, a)
 	b.tint = fill.Peek
 	b.tintTrack = fill.Get
-	el.Style(sty.TextColor(ink.Get),
+	b.ink = ink.Get
+	el.Style(sty.TextColor(b.ink),
 		sty.Dynamic(func() sty.Attr {
 			if b.surface.custom.Get() {
 				return sty.Shadow(sty.BoxShadow{})
@@ -907,8 +909,9 @@ func (b *Button) paintLiquid(readTheme func() theme.Theme, hover ui.Reader[bool]
 			el.Material(b.surface.restore)
 		}
 	})
+	b.ink = func() sty.Color { return b.liquidLook(readTheme(), false).text }
 	el.Style(
-		sty.TextColor(func() sty.Color { return b.liquidLook(readTheme(), false).text }),
+		sty.TextColor(b.ink),
 		sty.Dynamic(func() sty.Attr {
 			if b.surface.custom.Get() {
 				return sty.Shadow(sty.BoxShadow{})
@@ -1046,13 +1049,14 @@ func (b *Button) paintDynamic(readTheme func() theme.Theme, hover ui.Reader[bool
 		}, motion.Press)
 		opts.Scale = shrink.Get
 	}
+	b.ink = func() sty.Color {
+		if useFill() {
+			return ink.Get()
+		}
+		return b.liquidLook(readTheme(), false).text
+	}
 	el.Style(
-		sty.TextColor(func() sty.Color {
-			if useFill() {
-				return ink.Get()
-			}
-			return b.liquidLook(readTheme(), false).text
-		}),
+		sty.TextColor(b.ink),
 		sty.Dynamic(func() sty.Attr {
 			if b.surface.custom.Get() || isFlat() {
 				return sty.Shadow(sty.BoxShadow{})
@@ -1339,6 +1343,7 @@ func (b *Button) content(m metrics, hover ui.Reader[bool], flat func() bool) {
 	mountIcon := func(spec icon.Spec) {
 		spec.Mount(icon.MountOptions{
 			Size:     m.icon,
+			Color:    b.ink,
 			Hovered:  hover.Get,
 			Feedback: b.cfg.feedbackSource,
 		})

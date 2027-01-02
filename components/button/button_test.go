@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -1215,5 +1216,47 @@ func TestGlassPillRimAcrossSkins(t *testing.T) {
 				t.Error("unexpected bright sidewall")
 			}
 		})
+	}
+}
+
+func TestPrimaryDarkSFSymbolUsesVariantInk(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Themed(theme.Dark().UI()).Children(func() {
+			ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
+				button.New("", button.Primary, button.Icon, button.Name("Add"), button.LeadingIcon(icon.SF("plus")))
+			})
+		})
+	}, 120, 120)
+	defer tt.Close()
+
+	tt.Frame()
+	img := tt.Image()
+	if img == nil {
+		t.Fatal("nil image")
+	}
+	// Dark Primary button has a light/white fill and dark ink. Inspect the
+	// button center for dark icon strokes; if Color wasn't propagated, the SF
+	// symbol would fall back to dark theme.Foreground (white) and vanish.
+	minLuma := 255
+	for y := 48; y <= 72; y++ {
+		for x := 48; x <= 72; x++ {
+			c := img.RGBAAt(x, y)
+			luma := (int(c.R) + int(c.G) + int(c.B)) / 3
+			if luma < minLuma {
+				minLuma = luma
+			}
+		}
+	}
+	if minLuma > 160 {
+		t.Fatalf("dark Primary button SF symbol blended into light fill: min center luma=%d, want dark ink stroke", minLuma)
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
 	}
 }
