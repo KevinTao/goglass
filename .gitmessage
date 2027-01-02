@@ -1,0 +1,32 @@
+# <type>(<scope>): <subject>
+#
+# Type:
+#   feat     - 新组件、新公开 API、新动效或 Gallery 展示页
+#   fix      - 缺陷修复（渲染、交互、响应式、无障碍、内存）
+#   perf     - 纯性能优化
+#   refactor - 内部重构（不改变外部行为）
+#   style    - 仅格式或注释调整
+#   test     - 新增或调整测试
+#   docs     - 文档、README、规范或截图更新
+#   chore    - 依赖、CI、构建脚本或发版杂项
+#   revert   - 回滚既有提交
+#
+# Scope（对应包目录名，多个用逗号分隔，超过 4 个组件用 components）:
+#   components/<name> : button, listbox, popup, contextmenu, tagbar, ...
+#   foundation        : theme, liquid, motion, transition, feedback, curve, typography, icon
+#   internal          : callout, face, optics, lifted, follow, glow, light, morph
+#   other             : gallery, surface, docs, deps
+#
+# Body（改动超过 2 个文件或含设计决策时建议分层说明）:
+# - <模块/主题>:
+#   - 说明改动内容、动机及无障碍/性能/兼容性保障。
+#   - 说明补充的 Gallery 演示与测试验证结果。
+#
+# Footer（按需填写）:
+#   BREAKING CHANGE: <破坏性变更与迁移说明>
+#   Closes #<issue>
+#
+# 提交前自检:
+#   [ ] go test -count=1 ./... 与 go vet ./... 通过
+#   [ ] 响应式测试 Untracked / OwnedWrites / StaticEffects 均为空
+#   [ ] 遵循 ReduceMotion / ReduceTransparency 与三语 README 同步

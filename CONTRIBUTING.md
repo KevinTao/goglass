@@ -60,3 +60,7 @@ All UI components live in `components/<name>` and should follow these shared pat
 - [ ] Reactivity tests verify live updates and report no entries in `tt.Untracked()`, `tt.OwnedWrites()` or `tt.StaticEffects()` after mounting and interaction. See [section 10.1 for examples and a focused test command](COMPONENT_GUIDE.md#101-响应式回归检查).
 - [ ] New or modified components follow the `Solid` / `Liquid` / `Lens` + `ReduceMotion` / `ReduceTransparency` conventions.
 - [ ] Gallery example and `README.md` are updated if you added a component or changed public APIs.
+
+## Commit Message Convention
+
+Follow Conventional Commits (`<type>(<scope>): <subject>`) aligned with `goglass` package scopes and SemVer releases. See [docs/commit-convention.zh-CN.md](docs/commit-convention.zh-CN.md) for the full type table, scope conventions, body template, and examples.
