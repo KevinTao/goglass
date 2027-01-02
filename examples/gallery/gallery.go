@@ -1297,12 +1297,11 @@ func (app *demo) overview(c *ui.Context) {
 		})
 	})
 
-	section(c, app.note(), "Photo albums", "Vertical Text, illustrated Empty, favorite feedback and a seasonal Time bar.", func() {
+	section(c, app.note(), "Photo albums", "Vertical Text, illustrated Empty and a seasonal Time bar.", func() {
 		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Center)).Children(func() {
 			ui.Column().Style(sty.Width(40)).Children(func() { albumLabel("江南纪行") })
 			ui.Column().Style(sty.Width(260)).Children(app.illustratedEmpty)
 		})
-		app.favoriteExamples()
 		app.seasonalTimeline()
 	})
 	app.albumTools(c)
@@ -5179,10 +5178,13 @@ func (app *demo) listboxPage(c *ui.Context) {
 						photocard.PhotoHeight(165),
 						photocard.Title(sample.title),
 						photocard.Subtitle(sample.subtitle),
-						photocard.Badge(sample.badge),
-						photocard.Meta(sample.meta),
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) {
+							photocard.Pill(sample.badge)
+						}),
+						photocard.Layer(photocard.AnchorBottomRight, func(*photocard.State) {
+							photocard.Pill(sample.meta, photocard.PillNumeric(true))
+						}),
 						photocard.Selected(selected),
-						photocard.Favorite(sample.favorite),
 					).Style(sty.Width(sty.Fill))
 				},
 			}

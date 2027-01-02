@@ -133,7 +133,22 @@ func (s SurfacePolicy) Tokens(read func() theme.Theme) func() theme.Theme {
 // Column replaces a layout column, preserving ancestor coverage through
 // flat and frameless containers. Floating roots intentionally omit ancestors.
 func (s SurfacePolicy) Column(samples func() bool) ui.Element {
-	return SurfaceColumn(s.base, s.ancestor, func() bool { return !s.Flat() && samples() })
+	return s.ColumnWith(samples, nil)
+}
+
+// ColumnWith is like Column, and lets the container attach extra scoped theme
+// keys on the same element without adding a wrapper node.
+func (s SurfacePolicy) ColumnWith(samples func() bool, decorate func(*ui.Theme) *ui.Theme) ui.Element {
+	covered := ui.NewMemo(func() bool {
+		return (s.ancestor != nil && s.ancestor()) || (!s.Flat() && samples())
+	})
+	return ui.Themed(func() *ui.Theme {
+		th := glassAncestor.With(s.base(), covered.Get)
+		if decorate != nil {
+			th = decorate(th)
+		}
+		return th
+	}).Style(sty.Background(sty.Transparent))
 }
 
 // ApplySurfacePane uses a flat fill when a skin would otherwise re-read the

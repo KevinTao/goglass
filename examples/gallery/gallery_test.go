@@ -922,11 +922,11 @@ func TestNewComponentsPages(t *testing.T) {
 				}
 				app.page.Set(pagePhotoCard)
 				tt.Advance(time.Second)
-				scrollToText(tt, "Favorite feedback")
+				scrollToText(tt, "Composable Skeleton & Custom Overlays")
 				tt.Advance(time.Second)
-				click("Favorite Stamp")
-				if _, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite Stamp"); !ok {
-					t.Fatal("missing confirmed stamp")
+				click("Pin photo")
+				if !tt.HasText("PINNED") {
+					t.Fatal("missing confirmed pin overlay state")
 				}
 				if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) > 0 {
 					t.Fatal(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())

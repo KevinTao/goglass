@@ -251,7 +251,8 @@ func (app *demo) tagBarPage(c *ui.Context) {
 				}
 				filename := fmt.Sprintf("DSC_%04d", 1426+i*8)
 				opts := []photocard.Option{app.photoCardFace(), photocard.SM, photocard.PhotoHeight(106),
-					photocard.Title(filename), photocard.Subtitle(frame.camera), photocard.Badge(frame.badge),
+					photocard.Title(filename), photocard.Subtitle(frame.camera),
+					photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill(frame.badge) }),
 					photocard.Name(filename)}
 				if editing {
 					opts = append(opts,

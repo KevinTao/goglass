@@ -81,7 +81,7 @@ var Sizes = []Size{SM, MD, LG}
 - `verticaltext` 是无独立表面的文字组件。用 `MaxGlyphs` 限制字素簇数。封面已提供完整名称时传 `Decorative(true)`。仅在行数变化时重建文字行。
 - `empty.Illustration` 接收装饰内容，按可用宽度缩小。按钮放在 `Action`。局部 `TextStyle`、`TitleStyle` 和 `DescriptionStyle` 都在默认排版后应用。
 - `timebar.TickAppearance` 在离散轨道上按 ID 计算覆盖值。静态刻度和交互态分开缓存，抽稀只改变绘制。回调只读取数据，避免在回调里解析日期、查询文件或写信号。
-- `photocard.OnFavorite` 由调用方同步写回。异步保存用 `OnFavoriteRequest`，在 UI 线程将写回放入 `FavoriteCommit`，复用节点时传 `FavoriteID`。只对当前确认的图标播放反馈，外部同步与首次挂载保持静止。
+- `photocard` 提供两层组合入口：`New` 保留 `Title`/`Subtitle`/`Trailing`/`Footer` 作为默认底部信息区快捷入口，传入 `Bottom(func(*State))` 则由调用方完全接管底部布局，传入 `Media(func(*State))` 可替换默认图片视口；需要完全自定义卡片内部结构时直接拼装 `Frame`、`Viewport`、`Info`。照片叠放统一通过可重复的 `Layer`（或 `Viewport` 内的 `OverlaySlot`）结合 `Anchor`、`Visibility`、`*State`（`Use(ui.Current())`）以及同款皮肤原语 `Scrim`、`Pill`、`IconButton` 实现，详见 [PhotoCard 组件化与自定义叠层使用说明](docs/photocard-composable.zh-CN.md)。
 
 [相册组件接口、示例和验收记录](docs/photo-components.zh-CN.md)列出了选项优先级、默认值、无障碍行为和回归测试。
 

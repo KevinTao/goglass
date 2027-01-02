@@ -305,12 +305,22 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 									photocard.Lighting(app.photoCards.lighting),
 									photocard.Title(it.title),
 									photocard.Subtitle(it.subtitle),
-									photocard.Badge(it.badge),
-									photocard.Meta(it.meta),
+									photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) {
+										photocard.Pill(it.badge)
+									}),
+									photocard.Layer(photocard.AnchorBottomRight, func(*photocard.State) {
+										photocard.Pill(it.meta, photocard.PillNumeric(true))
+									}),
 									photocard.Selected(it.selected),
-									photocard.Favorite(it.favorite),
 									photocard.OnSelect(func(v bool) { it.selected.Set(v) }),
-									photocard.OnFavorite(func(v bool) { it.favorite.Set(v) }),
+									photocard.Layer(photocard.AnchorTopRight, func(s *photocard.State) {
+										photocard.IconButton(icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
+											photocard.IconButtonLabel("Favorite "+it.title),
+											photocard.IconButtonActive(it.favorite),
+											photocard.IconButtonTint(sty.Oklch(0.68, 0.21, 18)),
+											photocard.IconButtonOnClick(func() { it.favorite.Set(!it.favorite.Peek()) }),
+										)
+									}, photocard.LayerVisibility(photocard.OnHoverOrSelected), photocard.LayerInteractive(true)),
 								).Style(sty.Width(210))
 							}
 						})
@@ -319,7 +329,6 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 			}))
 		})
 
-	section(c, app.note(), "Favorite feedback", "Click a heart or press Space to compare the four presets.", app.favoriteExamples)
 	section(c, app.note(), "Edge Lighting (internal/light)",
 		"Composable perimeter lighting effects: adaptive Specular Fresnel rim, Pointer edge reveal, Glow, Sweep, and Iridescent.", func() {
 			app.card(c, card.Content(func() {
@@ -342,7 +351,7 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 							photocard.SM,
 							photocard.Title(ef.title),
 							photocard.Subtitle(ef.sub),
-							photocard.Badge(ef.badge),
+							photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill(ef.badge) }),
 							photocard.Lighting(app.photoCards.lighting),
 							photocard.Light(ef.effect),
 							photocard.Interactive(true),
@@ -361,14 +370,14 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 						photocard.SM,
 						photocard.Title("Compact (SM)"),
 						photocard.Subtitle("10px / 3px / 7px"),
-						photocard.Badge("JPG"),
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("JPG") }),
 						photocard.Interactive(true),
 					).Style(sty.Width(164))
 
 					photocard.New(app.photo, photocard.DarkImage(app.activePhoto(true)),
 						app.photoCardFace(),
 						photocard.MD,
-						photocard.Badge("RAW"),
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("RAW") }),
 						photocard.Selected(true),
 						photocard.Interactive(true),
 					).Style(sty.Width(190))
@@ -378,9 +387,8 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 						photocard.LG,
 						photocard.Title("Spacious (LG)"),
 						photocard.Subtitle("14px / 5px / 9px"),
-						photocard.Badge("PRO"),
-						photocard.Meta("61 MP"),
-						photocard.Favorite(true),
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("PRO") }),
+						photocard.Layer(photocard.AnchorBottomRight, func(*photocard.State) { photocard.Pill("61 MP", photocard.PillNumeric(true)) }),
 						photocard.Interactive(true),
 					).Style(sty.Width(230))
 
@@ -401,34 +409,125 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 						photocard.Optics(customOpt),
 						photocard.Selected(true),
 						photocard.Lighting(app.photoCards.lighting),
-						photocard.Title("Custom Corner Slots"),
-						photocard.TopLeft(func() {
+						photocard.Layer(photocard.AnchorTopLeft, func(*photocard.State) {
 							badge.New("#01", badge.SM, badge.Primary)
 						}),
-						photocard.TopRight(func() {
+						photocard.Layer(photocard.AnchorTopRight, func(*photocard.State) {
 							badge.New("5★", badge.SM, badge.Warning)
 						}),
-						photocard.BottomLeft(func() {
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) {
 							badge.New("CUSTOM", badge.SM, badge.Outline)
 						}),
-						photocard.Footer(func() {
-							ui.Text("ISO 100 · 50mm · f/1.4").Style(sty.FontSize(10.5), sty.TextColor(sty.Palette.TextMuted), sty.SingleLine(true))
+						photocard.Bottom(func(s *photocard.State) {
+							ui.Column().Style(sty.Width(sty.Fill), sty.Padding(7, 6, 5, 6), sty.Gap(4)).Children(func() {
+								ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
+									ui.Text("Custom Bottom Area").Style(sty.FontSize(12.5), sty.FontWeight(600), sty.SingleLine(true))
+									badge.New("f/1.4", badge.SM, badge.Secondary)
+								})
+								ui.Text("ISO 100 · 50mm · Full custom layout").Style(sty.FontSize(10.5), sty.TextColor(sty.Palette.TextMuted), sty.SingleLine(true))
+							})
 						}),
 					).Style(sty.Width(210))
-					photocard.New(app.photo, photocard.DarkImage(app.activePhoto(true)),
-						app.photoCardFace(),
-						photocard.MD,
-						photocard.Title("Animated Icon Specs"),
-						photocard.Subtitle("SF Check · Pulso Heart"),
-						photocard.Selected(true),
-						photocard.Favorite(true),
-						photocard.CheckIconSpec(icon.SF("checkmark.circle.fill").With(icon.Animate(icon.EffectBounce))),
-						photocard.FavoriteIconSpecs(
-							icon.Pulso(icons.Heart()),
-							icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
-						),
-						photocard.Interactive(true),
-					).Style(sty.Width(200))
+				})
+			}))
+		})
+
+	section(c, app.note(), "Composable Skeleton & Custom Overlays",
+		"Compose Frame, Viewport, Scrim, OverlaySlot, Pill, IconButton, and Info freely—or stack state-linked Layer overlays and custom Media.", func() {
+			app.card(c, card.Content(func() {
+				actionLog := ui.NewSignal("Hover or click an overlay action")
+				ui.Column().Style(sty.Gap(12)).Children(func() {
+					ui.Row().Style(sty.Wrap(true), sty.Align(sty.Start), sty.Gap(16)).Children(func() {
+						// 1. Free-form Frame + Viewport + Scrim + Info overlaid on photo.
+						photocard.Frame(
+							app.photoCardFace(),
+							photocard.MD,
+							photocard.Name("Overlaid Caption Card"),
+							photocard.OnClick(func() { actionLog.Set("Opened Kyoto Twilight") }),
+						).Style(sty.Width(210)).Children(func() {
+							photocard.Viewport(app.photoCards.items[2].bmp).Children(func() {
+								photocard.Scrim(photocard.ScrimEdge(photocard.ScrimBottom), photocard.ScrimHeight(0.58))
+								photocard.OverlaySlot(photocard.AnchorTopLeft, func(s *photocard.State) {
+									photocard.Pill("EDITORIAL")
+								})
+								photocard.OverlaySlot(photocard.AnchorBottomCenter, func(s *photocard.State) {
+									photocard.Info(
+										photocard.InfoTitle("Kyoto Twilight"),
+										photocard.InfoSubtitle("35mm · f/1.4 · Overlaid"),
+										photocard.InfoOnMedia(true),
+									)
+								}, photocard.LayerInsetXY(6, 4))
+							})
+						})
+
+						// 2. Repeatable state-linked Layer overlays with hover-revealed controls.
+						pinned := ui.NewSignal(false)
+						photocard.New(app.photoCards.items[0].bmp,
+							app.photoCardFace(),
+							photocard.MD,
+							photocard.Title("Hover-Linked Layers"),
+							photocard.Subtitle("Scrim + quick actions on hover"),
+							photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("RAW") }),
+							photocard.OnClick(func() { actionLog.Set("Opened Hover-Linked card") }),
+							photocard.Layer(photocard.AnchorFill, func(s *photocard.State) {
+								photocard.Scrim(photocard.ScrimEdge(photocard.ScrimFull), photocard.ScrimOpacity(0.28), photocard.ScrimVisibility(photocard.OnHover))
+							}),
+							photocard.Layer(photocard.AnchorCenter, func(s *photocard.State) {
+								photocard.IconButton(icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
+									photocard.IconButtonLabel("Pin photo"),
+									photocard.IconButtonActive(pinned),
+									photocard.IconButtonOnClick(func() {
+										next := !pinned.Peek()
+										pinned.Set(next)
+										if next {
+											actionLog.Set("Pinned photo")
+										} else {
+											actionLog.Set("Unpinned photo")
+										}
+									}),
+								)
+								photocard.Pill(func() string {
+									if pinned.Get() {
+										return "PINNED"
+									}
+									return "QUICK PIN"
+								})
+							}, photocard.LayerVisibility(photocard.OnHover), photocard.LayerInteractive(true)),
+						).Style(sty.Width(210))
+
+						// 3. Custom Media viewport (2x2 color palette / collage) with numeric Pill.
+						photocard.New(nil,
+							app.photoCardFace(),
+							photocard.MD,
+							photocard.Title("Custom Media Collage"),
+							photocard.Subtitle("4 clips · Custom Viewport"),
+							photocard.Media(func(s *photocard.State) {
+								colors := []sty.Color{
+									sty.RGB(44, 72, 108),
+									sty.RGB(186, 108, 78),
+									sty.RGB(42, 98, 92),
+									sty.RGB(94, 74, 124),
+								}
+								ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Gap(2)).Children(func() {
+									for row := 0; row < 2; row++ {
+										ui.Row().Style(sty.Width(sty.Fill), sty.Grow(1), sty.Gap(2)).Children(func() {
+											for col := 0; col < 2; col++ {
+												ui.Box().Style(sty.Grow(1), sty.Height(sty.Fill), sty.Background(colors[row*2+col]))
+											}
+										})
+									}
+								})
+							}),
+							photocard.Layer(photocard.AnchorTopLeft, func(s *photocard.State) {
+								photocard.Pill("COLLAGE")
+							}),
+							photocard.Layer(photocard.AnchorBottomRight, func(s *photocard.State) {
+								photocard.Pill("02:14", photocard.PillNumeric(true))
+							}),
+							photocard.Interactive(true),
+						).Style(sty.Width(210))
+					})
+					ui.Text(actionLog).Style(sty.FontSize(12), sty.TextColor(app.note()))
 				})
 			}))
 		})

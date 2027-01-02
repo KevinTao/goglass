@@ -37,7 +37,7 @@ verticaltext.New(name, verticaltext.GlyphGap(3), verticaltext.MaxGlyphs(6),
 - 组件只读文本。支持字符串、getter、Signal、Memo 或 Async。默认使用主题前景色、14 DIP、水平居中。空串无文字行，也没有读屏名称。高度不足时从底部裁切，显式设置 `MaxGlyphs` 可控制省略位置。
 - `GlyphGap` 默认为 0，负数或非有限值按 0 处理。`MaxGlyphs <= 0` 不限制长度。按 Unicode 字素簇计数，空白占一行。`Ellipsis` 的省略号占一格，`Truncate` 直接截断。组合音标和 ZWJ 表情保留完整。
 - `Upright` 每行一簇。`Pairs` 将相邻 ASCII 字母和数字两两并排，仍按合并前的簇数计数。未知策略回退到直立、省略、居中。缺字回退依赖 MyGo 与系统字体。暂不处理多列、竖排标点或字体竖排特性。
-- 独立标签只暴露完整名称，不接收输入。封面在 `photocard.Overlay` 内加 `Decorative(true)`，由父按钮提供完整名称。只有装饰内容时可像 [示例](../examples/gallery/verticaltext_page.go) 那样指定按钮角色。有独立操作的卡片要保留可访问子按钮的容器角色。
+- 独立标签只暴露完整名称，不接收输入。封面在 `photocard.Layer(photocard.AnchorFill, ...)` 内加 `Decorative(true)`，由父按钮提供完整名称；纯装饰图层默认保持按钮角色。有独立操作的卡片给对应图层传 `photocard.LayerInteractive(true)` 以保留可访问子按钮的容器角色（见 [示例](../examples/gallery/verticaltext_page.go)）。
 
 ## G02 任意比例插画
 
@@ -80,6 +80,9 @@ timebar.NewDiscrete(ticks, active, timebar.Bottom, timebar.OnSeekID(active.Set),
 - 建立静止网格时每个 ID 调用一次，网格密度、主题或回调读取的依赖变化会重新计算。交互时只重算活动项与可见的预览项。每次返回完整局部覆盖。不要在回调中写信号、做 I/O 或查历法。示例由应用预先计算四季颜色。
 
 ## G04 收藏确认
+
+> [!NOTE]
+> `photocard` 后续已将内置收藏与角标按钮收口为开放叠层 API（`Layer` + `IconButton` / `Pill`），以下为 G04 历史验收记录，最新用法见 [PhotoCard 组件化与自定义叠层使用说明](photocard-composable.zh-CN.md)。
 
 ```go
 favorite := ui.NewSignal(false)

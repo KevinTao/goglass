@@ -14,7 +14,6 @@ import (
 	"github.com/kevintao/goglass/components/timebar"
 	"github.com/kevintao/goglass/components/verticaltext"
 	"github.com/kevintao/goglass/liquid"
-	"github.com/kevintao/goglass/theme"
 )
 
 func albumLabel(name string) {
@@ -68,7 +67,7 @@ func (app *demo) verticalTextPage(c *ui.Context) {
 		ui.Row().Style(sty.Gap(16), sty.Wrap(true), sty.Align(sty.Start)).Children(func() {
 			for i, name := range []string{"江南纪行", "西湖2026", "山海之间的漫长夏日"} {
 				photocard.New(app.photoCards.items[i].bmp, app.photoCardFace(), photocard.Title(name),
-					photocard.PhotoHeight(208), photocard.BottomLeft(func() {
+					photocard.PhotoHeight(208), photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) {
 						pill := ui.Box().Style(sty.Radius(10), sty.Padding(3, 8), sty.Overflow(sty.Clip)).Children(func() {
 							ui.Text([]string{"128 photos", "36 photos", "72 photos"}[i]).Style(sty.FontSize(11), sty.FontWeight(500),
 								sty.TextColor(sty.RGB(255, 255, 255)))
@@ -76,14 +75,14 @@ func (app *demo) verticalTextPage(c *ui.Context) {
 						app.applyCoverGlass(c, pill)
 					}),
 					photocard.OnClick(func() { opened.Set("Opened · " + name) }),
-					photocard.Overlay(func() {
+					photocard.Layer(photocard.AnchorFill, func(*photocard.State) {
 						tag := verticaltext.New(name, verticaltext.Decorative(true), verticaltext.GlyphGap(3),
 							verticaltext.MaxGlyphs(6), verticaltext.LatinMode(verticaltext.Pairs),
 							verticaltext.TextStyle(sty.TextColor(sty.RGB(250, 248, 239)))).
 							Style(sty.Position(sty.Absolute), sty.Top(12), sty.Right(12), sty.Width(26),
 								sty.Padding(10, 0), sty.Radius(8), sty.Overflow(sty.Clip))
 						app.applyCoverGlass(c, tag)
-					})).Role(ui.RoleButton).Style(sty.Width([]float32{252, 166, 206}[i]))
+					})).Style(sty.Width([]float32{252, 166, 206}[i]))
 			}
 		})
 		ui.Text(opened).Style(sty.FontSize(13), sty.TextColor(app.note()))
@@ -122,19 +121,6 @@ func (app *demo) illustratedEmpty() {
 		empty.TitleStyle(sty.FontSize(17), sty.LetterSpacing(.6)),
 		empty.Description("Choose photos to begin your collection."),
 		empty.DescriptionStyle(sty.FontSize(13), sty.LineHeight(1.5)))
-}
-
-func (app *demo) favoriteExamples() {
-	ui.Row().Style(sty.Gap(12), sty.Wrap(true)).Children(func() {
-		for i, mode := range []photocard.Feedback{photocard.Stamp, photocard.Pop, photocard.Pulse, photocard.None} {
-			name := []string{"Stamp", "Pop", "Pulse", "None"}[i]
-			favorite := ui.NewSignal(false)
-			photocard.New(app.photoCards.items[i].bmp, app.photoCardFace(), photocard.Surface(theme.SurfaceFlat),
-				photocard.Title(name), photocard.Interactive(false), photocard.Favorite(favorite),
-				photocard.FavoriteLabels("Favorite "+name, "Unfavorite "+name),
-				photocard.FavoriteFeedback(mode), photocard.OnFavorite(favorite.Set)).Style(sty.Width(144))
-		}
-	})
 }
 
 func (app *demo) seasonalTimeline() {

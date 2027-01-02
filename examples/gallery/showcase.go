@@ -518,14 +518,21 @@ func (app *demo) showcasePracticesView(c *ui.Context) {
 							photocard.AspectRatio(1.3),
 							photocard.Skin(app.themeSkin),
 							photocard.FeedbackPolicy(app.feedbackPolicy),
-							photocard.Favorite(st.featuredFav),
-							photocard.OnFavorite(func(v bool) {
-								st.featuredFav.Set(v)
-								if v {
-									app.toasts.Success("Saved practice", "Added Evening Breathing Reset to favorites.")
-								}
-							}),
 							photocard.Name("Evening Breathing Reset cover"),
+							photocard.Layer(photocard.AnchorTopRight, func(s *photocard.State) {
+								photocard.IconButton(icon.Pulso(icons.Heart()),
+									photocard.IconButtonLabel("Favorite Evening Breathing Reset"),
+									photocard.IconButtonActive(st.featuredFav),
+									photocard.IconButtonTint(sty.Oklch(0.68, 0.21, 18)),
+									photocard.IconButtonOnClick(func() {
+										v := !st.featuredFav.Peek()
+										st.featuredFav.Set(v)
+										if v {
+											app.toasts.Success("Saved practice", "Added Evening Breathing Reset to favorites.")
+										}
+									}),
+								)
+							}, photocard.LayerInteractive(true)),
 						).Style(sty.Width(104))
 
 						ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Align(sty.Start), sty.Gap(4)).Children(func() {

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/photocard"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
 )
@@ -31,10 +32,9 @@ func TestBasicRenderAndTexts(t *testing.T) {
 			photocard.New(bmp,
 				photocard.Title("DSC04821.ARW"),
 				photocard.Subtitle("4000 × 6000 · f/1.8"),
-				photocard.Badge("RAW"),
-				photocard.Meta("24 MP"),
+				photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("RAW") }),
+				photocard.Layer(photocard.AnchorBottomRight, func(*photocard.State) { photocard.Pill("24 MP", photocard.PillNumeric(true)) }),
 				photocard.Selected(true),
-				photocard.Favorite(true),
 				photocard.Trailing(func() {
 					ui.Text("5★").Style(sty.FontSize(11))
 				}),
@@ -96,9 +96,8 @@ func TestSkinsSizesAndThemes(t *testing.T) {
 								sz,
 								sk.opt,
 								photocard.Title("Frame"),
-								photocard.Badge("HEIC"),
+								photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("HEIC") }),
 								photocard.Selected(true),
-								photocard.Favorite(true),
 							).Style(sty.Width(200))
 						})
 					}
@@ -116,17 +115,28 @@ func TestInteractionsAndOverlayIsolation(t *testing.T) {
 	bmp := sampleBitmap(60, 80, 110)
 	clicks := 0
 	selected := ui.NewSignal(true)
-	favorite := ui.NewSignal(true)
+	pinned := ui.NewSignal(true)
 
 	view := func() {
 		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 			photocard.New(bmp,
 				photocard.Title("Kyoto Dusk"),
 				photocard.Selected(selected),
-				photocard.Favorite(favorite),
 				photocard.OnClick(func() { clicks++ }),
-				photocard.OnSelect(func(v bool) { selected.Set(v) }),
-				photocard.OnFavorite(func(v bool) { favorite.Set(v) }),
+				photocard.Layer(photocard.AnchorTopRight, func(s *photocard.State) {
+					photocard.IconButton(icon.SVG(testPlaySVG),
+						photocard.IconButtonLabel("Toggle pin"),
+						photocard.IconButtonActive(pinned),
+						photocard.IconButtonOnClick(func() { pinned.Set(!pinned.Peek()) }),
+					)
+				}, photocard.LayerInteractive(true)),
+				photocard.Layer(photocard.AnchorTopLeft, func(s *photocard.State) {
+					photocard.IconButton(icon.SVG(testPlaySVG),
+						photocard.IconButtonLabel("Toggle select"),
+						photocard.IconButtonActive(selected),
+						photocard.IconButtonOnClick(func() { selected.Set(!selected.Peek()) }),
+					)
+				}, photocard.LayerInteractive(true)),
 			).Style(sty.Width(220))
 		})
 	}
@@ -135,36 +145,36 @@ func TestInteractionsAndOverlayIsolation(t *testing.T) {
 	// Accessibility roles and labels.
 	cardNode, ok := tt.AccessByRole(ui.RoleCell, "Kyoto Dusk")
 	if !ok {
-		t.Fatal("missing cell role for selectable photocard")
+		t.Fatal("missing cell role for interactive photocard with overlay controls")
 	}
 	if !cardNode.Selected {
 		t.Error("expected AccessSelected=true on selected photocard")
 	}
 
-	// Clicking favorite button toggles favorite without firing card OnClick.
-	favNode, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite photo")
+	// Clicking top-right IconButton toggles pinned without firing card OnClick.
+	pinNode, ok := tt.AccessByRole(ui.RoleButton, "Toggle pin")
 	if !ok {
-		t.Fatal("missing Unfavorite photo button")
+		t.Fatal("missing Toggle pin button")
 	}
-	tt.ClickAt(ui.Point{X: favNode.Bounds.X + favNode.Bounds.W/2, Y: favNode.Bounds.Y + favNode.Bounds.H/2})
-	if favorite.Peek() {
-		t.Error("clicking favorite button did not toggle favorite to false")
+	tt.ClickAt(ui.Point{X: pinNode.Bounds.X + pinNode.Bounds.W/2, Y: pinNode.Bounds.Y + pinNode.Bounds.H/2})
+	if pinned.Peek() {
+		t.Error("clicking pin button did not toggle pinned to false")
 	}
 	if clicks != 0 {
-		t.Errorf("clicking favorite button fired card OnClick %d times; want 0", clicks)
+		t.Errorf("clicking pin button fired card OnClick %d times; want 0", clicks)
 	}
 
-	// Clicking selection check toggles selection without firing card OnClick.
-	selNode, ok := tt.AccessByRole(ui.RoleButton, "Deselect photo")
+	// Clicking top-left IconButton toggles selection without firing card OnClick.
+	selNode, ok := tt.AccessByRole(ui.RoleButton, "Toggle select")
 	if !ok {
-		t.Fatal("missing Deselect photo button")
+		t.Fatal("missing Toggle select button")
 	}
 	tt.ClickAt(ui.Point{X: selNode.Bounds.X + selNode.Bounds.W/2, Y: selNode.Bounds.Y + selNode.Bounds.H/2})
 	if selected.Peek() {
-		t.Error("clicking check overlay did not toggle selected to false")
+		t.Error("clicking select overlay did not toggle selected to false")
 	}
 	if clicks != 0 {
-		t.Errorf("clicking check overlay fired card OnClick %d times; want 0", clicks)
+		t.Errorf("clicking select overlay fired card OnClick %d times; want 0", clicks)
 	}
 
 	// Clicking the card body fires OnClick.
@@ -276,7 +286,7 @@ func TestLightEffects(t *testing.T) {
 				ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 					photocard.New(bmp,
 						photocard.Title(ef.String()),
-						photocard.Badge("RAW"),
+						photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) { photocard.Pill("RAW") }),
 						photocard.Light(ef),
 						photocard.LightIntensity(1.1),
 						photocard.LightAngle(-135),
@@ -302,22 +312,29 @@ func TestLightEffects(t *testing.T) {
 
 func TestOverlayButtonMotion(t *testing.T) {
 	bmp := sampleBitmap(44, 72, 108)
-	selected := ui.NewSignal(true)
-	favorite := ui.NewSignal(false)
+	active := ui.NewSignal(false)
 
 	view := func() {
 		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(20)).Children(func() {
 			photocard.New(bmp,
 				photocard.Title("Motion Check"),
-				photocard.Selected(selected),
-				photocard.Favorite(favorite),
-				photocard.OnSelect(func(v bool) { selected.Set(v) }),
-				photocard.OnFavorite(func(v bool) { favorite.Set(v) }),
+				photocard.Interactive(true),
+				photocard.Layer(photocard.AnchorTopRight, func(s *photocard.State) {
+					photocard.IconButton(icon.SVG(testPlaySVG),
+						photocard.IconButtonLabel(func() string {
+							if active.Get() {
+								return "Active action"
+							}
+							return "Idle action"
+						}),
+						photocard.IconButtonActive(active),
+						photocard.IconButtonOnClick(func() { active.Set(!active.Peek()) }),
+					)
+				}, photocard.LayerVisibility(photocard.OnHover), photocard.LayerInteractive(true)),
 			).Style(sty.Width(220))
 		})
 	}
 	tt := ui.NewTester(view, 300, 280)
-	// Hover card so favorite button appears, then click it to trigger spring pop.
 	cardNode, ok := tt.AccessByRole(ui.RoleCell, "Motion Check")
 	if !ok {
 		t.Fatal("missing photocard")
@@ -325,25 +342,24 @@ func TestOverlayButtonMotion(t *testing.T) {
 	tt.MoveTo(ui.Point{X: cardNode.Bounds.X + cardNode.Bounds.W/2, Y: cardNode.Bounds.Y + cardNode.Bounds.H/2})
 	tt.Advance(160 * time.Millisecond)
 
-	favNode, ok := tt.AccessByRole(ui.RoleButton, "Favorite photo")
+	btnNode, ok := tt.AccessByRole(ui.RoleButton, "Idle action")
 	if !ok {
-		t.Fatal("missing Favorite photo button on hover")
+		t.Fatal("missing Idle action button on hover")
 	}
-	fx, fy := favNode.Bounds.X+favNode.Bounds.W/2, favNode.Bounds.Y+favNode.Bounds.H/2
+	fx, fy := btnNode.Bounds.X+btnNode.Bounds.W/2, btnNode.Bounds.Y+btnNode.Bounds.H/2
 	tt.Press(ui.Point{X: fx, Y: fy}, 0)
 	tt.Advance(60 * time.Millisecond)
 	tt.Release(ui.Point{X: fx, Y: fy})
 	tt.Advance(50 * time.Millisecond)
-	if !favorite.Peek() {
-		t.Fatal("expected favorite to toggle true")
+	if !active.Peek() {
+		t.Fatal("expected active to toggle true")
 	}
 	if tt.Image() == nil {
-		t.Fatal("nil image during favorite toggle animation")
+		t.Fatal("nil image during overlay button press animation")
 	}
-	// Let spring settle.
 	tt.Advance(300 * time.Millisecond)
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite photo"); !ok {
-		t.Fatal("expected Unfavorite photo button after toggling")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Active action"); !ok {
+		t.Fatal("expected Active action button after toggling")
 	}
 }
 
@@ -384,10 +400,8 @@ func TestCustomSlotsAndOpticsConfig(t *testing.T) {
 					photocard.HoverGlow(false),
 					photocard.Optics(opt),
 					photocard.Selected(true),
-					photocard.Favorite(true),
-					photocard.FavoriteColor(sty.Oklch(0.76, 0.16, 80)),
 					photocard.Title("Custom Frame"),
-					photocard.Overlay(func() {
+					photocard.Layer(photocard.AnchorFill, func(*photocard.State) {
 						ui.Text("OVERLAY_SLOT").Style(sty.FontSize(10), sty.Position(sty.Absolute), sty.Top(8), sty.Right(34))
 					}),
 					photocard.Footer(func() {
@@ -415,7 +429,7 @@ func TestCustomSlotsAndOpticsConfig(t *testing.T) {
 	}
 }
 
-func TestCustomCornerSlotsReplaceDefaults(t *testing.T) {
+func TestCustomCornerLayersAndIsolation(t *testing.T) {
 	bmp := sampleBitmap(55, 85, 115)
 	cardClicks := 0
 	customClicks := 0
@@ -423,24 +437,21 @@ func TestCustomCornerSlotsReplaceDefaults(t *testing.T) {
 	view := func() {
 		ui.Themed(theme.Dark().UI()).Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(16)).Children(func() {
 			photocard.New(bmp,
-				photocard.Title("Corner Override"),
+				photocard.Title("Corner Layers"),
 				photocard.Selected(true),
-				photocard.Favorite(true),
-				photocard.Badge("IGNORED_BADGE"),
-				photocard.Meta("IGNORED_META"),
 				photocard.OnClick(func() { cardClicks++ }),
-				photocard.TopLeft(func() {
+				photocard.Layer(photocard.AnchorTopLeft, func(*photocard.State) {
 					ui.Text("TL_CUSTOM").Style(sty.FontSize(10))
 				}),
-				photocard.TopRight(func() {
+				photocard.Layer(photocard.AnchorTopRight, func(*photocard.State) {
 					btn := ui.ButtonBase().Style(sty.Padding(2, 6), sty.Radius(8)).Label("Custom action")
 					btn.Children(func() { ui.Text("TR_BTN").Style(sty.FontSize(10)) })
 					btn.OnClick(func() { customClicks++ })
-				}),
-				photocard.BottomLeft(func() {
+				}, photocard.LayerInteractive(true)),
+				photocard.Layer(photocard.AnchorBottomLeft, func(*photocard.State) {
 					ui.Text("BL_CUSTOM").Style(sty.FontSize(10))
 				}),
-				photocard.BottomRight(func() {
+				photocard.Layer(photocard.AnchorBottomRight, func(*photocard.State) {
 					ui.Text("BR_CUSTOM").Style(sty.FontSize(10))
 				}),
 			).Style(sty.Width(220))
@@ -452,22 +463,17 @@ func TestCustomCornerSlotsReplaceDefaults(t *testing.T) {
 			t.Errorf("missing custom corner text %q in %v", want, tt.Texts())
 		}
 	}
-	for _, unwanted := range []string{"IGNORED_BADGE", "IGNORED_META"} {
-		if tt.HasText(unwanted) {
-			t.Errorf("custom corner slot should have replaced %q", unwanted)
-		}
-	}
-	// Clicking custom button in TopRight should not fire parent card OnClick.
+	// Clicking custom button in AnchorTopRight should not fire parent card OnClick.
 	btnNode, ok := tt.AccessByRole(ui.RoleButton, "Custom action")
 	if !ok {
-		t.Fatal("missing Custom action button in TopRight slot")
+		t.Fatal("missing Custom action button in AnchorTopRight layer")
 	}
 	tt.ClickAt(ui.Point{X: btnNode.Bounds.X + btnNode.Bounds.W/2, Y: btnNode.Bounds.Y + btnNode.Bounds.H/2})
 	if customClicks != 1 {
-		t.Errorf("custom TopRight button clicks = %d; want 1", customClicks)
+		t.Errorf("custom AnchorTopRight button clicks = %d; want 1", customClicks)
 	}
 	if cardClicks != 0 {
-		t.Errorf("clicking custom TopRight button fired card OnClick %d times; want 0", cardClicks)
+		t.Errorf("clicking custom AnchorTopRight button fired card OnClick %d times; want 0", cardClicks)
 	}
 }
 
@@ -477,7 +483,7 @@ func TestDarkImageFollowsLocalTheme(t *testing.T) {
 	mounts := 0
 	tt := ui.NewTester(func() {
 		ui.Themed(local).Children(func() {
-			photocard.New(light, photocard.DarkImage(dark), photocard.TopRight(func() { mounts++ })).Style(sty.Width(160))
+			photocard.New(light, photocard.DarkImage(dark), photocard.Layer(photocard.AnchorTopRight, func(*photocard.State) { mounts++ })).Style(sty.Width(160))
 		})
 	}, 200, 180)
 	defer tt.Close()
@@ -491,23 +497,32 @@ func TestDarkImageFollowsLocalTheme(t *testing.T) {
 	}
 }
 
-func TestFavoriteAfterReenable(t *testing.T) {
+func TestOverlayActionAfterReenable(t *testing.T) {
 	called := false
 	off := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
-		photocard.New(nil, photocard.Interactive(true), photocard.Favorite(true), photocard.OnFavorite(func(next bool) { called = !next }), photocard.Disabled(off)).Style(sty.Width(220))
+		photocard.New(nil,
+			photocard.Interactive(true),
+			photocard.Disabled(off),
+			photocard.Layer(photocard.AnchorTopRight, func(s *photocard.State) {
+				photocard.IconButton(icon.SVG(testPlaySVG),
+					photocard.IconButtonLabel("Quick action"),
+					photocard.IconButtonOnClick(func() { called = true }),
+				)
+			}, photocard.LayerInteractive(true)),
+		).Style(sty.Width(220))
 	}, 300, 300)
 	defer tt.Close()
 	tt.Frame()
 	off.Set(false)
 	tt.Advance(time.Second)
-	node, ok := tt.AccessByRole(ui.RoleButton, "Unfavorite photo")
+	node, ok := tt.AccessByRole(ui.RoleButton, "Quick action")
 	if !ok {
-		t.Fatal("missing Unfavorite photo button after enable")
+		t.Fatal("missing Quick action button after enable")
 	}
 	r := node.Bounds
 	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if !called {
-		t.Fatal("favorite action was not restored")
+		t.Fatal("overlay action was not restored after re-enable")
 	}
 }

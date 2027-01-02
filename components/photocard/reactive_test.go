@@ -15,7 +15,6 @@ func TestReactiveTextBadgesAndSkinInPlace(t *testing.T) {
 	b := ui.NewSignal("RAW")
 	meta := ui.NewSignal("0:12")
 	sel := ui.NewSignal(false)
-	fav := ui.NewSignal(false)
 	skinSig := ui.NewSignal(theme.SkinSolid)
 
 	var pc PhotoCard
@@ -24,10 +23,9 @@ func TestReactiveTextBadgesAndSkinInPlace(t *testing.T) {
 			pc = New(nil,
 				Title(title),
 				Subtitle(sub),
-				Badge(b),
-				Meta(meta),
+				Layer(AnchorBottomLeft, func(*State) { Pill(b) }),
+				Layer(AnchorBottomRight, func(*State) { Pill(meta, PillNumeric(true)) }),
 				Selected(sel),
-				Favorite(fav),
 				Skin(skinSig),
 			)
 			pc.Style(sty.Width(220))
@@ -46,7 +44,6 @@ func TestReactiveTextBadgesAndSkinInPlace(t *testing.T) {
 	b.Set("HEIC")
 	meta.Set("4K")
 	sel.Set(true)
-	fav.Set(true)
 	skinSig.Set(theme.SkinLiquid)
 	tt.Frame()
 

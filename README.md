@@ -302,7 +302,7 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 ### Media & Photo Library
 | Package | Description |
 | --- | --- |
-| `components/photocard` | Scroll-safe photo frame with pointer glow, selection lighting, Clear lens corner badges and controlled favorite feedback |
+| `components/photocard` | Composable darkroom micro-glass photo card (`Frame`, `Viewport`, `Info`) with repeatable state-linked `Layer`/`OverlaySlot` overlays, custom `Media`/`Bottom` slots, and skin-aware `Scrim`, `Pill`, and `IconButton` primitives |
 | `components/filmstrip` | Virtualized strip for 2,400+ photos with a curved or flat track, adaptive arrows, a scrubbing lens, chapter marks and visible-only overlays |
 | `components/gallery` | Virtualized horizontal gallery with variable image widths, optional snapping and a shared Filmstrip index |
 | `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, per-ID styling, frosted previews, drag scrolling and auto-hide |

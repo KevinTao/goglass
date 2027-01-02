@@ -302,7 +302,7 @@ go run ./examples/gallery -shot ./out
 ### 媒体与相册
 | 包路径 | 说明 |
 | --- | --- |
-| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态、Clear 透镜角标与受控收藏反馈 |
+| `components/photocard` | 可组合暗室微玻璃相框图片卡片（`Frame`、`Viewport`、`Info`），支持可重复状态联动叠层（`Layer`/`OverlaySlot`）、自定义 `Media`/`Bottom` 区域，以及自动继承皮肤的 `Scrim`、`Pill`、`IconButton` 原语 |
 | `components/filmstrip` | 支持 2,400+ 张照片的虚拟化胶片条，可选平铺或弧形、自适应箭头、拖拽透镜、章节标记与可见项角标 |
 | `components/gallery` | 等高可变宽的虚拟化横向画廊，支持居中吸附、反向阅读及胶片条联动 |
 | `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、按 ID 设置离散刻度样式、磨砂日期浮层、拖拽滚动和自动隐藏 |

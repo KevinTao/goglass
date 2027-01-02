@@ -302,7 +302,7 @@ go run ./examples/gallery -shot ./out
 ### メディア・写真ライブラリ
 | パッケージ | 説明 |
 | --- | --- |
-| `components/photocard` | 同心角丸の暗室マイクロガラス写真カード。スクロール安全な軽量フレーム、ホバーフレーム微光、中立発光選択状態、Clear レンズ角バッジ、お気に入り確定時のフィードバックに対応 |
+| `components/photocard` | 組み立て可能な暗室マイクロガラス写真カード（`Frame`・`Viewport`・`Info`）。状態連動の多重オーバーレイ（`Layer`/`OverlaySlot`）、カスタム `Media`/`Bottom` スロット、スキン継承の `Scrim`・`Pill`・`IconButton` に対応 |
 | `components/filmstrip` | 2,400 枚以上の写真を仮想化。直線・曲線表示、矢印、ドラッグ用レンズ、章の区切り、表示中の写真へのマークに対応 |
 | `components/gallery` | 高さを揃えた可変幅の写真を仮想化して横に表示。中央へのスナップ、右から左の表示、フィルムストリップとの連動に対応 |
 | `components/timebar` | 画面端の日付スクラバー。すりガラスの日付表示、ID ごとの目盛りのスタイル、ドラッグスクロール、自動非表示に対応 |
