@@ -226,27 +226,32 @@ go run ./examples/gallery -shot ./out
 
 所有 UI 组件统一位于 `github.com/kevintao/goglass/components/<name>`，遵循一致的 `Option`、`Size`、`Solid`/`Liquid`/`Lens`/`LiquidWith` 接口规范，并内嵌 `ui.Element`。
 
-### 表单与输入控件
+### 基础操作与容器
 | 包路径 | 说明 |
 | --- | --- |
 | `components/button` | 7 种变体（`Primary`/`Outline`/`Secondary`/`Ghost`/`Destructive`/`Glass`/`Link`）、8 种尺寸、圆形图标按钮、加载态、按压放大与拖动跟随 |
 | `components/glasspair` | 共享液态玻璃边缘的一对操作按钮 |
-| `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
+| `components/toolbar` | 支持键盘导航、无障碍名称和原生溢出菜单的分组工具栏 |
+| `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
+| `components/separator` | 水平、带标签及垂直玻璃发丝分割线 |
+
+### 表单与输入
+| 包路径 | 说明 |
+| --- | --- |
 | `components/form` | 响应式表单分区，支持标签、说明、错误关联与首个无效字段聚焦 |
-| `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区，可为每天添加数量、指示点和读屏描述 |
+| `components/input` | 单行玻璃输入框，支持前后图标、清除按钮、密码显隐切换、校验态与只读态 |
 | `components/textarea` | 多行玻璃文本域，支持行数配置、字数统计与校验态 |
-| `components/dropdown` | 玻璃下拉选择器与动画弹层，支持搜索、分组、分割线与选中标记 |
 | `components/checkbox` | 玻璃复选框，支持半选态（indeterminate）、描述文案、自定义着色与校验态 |
 | `components/radio` | 纵向/横向单选框组，带平滑动画指示器与描述文案 |
 | `components/choicecard` | 单选卡片，支持整行高亮拖动和动态选项 |
 | `components/toggle` | 弹簧动画玻璃开关，支持多尺寸与自定义着色 |
 | `components/slider` | 玻璃滑块，拖拽时旋钮绽放并沿拖动方向拉伸倾斜，支持刻度与数值提示 |
-| `components/picker` | 星级评分、可拖动的颜色标签与自定义内容，可选带名称和十六进制色值的分组二维色板 |
 | `components/stepper` | [数值步进器](#自定义-stepper)，支持玻璃粘连、上下限、小数步长和自定义读数 |
-| `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
-| `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
+| `components/dropdown` | 玻璃下拉选择器与动画弹层，支持搜索、分组、分割线与选中标记 |
+| `components/datepicker` | 单日弹出日历，支持含首尾的日期上下限、键盘导航与指定时区，可为每天添加数量、指示点和读屏描述 |
+| `components/picker` | 星级评分、可拖动的颜色标签与自定义内容，可选带名称和十六进制色值的分组二维色板 |
 
-### 导航与结构
+### 导航与筛选
 | 包路径 | 说明 |
 | --- | --- |
 | `components/tabs` | 悬浮式或贴边吸附式（`Top`/`Bottom`）标签栏，滑动选中块可选 Flat 或 Glass |
@@ -255,58 +260,77 @@ go run ./examples/gallery -shot ./out
 | `components/navigator` | 折叠书脊式多模块导航器，支持弹簧宽度切换 |
 | `components/breadcrumb` | 玻璃胶囊或纯文本面包屑导航，支持图标与自定义分隔符 |
 | `components/pagination` | 智能省略折叠分页栏，支持多尺寸配置 |
-| `components/gallery` | 等高可变宽的虚拟化横向画廊，支持居中吸附、反向阅读及胶片条联动 |
-| `components/filmstrip` | 支持 2,400+ 张照片的虚拟化胶片条，可选平铺或弧形、自适应箭头、拖拽透镜、章节标记与可见项角标 |
 | `components/command` | `⌘K` 命令面板，支持实时搜索过滤、分组与快捷键提示 |
-| `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、按 ID 设置离散刻度样式、磨砂日期浮层、拖拽滚动和自动隐藏 |
 | `components/tagbar` | 浮动标签条，支持流式换行、分组搜索、组合筛选与标签管理 |
+| `components/steps` | 多步骤玻璃进度指示器，支持发光双环当前态、光感连接线与平滑跟随气泡卡片 |
 
-### 容器、反馈与浮层
+### 浮层与菜单
 | 包路径 | 说明 |
 | --- | --- |
-| `components/card` | 烟熏玻璃卡片容器，支持标题、描述、右上操作区、正文与页脚 |
-| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态、Clear 透镜角标与受控收藏反馈 |
-| `components/diagnostics` | 可单独摆放的公网 IP、归属地、站点检测区、刷新及详情入口 |
-| `components/sitecheck` | 双行站点检测小卡片，玻璃底、状态圆点和结果文字可独立组合 |
 | `components/dialog` | 标准模态玻璃弹窗与警告确认框 |
 | `components/drawer` | 左/右侧滑出式玻璃抽屉，支持滚动内容 |
 | `components/popover` | 锚定任意触发元素的悬浮玻璃气泡层，支持多方向定位 |
 | `components/popup` | 液态玻璃弹层，从触发元素变形展开，关闭时重新融入触发元素 |
-| `components/menu` | 按钮触发的操作菜单，支持图标、快捷键提示、勾选项、分组与危险操作 |
-| `components/toolbar` | 支持键盘导航、无障碍名称和原生溢出菜单的分组工具栏 |
-| `components/contextmenu` | 右键触发或按窗口坐标定位的上下文菜单，支持多级子菜单 |
 | `components/bubble` | 带指向箭头的对话气泡，可锚定元素或窗口坐标，支持自定义页脚 |
-| `components/toast` | 自动消失的浮层消息队列与内联通知横幅 |
-| `components/alert` | 内联语义提示条，支持操作按钮与关闭 |
+| `components/menu` | 按钮触发的操作菜单，支持图标、快捷键提示、勾选项、分组与危险操作 |
+| `components/contextmenu` | 右键触发或按窗口坐标定位的上下文菜单，支持多级子菜单 |
+
+### 展示与反馈
+| 包路径 | 说明 |
+| --- | --- |
 | `components/accordion` | 单开/多开可折叠玻璃手风琴面板 |
+| `components/alert` | 内联语义提示条，支持操作按钮与关闭 |
+| `components/toast` | 自动消失的浮层消息队列与内联通知横幅 |
 | `components/badge` | 语义状态徽章、状态圆点与可关闭标签 |
 | `components/avatar` | 图片/首字母头像，支持在线状态点与重叠头像组 |
 | `components/skeleton` | 带玻璃扫光动画的骨架屏占位符 |
-| `components/sfsymbol` | 原生 Apple 符号，支持主题着色与 SVG 回退 |
-| `components/pulsoicon` | 集成 `mygo-pulsoicon` 的 10,380 个微动效矢量图标，支持 Outline/Solid、祖先 `Within` 悬停联动与响应式选项 |
-| `components/verticaltext` | 单列竖排题签，按字素簇省略，支持数字并排和完整读屏名称 |
 | `components/empty` | 居中空状态，支持等比插画或图标、标题与说明样式、操作按钮 |
-| `components/separator` | 水平、带标签及垂直玻璃发丝分割线 |
+| `components/progress` | 确定进度弹簧动画条与不确定滑动进度条 |
 
-### 进度与数据可视化
+### 数据与可视化
 | 包路径 | 说明 |
 | --- | --- |
-| `components/progress` | 确定进度弹簧动画条与不确定滑动进度条 |
-| `components/capsule` | 液态玻璃垂直胶囊计量条，支持单层动态波浪、悬停/按压放大/拖动变形与自动语义着色 |
-| `components/gauge` | 仪表盘表盘，支持分区着色、红线警示、弹簧指针与鼠标/键盘交互 |
+| `components/table` | 玻璃数据表格，支持排序、行选择、固定行高视口构建、斑马纹与紧凑模式 |
+| `components/listbox` | 高密度多列紧凑选择网格，支持响应式分列、实时过滤与虚拟滚动 |
 | `components/linechart` | 平滑/折线/阶梯折线图与面积图，支持参考线、悬浮提示与交互图例 |
 | `components/barchart` | 分组、堆叠、百分比堆叠及水平玻璃柱状图 |
 | `components/piechart` | 饼图、环形图与南丁格尔玫瑰图，支持径向弹开与平滑形变 |
-| `components/table` | 玻璃数据表格，支持排序、行选择、固定行高视口构建、斑马纹与紧凑模式 |
-| `components/listbox` | 高密度多列紧凑选择网格，支持响应式分列、实时过滤与虚拟滚动 |
+| `components/gauge` | 仪表盘表盘，支持分区着色、红线警示、弹簧指针与鼠标/键盘交互 |
+| `components/capsule` | 液态玻璃垂直胶囊计量条，支持单层动态波浪、悬停/按压放大/拖动变形与自动语义着色 |
+| `components/route` | 通用多跳链路与路径可视化组件，支持流光连线动画、自适应横纵切换、中间节点折叠与语义状态 |
+
+### 媒体与相册
+| 包路径 | 说明 |
+| --- | --- |
+| `components/photocard` | 暗室微玻璃相框图片卡片，同心圆角、零模糊滚动安全、悬停相框微光、中性亮玻璃选中态、Clear 透镜角标与受控收藏反馈 |
+| `components/filmstrip` | 支持 2,400+ 张照片的虚拟化胶片条，可选平铺或弧形、自适应箭头、拖拽透镜、章节标记与可见项角标 |
+| `components/gallery` | 等高可变宽的虚拟化横向画廊，支持居中吸附、反向阅读及胶片条联动 |
+| `components/timebar` | [贴边日期时间轴](#自定义-timebar)，支持连续日期、按 ID 设置离散刻度样式、磨砂日期浮层、拖拽滚动和自动隐藏 |
+
+### 图标与文字
+| 包路径 | 说明 |
+| --- | --- |
+| `components/sfsymbol` | 原生 Apple 符号，支持主题着色与 SVG 回退 |
+| `components/pulsoicon` | 集成 `mygo-pulsoicon` 的 10,380 个微动效矢量图标，支持 Outline/Solid、祖先 `Within` 悬停联动与响应式选项 |
+| `components/verticaltext` | 单列竖排题签，按字素簇省略，支持数字并排和完整读屏名称 |
+
+### 领域/业务组合
+| 包路径 | 说明 |
+| --- | --- |
+| `components/diagnostics` | 可单独摆放的公网 IP、归属地、站点检测区、刷新及详情入口 |
+| `components/sitecheck` | 双行站点检测小卡片，玻璃底、状态圆点和结果文字可独立组合 |
 
 ### 基础能力层
 | 包路径 | 说明 |
 | --- | --- |
-| `theme` | 明暗两套设计 Token（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`） |
-| `typography` | 九种可选文字角色，支持主题作用域和局部属性覆盖 |
+| `theme` | 明暗两套设计 Token（`theme.Light()`、`theme.Dark()`、`theme.Resolve(c)`）与皮肤/表面/高亮策略 |
+| `liquid` | 可复用的 Liquid Glass 光学 `ui.Material`（折射、倒角、镜面高光、水印雕刻与连续超椭圆圆角） |
+| `motion` | 弹簧与时间预设、可中断驱动器及 `motion/fx` 高级动效原语 |
 | `transition` | 同窗可逆过渡、共享图片、焦点交接和减少动态效果 |
-| `liquid` | 可复用的 Liquid Glass 光学 `ui.Material`（折射、倒角、镜面高光与连续超椭圆圆角） |
+| `feedback` | 交互反馈强度策略与上下文分发（`Off`/`Subtle`/`Balanced`/`Full`） |
+| `curve` | 连续圆角与贝塞尔/缓动曲线工具 |
+| `typography` | 九种可选文字角色，支持主题作用域和局部属性覆盖 |
+| `icon` | 统一图标描述符，桥接 SVG、SF Symbols 与 PulsoIcon 动效配置 |
 
 ---
 

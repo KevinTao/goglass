@@ -78,7 +78,7 @@ func (b *TagBar) picker(mode panelMode) {
 			ui.Text(title).Style(sty.FontSize(15), sty.FontWeight(600))
 			ui.Text(func() string { return fmt.Sprint(len(results.Get())) }).Style(sty.FontSize(12), sty.TextColor(sty.Palette.TextMuted))
 		})
-		field := input.New(b.query, input.Name(lbl.SearchPlaceholder), input.Placeholder(lbl.SearchPlaceholder), input.Leading(icons.Search), input.Clearable(true), input.Surface(theme.SurfaceFlat), input.Pill(true),
+		field := input.New(b.query, input.Name(lbl.SearchPlaceholder), input.Placeholder(lbl.SearchPlaceholder), input.LeadingIcon(icons.search()), input.Clearable(true), input.Surface(theme.SurfaceFlat), input.Pill(true),
 			input.OnSubmit(func(string) {
 				if list := ui.Untrack(results.Get); len(list) > 0 {
 					if mode == browse {
@@ -91,9 +91,9 @@ func (b *TagBar) picker(mode panelMode) {
 		field.Style(sty.Width(0), sty.Grow(1))
 		b.focusOnOpen(field.Control())
 		if mode == browse && manage.Create != nil {
-			iconButton(lbl.NewTag, icons.Plus, func() { b.mode.Set(create) })
+			iconButton(lbl.NewTag, icons.plus(), func() { b.mode.Set(create) })
 		}
-		iconButton(lbl.Close, icons.Close, b.Close)
+		iconButton(lbl.Close, icons.close(), b.Close)
 	})
 	if b.cfg.showGroups {
 		ui.Dynamic(func() {

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/picker"
+	"github.com/kevintao/goglass/components/pulsoicon"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -49,6 +52,21 @@ func (app *demo) pickerPage(c *ui.Context) {
 						sty.Opacity(func() float32 { return .48 + .52*it.Highlight() }))
 				}))
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "picker.Icons accepts unified icon.Spec values with automatic hover playback and lens highlight.", func() {
+		animPick := ui.NewSignal(0)
+		picker.New(animPick, []string{"Bell", "Heart", "Sparkles", "Settings"},
+			picker.Name("Animated icon picker"),
+			picker.Variant(d.variant),
+			picker.Skin(app.themeSkin),
+			picker.Feedback(app.feedbackPolicy),
+			picker.Icons(
+				icon.Pulso(icons.Bell()),
+				icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
+				icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)),
+				icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)),
+			),
+		)
 	})
 	app.colorGridExample(c)
 	section(c, app.note(), "Sizes", "Small, medium and large. The last row is disabled.", func() {

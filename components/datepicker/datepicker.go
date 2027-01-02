@@ -13,6 +13,7 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/popover"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
@@ -32,9 +33,16 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	})
 }
 
+// Feedback configures decorative hover and press feedback intensity for the
+// trigger and calendar navigation buttons.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
 	triggerSurface button.Option
 	panelSurface   popover.Option
+	feedbackSource feedback.Source
 	name           string
 	location       *time.Location
 	min, max       time.Time
@@ -144,7 +152,7 @@ func New(day *ui.Signal[time.Time], opts ...Option) DatePicker {
 		}
 		return formatDate(c, civilDay(day.Get(), location), "yMMMd")
 	}
-	trigger := button.New(label, button.Outline, button.SM, cfg.button, cfg.triggerSurface, button.Name(cfg.name), button.Disabled(ui.NewMemo(isDisabled))).Element
+	trigger := button.New(label, button.Outline, button.SM, cfg.button, cfg.triggerSurface, button.Feedback(cfg.feedbackSource), button.Name(cfg.name), button.Disabled(ui.NewMemo(isDisabled))).Element
 	trigger.Role(ui.RolePopUpButton).HasPopup(ui.PopupGrid).Value(label)
 	picker := DatePicker{Element: trigger}
 	if staticUnavailable {

@@ -31,6 +31,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/callout"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
@@ -139,6 +140,7 @@ type Item struct {
 	Label       string
 	Shortcut    string
 	Leading     *ui.SVG
+	LeadingIcon icon.Spec
 	Group       string
 	Divider     bool
 	Destructive bool
@@ -251,41 +253,52 @@ func OnDismiss(fn func()) Option {
 	return optionFunc(func(cfg *config) { cfg.onDismiss = fn })
 }
 
-// Solid draws the menu with Solid Glass's smoky popover finish.
-func Solid(solid bool) Option {
+// Skin changes the menu surface without restarting the opening spring.
+// SkinDefault restores the default Lens surface.
+func Skin[V theme.SkinValue](skin V) Option {
+	read := values.Skin(skin)
 	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = callout.SkinSolid
-		}
+		cfg.skin = read
+		cfg.hasCustomMat = false
 	})
 }
 
-// Liquid draws the menu with clear refracting frosted glass.
-func Liquid(liq bool) Option {
-	return optionFunc(func(cfg *config) {
-		if liq {
-			cfg.skin = callout.SkinLiquid
-		} else {
-			cfg.skin = callout.SkinSolid
-		}
-	})
+// Solid switches between Solid and the default Lens surface.
+func Solid[V ui.BoolValue](solid V) Option {
+	return Skin(values.BoolSkin(solid, theme.SkinSolid, theme.SkinDefault))
 }
 
-// Lens draws the menu with goglass's full Liquid Glass optics (default).
-func Lens(lens bool) Option {
-	return optionFunc(func(cfg *config) {
-		if lens {
-			cfg.skin = callout.SkinLens
-		} else {
-			cfg.skin = callout.SkinSolid
+// Liquid switches between Liquid and Solid.
+func Liquid[V ui.BoolValue](liq V) Option {
+	return Skin(values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid))
+}
+
+// Lens switches between Lens and Solid.
+func Lens[V ui.BoolValue](lens V) Option {
+	return Skin(values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid))
+}
+
+func (cfg config) surface() callout.SurfaceOptions {
+	surface := callout.SurfaceOptions{Skin: callout.SkinLens, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
+	if cfg.hasCustomMat {
+		surface.Skin = callout.SkinCustom
+		surface.HasCustomMat = true
+		surface.CustomMat = cfg.customMat
+	} else if cfg.skin != nil {
+		switch cfg.skin() {
+		case theme.SkinSolid:
+			surface.Skin = callout.SkinSolid
+		case theme.SkinLiquid:
+			surface.Skin = callout.SkinLiquid
 		}
-	})
+	}
+	return surface
 }
 
 // LiquidWith draws the menu with a caller-provided liquid.Material.
 func LiquidWith(m liquid.Material) Option {
 	return optionFunc(func(cfg *config) {
-		cfg.skin = callout.SkinCustom
+		cfg.skin = nil
 		cfg.customMat = m
 		cfg.hasCustomMat = true
 	})
@@ -331,7 +344,7 @@ type config struct {
 	closeDuration time.Duration
 	bounce        float64
 	onDismiss     func()
-	skin          callout.Skin
+	skin          func() theme.Skin
 	customMat     liquid.Material
 	hasCustomMat  bool
 	softwareLens  bool
@@ -441,7 +454,6 @@ func defaultConfig() config {
 		openDuration:  callout.DefaultOpenDuration,
 		closeDuration: callout.DefaultCloseDuration,
 		bounce:        callout.DefaultBounce,
-		skin:          callout.SkinLens,
 		name:          "Context menu",
 	}
 }
@@ -493,8 +505,7 @@ func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, item
 
 				out.Element = panel
 				ui.OnCleanup(func() { out.Element = ui.Element{} })
-				surface := callout.SurfaceOptions{Skin: cfg.skin, CustomMat: cfg.customMat, HasCustomMat: cfg.hasCustomMat, Tint: cfg.tint, SoftwareLens: cfg.softwareLens, Opacity: 1}
-				bindCallout(c, readTheme, anim, open, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, surface)
+				bindCallout(c, readTheme, anim, open, panel, canvas, anchor, cfg.side.toCallout(), cfg.align.toCallout(), cfg.gap, arrowW, arrowH, targetRadiusFor, cfg.surface)
 				if cfg.popupMotion.Kind == popup.KindCustom && cfg.popupMotion.Custom.Apply != nil {
 					ui.Effect(func() {
 						cfg.popupMotion.ApplyPanel(panel, anim.Progress(), open.Get())
@@ -578,11 +589,11 @@ func buildMenu(c *ui.Context, open *ui.Signal[bool], anchor func() ui.Rect, item
 						y = max(callout.DefaultWindowMargin, min(y, win.Height-callout.DefaultWindowMargin-sz.Height))
 						return sty.Of(sty.Left(x), sty.Top(y))
 					}))
-					ui.Effect(func() { subPanel.Size().Get(); anim.Motion(); readTheme(); subCanvas.Repaint() })
+					ui.Effect(func() { subPanel.Size().Get(); anim.Motion(); readTheme(); cfg.surface(); subCanvas.Repaint() })
 					subCanvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 						t := ui.Untrack(readTheme)
 						m := anim.Motion()
-						material := surface
+						material := ui.Untrack(cfg.surface)
 						material.ShadowAlpha = m.ShadowAlpha * .85
 						callout.Paint(p, t, callout.SideAuto, callout.Frame{Body: subPanel.LayoutBounds(), Radius: targetRadiusFor(t), OuterAlpha: m.ContentAlpha}, material)
 					})
@@ -658,7 +669,7 @@ func bindCallout(
 	align callout.Align,
 	gap, arrowW, arrowH float32,
 	targetRadiusFor func(theme.Theme) float32,
-	opts callout.SurfaceOptions,
+	readSurface func() callout.SurfaceOptions,
 ) {
 	type pose struct {
 		placement callout.Placement
@@ -686,11 +697,11 @@ func bindCallout(
 	}))
 	inert := func() bool { return !open.Get() || state.Get().motion.ContentAlpha < .45 }
 	panel.IgnoreInput(inert).AccessHidden(inert)
-	ui.Effect(func() { state.Get(); readTheme(); canvas.Repaint() })
+	ui.Effect(func() { state.Get(); readTheme(); readSurface(); canvas.Repaint() })
 	canvas.Draw(func(p *ui.Painter, _ ui.Rect) {
 		t := ui.Untrack(readTheme)
 		v := ui.Untrack(state.Get)
-		material := opts
+		material := ui.Untrack(readSurface)
 		material.ShadowAlpha = v.motion.ShadowAlpha
 		callout.Paint(p, t, v.placement.Side, v.frame, material)
 	})
@@ -822,8 +833,8 @@ func renderMenuItem(
 					switch {
 					case item.Checked != nil && item.Checked.Get():
 						ui.Icon(checkIcon).Style(sty.Width(mt.icon-1), sty.Height(mt.icon-1))
-					case item.Leading != nil:
-						ui.Icon(item.Leading).Style(sty.Width(mt.icon), sty.Height(mt.icon))
+					case item.LeadingIcon.IsSet() || item.Leading != nil:
+						icon.Resolve(item.LeadingIcon, item.Leading).Mount(icon.MountOptions{Size: mt.icon, Within: row})
 					}
 				})
 			})
@@ -854,7 +865,7 @@ func activateItem(item Item, open *ui.Signal[bool]) {
 
 func itemsHaveGutter(items []Item) bool {
 	for _, it := range items {
-		if it.Checked != nil || it.Leading != nil {
+		if it.Checked != nil || it.Leading != nil || it.LeadingIcon.IsSet() {
 			return true
 		}
 	}
@@ -926,15 +937,10 @@ func newMorphContextMenu(c *ui.Context, target ui.Element, open *ui.Signal[bool]
 	}
 	if cfg.hasCustomMat {
 		popOpts = append(popOpts, popup.LiquidWith(cfg.customMat))
+	} else if cfg.skin != nil {
+		popOpts = append(popOpts, popup.Skin(cfg.skin))
 	} else {
-		switch cfg.skin {
-		case callout.SkinSolid:
-			popOpts = append(popOpts, popup.Solid(true))
-		case callout.SkinLiquid:
-			popOpts = append(popOpts, popup.Liquid(true))
-		default:
-			popOpts = append(popOpts, popup.Lens(true))
-		}
+		popOpts = append(popOpts, popup.Lens(true))
 	}
 	if cfg.tint.IsSet() {
 		popOpts = append(popOpts, popup.Tint(cfg.tint))

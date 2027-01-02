@@ -40,6 +40,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -330,9 +331,24 @@ func ArrowIcons(prev, next *ui.SVG) Option {
 	return optionFunc(func(cfg *config) {
 		if prev != nil {
 			cfg.prevIcon = prev
+			cfg.prevIconSpec = icon.Spec{}
 		}
 		if next != nil {
 			cfg.nextIcon = next
+			cfg.nextIconSpec = icon.Spec{}
+		}
+	})
+}
+
+// ArrowIconSpecs overrides the previous and next arrow icons with unified
+// icon.Spec values (SVG, SF Symbol, or animated PulsoIcon).
+func ArrowIconSpecs(prev, next icon.Spec) Option {
+	return optionFunc(func(cfg *config) {
+		if prev.IsSet() {
+			cfg.prevIconSpec = prev
+		}
+		if next.IsSet() {
+			cfg.nextIconSpec = next
 		}
 	})
 }
@@ -587,6 +603,8 @@ type config struct {
 	showArrows        bool
 	prevIcon          *ui.SVG
 	nextIcon          *ui.SVG
+	prevIconSpec      icon.Spec
+	nextIconSpec      icon.Spec
 	orbSize           *float32
 	edgeFade          bool
 	edgeFadeW         *float32
@@ -1170,7 +1188,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 	//   - Frameless or Curved mode: standalone circular liquid-glass orb button
 	//     whose icon ink and subtle contrast rim adapt automatically to the active
 	//     photo's Tone, dropping smoothly along the wheel shoulders when Curved.
-	buildArrow := func(label string, icon *ui.SVG, delta int, isDisabled func() bool) {
+	buildArrow := func(label string, spec icon.Spec, delta int, isDisabled func() bool) {
 		isOrb := func() bool { return cfg.frameless() || cfg.curved() }
 		btn := ui.ButtonBase().Style(
 			sty.Dynamic(func() sty.Attr {
@@ -1290,7 +1308,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 			}
 		})
 		btn.Children(func() {
-			ui.Icon(icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize))
+			spec.Mount(icon.MountOptions{Size: m.iconSize, Hovered: hov.Get, Feedback: cfg.feedbackSource})
 		})
 		btn.OnClick(func() {
 			setActive(active.Peek()+delta, true)
@@ -1302,7 +1320,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 	tray.Children(func() {
 		if cfg.showArrows {
 			ui.Show(func() bool { return !hideChrome() }, func() {
-				buildArrow("Previous photo", cfg.prevIcon, -1, func() bool {
+				buildArrow("Previous photo", icon.Resolve(cfg.prevIconSpec, cfg.prevIcon), -1, func() bool {
 					return total() <= 0 || active.Get() <= 0
 				})
 			})
@@ -1321,7 +1339,7 @@ func New[V values.IntValue](active *ui.Signal[int], count V, item func(index int
 		)
 		if cfg.showArrows {
 			ui.Show(func() bool { return !hideChrome() }, func() {
-				buildArrow("Next photo", cfg.nextIcon, 1, func() bool {
+				buildArrow("Next photo", icon.Resolve(cfg.nextIconSpec, cfg.nextIcon), 1, func() bool {
 					return total() <= 0 || active.Get() >= total()-1
 				})
 			})

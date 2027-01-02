@@ -634,6 +634,11 @@ func (app *demo) etchingLab(c *ui.Context) {
 					sfLoop.Start()
 				}
 			})
+			// Start SF animation immediately on mount when sfAnimate is initially true
+			// (ui.Watch only fires on subsequent changes).
+			if sfAnimate.Peek() && !ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
+				sfLoop.Start()
+			}
 
 			pulsoLabels := segmented.Labels("Bell", "Heart", "Sparkles", "Send", "Settings")
 			sfLabels := segmented.Labels("sparkles", "wifi", "applelogo", "mountain", "sun.max")

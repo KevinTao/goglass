@@ -13,6 +13,8 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -49,7 +51,8 @@ func (s Size) apply(cfg *config) { cfg.size = s }
 // Item is one segment of a breadcrumb trail.
 type Item struct {
 	Label    string
-	Leading  *ui.SVG
+	Leading     *ui.SVG
+	LeadingIcon icon.Spec
 	OnClick  func()
 	Disabled bool
 }
@@ -161,9 +164,16 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// Feedback configures decorative hover and press feedback intensity for
+// clickable breadcrumb items.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
-	policy    face.SurfacePolicy
-	size      Size
+	policy         face.SurfacePolicy
+	feedbackSource feedback.Source
+	size           Size
 	separator string
 	name      func() string
 	onSelect  func(int)
@@ -304,19 +314,34 @@ func New(items []Item, opts ...Option) Breadcrumb {
 			btn := ui.ButtonBase().Style(sty.Padding(2, 5), sty.Gap(4), sty.Radius(6), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).FocusRing(false).Label(it.Label)
 			hover := ui.NewSignal(false)
 			btn.OnHover(hover.Set)
-			hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+			hov := ui.AnimateTo(func() float32 {
+				res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences())
+				if res.Hover == feedback.None {
+					return 0
+				}
+				return motion.Bool(hover.Get())
+			}, motion.Color)
 			sc := motion.PressScale(btn, .95)
 			btn.Style(
 				sty.TextColor(func() sty.Color {
 					t := readTheme()
 					return t.MutedText.MixOklab(t.Foreground, hov.Get())
 				}),
-				sty.Background(func() sty.Color { return readTheme().HoverFaint.Alpha(hov.Get()) }),
-				sty.Scale(sc.Get),
+				sty.Background(func() sty.Color {
+					res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences())
+					if res.Hover < feedback.Medium {
+						return sty.Transparent
+					}
+					return readTheme().HoverFaint.Alpha(hov.Get())
+				}),
+				sty.Scale(func() float32 {
+					gain := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences()).Gain
+					return 1 - (1-sc.Get())*gain
+				}),
 			)
 			btn.Children(func() {
-				if it.Leading != nil {
-					ui.Icon(it.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+				if spec := icon.Resolve(it.LeadingIcon, it.Leading); spec.IsSet() {
+					spec.Mount(icon.MountOptions{Size: m.icon, Within: btn})
 				}
 				ui.Text(it.Label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 			})

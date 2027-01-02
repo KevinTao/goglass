@@ -28,6 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -193,13 +194,26 @@ func Tooltip[V ui.StringValue](text V) Option {
 
 // Leading puts an icon before the label, and narrows the padding on that side
 // as the design system does. It is how an icon button shows its icon too.
-func Leading(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.leading = icon })
+func Leading(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.leading = ic; cfg.leadingSpec = icon.Spec{} })
+}
+
+// LeadingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// before the label. PulsoIcon and SFOnHover specs automatically animate when
+// the button is hovered.
+func LeadingIcon(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.leadingSpec = spec })
 }
 
 // Trailing puts an icon after the label.
-func Trailing(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.trailing = icon })
+func Trailing(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.trailing = ic; cfg.trailingSpec = icon.Spec{} })
+}
+
+// TrailingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// after the label.
+func TrailingIcon(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.trailingSpec = spec })
 }
 
 // IconSize overrides the size of the button's icons, in DIPs: a size of the
@@ -385,6 +399,8 @@ type config struct {
 	strong          func() bool
 	leading         *ui.SVG
 	trailing        *ui.SVG
+	leadingSpec     icon.Spec
+	trailingSpec    icon.Spec
 	iconSize        float32
 	content         func()
 	onClick         func()
@@ -1306,22 +1322,31 @@ func (b *Button) content(m metrics, hover ui.Reader[bool], flat func() bool) {
 	}
 	row.Style(sty.Gap(m.gap), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Opacity(b.opacity.Get))
 	b.contentRow = row
+	leadSpec := icon.Resolve(b.cfg.leadingSpec, b.cfg.leading)
+	trailSpec := icon.Resolve(b.cfg.trailingSpec, b.cfg.trailing)
 	if !m.square {
 		row.Style(sty.Dynamic(func() sty.Attr {
 			left, right := m.padX, m.padX
-			if b.cfg.leading != nil || b.cfg.loading() {
+			if leadSpec.IsSet() || b.cfg.loading() {
 				left = m.padXIcon
 			}
-			if b.cfg.trailing != nil && !b.cfg.loading() {
+			if trailSpec.IsSet() && !b.cfg.loading() {
 				right = m.padXIcon
 			}
 			return sty.Padding(0, right, 0, left)
 		}))
 	}
+	mountIcon := func(spec icon.Spec) {
+		spec.Mount(icon.MountOptions{
+			Size:     m.icon,
+			Hovered:  hover.Get,
+			Feedback: b.cfg.feedbackSource,
+		})
+	}
 	row.Children(func() {
 		ui.Show(b.cfg.loading, func() { motion.BusyIndicator(b.c).Style(sty.Width(m.icon), sty.Height(m.icon)).AccessHidden(true) }, func() {
-			if b.cfg.leading != nil {
-				ui.Icon(b.cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+			if leadSpec.IsSet() {
+				mountIcon(leadSpec)
 			}
 		})
 		content := func() {
@@ -1343,8 +1368,8 @@ func (b *Button) content(m metrics, hover ui.Reader[bool], flat func() bool) {
 					}
 				})
 			}
-			if b.cfg.trailing != nil {
-				ui.Show(func() bool { return !b.cfg.loading() }, func() { ui.Icon(b.cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon)) })
+			if trailSpec.IsSet() {
+				ui.Show(func() bool { return !b.cfg.loading() }, func() { mountIcon(trailSpec) })
 			}
 		}
 		if m.square {

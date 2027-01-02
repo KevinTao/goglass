@@ -79,5 +79,5 @@ Apple 公开的 `[UIImage systemImageNamed:variableValue:withConfiguration:]` �
 
 ## 三、组件生态融合相关 TODO
 
-- [ ] **统一图标抽象层**：评估在 `goglass` 现有组件（`button`、`tabs`、`sidebar`、`dropdown`、`menu`、`input`、`badge` 等）中支持通用图标槽位，使其除 `*ui.SVG` 外也能直接传入 `sfsymbol`。
+- [x] **统一图标抽象层**：已通过顶层 `github.com/kevintao/goglass/icon`（`icon.SF` / `icon.Pulso` / `icon.SVG`）落地，并在 `button`、`tabs`、`sidebar`、`dropdown`、`menu`、`input`、`badge` 等 25 个组件中接入通用图标槽位。
 - [ ] **Gallery 视觉回归截图**：将 `pageSFSymbol` 纳入 `examples/gallery/shots.go` 自动化截图矩阵。

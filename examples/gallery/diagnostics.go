@@ -69,14 +69,7 @@ func (d *diagnosticsDemo) results() []diagnosticResult {
 }
 
 func (app *demo) siteCheckFace() sitecheck.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return sitecheck.Liquid(true)
-	case skinLens:
-		return sitecheck.Lens(true)
-	default:
-		return sitecheck.Solid(true)
-	}
+	return sitecheck.Skin(app.themeSkin)
 }
 
 // siteCheckCard shows the last completed check while a new check is running.

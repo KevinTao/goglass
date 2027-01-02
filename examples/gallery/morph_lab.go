@@ -265,13 +265,9 @@ func (app *demo) morphTrigger(c *ui.Context, i int, ex morphExample) {
 				popup.OpenDuration(time.Duration(lab.openMS.Get())*time.Millisecond<<app.iosPopup.speed.Get()),
 				popup.CloseDuration(time.Duration(lab.closeMS.Get())*time.Millisecond<<app.iosPopup.speed.Get()))
 		}
-		switch app.skin.Peek() {
-		case skinSolid:
-			opts = append(opts, popup.Solid(true))
-		case skinLiquid:
-			opts = append(opts, popup.Liquid(true))
-		case skinLens:
-			opts = append(opts, popup.Lens(true), popup.SoftwareLens(app.softwareLens))
+		opts = append(opts, popup.Skin(app.themeSkin))
+		if app.softwareLens {
+			opts = append(opts, popup.SoftwareLens(true))
 		}
 		if lab.scrub.Get() {
 			opts = append(opts, popup.ManualProgress(func() float64 {

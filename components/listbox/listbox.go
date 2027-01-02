@@ -28,6 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -75,6 +76,7 @@ type Item struct {
 	Section   string              // optional section header title; consecutive items with the same Section are grouped together
 	Label     string              // primary single-line label (ellipsized when narrow)
 	Icon      *ui.SVG             // optional leading vector icon
+	IconSpec  icon.Spec           // optional unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon); overrides Icon
 	RawIcon   bool                // draw Icon in its own SVG colors (e.g. country flags) via ui.Image
 	IconColor sty.Color           // optional tint for Icon when RawIcon is false
 	Badge     string              // optional short leading text/emoji when Icon is nil (e.g. "SG")
@@ -918,6 +920,23 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Listbox {
 				case item.Leading != nil:
 					ui.Row().Style(sty.Shrink(0), sty.Align(sty.Center), sty.Gap(4)).Children(func() {
 						item.Leading()
+					})
+				case item.IconSpec.IsSet():
+					ic := func() sty.Color {
+						if item.IconColor.A != 0 {
+							return item.IconColor
+						}
+						t := readTheme()
+						if isSelected() {
+							return accentFor(t)
+						}
+						return t.Foreground.Alpha(.85)
+					}
+					item.IconSpec.Mount(icon.MountOptions{
+						Size:     m.iconSize,
+						Color:    ic,
+						Hovered:  hover.Get,
+						Feedback: cfg.feedbackSource,
 					})
 				case item.Icon != nil:
 					if item.RawIcon {

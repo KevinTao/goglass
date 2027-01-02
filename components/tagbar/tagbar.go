@@ -14,6 +14,8 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
@@ -59,6 +61,7 @@ type optionFunc func(*config)
 func (f optionFunc) apply(c *config) { f(c) }
 
 type config struct {
+	feedbackSource feedback.Source
 	size            Size
 	skin            func() theme.Skin
 	popupSkin       func() theme.Skin
@@ -486,7 +489,7 @@ func (b *TagBar) toolbar() {
 	if b.cfg.showTitle {
 		ui.Show(func() bool { return size.Get().Width >= 440 }, func() {
 			ui.Row().Style(sty.Align(sty.Center), sty.Gap(6), sty.Padding(0, 4)).Children(func() {
-				ui.Icon(icons.Tag).Style(sty.Width(17), sty.Height(17))
+				icons.tag().Mount(icon.MountOptions{Size: 17})
 				ui.Text(lbl.Title).Style(sty.FontSize(m.titleSize), sty.FontWeight(600))
 			})
 		})
@@ -533,23 +536,23 @@ func (b *TagBar) toolbar() {
 			}
 			return lbl.All
 		}, button.Secondary, button.SM, button.Pill(true), button.Surface(theme.SurfaceFlat),
-			button.Name(lbl.AllTags), button.Tooltip(lbl.ShowAllTags), button.Trailing(icons.Down), button.OnClick(b.Open)).Element
+			button.Name(lbl.AllTags), button.Tooltip(lbl.ShowAllTags), button.TrailingIcon(icons.down()), button.OnClick(b.Open)).Element
 		// Reserve enough room for both “All” and “+1” when the last chip just fits.
 		b.more.Style(sty.MinWidth(60)).Role(ui.RolePopUpButton).HasPopup(ui.PopupDialog).Expanded(b.open)
 	}
 	if b.cfg.showSearch {
-		iconButton(lbl.SearchPlaceholder, icons.Search, b.Open)
+		iconButton(lbl.SearchPlaceholder, icons.search(), b.Open)
 	}
 	if b.cfg.manage.Create != nil {
-		button.New("", button.Icon, button.Primary, button.Circle(true), button.Leading(icons.Plus), button.Name(lbl.NewTag), button.Tooltip(lbl.NewTag), button.Surface(theme.SurfaceFlat), button.OnClick(func() { b.start(create) }))
+		button.New("", button.Icon, button.Primary, button.Circle(true), button.LeadingIcon(icons.plus()), button.Name(lbl.NewTag), button.Tooltip(lbl.NewTag), button.Surface(theme.SurfaceFlat), button.OnClick(func() { b.start(create) }))
 	}
 	if b.cfg.trailing != nil {
 		b.cfg.trailing()
 	}
 }
 
-func iconButton(name string, icon *ui.SVG, click func()) {
-	button.New("", button.Icon, button.Ghost, button.Circle(true), button.Leading(icon), button.Name(name), button.Tooltip(name), button.Surface(theme.SurfaceFlat), button.OnClick(click))
+func iconButton(name string, spec icon.Spec, click func()) {
+	button.New("", button.Icon, button.Ghost, button.Circle(true), button.LeadingIcon(spec), button.Name(name), button.Tooltip(name), button.Surface(theme.SurfaceFlat), button.OnClick(click))
 }
 
 func (b *TagBar) chipWidth(it Item, count bool) float32 {
@@ -581,11 +584,15 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 			b.toggle(it.ID)
 		}
 	})
-	el.Style(sty.Scale(motion.PressScale(el, .96).Get), sty.Dynamic(func() sty.Attr {
+	pressScale := motion.PressScale(el, .96)
+	el.Style(sty.Scale(func() float32 {
+		gain := feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Medium, feedback.Strong, true, b.ctx.Preferences()).Gain
+		return 1 - (1-pressScale.Get())*gain
+	}), sty.Dynamic(func() sty.Attr {
 		t := b.tokens()
 		accent := b.accentColor(t)
 		fill, edge := t.Control, t.Border
-		if hover.Get() {
+		if hover.Get() && feedback.Resolve(feedback.Read(b.cfg.feedbackSource), feedback.Medium, feedback.Strong, true, b.ctx.Preferences()).Hover >= feedback.Medium {
 			fill = t.Hover
 		}
 		if active() {
@@ -603,19 +610,22 @@ func (b *TagBar) chip(it Item, width float32, count, quick bool) {
 			return
 		}
 		ui.DynamicOn(active, func(on bool) {
-			icon := icons.Tag
+			spec := icons.tag()
 			if on {
-				icon = icons.Check
+				spec = icons.check()
 			}
-			ui.Icon(icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize), sty.Shrink(0), sty.TextColor(func() sty.Color {
-				if on {
-					return b.accentColor(b.tokens())
-				}
-				if it.Tint.A > 0 {
-					return it.Tint
-				}
-				return b.tokens().MutedText
-			}))
+			spec.Mount(icon.MountOptions{
+				Size: m.iconSize,
+				Color: func() sty.Color {
+					if on {
+						return b.accentColor(b.tokens())
+					}
+					if it.Tint.A > 0 {
+						return it.Tint
+					}
+					return b.tokens().MutedText
+				},
+			})
 		})
 		ui.Text(it.Name).Style(sty.FontWeight(500), sty.FontSize(m.fontSize), sty.SingleLine(true), sty.Shrink(1), sty.Ellipsis("…")).TooltipTruncated()
 		if count && b.cfg.showCounts && it.Count >= 0 {

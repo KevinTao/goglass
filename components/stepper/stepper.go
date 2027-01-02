@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glassgroup"
 	"github.com/kevintao/goglass/internal/glow"
@@ -182,9 +183,24 @@ func Icons(decrease, increase *ui.SVG) Option {
 	return optionFunc(func(cfg *config) {
 		if decrease != nil {
 			cfg.icons[minus] = decrease
+			cfg.iconSpecs[minus] = icon.Spec{}
 		}
 		if increase != nil {
 			cfg.icons[plus] = increase
+			cfg.iconSpecs[plus] = icon.Spec{}
+		}
+	})
+}
+
+// IconSpecs replaces the minus and plus glyphs with unified icon.Spec values
+// (SVG, SF Symbol, or animated PulsoIcon). Unset specs keep the built-in glyph.
+func IconSpecs(decrease, increase icon.Spec) Option {
+	return optionFunc(func(cfg *config) {
+		if decrease.IsSet() {
+			cfg.iconSpecs[minus] = decrease
+		}
+		if increase.IsSet() {
+			cfg.iconSpecs[plus] = increase
 		}
 	})
 }
@@ -234,6 +250,7 @@ type config struct {
 	pill               bool
 	parts              [3]Part
 	icons              [3]*ui.SVG
+	iconSpecs          [3]icon.Spec
 	height, gap, merge func() float32
 	groupBlend         bool
 	feedback           feedback.Source
@@ -430,8 +447,12 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Stepper {
 				case i == center:
 					ui.Text(text.Get).Style(sty.SingleLine(true))
 				default:
-					size := func() float32 { return m.iconSize * scale() }
-					ui.Icon(cfg.icons[i]).Style(sty.Width(size), sty.Height(size))
+					if cfg.iconSpecs[i].IsSet() {
+						cfg.iconSpecs[i].Mount(icon.MountOptions{Size: m.iconSize, Hovered: state.Hovered, Feedback: cfg.feedback}).Style(sty.Scale(scale))
+					} else {
+						size := func() float32 { return m.iconSize * scale() }
+						ui.Icon(cfg.icons[i]).Style(sty.Width(size), sty.Height(size))
+					}
 				}
 			})
 		}

@@ -15,6 +15,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -54,8 +55,14 @@ func DescriptionStyle(attrs ...sty.Attr) Option {
 }
 
 // Icon sets the icon above the title. A nil icon removes the badge.
-func Icon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.icon = icon; cfg.customIcon = true })
+func Icon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.icon = ic; cfg.iconSpec = icon.Spec{}; cfg.customIcon = true })
+}
+
+// IconSpec sets the icon above the title using a unified icon.Spec (SVG,
+// SF Symbol, or animated PulsoIcon). An unset Spec removes the badge.
+func IconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.iconSpec = spec; cfg.customIcon = true })
 }
 
 // Action builds an optional action row (e.g. primary/secondary buttons) below
@@ -147,6 +154,7 @@ type config struct {
 	policy                       face.SurfacePolicy
 	description                  func() string
 	icon                         *ui.SVG
+	iconSpec                     icon.Spec
 	customIcon                   bool
 	illustration                 func()
 	titleStyle, descriptionStyle []sty.Attr
@@ -231,9 +239,9 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 		})
 	}
 
-	ic := defaultIcon
+	icSpec := icon.SVG(defaultIcon)
 	if cfg.customIcon {
-		ic = cfg.icon
+		icSpec = icon.Resolve(cfg.iconSpec, cfg.icon)
 	}
 
 	el.Children(func() {
@@ -255,7 +263,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 					return sty.Of(sty.Scale(k), sty.Margin((k-1)*size.Height/2, (w-size.Width)/2))
 				}))
 			})
-		} else if ic != nil {
+		} else if icSpec.IsSet() {
 			badge := ui.Row().Style(sty.Width(badgeSize), sty.Height(badgeSize), sty.Align(sty.Center), sty.Justify(sty.Center),
 				sty.TextColor(func() sty.Color { return readTheme().MutedText }))
 			face.ApplyMutedControl(badge, readTheme, func() bool { return cfg.resolveSkin() == skinSolid },
@@ -263,7 +271,7 @@ func New[V ui.StringValue](title V, opts ...Option) Empty {
 			sc := motion.Enter(badge, motion.Toggle)
 			badge.Style(sty.Scale(func() float32 { return .85 + .15*sc.Get() }))
 			badge.Children(func() {
-				ui.Icon(ic).Style(sty.Width(iconSize), sty.Height(iconSize))
+				icSpec.Mount(icon.MountOptions{Size: iconSize})
 			})
 		}
 		ui.Show(func() bool { return titleFn() != "" }, func() {

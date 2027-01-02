@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/itemstate"
 	"github.com/kevintao/goglass/internal/motion"
@@ -28,6 +29,7 @@ type Item struct {
 	Subtitle     string
 	SubtitleFunc func() string
 	Leading      *ui.SVG
+	LeadingIcon  icon.Spec
 	Badge        string
 	BadgeFunc    func() string
 	Body         func()
@@ -311,8 +313,12 @@ func New(items []Item, opts ...Option) Accordion {
 				hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && !item.isDisabled()) }, motion.Color)
 				hdr.Style(sty.Background(func() sty.Color { return readTheme().HoverFaint.Alpha(hov.Get()) }))
 				hdr.Children(func() {
-					if item.Leading != nil {
-						ui.Icon(item.Leading).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+					if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+						spec.Mount(icon.MountOptions{
+							Size:    16,
+							Color:   func() sty.Color { return readTheme().MutedText },
+							Hovered: hover.Get,
+						})
 					}
 					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {
 						if item.Title != "" || item.TitleFunc != nil {

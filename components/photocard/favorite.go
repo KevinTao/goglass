@@ -6,6 +6,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
 )
@@ -164,18 +165,18 @@ func (a *favoriteAction) play(mode Feedback, add bool) {
 	}
 }
 
-func (a *favoriteAction) icon(icon, filled *ui.SVG, size float32, enabled bool) {
-	el := ui.Icon(icon).Style(sty.Width(size), sty.Height(size), sty.Shrink(0))
+func (a *favoriteAction) icon(ic, filled icon.Spec, size float32, enabled bool) {
+	el := ic.Mount(icon.MountOptions{Size: size})
 	if a == nil || a.scale == nil {
 		return
 	}
 	el.Style(sty.Scale(a.scale.Get))
 	if !enabled {
-		if filled == nil {
-			filled = heartFilledIcon
+		if !filled.IsSet() {
+			filled = icon.SVG(heartFilledIcon)
 		}
 		ui.Show(func() bool { return a.fade.Get() > 0 }, func() {
-			ui.Icon(filled).Style(sty.Position(sty.Absolute), sty.Width(size), sty.Height(size), sty.Opacity(a.fade.Get))
+			filled.Mount(icon.MountOptions{Size: size}).Style(sty.Position(sty.Absolute), sty.Opacity(a.fade.Get))
 		})
 	}
 }

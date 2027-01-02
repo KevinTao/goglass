@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -114,13 +115,25 @@ func PasswordToggle(toggle bool) Option {
 }
 
 // Leading puts an icon before the text area.
-func Leading(icon *ui.SVG) Option {
-	return optionFunc(func(c *config) { c.leading = icon })
+func Leading(ic *ui.SVG) Option {
+	return optionFunc(func(c *config) { c.leading = ic; c.leadingSpec = icon.Spec{} })
+}
+
+// LeadingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// before the text area.
+func LeadingIcon(spec icon.Spec) Option {
+	return optionFunc(func(c *config) { c.leadingSpec = spec })
 }
 
 // Trailing puts an icon after the text area.
-func Trailing(icon *ui.SVG) Option {
-	return optionFunc(func(c *config) { c.trailing = icon })
+func Trailing(ic *ui.SVG) Option {
+	return optionFunc(func(c *config) { c.trailing = ic; c.trailingSpec = icon.Spec{} })
+}
+
+// TrailingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// after the text area.
+func TrailingIcon(spec icon.Spec) Option {
+	return optionFunc(func(c *config) { c.trailingSpec = spec })
 }
 
 // Clearable shows a clear button inside the field whenever it is non-empty and
@@ -246,6 +259,8 @@ type config struct {
 	placeholder              func() string
 	name                     string
 	leading, trailing        *ui.SVG
+	leadingSpec              icon.Spec
+	trailingSpec             icon.Spec
 	password, passwordToggle bool
 	clearable                bool
 	disabled, readOnly       func() bool
@@ -337,9 +352,12 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 	}
 	el := ui.Row().Style(sty.Height(m.height), sty.Radius(func() float32 { return radiusFor(readTheme()) }), sty.Padding(0, m.padX), sty.Gap(m.gap), sty.Align(sty.Center)).FocusRing(false).DimDisabled(false)
 	var ed *ui.TextInputElement
+	leadSpec := icon.Resolve(cfg.leadingSpec, cfg.leading)
+	trailSpec := icon.Resolve(cfg.trailingSpec, cfg.trailing)
+	mutedColor := func() sty.Color { return readTheme().MutedText }
 	el.Children(func() {
-		if cfg.leading != nil {
-			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		if leadSpec.IsSet() {
+			leadSpec.Mount(icon.MountOptions{Size: m.icon, Color: mutedColor, Feedback: cfg.feedbackSource})
 		}
 		reveal := ui.NewSignal(false)
 		ed = ui.TextInputBase(value).Placeholder(cfg.placeholder).ReadOnly(cfg.isReadOnly)
@@ -384,8 +402,8 @@ func New(value *ui.Signal[string], opts ...Option) Input {
 				btn.OnClick(func() { reveal.Set(!reveal.Peek()); ed.Focus() })
 			})
 		}
-		if cfg.trailing != nil {
-			ui.Icon(cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		if trailSpec.IsSet() {
+			trailSpec.Mount(icon.MountOptions{Size: m.icon, Color: mutedColor, Feedback: cfg.feedbackSource})
 		}
 	})
 	field := ed.Element

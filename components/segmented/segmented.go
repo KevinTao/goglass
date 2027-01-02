@@ -51,6 +51,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -103,6 +104,9 @@ type Item struct {
 	Name string
 	// Leading is an optional icon shown before the label.
 	Leading *ui.SVG
+	// LeadingIcon is a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+	// before the label. When set it takes precedence over Leading.
+	LeadingIcon icon.Spec
 	// Badge is an optional short status or count pill shown beside the label.
 	Badge string
 	// BadgeFunc optionally supplies a reactive badge string that updates in
@@ -595,13 +599,14 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Segmented {
 
 			isPending := func() bool { return i == pending() }
 			seg.Busy(isPending)
-			strip.Label(seg, readTheme, disFn, selected.Peek() == i || ui.Untrack(isPending), false, item.Leading != nil, m.gap, func() {
+			leadSpec := icon.Resolve(item.LeadingIcon, item.Leading)
+			strip.Label(seg, readTheme, disFn, selected.Peek() == i || ui.Untrack(isPending), false, leadSpec.IsSet(), m.gap, func() {
 				ui.Show(isPending, func() {
 					spinSize := max(m.icon-1, 11)
 					motion.BusyIndicator(c).Style(sty.Width(spinSize), sty.Height(spinSize)).AccessHidden(true)
 				}, func() {
-					if item.Leading != nil {
-						ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+					if leadSpec.IsSet() {
+						leadSpec.Mount(icon.MountOptions{Size: m.icon, Within: seg, Feedback: cfg.feedbackSource})
 					}
 				})
 				if item.LabelFunc != nil {

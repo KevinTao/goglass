@@ -13,6 +13,7 @@ import (
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/motion"
 	"github.com/kevintao/goglass/motion/fx"
 	"github.com/kevintao/goglass/motion/gesture"
@@ -45,6 +46,13 @@ type motionDemo struct {
 	scrollState *ui.ScrollState
 	liquidOpen  *ui.Signal[bool]
 	liquidSide  *ui.Signal[int]
+
+	glareCount *ui.Signal[int]
+
+	rippleCount *ui.Signal[int]
+	rippleMode  *ui.Signal[int]
+	revealCtrl  *fx.RadialRevealController[bool]
+	statusIdx   *ui.Signal[int]
 }
 
 func newMotionDemo() motionDemo {
@@ -68,6 +76,11 @@ func newMotionDemo() motionDemo {
 		scrollState:  ui.NewScrollState(),
 		liquidOpen:   ui.NewSignal(false),
 		liquidSide:   ui.NewSignal(0),
+		glareCount:   ui.NewSignal(0),
+		rippleCount:  ui.NewSignal(0),
+		rippleMode:   ui.NewSignal(0),
+		revealCtrl:   fx.NewRadialReveal(false),
+		statusIdx:    ui.NewSignal(0),
 	}
 }
 
@@ -454,6 +467,7 @@ func (app *demo) motionPage(c *ui.Context) {
 		func() {
 			fxPresetItems := []segmented.Item{
 				{Label: "LiquidPop"},
+				{Label: "BlurFade"},
 				{Label: "LiquidBloom"},
 				{Label: "Asymmetric"},
 				{Label: "Move + Rotate"},
@@ -461,6 +475,7 @@ func (app *demo) motionPage(c *ui.Context) {
 			}
 			fxSpecs := []fx.Spec{
 				fx.LiquidPop(),
+				fx.BlurFade(),
 				fx.LiquidBloom(),
 				fx.Asymmetric(
 					fx.Combine(fx.Opacity(), fx.ScaleFrom(0.90, 0.5, 0), fx.Move(fx.Bottom, 16)),
@@ -880,6 +895,170 @@ func (app *demo) motionPage(c *ui.Context) {
 						fx.LiquidMerge(48),
 						fx.LiquidPanelSize(248, 108),
 					)
+				})
+			})
+		})
+
+	// 11. Surface Glare (Diagonal Glass Sheen)
+	group("Surface glare", "Hover or trigger diagonal glass glare for a single specular reflection.",
+		func() {
+			ui.Column().Style(sty.Width(240), sty.Gap(8)).Children(func() {
+				fx.Glare(func() {
+					card.New(card.Skin(app.themeSkin)).Style(sty.Width(240), sty.Padding(14, 16), sty.Gap(4)).Children(func() {
+						ui.Text("Diagonal Glare").Style(sty.FontSize(14), sty.FontWeight(600), sty.TextColor(fgColor))
+						ui.Text("Hover this glass card or click Sweep for a single specular reflection.").
+							Style(sty.FontSize(12), sty.TextColor(mutedColor))
+					})
+				},
+					fx.GlareRadius(16),
+					fx.GlareTrigger(m.glareCount.Get),
+				)
+				ui.Row().Children(func() {
+					button.New("Sweep Glare", app.buttonOptions(button.Glass, button.XS)...).OnClick(func() {
+						m.glareCount.Set(m.glareCount.Peek() + 1)
+					})
+				})
+			})
+		})
+
+	// 12. Optical Glass Ripple (fx.Ripple via liquid.Etching)
+	group("Liquid ripple", "Tap anywhere on the Lens pane to send embossed or etched refraction waves through the glass.",
+		func() {
+			modeItems := []segmented.Item{
+				{Label: "Embossed (阳刻)"},
+				{Label: "Etched (阴刻)"},
+			}
+			ui.Column().Style(sty.Gap(10)).Children(func() {
+				ui.Row().Style(sty.Align(sty.Center), sty.Gap(10), sty.Wrap(true)).Children(func() {
+					segmented.New(m.rippleMode, modeItems,
+						append(app.segmentedOptions(), segmented.SM, segmented.OnSelect(func(i int) { m.rippleMode.Set(i) }))...)
+					badge.New(func() string {
+						return fmt.Sprintf("Taps: %d", m.rippleCount.Get())
+					}, append(app.badgeOptions(), badge.SM)...)
+				})
+
+				ui.DynamicOn(m.rippleMode.Get, func(modeIdx int) {
+					mode := liquid.EtchingEmbossed
+					if modeIdx == 1 {
+						mode = liquid.EtchingEtched
+					}
+					fx.Ripple(func() {
+						ui.Column().Style(sty.Width(380), sty.Height(156), sty.Padding(20, 22), sty.Justify(sty.SpaceBetween)).Children(func() {
+							ui.Column().Style(sty.Gap(4)).Children(func() {
+								ui.Text("Optical Glass Ripple").Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(fgColor))
+								ui.Text("Each tap sculpts concentric wave ridges directly into the Lens etching height field — refracting the backdrop beneath.").
+									Style(sty.FontSize(12), sty.TextColor(mutedColor))
+							})
+							ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
+								button.New("Emit Wave", app.buttonOptions(button.Primary, button.SM)...).OnClick(func() {
+									m.rippleCount.Set(m.rippleCount.Peek() + 1)
+								})
+								ui.Text("Try rapid multi-taps across corners").Style(sty.FontSize(11.5), sty.TextColor(mutedColor))
+							})
+						})
+					},
+						fx.RippleRadius(18),
+						fx.RippleMode(mode),
+					)
+				})
+			})
+		})
+
+	// 13. Radial Theme Reveal (fx.RadialReveal)
+	group("Radial theme reveal", "Expand a circular theme transition directly from the trigger button or center.",
+		func() {
+			const panelW, panelH = float32(360), float32(148)
+			ui.Column().Style(sty.Gap(10)).Children(func() {
+				ui.Row().Style(sty.Gap(8), sty.Wrap(true)).Children(func() {
+					button.New("Reveal from Top-Right", app.buttonOptions(button.Primary, button.SM)...).OnClick(func() {
+						m.revealCtrl.Transition(!m.revealCtrl.Peek(), ui.Point{X: panelW - 28, Y: 28})
+					})
+					button.New("Reveal from Center", app.buttonOptions(button.Glass, button.SM)...).OnClick(func() {
+						m.revealCtrl.TransitionCenter(!m.revealCtrl.Peek())
+					})
+				})
+
+				fx.RadialReveal(m.revealCtrl, func(dark bool) {
+					bg := sty.RGB(246, 248, 252)
+					cardBg := sty.RGBA(255, 255, 255, 0.85)
+					titleCol := sty.RGB(18, 24, 38)
+					subCol := sty.RGB(94, 105, 126)
+					borderCol := sty.RGBA(15, 23, 42, 0.10)
+					modeLabel := "Daylight Glass"
+					modeSub := "Crisp specular rim and soft paper contrast."
+					if dark {
+						bg = sty.RGB(16, 20, 30)
+						cardBg = sty.RGBA(30, 38, 56, 0.86)
+						titleCol = sty.RGB(240, 245, 255)
+						subCol = sty.RGB(152, 165, 190)
+						borderCol = sty.RGBA(255, 255, 255, 0.12)
+						modeLabel = "Midnight Glass"
+						modeSub = "Deep obsidian surface with calm luminous highlights."
+					}
+					ui.Box().Style(
+						sty.Width(panelW),
+						sty.Height(panelH),
+						sty.Radius(18),
+						sty.Background(bg),
+						sty.BorderWidth(1),
+						sty.BorderColor(borderCol),
+						sty.Padding(16, 18),
+					).Children(func() {
+						ui.Column().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Justify(sty.SpaceBetween)).Children(func() {
+							ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Justify(sty.SpaceBetween)).Children(func() {
+								ui.Column().Style(sty.Gap(2)).Children(func() {
+									ui.Text(modeLabel).Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(titleCol))
+									ui.Text(modeSub).Style(sty.FontSize(12), sty.TextColor(subCol))
+								})
+								ui.ButtonBase().Label("Toggle Theme").OnClick(func() {
+									m.revealCtrl.Transition(!m.revealCtrl.Peek(), ui.Point{X: panelW - 32, Y: 32})
+								}).Style(
+									sty.Width(32), sty.Height(32), sty.Radius(16),
+									sty.Background(cardBg),
+									sty.BorderWidth(1), sty.BorderColor(borderCol),
+									sty.Align(sty.Center), sty.Justify(sty.Center),
+								).Children(func() {
+									ui.Icon(iconSun).Style(sty.Width(16), sty.Height(16), sty.TextColor(titleCol))
+								})
+							})
+							ui.Row().Style(sty.Gap(8)).Children(func() {
+								for _, chip := range []string{"Solid", "Liquid", "Lens"} {
+									ui.Box().Style(
+										sty.Padding(4, 10), sty.Radius(999),
+										sty.Background(cardBg),
+										sty.BorderWidth(1), sty.BorderColor(borderCol),
+									).Children(func() {
+										ui.Text(chip).Style(sty.FontSize(11), sty.FontWeight(500), sty.TextColor(titleCol))
+									})
+								}
+							})
+						})
+					})
+				}).Style(sty.Width(panelW), sty.Height(panelH), sty.Radius(18))
+			})
+		})
+
+	// 14. Status Text Swap (fx.TextSwap)
+	group("Status text swap", "Cycle short status messages with restrained vertical slide and soft focus blur.",
+		func() {
+			statuses := []string{
+				"Connected · 18ms",
+				"Syncing glass vault...",
+				"Verifying refraction cache",
+				"All systems ready",
+			}
+			ui.Row().Style(sty.Align(sty.Center), sty.Gap(12), sty.Wrap(true)).Children(func() {
+				card.New(card.Skin(app.themeSkin)).Style(sty.Width(240), sty.Padding(10, 14)).Children(func() {
+					fx.TextSwap(func() string {
+						return statuses[m.statusIdx.Get()%len(statuses)]
+					},
+						fx.TextSwapStyle(sty.Of(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(fgColor))),
+						fx.TextSwapTravel(12),
+						fx.TextSwapBlur(3),
+					)
+				})
+				button.New("Next Status", app.buttonOptions(button.Primary, button.SM)...).OnClick(func() {
+					m.statusIdx.Set((m.statusIdx.Peek() + 1) % len(statuses))
 				})
 			})
 		})

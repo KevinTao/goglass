@@ -15,6 +15,7 @@ import (
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/filmstrip"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -266,5 +267,21 @@ func (app *demo) filmstripPage(c *ui.Context) {
 					})
 				})
 			}))
+		})
+
+	section(c, app.note(), "Animated Arrow Icons (icon.Spec)",
+		"Hover the previous/next buttons to trigger SF Symbol bounce animations via ArrowIconSpecs.", func() {
+			miniActive := ui.NewSignal(4)
+			filmstrip.New(miniActive, 12, func(i int) filmstrip.Item {
+				f := fs.frameAt(i)
+				return filmstrip.Item{Image: f.bmp, Badge: f.badge, Label: fmt.Sprintf("Photo %d", i+1)}
+			},
+				filmstrip.SM,
+				filmstrip.Skin(app.themeSkin),
+				filmstrip.ArrowIconSpecs(
+					icon.SF("chevron.left").With(icon.Animate(icon.EffectBounce), icon.OnHover(true)),
+					icon.SF("chevron.right").With(icon.Animate(icon.EffectBounce), icon.OnHover(true)),
+				),
+			).Style(sty.Width(sty.Fill), sty.MaxWidth(560))
 		})
 }

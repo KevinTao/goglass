@@ -53,6 +53,7 @@ type poseSpec struct {
 	rotate   float32
 	hasClip  bool
 	clipEdge Edge
+	blur     float32
 }
 
 func (p *poseSpec) clone() *poseSpec {
@@ -90,6 +91,9 @@ func (p *poseSpec) merge(other *poseSpec) *poseSpec {
 		out.hasClip = true
 		out.clipEdge = other.clipEdge
 	}
+	if other.blur > out.blur {
+		out.blur = other.blur
+	}
 	return out
 }
 
@@ -108,12 +112,12 @@ func (p *poseSpec) styleAt(t float32, reduceMotion bool) sty.Attr {
 		return sty.Attr{}
 	}
 	if reduceMotion {
-		if p.opacity || p.isSpatial() {
+		if p.opacity || p.isSpatial() || p.blur > 0 {
 			return sty.Opacity(motion.Clamp01(t))
 		}
 		return sty.Attr{}
 	}
-	var buf [7]sty.Attr
+	var buf [8]sty.Attr
 	attrs := buf[:0]
 	if p.opacity {
 		attrs = append(attrs, sty.Opacity(motion.Clamp01(t)))
@@ -153,6 +157,12 @@ func (p *poseSpec) styleAt(t float32, reduceMotion bool) sty.Attr {
 			inset.Left = pct
 		}
 		attrs = append(attrs, sty.ClipInset(inset))
+	}
+	if p.blur > 0 {
+		b := p.blur * (1 - motion.Clamp01(t))
+		if b > 0.05 {
+			attrs = append(attrs, sty.Blur(b))
+		}
 	}
 	if len(attrs) == 0 {
 		return sty.Attr{}
@@ -216,6 +226,18 @@ func Rotate(degrees float32) Spec {
 // Clip reveals the element with a directional clip-inset wipe from edge.
 func Clip(edge Edge) Spec {
 	return symmetric(&poseSpec{hasClip: true, clipEdge: edge})
+}
+
+// Blur softens the element from radius DIPs at rest-hidden to sharp (0) when
+// settled. Under ReduceMotion it degrades cleanly to an in-place opacity fade.
+func Blur(radius float32) Spec {
+	return symmetric(&poseSpec{blur: max(0, radius)})
+}
+
+// BlurFade combines opacity, soft defocus blur, and a gentle vertical rise,
+// suited for glass disclosures, status swaps, and calm content reveals.
+func BlurFade() Spec {
+	return Combine(Opacity(), Blur(6), Offset(0, 6))
 }
 
 // LiquidPop is goglass's signature surface entrance: a subtle upward rise and

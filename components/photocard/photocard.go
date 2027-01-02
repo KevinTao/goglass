@@ -42,6 +42,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/badge"
+	gfeedback "github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -294,8 +296,14 @@ func FavoriteColor(color sty.Color) Option {
 }
 
 // CheckIcon overrides the SVG icon rendered inside the selected check badge.
-func CheckIcon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.checkIcon = icon })
+func CheckIcon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.checkIcon = ic; cfg.checkIconSpec = icon.Spec{} })
+}
+
+// CheckIconSpec overrides the selected check badge icon with a unified
+// icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+func CheckIconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.checkIconSpec = spec })
 }
 
 // FavoriteIcons overrides the outline and filled SVG icons rendered inside the
@@ -304,6 +312,17 @@ func FavoriteIcons(outline, filled *ui.SVG) Option {
 	return optionFunc(func(cfg *config) {
 		cfg.heartOutline = outline
 		cfg.heartFilled = filled
+		cfg.heartOutlineSpec = icon.Spec{}
+		cfg.heartFilledSpec = icon.Spec{}
+	})
+}
+
+// FavoriteIconSpecs overrides the outline and filled favorite toggle icons
+// with unified icon.Spec values (SVG, SF Symbol, or animated PulsoIcon).
+func FavoriteIconSpecs(outline, filled icon.Spec) Option {
+	return optionFunc(func(cfg *config) {
+		cfg.heartOutlineSpec = outline
+		cfg.heartFilledSpec = filled
 	})
 }
 
@@ -547,7 +566,15 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// FeedbackPolicy configures decorative hover glow intensity for the photo card
+// via a goglass feedback.Source. (Named FeedbackPolicy because Feedback is the
+// favorite confirmation mode enum in this package.)
+func FeedbackPolicy(src gfeedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource gfeedback.Source
 	policy                face.SurfacePolicy
 	size                  Size
 	title                 func() string
@@ -574,6 +601,9 @@ type config struct {
 	checkIcon             *ui.SVG
 	heartOutline          *ui.SVG
 	heartFilled           *ui.SVG
+	checkIconSpec         icon.Spec
+	heartOutlineSpec      icon.Spec
+	heartFilledSpec       icon.Spec
 	badge                 func() string
 	meta                  func() string
 	aspectRatio           float32
@@ -904,11 +934,14 @@ func New(src ui.ImageSource, opts ...Option) PhotoCard {
 
 		// Pointer-following micro-glow on frame & bottom .photo-info strip.
 		if cfg.hoverGlow {
-			strength := hov * .56
+			gain := gfeedback.Resolve(ui.Untrack(func() gfeedback.Policy { return gfeedback.Read(cfg.feedbackSource) }), gfeedback.Medium, gfeedback.Strong, true, p.Preferences()).Gain
+			strength := hov * .56 * gain
 			if pressed.Peek() {
-				strength = .85
+				strength = .85 * gain
 			}
-			glow.DrawRadii(p, r, outerRadii, r.X+ptr.X, r.Y+ptr.Y, strength, t.Dark)
+			if strength > 0.004 {
+				glow.DrawRadii(p, r, outerRadii, r.X+ptr.X, r.Y+ptr.Y, strength, t.Dark)
+			}
 		}
 	})
 
@@ -1419,28 +1452,29 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 	shell.Style(sty.Position(sty.Absolute), sty.Top(m.cornerInset), side, sty.Radius(m.iconBtn/2), sty.Align(sty.Center), sty.Justify(sty.Center), sty.ZIndex(2), sty.Opacity(alpha))
 	render := func(enabled bool) {
 		var tintFor func(theme.Theme) sty.Color
-		var icon *ui.SVG
+		var spec icon.Spec
+		filledSpec := icon.Resolve(cfg.heartFilledSpec, cfg.heartFilled)
+		if !filledSpec.IsSet() {
+			filledSpec = icon.SVG(heartFilledIcon)
+		}
 		switch {
 		case favorite && enabled:
-			icon = cfg.heartFilled
-			if icon == nil {
-				icon = heartFilledIcon
-			}
+			spec = filledSpec
 			tint := cfg.favoriteColor
 			if tint.A == 0 {
 				tint = sty.Oklch(.68, .21, 18)
 			}
 			tintFor = func(theme.Theme) sty.Color { return tint }
 		case favorite:
-			icon = cfg.heartOutline
-			if icon == nil {
-				icon = heartOutlineIcon
+			spec = icon.Resolve(cfg.heartOutlineSpec, cfg.heartOutline)
+			if !spec.IsSet() {
+				spec = icon.SVG(heartOutlineIcon)
 			}
 			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
 		case enabled:
-			icon = cfg.checkIcon
-			if icon == nil {
-				icon = checkIcon
+			spec = icon.Resolve(cfg.checkIconSpec, cfg.checkIcon)
+			if !spec.IsSet() {
+				spec = icon.SVG(checkIcon)
 			}
 			tintFor = func(t theme.Theme) sty.Color {
 				if cfg.tint.A > 0 {
@@ -1449,7 +1483,7 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 				return t.Progress
 			}
 		default:
-			icon = circleIcon
+			spec = icon.SVG(circleIcon)
 			tintFor = func(theme.Theme) sty.Color { return sty.Color{} }
 		}
 		content := func() {
@@ -1457,7 +1491,7 @@ func buildCornerButton(readTheme func() theme.Theme, cfg config, m metrics, favo
 			if m.badgeSize == badge.MD {
 				size = 12
 			}
-			action.icon(icon, cfg.heartFilled, size, enabled)
+			action.icon(spec, filledSpec, size, enabled)
 		}
 		ui.Show(func() bool { return cfg.resolveSkin() == skinSolid }, func() {
 			buildSolidIconBadge(readTheme, m, tintFor).Children(content)

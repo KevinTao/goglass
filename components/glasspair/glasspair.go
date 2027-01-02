@@ -24,6 +24,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glassgroup"
@@ -117,8 +118,10 @@ type Item struct {
 	Name         string
 	Tooltip      string
 	TooltipFunc  func() string
-	Icon         *ui.SVG
-	TrailingIcon *ui.SVG
+	Icon             *ui.SVG
+	IconSpec         icon.Spec
+	TrailingIcon     *ui.SVG
+	TrailingIconSpec icon.Spec
 	Variant      Variant
 	Tint         sty.Color
 	Disabled     bool
@@ -668,8 +671,8 @@ func New(first, second Item, opts ...Option) GlassPair {
 
 			btn.Children(func() {
 				ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.Center), sty.Gap(m.iconGap), sty.Opacity(s.contentOpacity.Get)).Children(func() {
-					if it.Icon != nil {
-						ui.Icon(it.Icon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize))
+					if spec := icon.Resolve(it.IconSpec, it.Icon); spec.IsSet() {
+						spec.Mount(icon.MountOptions{Size: m.iconSize, Hovered: s.hover.Get, Feedback: cfg.feedbackSource})
 					}
 					if it.LabelFunc != nil {
 						ui.Text(it.LabelFunc).Style(
@@ -690,8 +693,8 @@ func New(first, second Item, opts ...Option) GlassPair {
 							sty.MinWidth(0),
 						)
 					}
-					if it.TrailingIcon != nil {
-						ui.Icon(it.TrailingIcon).Style(sty.Width(m.iconSize), sty.Height(m.iconSize))
+					if spec := icon.Resolve(it.TrailingIconSpec, it.TrailingIcon); spec.IsSet() {
+						spec.Mount(icon.MountOptions{Size: m.iconSize, Hovered: s.hover.Get, Feedback: cfg.feedbackSource})
 					}
 				})
 			})

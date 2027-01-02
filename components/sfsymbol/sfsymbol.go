@@ -17,6 +17,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
@@ -124,7 +125,15 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
+// Feedback connects the symbol's decorative animation to a goglass
+// feedback.Source. When the resolved policy sets accent gain to zero,
+// decorative symbol effects settle cleanly without affecting layout.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(c *config) { c.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource feedback.Source
 	size       Size
 	pointSize  func() float32
 	weight     SymbolWeight
@@ -397,6 +406,9 @@ func New[V ui.StringValue](name V, opts ...Option) SFSymbol {
 				anim.replaceStart = time.Time{}
 			}
 		}
+		if cfg.feedbackSource != nil {
+			cfg.feedbackSource()
+		}
 		el.Repaint()
 	})
 
@@ -429,6 +441,12 @@ func New[V ui.StringValue](name V, opts ...Option) SFSymbol {
 
 		now := p.Now()
 		reduceMotion := p.Preferences().ReduceMotion
+		if !reduceMotion && cfg.feedbackSource != nil {
+			res := feedback.Resolve(ui.Untrack(func() feedback.Policy { return feedback.Read(cfg.feedbackSource) }), feedback.Medium, feedback.Strong, true, p.Preferences())
+			if res.Gain <= 0 {
+				reduceMotion = true
+			}
+		}
 		isActive := true
 		if cfg.active != nil {
 			isActive = cfg.active()

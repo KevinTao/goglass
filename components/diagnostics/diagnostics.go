@@ -15,49 +15,58 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
 )
 
-// PublicIP displays a caller-supplied public egress IP address.
-func PublicIP(ip string) ui.Element {
+// PublicIP displays a caller-supplied public egress IP address. Accepts a
+// static string, signal, memo, or getter.
+func PublicIP[V ui.StringValue](ip V) ui.Element {
 	return Field("Public egress IP", ip)
 }
 
-// Location displays a caller-supplied location.
-func Location(location string) ui.Element {
+// Location displays a caller-supplied location. Accepts a static string,
+// signal, memo, or getter.
+func Location[V ui.StringValue](location V) ui.Element {
 	return Field("Location", location)
 }
 
 // Field displays a label above its value. Use it for custom field labels.
-func Field(label, value string) ui.Element {
+// Both label and value accept static strings, signals, memos, or getters.
+func Field[L, V ui.StringValue](label L, value V) ui.Element {
 	c := ui.Current()
 	readTheme := theme.Track(c)
+	readLabel := values.String(label)
+	readValue := values.String(value)
 
 	return ui.Column().Style(sty.Gap(2)).Children(func() {
-		ui.Text(label).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
-		ui.Text(value).Style(sty.FontSize(17), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+		ui.Text(readLabel).Style(sty.FontSize(12), sty.TextColor(func() sty.Color { return readTheme().MutedText }))
+		ui.Text(readValue).Style(sty.FontSize(17), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 	})
 }
 
 // SiteChecks displays an optional title and check time above caller-built
-// content. Pass an empty title or check time to omit that text. The callback
+// content. Pass an empty title or check time to omit that text. Both title and
+// checked accept static strings, signals, memos, or getters. The callback
 // chooses how to build and arrange the results and may be nil.
-func SiteChecks(title, checked string, content func()) ui.Element {
+func SiteChecks[T, C ui.StringValue](title T, checked C, content func()) ui.Element {
 	c := ui.Current()
 	readTheme := theme.Track(c)
+	readTitle := values.String(title)
+	readChecked := values.String(checked)
 
 	return ui.Column().Style(sty.Gap(8)).Children(func() {
-		if title != "" || checked != "" {
+		ui.Show(func() bool { return readTitle() != "" || readChecked() != "" }, func() {
 			ui.Row().Style(sty.Align(sty.Center), sty.Justify(sty.SpaceBetween), sty.Gap(8)).Children(func() {
-				if title != "" {
-					ui.Text(title).Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
-				}
-				if checked != "" {
+				ui.Show(func() bool { return readTitle() != "" }, func() {
+					ui.Text(readTitle).Style(sty.FontSize(13), sty.FontWeight(600), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+				})
+				ui.Show(func() bool { return readChecked() != "" }, func() {
 					// Keep the check time aligned as the digits and theme change.
-					ui.Text(checked).Style(sty.FontSize(12), sty.FontFeatures("tnum, calt=0"), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Role(ui.RoleStatus)
-				}
+					ui.Text(readChecked).Style(sty.FontSize(12), sty.FontFeatures("tnum, calt=0"), sty.TextColor(func() sty.Color { return readTheme().MutedText })).Role(ui.RoleStatus)
+				})
 			})
-		}
+		})
 		if content != nil {
 			content()
 		}
@@ -79,7 +88,7 @@ func Refresh(opts ...button.Option) button.Button {
 
 // Details builds a labeled action with a trailing arrow. Use button.OnClick
 // to open the app's chosen detail view.
-func Details(label string, opts ...button.Option) button.Button {
+func Details[V ui.StringValue](label V, opts ...button.Option) button.Button {
 	return button.New(label, append([]button.Option{
 		button.Ghost, button.SM, button.Trailing(chevronIcon),
 	}, opts...)...)

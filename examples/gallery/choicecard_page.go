@@ -3,12 +3,15 @@ package main
 import (
 	"fmt"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/choicecard"
+	"github.com/kevintao/goglass/components/pulsoicon"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/icon"
 )
 
 type choiceCardDemo struct {
@@ -173,17 +176,37 @@ func (app *demo) choiceCardPage(c *ui.Context) {
 		})
 	})
 
-	section(c, app.note(), "Custom Icons",
-		"Replace selected and unselected indicators with custom SVG icons via SelectedIcon / UnselectedIcon, per-item overrides, or a custom Indicator builder.",
+	section(c, app.note(), "Custom Icons (SVG · SF Symbol · PulsoIcon)",
+		"Replace selected and unselected indicators with SVG, SF Symbol, or animated PulsoIcon specs via SelectedIconSpec / UnselectedIconSpec.",
 		func() {
-			iconSel := ui.NewSignal(0)
-			choicecard.New(iconSel, []choicecard.Item{
-				{Label: "Starred Preset", Description: "Uses card-level SelectedIcon and UnselectedIcon."},
-				{Label: "Balanced Preset", Description: "Smoothly cross-fades between custom SVG icons."},
-			}, app.choiceCardOptions(
-				choicecard.Title("Icon Override"),
-				choicecard.SelectedIcon(iconSparkle),
-				choicecard.UnselectedIcon(iconStarOutline),
-			)...).Style(sty.Width(420))
+			ui.Row().Style(sty.Gap(16), sty.Wrap(true), sty.Align(sty.Start)).Children(func() {
+				iconSel := ui.NewSignal(0)
+				choicecard.New(iconSel, []choicecard.Item{
+					{Label: "Starred Preset", Description: "Uses card-level SelectedIcon and UnselectedIcon."},
+					{Label: "Balanced Preset", Description: "Smoothly cross-fades between custom SVG icons."},
+				}, app.choiceCardOptions(
+					choicecard.Title("SVG Icon Override"),
+					choicecard.SelectedIcon(iconSparkle),
+					choicecard.UnselectedIcon(iconStarOutline),
+				)...).Style(sty.Width(340))
+
+				animSel := ui.NewSignal(0)
+				choicecard.New(animSel, []choicecard.Item{
+					{
+						Label:              "PulsoIcon Heart",
+						Description:        "Animates PulsoIcon when selected.",
+						SelectedIconSpec:   icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
+						UnselectedIconSpec: icon.Pulso(icons.Heart()),
+					},
+					{
+						Label:              "SF Symbol Breathe",
+						Description:        "Uses SF Symbol breathing animation.",
+						SelectedIconSpec:   icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)),
+						UnselectedIconSpec: icon.SVG(iconStarOutline).With(icon.Animate(icon.EffectBounce), icon.OnHover(true)),
+					},
+				}, app.choiceCardOptions(
+					choicecard.Title("Animated Icon Specs"),
+				)...).Style(sty.Width(340))
+			})
 		})
 }

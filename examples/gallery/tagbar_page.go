@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/tagbar"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -360,5 +362,25 @@ func (app *demo) tagBarPage(c *ui.Context) {
 				})
 				ui.Text(modStatus).Style(sty.FontSize(12), sty.TextColor(app.note()))
 			})
+		})
+
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)",
+		"Customize TagBar icons with PulsoIcon and SF Symbol specs via tagbar.WithIcons.", func() {
+			icSel := tagbar.NewSelection("star")
+			tagbar.New(icSel, []tagbar.Item{
+				{ID: "star", Name: "Featured", Group: "Highlights", Count: 12, Tint: sty.RGB(255, 149, 0)},
+				{ID: "spark", Name: "Fresh", Group: "Highlights", Count: 8, Tint: sty.RGB(0, 122, 255)},
+				{ID: "saved", Name: "Saved", Group: "Library", Count: 19, Tint: sty.RGB(52, 199, 89)},
+			},
+				tagbar.SM,
+				tagbar.Skin(app.themeSkin),
+				tagbar.PopupSkin(app.themeSkin),
+				tagbar.WithIcons(tagbar.Icons{
+					TagSpec:    icon.Pulso(icons.Star()),
+					CheckSpec:  icon.SF("checkmark.circle.fill").With(icon.Animate(icon.EffectBounce)),
+					SearchSpec: icon.Pulso(icons.Search()),
+					DownSpec:   icon.SF("chevron.down").With(icon.Animate(icon.EffectBounce), icon.OnHover(true)),
+				}),
+			)
 		})
 }

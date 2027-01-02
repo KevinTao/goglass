@@ -7,9 +7,13 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/components/alert"
+	"github.com/kevintao/goglass/components/badge"
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/pulsoicon"
+	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -236,6 +240,48 @@ func (app *demo) pulsoIconPage(c *ui.Context) {
 					pulsoicon.New(icons.Camera(), pulsoicon.XL, pulsoicon.AbsoluteStrokeWidth(true), pulsoicon.Color(fg))
 					ui.Text("xl · abs").Style(sty.FontSize(11), sty.TextColor(note))
 				})
+			})
+		})).Style(sty.Width(sty.Fill))
+	})
+
+	// 5. Unified icon.New & Cross-Component Controllable Animations (SVG + SF Symbol + PulsoIcon)
+	section(c, note, "Unified Icon Component & Controllable Animations (SVG · SF · PulsoIcon)", "One icon.New / icon.Spec API drives static SVGs, SF Symbols, and PulsoIcons with a shared icon.Controller (Play / Start / Stop) both standalone and inside any component.", func() {
+		ctrl := icon.NewController()
+		demoTab := ui.NewSignal(0)
+		app.card(c, card.Content(func() {
+			ui.Column().Style(sty.Gap(14), sty.Width(sty.Fill)).Children(func() {
+				// Shared Controller bar driving all 3 icon sources together.
+				ui.Row().Style(sty.Gap(14), sty.Wrap(true), sty.Align(sty.Center)).Children(func() {
+					ui.Row().Style(sty.Gap(10), sty.Align(sty.Center)).Children(func() {
+						icon.New(icon.SVG(iconSparkle), icon.LG, icon.Animate(icon.EffectRotate), icon.WithController(ctrl), icon.Color(fg))
+						icon.New(icon.SF("bell.fill"), icon.LG, icon.Animate(icon.EffectWiggle), icon.WithController(ctrl), icon.Color(func() sty.Color { return th().Primary }))
+						icon.New(icon.Pulso(icons.Heart(), pulsoicon.Solid(true)), icon.LG, icon.Animate(icon.EffectAuto), icon.WithController(ctrl), icon.Color(func() sty.Color { return th().Destructive }))
+					})
+					app.button(c, "Play Once", button.SM, button.Primary, button.OnClick(ctrl.Play))
+					button.New(func() string {
+						if ctrl.Playing() {
+							return "Stop Loop"
+						}
+						return "Start Loop"
+					}, button.SM, button.Skin(app.themeSkin), button.OnClick(ctrl.Toggle))
+				})
+
+				ui.Row().Style(sty.Gap(10), sty.Wrap(true), sty.Align(sty.Center)).Children(func() {
+					app.button(c, "SVG Spin", button.SM, button.LeadingIcon(icon.SVG(iconSparkle).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))))
+					app.button(c, "Save (PulsoIcon)", button.SM, button.Primary, button.LeadingIcon(icon.Pulso(icons.Save())))
+					app.button(c, "Notify (SF Wiggle)", button.SM, button.LeadingIcon(icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))))
+					badge.New("Live Spark", badge.LeadingIcon(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))))
+					badge.New("Liked", badge.LeadingIcon(icon.Pulso(icons.Heart(), pulsoicon.Solid(true))))
+				})
+				tabs.New(demoTab, []tabs.Item{
+					{Label: "SVG", LeadingIcon: icon.SVG(iconGrid).With(icon.Animate(icon.EffectBounce), icon.OnHover(true))},
+					{Label: "Inbox", LeadingIcon: icon.Pulso(icons.Mail())},
+					{Label: "Alerts", LeadingIcon: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))},
+				}, tabs.SM, tabs.Skin(app.themeSkin))
+				alert.New("Unified icon.Spec active",
+					alert.Description("Hover the buttons or tabs above, or use Play Once / Start Loop to drive SVG, SF Symbol, and PulsoIcon together."),
+					alert.IconSpec(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))),
+				)
 			})
 		})).Style(sty.Width(sty.Fill))
 	})

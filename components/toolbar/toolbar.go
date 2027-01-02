@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -23,6 +24,7 @@ type Action struct {
 	Label    string
 	Group    string
 	Icon     *ui.SVG
+	IconSpec icon.Spec
 	IconOnly bool
 	Disabled bool
 	OnClick  func()
@@ -67,13 +69,14 @@ func New[V ui.ListValue[Action]](items V, opts ...Option) Toolbar {
 	}
 
 	addAction := func(action Action) {
+		spec := icon.Resolve(action.IconSpec, action.Icon)
 		label, size := action.Label, button.SM
-		if action.Icon != nil && action.IconOnly {
+		if spec.IsSet() && action.IconOnly {
 			label, size = "", button.IconSM
 		}
 		buttonOpts := []button.Option{button.Secondary, size}
 		buttonOpts = append(buttonOpts, cfg.buttons...)
-		buttonOpts = append(buttonOpts, button.Name(action.Label), button.Leading(action.Icon),
+		buttonOpts = append(buttonOpts, button.Name(action.Label), button.LeadingIcon(spec),
 			button.Disabled(action.Disabled || action.OnClick == nil), button.OnClick(action.OnClick))
 
 		button.New(label, buttonOpts...)

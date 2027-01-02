@@ -25,6 +25,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
@@ -277,7 +278,13 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// Feedback configures decorative hover and drag-reorder feedback intensity.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource feedback.Source
 	policy         face.SurfacePolicy
 	highlight      func() theme.HighlightMode
 	selected       *ui.Signal[int]
@@ -517,7 +524,10 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 					}
 				})
 			}
-			bloom := ui.AnimateTo(func() float32 { return motion.Bool(drag.Get().active && !c.Preferences().ReduceMotion) }, bloomSpring)
+			bloom := ui.AnimateTo(func() float32 {
+				gain := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences()).Gain
+				return motion.Bool(drag.Get().active && !c.Preferences().ReduceMotion) * gain
+			}, bloomSpring)
 			hoverRow := ui.NewSignal(-1)
 			pendingFocus := -1
 			reorder := func(from, to int) {
@@ -600,7 +610,13 @@ func New(columns []Column, rows []Row, opts ...Option) Table {
 						face.FocusInsetFrom(cell, readTheme, func(t theme.Theme) float32 { return t.ControlRadius })
 						hover := ui.NewSignal(false)
 						cell.OnHover(hover.Set)
-						hov := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get()) }, motion.Color)
+						hov := ui.AnimateTo(func() float32 {
+							res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences())
+							if res.Hover == feedback.None {
+								return 0
+							}
+							return motion.Bool(hover.Get())
+						}, motion.Color)
 						cell.Style(sty.Background(func() sty.Color { return readTheme().Hover.Alpha(hov.Get()) }))
 						ui.Effect(func() {
 							dir := ui.SortNone

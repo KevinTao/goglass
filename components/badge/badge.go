@@ -13,6 +13,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -102,13 +103,25 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Leading puts an icon before the badge's label.
-func Leading(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.leading = icon })
+func Leading(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.leading = ic; cfg.leadingSpec = icon.Spec{} })
+}
+
+// LeadingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// before the badge's label.
+func LeadingIcon(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.leadingSpec = spec })
 }
 
 // Trailing puts an icon after the badge's label.
-func Trailing(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.trailing = icon })
+func Trailing(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.trailing = ic; cfg.trailingSpec = icon.Spec{} })
+}
+
+// TrailingIcon puts a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// after the badge's label.
+func TrailingIcon(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.trailingSpec = spec })
 }
 
 // Dot draws a small status indicator dot before the label. Supports reactive
@@ -202,8 +215,10 @@ type config struct {
 	policy    face.SurfacePolicy
 	variant   Variant
 	size      Size
-	leading   *ui.SVG
-	trailing  *ui.SVG
+	leading      *ui.SVG
+	trailing     *ui.SVG
+	leadingSpec  icon.Spec
+	trailingSpec icon.Spec
 	dot       func() bool
 	tint      sty.Color
 	pill      bool
@@ -351,14 +366,14 @@ func New[V ui.StringValue](caption V, opts ...Option) Badge {
 				}))
 			})
 		}
-		if cfg.leading != nil {
-			ui.Icon(cfg.leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+		if spec := icon.Resolve(cfg.leadingSpec, cfg.leading); spec.IsSet() {
+			spec.Mount(icon.MountOptions{Size: m.icon})
 		}
 		ui.Show(func() bool { return label() != "" }, func() {
 			ui.Text(label).Style(sty.FontSize(m.font), sty.FontWeight(500), sty.SingleLine(true))
 		})
-		if cfg.trailing != nil {
-			ui.Icon(cfg.trailing).Style(sty.Width(m.icon), sty.Height(m.icon))
+		if spec := icon.Resolve(cfg.trailingSpec, cfg.trailing); spec.IsSet() {
+			spec.Mount(icon.MountOptions{Size: m.icon})
 		}
 		if cfg.onDismiss != nil {
 			btn := ui.ButtonBase().Style(sty.Width(m.icon+2), sty.Height(m.icon+2), sty.Shrink(0), sty.Radius(999), sty.Align(sty.Center), sty.Justify(sty.Center), sty.Cursor(sty.CursorPointer)).

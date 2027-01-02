@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -39,6 +40,7 @@ import (
 	"github.com/kevintao/goglass/components/popover"
 	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/progress"
+	"github.com/kevintao/goglass/components/pulsoicon"
 	"github.com/kevintao/goglass/components/radio"
 	"github.com/kevintao/goglass/components/route"
 	"github.com/kevintao/goglass/components/segmented"
@@ -55,6 +57,7 @@ import (
 	"github.com/kevintao/goglass/components/toast"
 	"github.com/kevintao/goglass/components/toggle"
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -155,12 +158,12 @@ const (
 	pageVerticalText
 	pageEtching
 	pageTypography
-	pageSFSymbol
-	pagePulsoIcon
+	pageIconsView
 	pageTransitions
 	pageMotion
 	pagePhotoGallery
 	pageDatePicker
+	pageMagicMotion
 )
 
 var pageNames = []string{
@@ -177,17 +180,17 @@ var pageNames = []string{
 	"Vertical Text",
 	"Glass Etching",
 	"Typography",
-	"SF Symbols",
-	"PulsoIcon",
+	"Icons",
 	"Transitions",
 	"Motion",
 	"Photo Gallery",
 	"Date Picker",
+	"Magic Motion",
 }
 
 var pageNotes = []string{
 	"Side-by-side comparison of Solid, Liquid and Lens across every component.",
-	"Reference-inspired wellness app built with goglass cards, arc gauges, badges and tabs.",
+	"Reference-inspired wellness app composed from cards, glasspair, datepicker, tagbar, picker, gauges, photocard, slider, capsule, choicecard, popup and tabs.",
 	"Variants, edge finish, sizes, icons, round buttons, loading and press feedback.",
 	"Two closely placed Liquid Glass buttons unified by a smooth-minimum meniscus bridge with sympathetic drag physics.",
 	"Standard, compact with header action, and interactive clickable cards.",
@@ -245,12 +248,12 @@ var pageNotes = []string{
 	"Short vertical labels, album covers and mixed scripts in a single upright column.",
 	"Explore watermarks, engraving and embossing on a Lens card.",
 	"Nine text roles for titles, labels, captions and camera settings.",
-	"Native Apple SF Symbols with Monochrome GPU tint, Hierarchical, Palette, Multicolor and SVG fallback.",
-	"10,380 micro-animated vector icons from mygo-pulsoicon with Outline/Solid, Within coordination and reactive options.",
+	"Native Apple SF Symbols, 10,380 micro-animated PulsoIcon glyphs, and standard *ui.SVG icons with unified icon.Spec motion.",
 	"Reversible transitions for photos and panels in the same window.",
 	"Try springs, gestures and transitions on glass.",
 	"Browse 10,000 mixed-format photographs with a virtualized row and a linked index.",
 	"Calendar days with photo counts, tooltips and accessible descriptions.",
+	"Experimental proximity dock magnification and spring feed list.",
 }
 
 var pageIcons = []*ui.SVG{
@@ -268,10 +271,9 @@ var pageIcons = []*ui.SVG{
 	iconSparkle,
 	iconTextArea,
 	iconSparkle,
-	iconSparkle,
 	iconModules,
 	iconSparkle,
-	iconCard, iconGrid,
+	iconCard, iconGrid, iconSparkle,
 }
 
 // backdropLightJPEG and backdropDarkJPEG are the light and dark desert
@@ -485,7 +487,9 @@ type demo struct {
 	photoCards photoCardDemo
 	filmstrip  filmstripDemo
 	glassPair  glassPairDemo
-	motionLab  motionDemo
+	motionLab   motionDemo
+	magicMotion magicMotionDemo
+	iconsTab    *ui.Signal[int]
 	choiceCard choiceCardDemo
 	tags       *tagDemo
 
@@ -662,6 +666,8 @@ func newDemo() *demo {
 	d.filmstrip = newFilmstripDemo(d.photo, d.photoDark)
 	d.glassPair = newGlassPairDemo()
 	d.motionLab = newMotionDemo()
+	d.magicMotion = newMagicMotionDemo()
+	d.iconsTab = ui.NewSignal(0)
 	d.choiceCard = newChoiceCardDemo()
 	d.tags = newTagDemo()
 	d.listboxPhotos = newListboxPhotoSamples(d.photo, d.photoDark)
@@ -744,7 +750,7 @@ func (app *demo) themeSkin() theme.Skin {
 
 func pageRebuildsOnSkin(page int) bool {
 	switch page {
-	case pagePopup, pageContextMenu, pageShowcase, pageSiteChecks, pageIridescent, pageLighting, pageEtching:
+	case pageIridescent, pageLighting, pageEtching, pageMagicMotion:
 		return true
 	}
 	return false
@@ -852,10 +858,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.choiceCardPage(c)
 	case pageTypography:
 		app.typographyPage(c)
-	case pageSFSymbol:
-		app.sfSymbolPage(c)
-	case pagePulsoIcon:
-		app.pulsoIconPage(c)
+	case pageIconsView:
+		app.iconsPage(c)
 	case pagePhotoGallery:
 		app.photoGalleryPage(c)
 	case pageDatePicker:
@@ -952,6 +956,8 @@ func (app *demo) pageContent(c *ui.Context) {
 		app.lightingPage(c)
 	case pageEtching:
 		app.etchingLab(c)
+	case pageMagicMotion:
+		app.magicMotionPage(c)
 	case pageShowcase:
 		app.showcasePage(c)
 	case pageModules:
@@ -1815,6 +1821,22 @@ func (app *demo) fields(c *ui.Context) {
 			).Style(sty.Width(210))
 		})
 	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Input supports LeadingIcon and TrailingIcon with animated SVG, SF Symbol, and PulsoIcon specs.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(12), sty.Align(sty.Center)).Children(func() {
+			s1 := ui.NewSignal("")
+			s2 := ui.NewSignal("")
+			app.field(c, s1,
+				input.Placeholder("Search with PulsoIcon…"),
+				input.LeadingIcon(icon.Pulso(icons.Search())),
+				input.TrailingIcon(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))),
+			).Style(sty.Width(230))
+			app.field(c, s2,
+				input.Placeholder("Spinning SVG + SF Bell…"),
+				input.LeadingIcon(icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate))),
+				input.TrailingIcon(icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle))),
+			).Style(sty.Width(230))
+		})
+	})
 }
 
 // selectItems are the options of the gallery's selects: an icon before each
@@ -1903,6 +1925,16 @@ func (app *demo) selects(c *ui.Context) {
 			dropdown.New(app.selectChoices[1], groupedSelectItems,
 				append(app.selectOptions(), dropdown.Name("Pill searchable"), dropdown.Searchable(true), dropdown.Clearable(true), dropdown.Pill(true))...).Style(sty.Width(200))
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Dropdown items accept icon.Pulso, icon.SF, and animated icon.SVG via Item.LeadingIcon.", func() {
+		animSel := ui.NewSignal(0)
+		animItems := []dropdown.Item{
+			{Label: "PulsoIcon Bell", LeadingIcon: icon.Pulso(icons.Bell())},
+			{Label: "PulsoIcon Heart", LeadingIcon: icon.Pulso(icons.Heart(), pulsoicon.Solid(true))},
+			{Label: "SF Symbol Sparkles", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))},
+			{Label: "SVG Rotate", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}
+		dropdown.New(animSel, animItems, append(app.selectOptions(), dropdown.Name("Animated icon select"))...).Style(sty.Width(230))
 	})
 }
 
@@ -2611,6 +2643,14 @@ func (app *demo) badges(c *ui.Context) {
 			})
 		})
 	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Badge supports LeadingIcon and TrailingIcon with animated SVG, SF Symbol, and PulsoIcon specs.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
+			badge.New("PulsoIcon", append(app.badgeOptions(), badge.Primary, badge.LeadingIcon(icon.Pulso(icons.Bell())))...)
+			badge.New("SF Breathe", append(app.badgeOptions(), badge.Secondary, badge.LeadingIcon(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))))...)
+			badge.New("Liked", append(app.badgeOptions(), badge.Destructive, badge.LeadingIcon(icon.Pulso(icons.Heart(), pulsoicon.Solid(true))))...)
+			badge.New("SVG Spin", append(app.badgeOptions(), badge.Outline, badge.TrailingIcon(icon.SVG(iconSparkle).With(icon.Animate(icon.EffectRotate))))...)
+		})
+	})
 }
 
 func (app *demo) dialogOptions() []dialog.Option {
@@ -2778,6 +2818,15 @@ func (app *demo) menus(c *ui.Context) {
 			menu.New("Pill actions", items, append(app.menuOptions(), menu.Leading(iconSettings), menu.Pill(true))...)
 			menu.New("Pill LG", items, append(app.menuOptions(), menu.LG, menu.Pill(true))...)
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Menu trigger and items accept icon.Pulso, icon.SF, and animated icon.SVG via LeadingIcon.", func() {
+		animItems := []menu.Item{
+			{Label: "Notifications (PulsoIcon)", LeadingIcon: icon.Pulso(icons.Bell()), OnSelect: func() { app.toasts.Info("Menu", "PulsoIcon Bell") }},
+			{Label: "Favorite (PulsoIcon Solid)", LeadingIcon: icon.Pulso(icons.Heart(), pulsoicon.Solid(true)), OnSelect: func() { app.toasts.Info("Menu", "PulsoIcon Heart") }},
+			{Label: "Sparkle (SF Breathe)", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)), OnSelect: func() { app.toasts.Info("Menu", "SF Sparkles") }},
+			{Label: "Settings (SVG Spin)", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), OnSelect: func() { app.toasts.Info("Menu", "SVG Settings") }},
+		}
+		menu.New("Animated menu", animItems, append(app.menuOptions(), menu.LeadingIcon(icon.Pulso(icons.Sparkles())))...)
 	})
 }
 
@@ -3164,6 +3213,19 @@ func (app *demo) accordions(c *ui.Context) {
 			}},
 		}, append(app.accordionOptions(), accordion.Multiple(true), accordion.Small(true))...).Style(sty.Width(440))
 	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover accordion headers to trigger PulsoIcon, SF Symbol, and animated SVG leading icons.", func() {
+		accordion.New([]accordion.Item{
+			{Title: "PulsoIcon Bell", Subtitle: "Hover header to ring", LeadingIcon: icon.Pulso(icons.Bell()), Body: func() {
+				ui.Text("Accordion headers automatically coordinate hover playback with PulsoIcon.").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
+			}},
+			{Title: "SF Symbol Wiggle", Subtitle: "Hover header to wiggle", LeadingIcon: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true)), Body: func() {
+				ui.Text("SF Symbols support hover, continuous, trigger, and controller animations.").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
+			}},
+			{Title: "SVG Rotate", Subtitle: "Hover header to spin", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), Body: func() {
+				ui.Text("Static *ui.SVG icons gain unified GPU transform animations via icon.SVG.").Style(sty.FontSize(12.5), sty.TextColor(sty.Palette.TextMuted))
+			}},
+		}, app.accordionOptions()...).Style(sty.Width(440))
+	})
 }
 
 func (app *demo) alertOptions() []alert.Option {
@@ -3195,6 +3257,19 @@ func (app *demo) alerts(c *ui.Context) {
 				})
 			}
 
+		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Override alert icons with animated SF Symbol, PulsoIcon, or SVG specs via alert.IconSpec.", func() {
+		ui.Column().Style(sty.Gap(10), sty.Width(460)).Children(func() {
+			alert.New("SF Symbol Breathe", append(app.alertOptions(), alert.Info,
+				alert.IconSpec(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))),
+				alert.Description("Continuous breathing animation via icon.SF."))...).Style(sty.Width(sty.Fill))
+			alert.New("PulsoIcon Heart", append(app.alertOptions(), alert.Success,
+				alert.IconSpec(icon.Pulso(icons.Heart(), pulsoicon.Solid(true))),
+				alert.Description("Hover the icon to play its native PulsoIcon micro-animation."))...).Style(sty.Width(sty.Fill))
+			alert.New("SVG Spin", append(app.alertOptions(), alert.Warning,
+				alert.IconSpec(icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate))),
+				alert.Description("Classic *ui.SVG icon animated via icon.SVG + EffectRotate."))...).Style(sty.Width(sty.Fill))
 		})
 	})
 }
@@ -3299,6 +3374,13 @@ func (app *demo) breadcrumbs(c *ui.Context) {
 					append(app.breadcrumbOptions(), sz)...)
 			}
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Breadcrumb items accept animated PulsoIcon, SF Symbol, and SVG icons via Item.LeadingIcon.", func() {
+		breadcrumb.New([]breadcrumb.Item{
+			{Label: "Library", LeadingIcon: icon.Pulso(icons.Folder()), OnClick: func() {}},
+			{Label: "Favorites", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)), OnClick: func() {}},
+			{Label: "Settings", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}, app.breadcrumbOptions()...)
 	})
 }
 
@@ -3430,6 +3512,15 @@ func (app *demo) icons(c *ui.Context) {
 			app.button(c, "Settings", button.Ghost, button.IconSM, button.Name("Settings"), button.Leading(iconSettings))
 		})
 	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover or click to see PulsoIcon, SF Symbol, and animated SVG icons inside buttons.", func() {
+		ctrl := icon.NewController()
+		ui.Row().Style(sty.Wrap(true), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
+			app.button(c, "Save (PulsoIcon)", button.Primary, button.MD, button.LeadingIcon(icon.Pulso(icons.Save())))
+			app.button(c, "Notify (SF Wiggle)", button.Secondary, button.MD, button.LeadingIcon(icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))))
+			app.button(c, "Sync (SVG Spin)", button.Outline, button.MD, button.LeadingIcon(icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))))
+			app.button(c, "Play Controller", button.Glass, button.MD, button.LeadingIcon(icon.Pulso(icons.Heart(), pulsoicon.Solid(true)).With(icon.WithController(ctrl))), button.OnClick(ctrl.Play))
+		})
+	})
 }
 
 // pillButtons shows Pill(true) across variants in the selected skin.
@@ -3553,6 +3644,15 @@ func (app *demo) tabBars(c *ui.Context) {
 				app.dockedWindow(c, f.name, f.side)
 			}
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover tabs to trigger PulsoIcon, SF Symbol, and animated SVG icons via Item.LeadingIcon.", func() {
+		animTab := ui.NewSignal(0)
+		tabs.New(animTab, []tabs.Item{
+			{Label: "Inbox", LeadingIcon: icon.Pulso(icons.Mail())},
+			{Label: "Alerts", LeadingIcon: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))},
+			{Label: "Sparkles", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))},
+			{Label: "Settings", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}, app.tabOptions()...)
 	})
 }
 
@@ -3872,6 +3972,15 @@ func (app *demo) segmentedShowcase(c *ui.Context) {
 			})
 		})
 	})
+
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover segments to trigger PulsoIcon, SF Symbol, and animated SVG leading icons.", func() {
+		animSeg := ui.NewSignal(0)
+		segmented.New(animSeg, []segmented.Item{
+			{Label: "Pulso", LeadingIcon: icon.Pulso(icons.Bell())},
+			{Label: "SF Wiggle", LeadingIcon: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))},
+			{Label: "SVG Spin", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}, append(app.segmentedOptions(), segmented.Name("Animated icon segmented"), segmented.OnSelect(animSeg.Set))...)
+	})
 }
 
 func (app *demo) sidebarOptions() []sidebar.Option {
@@ -3982,6 +4091,15 @@ func (app *demo) sidebarShowcase(c *ui.Context) {
 				})
 			}
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover sidebar rows to animate PulsoIcon, SF Symbol, and SVG leading icons.", func() {
+		animSide := ui.NewSignal(0)
+		sidebar.New(animSide, []sidebar.Item{
+			{Label: "Inbox", LeadingIcon: icon.Pulso(icons.Mail())},
+			{Label: "Favorites", LeadingIcon: icon.Pulso(icons.Heart(), pulsoicon.Solid(true))},
+			{Label: "Alerts", LeadingIcon: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))},
+			{Label: "Settings", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}, append(app.sidebarOptions(), sidebar.MD, sidebar.Name("Animated icon sidebar"))...).Style(sty.Width(200))
 	})
 }
 
@@ -4148,6 +4266,15 @@ func (app *demo) modules(c *ui.Context) {
 			stacked := append([]navigator.Option{navigator.Name("Stacked modules")}, opts[1:]...)
 			navigator.New(app.deck, items, stacked...).Style(sty.Height(300))
 		})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Navigator spines accept icon.Pulso, icon.SF, and animated icon.SVG via Item.IconSpec.", func() {
+		animNav := ui.NewSignal(0)
+		navItems := []navigator.Item{
+			{Label: "Inbox", IconSpec: icon.Pulso(icons.Mail()), Body: body("PulsoIcon micro-animation on spine hover.", "Mail", "Unread")},
+			{Label: "Alerts", IconSpec: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true)), Body: body("SF Symbol Wiggle on hover.", "Critical", "Digest")},
+			{Label: "Settings", IconSpec: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), Body: body("Animated SVG rotation on hover.", "General", "Sync")},
+		}
+		navigator.New(animNav, navItems, append([]navigator.Option{navigator.Name("Animated icon modules")}, opts[1:]...)...).Style(sty.Height(220))
+	})
 }
 
 func (app *demo) drawerFace() drawer.Option {
@@ -4272,11 +4399,11 @@ func (app *demo) commands(c *ui.Context) {
 	})
 
 	items := []command.Item{
-		{Group: "Navigation", Label: "Go to Overview", Leading: iconGrid, Shortcut: "⌘1", OnSelect: func() { app.cmdLast.Set("Go to Overview"); app.page.Set(pageOverview) }},
-		{Group: "Navigation", Label: "Go to Buttons", Leading: iconPointer, Shortcut: "⌘2", OnSelect: func() { app.cmdLast.Set("Go to Buttons"); app.page.Set(pageButtons) }},
-		{Group: "Appearance", Label: "Light appearance", Description: "Switch gallery theme to Light", Shortcut: "⌘L", OnSelect: func() { app.cmdLast.Set("Light appearance"); app.appearance.Set(appearanceLight) }},
-		{Group: "Appearance", Label: "Dark appearance", Description: "Switch gallery theme to Dark", Shortcut: "⌘D", OnSelect: func() { app.cmdLast.Set("Dark appearance"); app.appearance.Set(appearanceDark) }},
-		{Group: "Glass", Label: "Switch to Lens", Description: "Enable Liquid Glass refraction", Shortcut: "⌘3", OnSelect: func() { app.cmdLast.Set("Switch to Lens"); app.skin.Set(skinLens) }},
+		{Group: "Navigation", Label: "Go to Overview", LeadingIcon: icon.Pulso(icons.Compass()), Shortcut: "⌘1", OnSelect: func() { app.cmdLast.Set("Go to Overview"); app.page.Set(pageOverview) }},
+		{Group: "Navigation", Label: "Go to Buttons", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)), Shortcut: "⌘2", OnSelect: func() { app.cmdLast.Set("Go to Buttons"); app.page.Set(pageButtons) }},
+		{Group: "Appearance", Label: "Light appearance", Description: "Switch gallery theme to Light", LeadingIcon: icon.Pulso(icons.Sun()), Shortcut: "⌘L", OnSelect: func() { app.cmdLast.Set("Light appearance"); app.appearance.Set(appearanceLight) }},
+		{Group: "Appearance", Label: "Dark appearance", Description: "Switch gallery theme to Dark", LeadingIcon: icon.SF("moon.fill").With(icon.Animate(icon.EffectBounce), icon.OnHover(true)), Shortcut: "⌘D", OnSelect: func() { app.cmdLast.Set("Dark appearance"); app.appearance.Set(appearanceDark) }},
+		{Group: "Glass", Label: "Switch to Lens", Description: "Enable Liquid Glass refraction", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), Shortcut: "⌘3", OnSelect: func() { app.cmdLast.Set("Switch to Lens"); app.skin.Set(skinLens) }},
 		{Group: "Actions", Label: "Clear cache", Description: "Disabled in demo mode", Disabled: true},
 	}
 
@@ -4354,6 +4481,15 @@ func (app *demo) steppers(c *ui.Context) {
 			)
 			stepper.New(app.stepperQty, 1, 20, faceOpt, feedbackOpt, stepper.Pill(false), stepper.GroupBlend(false), stepper.Gap(4))
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover the decrease/increase buttons to animate custom SF Symbol and SVG specs via stepper.IconSpecs.", func() {
+		animQty := ui.NewSignal(3.0)
+		stepper.New(animQty, 1, 20, faceOpt, feedbackOpt, stepper.Label("Animated icon stepper"),
+			stepper.IconSpecs(
+				icon.SF("minus").With(icon.Animate(icon.EffectBounce), icon.OnHover(true)),
+				icon.SF("plus").With(icon.Animate(icon.EffectRotate), icon.OnHover(true)),
+			),
+		)
 	})
 }
 
@@ -4538,6 +4674,14 @@ func (app *demo) stepsPage(c *ui.Context) {
 				steps.New(ui.NewSignal(errStep), errItems, steps.MD, faceOpt).Style(sty.MaxWidth(540))
 			})
 		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Customize step badges with animated SF Symbol, PulsoIcon, and SVG specs.", func() {
+		animStep := ui.NewSignal(1)
+		steps.New(animStep, []steps.Item{
+			{Title: "Saved", Description: "PulsoIcon Check", CompletedIconSpec: icon.Pulso(icons.Check())},
+			{Title: "Syncing", Description: "SF Symbol Breathe", IconSpec: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))},
+			{Title: "Deploy", Description: "SVG Spin", IconSpec: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate))},
+		}, steps.MD, steps.Clickable(true), faceOpt).Style(sty.MaxWidth(540))
 	})
 }
 
@@ -5095,6 +5239,15 @@ func (app *demo) listboxPage(c *ui.Context) {
 				)
 			})
 		})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Hover listbox cells to animate PulsoIcon, SF Symbol, and SVG specs via Item.IconSpec.", func() {
+		animLB := ui.NewSignal(0)
+		listbox.New(animLB, []listbox.Item{
+			{Label: "PulsoIcon Bell", Meta: "12 ms", IconSpec: icon.Pulso(icons.Bell())},
+			{Label: "PulsoIcon Heart", Meta: "24 ms", IconSpec: icon.Pulso(icons.Heart(), pulsoicon.Solid(true))},
+			{Label: "SF Wiggle", Meta: "31 ms", IconSpec: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true))},
+			{Label: "SVG Rotate", Meta: "18 ms", IconSpec: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true))},
+		}, app.listboxFace(), listbox.Columns(2), listbox.Name("Animated icon listbox")).Style(sty.MaxWidth(480))
+	})
 }
 
 func (app *demo) empties(c *ui.Context) {
@@ -5125,6 +5278,26 @@ func (app *demo) empties(c *ui.Context) {
 					empty.Description("Unframed variant for inline list containers."),
 					empty.Small(true),
 					empty.Framed(false),
+				)
+			})
+		})
+	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)", "Empty states support animated SF Symbol, PulsoIcon, and SVG specs via empty.IconSpec.", func() {
+		ui.Row().Style(sty.Wrap(true), sty.Gap(16), sty.Align(sty.Start)).Children(func() {
+			ui.Column().Style(sty.Grow(1), sty.MinWidth(240)).Children(func() {
+				empty.New("SF Symbol Breathe",
+					empty.Description("Continuous breathing SF Symbol inside the glass badge."),
+					empty.IconSpec(icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe))),
+					empty.Small(true),
+					faceOpt,
+				)
+			})
+			ui.Column().Style(sty.Grow(1), sty.MinWidth(240)).Children(func() {
+				empty.New("PulsoIcon Folder",
+					empty.Description("Hover the icon badge to play PulsoIcon's folder motion."),
+					empty.IconSpec(icon.Pulso(icons.Folder())),
+					empty.Small(true),
+					faceOpt,
 				)
 			})
 		})

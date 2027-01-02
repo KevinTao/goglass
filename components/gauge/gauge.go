@@ -44,6 +44,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	gfeedback "github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/chart"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/light"
@@ -462,7 +463,14 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 // config is everything the options can change.
+// Feedback configures decorative hover highlight and drag-press feedback
+// intensity for interactive gauges.
+func Feedback(src gfeedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource gfeedback.Source
 	policy             face.SurfacePolicy
 	style              Style
 	title, description func() string
@@ -1006,6 +1014,9 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 			feedback.fraction.Get()
 			feedback.visible.Get()
 			feedback.press.Get()
+			if cfg.feedbackSource != nil {
+				cfg.feedbackSource()
+			}
 			value.Get()
 			dialEl.Repaint()
 		})
@@ -1021,8 +1032,17 @@ func New(value *ui.Signal[float64], lo, hi float64, opts ...Option) Gauge {
 				flatCard = flatCard.Over(bg)
 				paintCfg.glassDetails = false
 			}
+			fb := feedback.sample()
+			if cfg.feedbackSource != nil {
+				res := gfeedback.Resolve(ui.Untrack(func() gfeedback.Policy { return gfeedback.Read(cfg.feedbackSource) }), gfeedback.Medium, gfeedback.Strong, true, p.Preferences())
+				if res.Hover == gfeedback.None {
+					fb.visible = 0
+				}
+				fb.pressed *= res.Gain
+				lightPtr.Strength *= res.Gain
+			}
 			drawGauge(p, r, t, flatCard, paintCfg, dialFor(r.W, r.H, cfg.small),
-				needle.Peek(), entry.Peek(), focus.Peek(), feedback.sample(), lightPtr,
+				needle.Peek(), entry.Peek(), focus.Peek(), fb, lightPtr,
 				clampValue(value.Peek(), lo, hi), tintFor(t), fmtVal, fromZone, showProgress)
 		})
 	})

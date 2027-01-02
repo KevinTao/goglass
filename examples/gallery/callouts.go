@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/contextmenu"
+	"github.com/kevintao/goglass/components/pulsoicon"
+	"github.com/kevintao/goglass/icon"
 )
 
 type calloutsDemo struct {
@@ -31,15 +34,7 @@ func newCalloutsDemo() calloutsDemo {
 	return s
 }
 func (app *demo) contextMenuOptions() []contextmenu.Option {
-	var opts []contextmenu.Option
-	switch app.skin.Peek() {
-	case skinSolid:
-		opts = append(opts, contextmenu.Solid(true))
-	case skinLiquid:
-		opts = append(opts, contextmenu.Liquid(true))
-	default:
-		opts = append(opts, contextmenu.Lens(true))
-	}
+	opts := []contextmenu.Option{contextmenu.Skin(app.themeSkin)}
 	if app.softwareLens {
 		opts = append(opts, contextmenu.SoftwareLens(true))
 	}
@@ -191,6 +186,29 @@ func (app *demo) contextMenusPage(c *ui.Context) {
 			})
 		})
 	})
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)",
+		"Context menu items accept icon.Pulso, icon.SF, and animated icon.SVG via Item.LeadingIcon.", func() {
+			animOpen := ui.NewSignal(false)
+			animPos := ui.NewSignal(ui.Point{})
+			animItems := []contextmenu.Item{
+				{Label: "Notifications (PulsoIcon)", LeadingIcon: icon.Pulso(icons.Bell()), OnSelect: func() { st.ctxLastAction.Set("PulsoIcon Bell") }},
+				{Label: "Favorite (PulsoIcon Solid)", LeadingIcon: icon.Pulso(icons.Heart(), pulsoicon.Solid(true)), OnSelect: func() { st.ctxLastAction.Set("PulsoIcon Heart") }},
+				{Label: "Sparkle (SF Breathe)", LeadingIcon: icon.SF("sparkles").With(icon.Animate(icon.EffectBreathe)), OnSelect: func() { st.ctxLastAction.Set("SF Sparkles") }},
+				{Label: "Settings (SVG Spin)", LeadingIcon: icon.SVG(iconSettings).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), OnSelect: func() { st.ctxLastAction.Set("SVG Spin") }},
+			}
+			btn := app.button(c, "Open Animated Icon Menu", button.Secondary, button.MD,
+				button.LeadingIcon(icon.Pulso(icons.Sparkles())))
+			btn.OnClick(func() {
+				rb := btn.LayoutBounds()
+				animPos.Set(ui.Point{X: rb.X + rb.W/2, Y: rb.Y + rb.H})
+				animOpen.Set(true)
+			})
+			ui.Dynamic(func() {
+				p := animPos.Get()
+				opts := append(app.contextMenuOptions(), contextmenu.Bottom, contextmenu.AlignCenter, contextmenu.Width(250))
+				contextmenu.NewAt(animOpen, p.X, p.Y, animItems, opts...)
+			})
+		})
 }
 func (app *demo) bubblesPage(c *ui.Context) {
 	st := &app.callouts

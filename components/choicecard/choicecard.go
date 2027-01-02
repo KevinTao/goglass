@@ -33,6 +33,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	fb "github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
@@ -96,9 +97,15 @@ type Item struct {
 	// SelectedIcon optionally replaces the selected indicator icon for this
 	// item, overriding any card-level SelectedIcon.
 	SelectedIcon *ui.SVG
+	// SelectedIconSpec optionally replaces the selected indicator with a unified
+	// icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+	SelectedIconSpec icon.Spec
 	// UnselectedIcon optionally replaces the unselected indicator icon for this
 	// item, overriding any card-level UnselectedIcon.
 	UnselectedIcon *ui.SVG
+	// UnselectedIconSpec optionally replaces the unselected indicator with a
+	// unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+	UnselectedIconSpec icon.Spec
 }
 
 // Labels creates items from label strings alone.
@@ -243,14 +250,26 @@ func Tint(color sty.Color) Option {
 
 // SelectedIcon replaces the default selected checkmark badge with a custom SVG
 // icon across all items (unless overridden by Item.SelectedIcon).
-func SelectedIcon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.selectedIcon = icon })
+func SelectedIcon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.selectedIcon = ic; cfg.selectedIconSpec = icon.Spec{} })
+}
+
+// SelectedIconSpec replaces the default selected checkmark badge with a unified
+// icon.Spec (SVG, SF Symbol, or animated PulsoIcon) across all items.
+func SelectedIconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.selectedIconSpec = spec })
 }
 
 // UnselectedIcon replaces the default unselected circular ring with a custom
 // SVG icon across all items (unless overridden by Item.UnselectedIcon).
-func UnselectedIcon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.unselectedIcon = icon })
+func UnselectedIcon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.unselectedIcon = ic; cfg.unselectedIconSpec = icon.Spec{} })
+}
+
+// UnselectedIconSpec replaces the default unselected circular ring with a
+// unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon) across all items.
+func UnselectedIconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.unselectedIconSpec = spec })
 }
 
 // Indicator replaces the entire leading selection indicator with a custom
@@ -304,8 +323,10 @@ type config struct {
 	name           string
 	pill           bool
 	tint           sty.Color
-	selectedIcon   *ui.SVG
-	unselectedIcon *ui.SVG
+	selectedIcon       *ui.SVG
+	unselectedIcon     *ui.SVG
+	selectedIconSpec   icon.Spec
+	unselectedIconSpec icon.Spec
 	indicator      func(selected func() bool)
 	disabled       func() bool
 	skin           skin
@@ -1015,13 +1036,13 @@ func optionRow(
 
 	el.Children(func() {
 		// Left circular radio/check indicator (default or custom icon/builder).
-		selIcon := it.SelectedIcon
-		if selIcon == nil {
-			selIcon = cfg.selectedIcon
+		selSpec := icon.Resolve(it.SelectedIconSpec, it.SelectedIcon)
+		if !selSpec.IsSet() {
+			selSpec = icon.Resolve(cfg.selectedIconSpec, cfg.selectedIcon)
 		}
-		unselIcon := it.UnselectedIcon
-		if unselIcon == nil {
-			unselIcon = cfg.unselectedIcon
+		unselSpec := icon.Resolve(it.UnselectedIconSpec, it.UnselectedIcon)
+		if !unselSpec.IsSet() {
+			unselSpec = icon.Resolve(cfg.unselectedIconSpec, cfg.unselectedIcon)
 		}
 
 		circle := ui.Box().Style(
@@ -1039,7 +1060,7 @@ func optionRow(
 				cfg.indicator(chosen)
 			})
 		default:
-			if selIcon == nil || unselIcon == nil {
+			if !selSpec.IsSet() || !unselSpec.IsSet() {
 				ui.Effect(func() {
 					readTheme()
 					checkMix.Get()
@@ -1056,13 +1077,13 @@ func optionRow(
 					rad := min(r.W, r.H) / 2
 
 					// Unselected translucent ring outline (when no custom unselected icon).
-					if unselIcon == nil && mix < 0.99 {
+					if !unselSpec.IsSet() && mix < 0.99 {
 						ringColor := t.Foreground.Alpha(0.32 + 0.14*hm)
 						p.Border(r, ringColor.Alpha(1-mix), 1.5, rad)
 					}
 
 					// Selected accent badge with checkmark (when no custom selected icon).
-					if selIcon == nil && pop > 0.02 {
+					if !selSpec.IsSet() && pop > 0.02 {
 						d := min(r.W, r.H) * min(pop, 1)
 						badgeRect := ui.Rect{
 							X: r.X + (r.W-d)/2,
@@ -1094,32 +1115,31 @@ func optionRow(
 				})
 			}
 
-			if selIcon != nil || unselIcon != nil {
+			if selSpec.IsSet() || unselSpec.IsSet() {
 				iconSize := m.circle * 0.88
 				circle.Children(func() {
-					if unselIcon != nil {
-						ui.Icon(unselIcon).Style(
-							sty.Position(sty.Absolute),
-							sty.Width(iconSize),
-							sty.Height(iconSize),
-							sty.TextColor(func() sty.Color {
+					if unselSpec.IsSet() {
+						unselSpec.Mount(icon.MountOptions{
+							Size: iconSize,
+							Color: func() sty.Color {
 								t := readTheme()
 								mix := clamp(checkMix.Get(), 0, 1)
 								hm := clamp(hoverMix.Get(), 0, 1)
 								return t.Foreground.Alpha((0.45 + 0.20*hm) * (1 - mix))
-							}),
-						)
+							},
+						}).Style(sty.Position(sty.Absolute))
 					}
-					if selIcon != nil {
-						ui.Icon(selIcon).Style(
-							sty.Position(sty.Absolute),
-							sty.Width(iconSize),
-							sty.Height(iconSize),
-							sty.TextColor(func() sty.Color {
+					if selSpec.IsSet() {
+						selSpec.Mount(icon.MountOptions{
+							Size: iconSize,
+							Color: func() sty.Color {
 								t := readTheme()
 								mix := clamp(checkMix.Get(), 0, 1)
 								return tintFor(t).Alpha(mix)
-							}),
+							},
+							Hovered: chosen,
+						}).Style(
+							sty.Position(sty.Absolute),
 							sty.Scale(func() float32 {
 								pop := clamp(checkPop.Get(), 0, 1.10)
 								return 0.72 + 0.28*pop

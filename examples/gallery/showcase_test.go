@@ -61,7 +61,40 @@ func TestShowcasePageInteractive(t *testing.T) {
 			if _, ok := tt.Find("Mirror"); !ok {
 				t.Fatalf("appearance=%d skin=%d: missing Mirror assistant card", appearance, skin)
 			}
+			if _, ok := tt.Find("Session cadence"); !ok {
+				t.Fatalf("appearance=%d skin=%d: missing ChoiceCard session cadence", appearance, skin)
+			}
 		}
+	}
+}
+
+func TestShowcaseLiveSkinPreservesState(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageShowcase)
+	app.showcase.editingNote.Set(true)
+
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+	tt.Advance(150 * time.Millisecond)
+
+	for _, skin := range []int{skinLiquid, skinLens, skinSolid} {
+		app.skin.Set(skin)
+		tt.Frame()
+		if !app.showcase.editingNote.Peek() {
+			t.Fatalf("skin=%d: lost editing state across live skin switch", skin)
+		}
+		if tt.Image() == nil {
+			t.Fatalf("skin=%d: nil render image", skin)
+		}
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
 	}
 }
 

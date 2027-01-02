@@ -226,27 +226,32 @@ go run ./examples/gallery -shot ./out
 
 All UI components live under `github.com/kevintao/goglass/components/<name>` and share consistent `Option`, `Size`, `Solid`/`Liquid`/`Lens`/`LiquidWith`, and `ui.Element` embedding conventions.
 
-### Inputs & Controls
+### Actions & Layout
 | Package | Description |
 | --- | --- |
 | `components/button` | 7 variants (`Primary`, `Outline`, `Secondary`, `Ghost`, `Destructive`, `Glass`, `Link`), 8 sizes, round icon buttons, loading state, press-grow & drag follow |
 | `components/glasspair` | Two adjacent action buttons with a shared liquid glass edge |
-| `components/input` | Single-line glass text input with icons, clearable, password toggle, validation & read-only states |
+| `components/toolbar` | Keyboard-navigable action groups with labeled buttons and a native overflow menu |
+| `components/card` | Smoked glass panel with header, description, action, content & footer sections |
+| `components/separator` | Horizontal, labeled & vertical glass hairline dividers |
+
+### Form & Inputs
+| Package | Description |
+| --- | --- |
 | `components/form` | Responsive form sections with labels, help text, errors and focus on the first invalid field |
-| `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, a configurable time zone and optional per-day counts, dots and descriptions |
+| `components/input` | Single-line glass text input with icons, clearable, password toggle, validation & read-only states |
 | `components/textarea` | Multiline glass text area with configurable rows, character counter & validation |
-| `components/dropdown` | Glass select trigger and animated popup menu with search, groups, dividers & checkmarks |
 | `components/checkbox` | Glass checkbox with indeterminate state, descriptions, tint & validation |
 | `components/radio` | Vertical/horizontal radio groups with animated glass indicator & descriptions |
 | `components/choicecard` | Single-select cards with a draggable row highlight and reactive options |
 | `components/toggle` | Spring-animated glass toggle switch with sizes & custom tint |
 | `components/slider` | Glass track with blooming, stretching knob, step ticks & value tooltip |
-| `components/picker` | Star ratings, draggable color tags and custom items, plus an optional grouped color grid with labels and hex codes |
 | `components/stepper` | Numeric stepper with linked glass buttons, decimal steps, bounds and customizable button and readout content |
-| `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
-| `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
+| `components/dropdown` | Glass select trigger and animated popup menu with search, groups, dividers & checkmarks |
+| `components/datepicker` | Single-day calendar popover with inclusive bounds, keyboard navigation, a configurable time zone and optional per-day counts, dots and descriptions |
+| `components/picker` | Star ratings, draggable color tags and custom items, plus an optional grouped color grid with labels and hex codes |
 
-### Navigation & Structure
+### Navigation & Filtering
 | Package | Description |
 | --- | --- |
 | `components/tabs` | Floating or edge-docked (`Top`/`Bottom`) tab bar with a sliding Flat or Glass selection |
@@ -255,58 +260,77 @@ All UI components live under `github.com/kevintao/goglass/components/<name>` and
 | `components/navigator` | Fold-to-spine module deck navigator with spring width transitions |
 | `components/breadcrumb` | Glass pill or bare breadcrumb trail with icons & custom separators |
 | `components/pagination` | Smart ellipsis pagination bar with configurable sizes |
-| `components/gallery` | Virtualized horizontal gallery with variable image widths, optional snapping and a shared Filmstrip index |
-| `components/filmstrip` | Virtualized strip for 2,400+ photos with a curved or flat track, adaptive arrows, a scrubbing lens, chapter marks and visible-only overlays |
 | `components/command` | `⌘K` command palette with live search filtering, groups & shortcut hints |
-| `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, per-ID styling, frosted previews, drag scrolling and auto-hide |
 | `components/tagbar` | Single-row tag filter with a searchable, wrapping overlay, multi-selection and optional tag management |
+| `components/steps` | Multi-step glass progress indicator with glowing active ring, luminous connectors & gliding callout card |
 
-### Surfaces, Feedback & Overlays
+### Overlays & Menus
 | Package | Description |
 | --- | --- |
-| `components/card` | Smoked glass panel with header, description, action, content & footer sections |
-| `components/photocard` | Scroll-safe photo frame with pointer glow, selection lighting, Clear lens corner badges and controlled favorite feedback |
-| `components/diagnostics` | Independently placeable public IP, location, site checks, refresh, and details views |
-| `components/sitecheck` | Two-line result tile and composable glass surface, status dot, and latency text |
 | `components/dialog` | Modal & alert confirmation glass dialogs |
 | `components/drawer` | Left/right slide-over glass sheets with scrollable content |
 | `components/popover` | Floating glass popover anchored to any trigger with configurable placement |
 | `components/popup` | Liquid Glass popup that morphs out of its trigger and merges back into it on dismissal |
-| `components/menu` | Button menu with icons, shortcut hints, checkable items, groups and destructive actions |
-| `components/toolbar` | Keyboard-navigable action groups with labeled buttons and a native overflow menu |
-| `components/contextmenu` | Right-click or coordinate-anchored menu with nested submenus |
 | `components/bubble` | Speech bubble anchored to an element or a window point, with an optional footer |
-| `components/toast` | Auto-dismissing overlay toast stack & inline notification banners |
-| `components/alert` | Persistent inline semantic callouts with actions & dismissal |
+| `components/menu` | Button menu with icons, shortcut hints, checkable items, groups and destructive actions |
+| `components/contextmenu` | Right-click or coordinate-anchored menu with nested submenus |
+
+### Display & Feedback
+| Package | Description |
+| --- | --- |
 | `components/accordion` | Single- or multi-open collapsible glass panels |
+| `components/alert` | Persistent inline semantic callouts with actions & dismissal |
+| `components/toast` | Auto-dismissing overlay toast stack & inline notification banners |
 | `components/badge` | Semantic status pills & dismissible tags |
 | `components/avatar` | Photo & initials avatars with presence dots & overlapping groups |
 | `components/skeleton` | Glass shimmer loading placeholders |
-| `components/sfsymbol` | Native Apple symbols with theme tint and SVG fallback |
-| `components/pulsoicon` | 10,380 micro-animated vector icons powered by `mygo-pulsoicon`, with Outline/Solid, `Within` hover coordination, and reactive options |
-| `components/verticaltext` | Single-column labels with grapheme-safe truncation, digit pairing and one accessible name |
 | `components/empty` | Responsive illustration or icon, locally styled title and description, optional action |
-| `components/separator` | Horizontal, labeled & vertical glass hairline dividers |
+| `components/progress` | Determinate animated & indeterminate glass progress bars |
 
-### Progress & Data Visualization
+### Data & Visualization
 | Package | Description |
 | --- | --- |
-| `components/progress` | Determinate animated & indeterminate glass progress bars |
-| `components/capsule` | Liquid-glass vertical capsule meter with undulating wave, hover/press/drag physics & auto-tint |
-| `components/gauge` | Dashboard dial with color zones, redline, spring needle & interactive drag/keyboard control |
+| `components/table` | Sortable, selectable glass data tables with fixed-height virtualization, striped & compact modes |
+| `components/listbox` | High-density multi-column selectable grid with responsive columns, live filtering & virtualized scrolling |
 | `components/linechart` | Smooth, linear & stepped line/area charts with tooltips, reference lines & legends |
 | `components/barchart` | Grouped, stacked, percent-stacked & horizontal bar charts |
 | `components/piechart` | Pie, donut & rose charts with radial explode & smooth morphing |
-| `components/table` | Sortable, selectable glass data tables with fixed-height virtualization, striped & compact modes |
-| `components/listbox` | High-density multi-column selectable grid with responsive columns, live filtering & virtualized scrolling |
+| `components/gauge` | Dashboard dial with color zones, redline, spring needle & interactive drag/keyboard control |
+| `components/capsule` | Liquid-glass vertical capsule meter with undulating wave, hover/press/drag physics & auto-tint |
+| `components/route` | Hop-by-hop route & chain visualizer with flowing pulse connectors, responsive orientation & collapsible middle hops |
+
+### Media & Photo Library
+| Package | Description |
+| --- | --- |
+| `components/photocard` | Scroll-safe photo frame with pointer glow, selection lighting, Clear lens corner badges and controlled favorite feedback |
+| `components/filmstrip` | Virtualized strip for 2,400+ photos with a curved or flat track, adaptive arrows, a scrubbing lens, chapter marks and visible-only overlays |
+| `components/gallery` | Virtualized horizontal gallery with variable image widths, optional snapping and a shared Filmstrip index |
+| `components/timebar` | Edge-docked date scrubber with ranges, controlled discrete ticks, per-ID styling, frosted previews, drag scrolling and auto-hide |
+
+### Icons & Typography
+| Package | Description |
+| --- | --- |
+| `components/sfsymbol` | Native Apple symbols with theme tint and SVG fallback |
+| `components/pulsoicon` | 10,380 micro-animated vector icons powered by `mygo-pulsoicon`, with Outline/Solid, `Within` hover coordination, and reactive options |
+| `components/verticaltext` | Single-column labels with grapheme-safe truncation, digit pairing and one accessible name |
+
+### Domain Presets
+| Package | Description |
+| --- | --- |
+| `components/diagnostics` | Independently placeable public IP, location, site checks, refresh, and details views |
+| `components/sitecheck` | Two-line result tile and composable glass surface, status dot, and latency text |
 
 ### Core Foundation
 | Package | Description |
 | --- | --- |
-| `theme` | Design tokens (`theme.Light()`, `theme.Dark()`, `theme.Resolve(c)`) |
-| `typography` | Nine opt-in text roles with scoped theme and local overrides |
+| `theme` | Design tokens (`theme.Light()`, `theme.Dark()`, `theme.Resolve(c)`) and skin/surface/highlight policies |
+| `liquid` | Reusable Liquid Glass optical `ui.Material` (refraction, bezel, specular rim, etching, continuous squircle corners) |
+| `motion` | Spring & duration presets, interruptible drivers and `motion/fx` animation primitives |
 | `transition` | Reversible same-window effects, shared photo bounds, focus handoff and reduced motion |
-| `liquid` | Reusable Liquid Glass optical `ui.Material` (refraction, bezel, specular rim, continuous squircle corners) |
+| `feedback` | Interaction feedback intensity policies and context propagation (`Off`/`Subtle`/`Balanced`/`Full`) |
+| `curve` | Continuous corner and easing curve utilities |
+| `typography` | Nine opt-in text roles with scoped theme and local overrides |
+| `icon` | Unified icon descriptors bridging SVG, SF Symbols and PulsoIcon animations |
 
 ---
 

@@ -16,26 +16,31 @@ func buildGallerySidebar() ([]sidebar.Section, []int) {
 		title string
 		pages []int
 	}{
-		{"Start", []int{pageOverview, pageShowcase}},
-		{"Basics", []int{
-			pageButtons, pageGlassPair, pageFields, pageSettingsForm, pageSelects, pageTextArea, pageSwitch,
-			pageCheckbox, pageRadio, pageChoiceCard, pagePicker, pageDatePicker, pageSlider, pageStepper,
-			pageCards, pagePhotoCard, pageBadge, pageProgress, pageAlert, pageAvatar,
-			pageSkeleton, pageEmpty, pageVerticalText, pageTypography, pageSFSymbol, pagePulsoIcon, pageSeparator,
-		}},
-		{"Advanced", []int{
-			pageAccordion, pageMenu, pageContextMenu, pagePopover, pageBubble, pageDialog, pageDrawer,
-			pageToast, pageCommand, pageSiteChecks, pageTransitions, pageMotion,
+		{"Start", []int{pageOverview}},
+		{"Compositions", []int{pageShowcase, pageDataBrowser, pageSettingsForm, pageSiteChecks}},
+		{"Actions & Layout", []int{pageButtons, pageGlassPair, pageCards, pageSeparator}},
+		{"Form & Inputs", []int{
+			pageFields, pageTextArea, pageCheckbox, pageRadio, pageChoiceCard,
+			pageSwitch, pageSlider, pageStepper, pageSelects, pageDatePicker, pagePicker,
 		}},
 		{"Navigation", []int{
-			pageBreadcrumb, pageTabBars, pageSegmented, pageSidebar,
-			pagePagination, pageFilmstrip, pagePhotoGallery, pageSteps, pageModules, pageTimeBar, pageTagBar,
+			pageTabBars, pageSegmented, pageSidebar, pageModules, pageBreadcrumb,
+			pagePagination, pageCommand, pageTagBar, pageSteps,
+		}},
+		{"Overlays & Menus", []int{
+			pageDialog, pageDrawer, pagePopover, pagePopup, pageBubble, pageMenu, pageContextMenu,
+		}},
+		{"Display & Feedback", []int{
+			pageAccordion, pageAlert, pageToast, pageBadge, pageAvatar, pageSkeleton, pageEmpty, pageProgress,
 		}},
 		{"Data & Charts", []int{
-			pageDataBrowser, pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,
+			pageTable, pageListbox, pageLineChart, pageBarChart, pagePieChart,
 			pageGauge, pageCapsule, pageRoute,
 		}},
-		{"Experiments", []int{pagePopup, pageIridescent, pageLighting, pageEtching}},
+		{"Media & Photo", []int{pagePhotoCard, pageFilmstrip, pagePhotoGallery, pageTimeBar}},
+		{"Icons & Type", []int{pageIconsView, pageTypography, pageVerticalText}},
+		{"Foundation", []int{pageTransitions, pageMotion}},
+		{"Experiments", []int{pageIridescent, pageLighting, pageEtching, pageMagicMotion}},
 	}
 
 	sections := make([]sidebar.Section, 0, len(groups))

@@ -78,3 +78,44 @@ func TestCheckTimeWithoutTitleOrResults(t *testing.T) {
 		t.Fatalf("want the optional check time exposed as a status, got %v", tt.AccessAll())
 	}
 }
+
+func TestReactiveStringsUpdateInPlace(t *testing.T) {
+	ip := ui.NewSignal("203.0.113.93")
+	loc := ui.NewSignal("California, US")
+	checked := ui.NewSignal("Checked at 14:02")
+	var builds int
+
+	tt := ui.NewTester(func() {
+		builds++
+		ui.Column().Style(sty.Padding(8), sty.Gap(8)).Children(func() {
+			diagnostics.PublicIP(ip)
+			diagnostics.Location(loc)
+			diagnostics.SiteChecks("Site checks", checked, nil)
+		})
+	}, 320, 180)
+	defer tt.Close()
+
+	if !tt.HasText("203.0.113.93") || !tt.HasText("California, US") || !tt.HasText("Checked at 14:02") {
+		t.Fatalf("initial reactive diagnostics texts missing: %v", tt.Texts())
+	}
+	ip.Set("198.51.100.7")
+	loc.Set("Tokyo, JP")
+	checked.Set("Checked at 14:05")
+	tt.Frame()
+
+	if !tt.HasText("198.51.100.7") || !tt.HasText("Tokyo, JP") || !tt.HasText("Checked at 14:05") {
+		t.Fatalf("updated reactive diagnostics texts missing: %v", tt.Texts())
+	}
+	if builds != 1 {
+		t.Fatalf("diagnostics rebuilt %d times, want 1", builds)
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+}

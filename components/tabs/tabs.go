@@ -41,6 +41,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/glow"
@@ -128,6 +129,9 @@ type Item struct {
 	// Leading is an icon before the label, or above it on a bar built with
 	// Stacked(true). A tab keeps its padding on all sides.
 	Leading *ui.SVG
+	// LeadingIcon is a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+	// before the label. When set it takes precedence over Leading.
+	LeadingIcon icon.Spec
 	// Badge is an optional short status or count pill shown beside the label.
 	Badge string
 	// BadgeFunc optionally supplies a reactive badge string that updates in
@@ -624,9 +628,10 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs {
 					tab.Label(item.Name)
 				}
 			}
-			strip.Label(tab, readTheme, disFn, selected.Peek() == i, cfg.stacked, item.Leading != nil, m.gap, func() {
-				if item.Leading != nil {
-					ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+			leadSpec := icon.Resolve(item.LeadingIcon, item.Leading)
+			strip.Label(tab, readTheme, disFn, selected.Peek() == i, cfg.stacked, leadSpec.IsSet(), m.gap, func() {
+				if leadSpec.IsSet() {
+					leadSpec.Mount(icon.MountOptions{Size: m.icon, Within: tab, Feedback: cfg.feedbackSource})
 				}
 				if item.LabelFunc != nil {
 					ui.Show(func() bool { return labelFn() != "" }, func() {

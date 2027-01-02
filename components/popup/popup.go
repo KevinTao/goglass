@@ -149,40 +149,21 @@ func OnDismiss(fn func()) Option {
 }
 
 // Lens draws the popup with goglass's Liquid Glass shader and liquid-bridge
-// optics (the default).
-func Lens(lens bool) Option {
-	return optionFunc(func(cfg *config) {
-		cfg.skinFunc = nil
-		if lens {
-			cfg.skin = skinLens
-		} else {
-			cfg.skin = skinSolid
-		}
-	})
+// optics (the default). Accepts a bool, signal, memo, or getter.
+func Lens[V ui.BoolValue](lens V) Option {
+	return Skin(values.BoolSkin(lens, theme.SkinLens, theme.SkinSolid))
 }
 
 // Liquid draws the popup with clear refracting liquid glass tuned for bright
-// backdrops.
-func Liquid(liq bool) Option {
-	return optionFunc(func(cfg *config) {
-		cfg.skinFunc = nil
-		if liq {
-			cfg.skin = skinLiquid
-		} else {
-			cfg.skin = skinSolid
-		}
-	})
+// backdrops. Accepts a bool, signal, memo, or getter.
+func Liquid[V ui.BoolValue](liq V) Option {
+	return Skin(values.BoolSkin(liq, theme.SkinLiquid, theme.SkinSolid))
 }
 
 // Solid draws the popup with the Solid Glass smoky popover finish while keeping
-// the liquid-separation morph transition.
-func Solid(solid bool) Option {
-	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skinFunc = nil
-			cfg.skin = skinSolid
-		}
-	})
+// the liquid-separation morph transition. Accepts a bool, signal, memo, or getter.
+func Solid[V ui.BoolValue](solid V) Option {
+	return Skin(values.BoolSkin(solid, theme.SkinSolid, theme.SkinDefault))
 }
 
 // Skin selects a built-in material without remounting the open panel.

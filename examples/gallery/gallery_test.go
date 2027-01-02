@@ -490,7 +490,11 @@ func TestSidebarGroups(t *testing.T) {
 			groupOf[node.Name] = groups[len(groups)-1]
 		}
 	}
-	wantGroups := []string{"Start", "Basics", "Advanced", "Navigation", "Data & Charts", "Experiments"}
+	wantGroups := []string{
+		"Start", "Compositions", "Actions & Layout", "Form & Inputs", "Navigation", "Overlays & Menus",
+		"Display & Feedback", "Data & Charts", "Media & Photo", "Icons & Type",
+		"Foundation", "Experiments",
+	}
 	if !slices.Equal(groups, wantGroups) {
 		t.Errorf("sidebar groups = %v, want %v", groups, wantGroups)
 	}
@@ -500,9 +504,13 @@ func TestSidebarGroups(t *testing.T) {
 		}
 	}
 	for page, want := range map[string]string{
-		"Daily Ritual": "Start", "Buttons": "Basics", "Site Checks": "Advanced",
-		"Sidebar": "Navigation", "Time bar": "Navigation", "Line Chart": "Data & Charts",
-		"Liquid Popup": "Experiments", "3D Glass Lab": "Experiments", "Lighting": "Experiments", "Glass Etching": "Experiments",
+		"Overview": "Start", "Daily Ritual": "Compositions", "Data Browser": "Compositions",
+		"Form Settings": "Compositions", "Site Checks": "Compositions",
+		"Buttons": "Actions & Layout", "Fields": "Form & Inputs",
+		"Sidebar": "Navigation", "Liquid Popup": "Overlays & Menus", "Toast": "Display & Feedback",
+		"Line Chart": "Data & Charts", "Time bar": "Media & Photo", "Icons": "Icons & Type",
+		"Motion": "Foundation",
+		"3D Glass Lab": "Experiments", "Lighting": "Experiments", "Glass Etching": "Experiments",
 	} {
 		if got := groupOf[page]; got != want {
 			t.Errorf("%q is in %q, want %q", page, got, want)
@@ -511,12 +519,12 @@ func TestSidebarGroups(t *testing.T) {
 	if row, ok := tt.AccessByRole(ui.RoleTreeItem, "3D Glass Lab"); !ok || !row.Selected {
 		t.Fatal("the initial page is not selected in the sidebar")
 	}
-	if err := tt.Click("Daily Ritual"); err != nil {
+	if err := tt.Click("Site Checks"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyDown)
 	if app.page.Peek() != pageButtons {
-		t.Errorf("Down from Daily Ritual chose %q, want Buttons", pageNames[app.page.Peek()])
+		t.Errorf("Down from Site Checks chose %q, want Buttons", pageNames[app.page.Peek()])
 	}
 }
 
@@ -1729,7 +1737,8 @@ func TestAlbumToolsPages(t *testing.T) {
 
 func TestSFSymbolPage(t *testing.T) {
 	app := newDemo()
-	app.page.Set(pageSFSymbol)
+	app.page.Set(pageIconsView)
+	app.iconsTab.Set(0)
 	tt := ui.NewTester(app.view, width, height)
 	defer tt.Close()
 
@@ -1787,10 +1796,14 @@ func TestSFSymbolPage(t *testing.T) {
 
 func TestPulsoIconPage(t *testing.T) {
 	app := newDemo()
-	app.page.Set(pagePulsoIcon)
+	app.page.Set(pageIconsView)
 	tt := ui.NewTester(app.view, width, height)
 	defer tt.Close()
 
+	tt.Frame()
+	if err := tt.Click("PulsoIcon"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if _, ok := tt.Find("Interactive Playground"); !ok {
 		t.Fatal("missing Interactive Playground section")
@@ -1832,6 +1845,38 @@ func TestPulsoIconPage(t *testing.T) {
 		app.appearance.Set(appearance)
 		tt.Frame()
 	}
+
+	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}
+
+func TestSVGIconTab(t *testing.T) {
+	app := newDemo()
+	app.page.Set(pageIconsView)
+	tt := ui.NewTester(app.view, width, height)
+	defer tt.Close()
+
+	tt.Frame()
+	if err := tt.Click("SVG"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("Hover Effects"); !ok {
+		t.Fatal("missing Hover Effects section on SVG tab")
+	}
+	if err := tt.Click("Sun"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Rotate"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Play Once"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
 
 	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) != 0 {
 		t.Fatalf("reactivity issues: untracked=%v ownedWrites=%v staticEffects=%v",

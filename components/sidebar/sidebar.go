@@ -53,6 +53,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	fb "github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
@@ -107,6 +108,9 @@ type Item struct {
 	// Leading is an icon before the label. An item keeps its padding on both
 	// sides.
 	Leading *ui.SVG
+	// LeadingIcon is a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+	// before the label. When set it takes precedence over Leading.
+	LeadingIcon icon.Spec
 	// Badge is an optional short status or count pill shown on the right of
 	// the item row.
 	Badge string
@@ -653,7 +657,7 @@ func NewSections(selected *ui.Signal[int], sections []Section, opts ...Option) S
 				// so that the labels share one left edge however long they are.
 				icons := false
 				for _, n := range tr.nodes {
-					if n.item.Leading != nil {
+					if n.item.Leading != nil || n.item.LeadingIcon.IsSet() {
 						icons = true
 						break
 					}
@@ -961,8 +965,12 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 		}, a)
 	}
 	el.Style(sty.TextColor(fg(80).Get))
+	leadSpec := icon.Resolve(n.item.LeadingIcon, n.item.Leading)
 	drawIcon := func() {
-		icon := ui.Icon(n.item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+		icEl := leadSpec.Mount(icon.MountOptions{
+			Size:    m.icon,
+			Hovered: hover.Get,
+		})
 		if n.item.DisabledFunc == nil && n.item.Disabled {
 			return
 		}
@@ -978,11 +986,11 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 			}
 			return 1
 		}, iconSpring)
-		icon.Style(sty.Scale(grown.Get))
+		icEl.Style(sty.Scale(grown.Get))
 	}
 	el.Children(func() {
 		if collapsed {
-			if n.item.Leading != nil {
+			if leadSpec.IsSet() {
 				drawIcon()
 			} else if n.item.LabelFunc != nil {
 				ui.Text(func() string {
@@ -1001,7 +1009,7 @@ func itemElement(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme)
 		}
 		if icons {
 			slot := ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Justify(sty.Center), sty.Align(sty.Center))
-			if n.item.Leading != nil {
+			if leadSpec.IsSet() {
 				slot.Children(func() {
 					drawIcon()
 				})

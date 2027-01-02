@@ -42,6 +42,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	gpopup "github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -93,6 +95,9 @@ type Item struct {
 	// Leading is an icon before the label. Every option keeps one icon column
 	// when any of them has an icon, so the labels share a left edge.
 	Leading *ui.SVG
+	// LeadingIcon is a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+	// before the label. When set it takes precedence over Leading.
+	LeadingIcon icon.Spec
 	// Group names an optional section heading shown above the first consecutive
 	// option with that group name.
 	Group string
@@ -287,9 +292,16 @@ func PopupMotion(m gpopup.Motion) Option {
 	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
 }
 
+// Feedback configures decorative hover and press feedback intensity for the
+// dropdown trigger.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
 	policy            face.SurfacePolicy
 	highlightMode     func() theme.HighlightMode
+	feedbackSource    feedback.Source
 	size              Size
 	placeholder       func() string
 	name              string
@@ -484,7 +496,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 	// so that the labels share one left edge however long they are.
 	icons := false
 	for _, item := range items {
-		if item.Leading != nil {
+		if item.Leading != nil || item.LeadingIcon.IsSet() {
 			icons = true
 			break
 		}
@@ -543,7 +555,7 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 			return cfg.name
 		}).AccessHidden(true).Style(sty.Position(sty.Absolute), sty.Left(0), sty.Top(0), sty.Bottom(0), sty.Right(0)).Disabled(cfg.isDisabled).OnClick(func() { el.Focus(); opened.Set(!opened.Peek()) })
 	})
-	light := glow.Track(hit)
+	light := glow.TrackFeedback(hit, cfg.feedbackSource)
 	inside := func(r ui.Rect, hairline float32) ui.Rect {
 		return ui.Rect{X: r.X + hairline, Y: r.Y + hairline,
 			W: max(r.W-2*hairline, 0), H: max(r.H-2*hairline, 0)}
@@ -670,6 +682,9 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Dropdown {
 		Max:        1.2,
 		Deform:     0.035,
 		NoGrowFunc: interactiveTrig.Peek,
+		Gain: func() float32 {
+			return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, !cfg.isDisabled(), c.Preferences()).Gain
+		},
 	})
 
 	if cfg.onChange != nil {
@@ -709,8 +724,8 @@ func triggerContent(readTheme func() theme.Theme, m metrics, el ui.Element, sele
 			el.Value(value)
 			if icons {
 				slot := ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Justify(sty.Center), sty.Align(sty.Center))
-				if item.Leading != nil {
-					slot.Children(func() { ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon)) })
+				if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+					slot.Children(func() { spec.Mount(icon.MountOptions{Size: m.icon}) })
 				}
 			}
 			if label != "" {
@@ -998,8 +1013,8 @@ func option(readTheme func() theme.Theme, resolvedMetrics func(theme.Theme) metr
 	row.Children(func() {
 		if icons {
 			slot := ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Justify(sty.Center), sty.Align(sty.Center))
-			if item.Leading != nil {
-				slot.Children(func() { ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon)) })
+			if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+				slot.Children(func() { spec.Mount(icon.MountOptions{Size: m.icon, Within: row}) })
 			}
 		}
 		if item.Label != "" {
@@ -1195,8 +1210,8 @@ func mountMorphDropdownPopup(c *ui.Context, trigger ui.Element, opened *ui.Signa
 						row.Children(func() {
 							if icons {
 								ui.Box().Style(sty.Width(m.icon), sty.Height(m.icon), sty.Shrink(0), sty.Align(sty.Center), sty.Justify(sty.Center)).Children(func() {
-									if item.Leading != nil {
-										ui.Icon(item.Leading).Style(sty.Width(m.icon), sty.Height(m.icon))
+									if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+										spec.Mount(icon.MountOptions{Size: m.icon, Within: row})
 									}
 								})
 							}

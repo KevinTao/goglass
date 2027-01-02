@@ -2,21 +2,34 @@ package main
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/avatar"
 	"github.com/kevintao/goglass/components/badge"
 	"github.com/kevintao/goglass/components/button"
+	"github.com/kevintao/goglass/components/capsule"
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/components/choicecard"
+	"github.com/kevintao/goglass/components/datepicker"
 	"github.com/kevintao/goglass/components/gauge"
+	"github.com/kevintao/goglass/components/glasspair"
+	"github.com/kevintao/goglass/components/photocard"
+	"github.com/kevintao/goglass/components/picker"
+	"github.com/kevintao/goglass/components/popup"
 	"github.com/kevintao/goglass/components/progress"
 	"github.com/kevintao/goglass/components/segmented"
 	"github.com/kevintao/goglass/components/separator"
+	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/components/tagbar"
 	"github.com/kevintao/goglass/components/textarea"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/liquid"
+	"github.com/kevintao/goglass/typography"
 )
 
 const (
@@ -25,14 +38,21 @@ const (
 	showcaseAssistants
 )
 
+var (
+	ritualWeekStart = time.Date(2026, time.October, 5, 0, 0, 0, 0, time.UTC)
+	ritualWeekEnd   = time.Date(2026, time.October, 11, 0, 0, 0, 0, time.UTC)
+)
+
 type ritualDay struct {
 	weekday string
 	dateNum string
 	full    string
+	date    time.Time
 	mood    *ui.Signal[float64]
 	energy  *ui.Signal[float64]
 	sleep   *ui.Signal[float64]
-	tag     string
+	rating  *ui.Signal[int]
+	tags    *ui.Signal[tagbar.Selection]
 	note    *ui.Signal[string]
 }
 
@@ -48,6 +68,7 @@ type audioPractice struct {
 type assistantProfile struct {
 	name    string
 	summary string
+	prompt  string
 	status  string
 	hue     float32
 	icon    *ui.SVG
@@ -56,59 +77,89 @@ type assistantProfile struct {
 type showcaseState struct {
 	tab               *ui.Signal[int]
 	day               *ui.Signal[int]
+	selectedDate      *ui.Signal[time.Time]
 	days              [7]ritualDay
 	editingNote       *ui.Signal[bool]
 	audioFilter       *ui.Signal[int]
 	playingIdx        *ui.Signal[int]
+	playProgress      *ui.Signal[float64]
+	featuredFav       *ui.Signal[bool]
 	selectedAssistant *ui.Signal[int]
+	assistantTone     *ui.Signal[int]
+	promptOpen        [4]*ui.Signal[bool]
+}
+
+var ritualMoodTags = []tagbar.Item{
+	{ID: "grounded", Name: "Grounded", Group: "Calm", Count: 4},
+	{ID: "joyful", Name: "Joyful", Group: "Bright", Count: 3},
+	{ID: "focused", Name: "Focused", Group: "Clarity", Count: 5},
+	{ID: "energized", Name: "Energized", Group: "Bright", Count: 2},
+	{ID: "grateful", Name: "Grateful", Group: "Calm", Count: 4},
+	{ID: "restored", Name: "Restored", Group: "Rest", Count: 3},
+	{ID: "peaceful", Name: "Peaceful", Group: "Rest", Count: 5},
 }
 
 func newShowcaseState() showcaseState {
-	return showcaseState{
+	st := showcaseState{
 		selectedAssistant: ui.NewSignal(0),
+		assistantTone:     ui.NewSignal(1),
 		audioFilter:       ui.NewSignal(0),
 		editingNote:       ui.NewSignal(false),
 		tab:               ui.NewSignal(showcaseToday),
 		day:               ui.NewSignal(1), // Tue 6 selected by default, matching the reference
+		selectedDate:      ui.NewSignal(ritualWeekStart.AddDate(0, 0, 1)),
 		playingIdx:        ui.NewSignal(0),
+		playProgress:      ui.NewSignal(0.42),
+		featuredFav:       ui.NewSignal(true),
 		days: [7]ritualDay{
 			{
-				weekday: "Mon", dateNum: "5", full: "October 5",
-				mood: ui.NewSignal(8.0), energy: ui.NewSignal(7.0), sleep: ui.NewSignal(8.0), tag: "Grounded",
+				weekday: "Mon", dateNum: "5", full: "October 5", date: ritualWeekStart,
+				mood: ui.NewSignal(8.0), energy: ui.NewSignal(7.0), sleep: ui.NewSignal(8.0),
+				rating: ui.NewSignal(4), tags: tagbar.NewSelection("grounded", "focused"),
 				note: ui.NewSignal("Started the week with ten minutes of quiet breathing before opening messages."),
 			},
 			{
-				weekday: "Tue", dateNum: "6", full: "October 6",
-				mood: ui.NewSignal(10.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(10.0), tag: "Joyful",
+				weekday: "Tue", dateNum: "6", full: "October 6", date: ritualWeekStart.AddDate(0, 0, 1),
+				mood: ui.NewSignal(10.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(10.0),
+				rating: ui.NewSignal(5), tags: tagbar.NewSelection("joyful", "grateful"),
 				note: ui.NewSignal("Today I made space to slow down, breathe deeply, and reflect on my rhythm."),
 			},
 			{
-				weekday: "Wed", dateNum: "7", full: "October 7",
-				mood: ui.NewSignal(9.0), energy: ui.NewSignal(8.0), sleep: ui.NewSignal(8.0), tag: "Focused",
+				weekday: "Wed", dateNum: "7", full: "October 7", date: ritualWeekStart.AddDate(0, 0, 2),
+				mood: ui.NewSignal(9.0), energy: ui.NewSignal(8.0), sleep: ui.NewSignal(8.0),
+				rating: ui.NewSignal(4), tags: tagbar.NewSelection("focused"),
 				note: ui.NewSignal("Afternoon walk in warm sunlight reset my focus for the rest of the evening."),
 			},
 			{
-				weekday: "Thu", dateNum: "8", full: "October 8",
-				mood: ui.NewSignal(8.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(9.0), tag: "Energized",
+				weekday: "Thu", dateNum: "8", full: "October 8", date: ritualWeekStart.AddDate(0, 0, 3),
+				mood: ui.NewSignal(8.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(9.0),
+				rating: ui.NewSignal(4), tags: tagbar.NewSelection("energized", "focused"),
 				note: ui.NewSignal("Kept a steady pace all day and finished the evening wind-down early."),
 			},
 			{
-				weekday: "Fri", dateNum: "9", full: "October 9",
-				mood: ui.NewSignal(9.0), energy: ui.NewSignal(8.0), sleep: ui.NewSignal(9.0), tag: "Grateful",
+				weekday: "Fri", dateNum: "9", full: "October 9", date: ritualWeekStart.AddDate(0, 0, 4),
+				mood: ui.NewSignal(9.0), energy: ui.NewSignal(8.0), sleep: ui.NewSignal(9.0),
+				rating: ui.NewSignal(5), tags: tagbar.NewSelection("grateful", "grounded"),
 				note: ui.NewSignal("Wrapped up key milestones and spent an unhurried hour journaling."),
 			},
 			{
-				weekday: "Sat", dateNum: "10", full: "October 10",
-				mood: ui.NewSignal(10.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(10.0), tag: "Restored",
+				weekday: "Sat", dateNum: "10", full: "October 10", date: ritualWeekStart.AddDate(0, 0, 5),
+				mood: ui.NewSignal(10.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(10.0),
+				rating: ui.NewSignal(5), tags: tagbar.NewSelection("restored", "peaceful"),
 				note: ui.NewSignal("Slow morning with tea and an extra-long deep sleep cycle."),
 			},
 			{
-				weekday: "Sun", dateNum: "11", full: "October 11",
-				mood: ui.NewSignal(9.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(9.0), tag: "Peaceful",
+				weekday: "Sun", dateNum: "11", full: "October 11", date: ritualWeekStart.AddDate(0, 0, 6),
+				mood: ui.NewSignal(9.0), energy: ui.NewSignal(9.0), sleep: ui.NewSignal(9.0),
+				rating: ui.NewSignal(5), tags: tagbar.NewSelection("peaceful", "grateful"),
 				note: ui.NewSignal("Prepared intentions for week two and cleared my mental workspace."),
 			},
 		},
 	}
+	for i := range st.promptOpen {
+		st.promptOpen[i] = ui.NewSignal(false)
+	}
+	return st
 }
 
 var showcaseAudioList = []audioPractice{
@@ -146,6 +197,7 @@ var showcaseAssistantsList = []assistantProfile{
 	{
 		name:    "Mirror",
 		summary: "Reflect calmly and untangle what is on your mind.",
+		prompt:  "What felt most restorative about your rhythm today?",
 		status:  "Active",
 		hue:     42,
 		icon:    iconSparkle,
@@ -153,6 +205,7 @@ var showcaseAssistantsList = []assistantProfile{
 	{
 		name:    "Curator",
 		summary: "Find tailored answers across your program lessons.",
+		prompt:  "Want a 5-minute recap of Week 1 breathing cues?",
 		status:  "Ready",
 		hue:     26,
 		icon:    iconCard,
@@ -160,6 +213,7 @@ var showcaseAssistantsList = []assistantProfile{
 	{
 		name:    "Coach",
 		summary: "Turn weekly intentions into gentle daily actions.",
+		prompt:  "Let's pick one calm habit to anchor tomorrow morning.",
 		status:  "Ready",
 		hue:     68,
 		icon:    iconSun,
@@ -167,6 +221,7 @@ var showcaseAssistantsList = []assistantProfile{
 	{
 		name:    "Balance",
 		summary: "Review personal rhythm, sleep and energy trends.",
+		prompt:  "Your sleep and mood peaked together on Tue & Sat.",
 		status:  "Insights",
 		hue:     245,
 		icon:    iconGauge,
@@ -174,7 +229,7 @@ var showcaseAssistantsList = []assistantProfile{
 }
 
 // showcasePage renders the reference-inspired wellness app demo composed
-// entirely from existing goglass components.
+// from goglass components with live skin, surface, and feedback updates.
 func (app *demo) showcasePage(c *ui.Context) {
 	st := &app.showcase
 
@@ -200,9 +255,9 @@ func (app *demo) showcasePage(c *ui.Context) {
 				tabs.Name("Daily Ritual navigation"),
 			)
 			tabs.New(st.tab, []tabs.Item{
-				{Label: "Today", Leading: iconCalendar},
-				{Label: "Practices", Leading: iconHeadphones},
-				{Label: "Assistants", Leading: iconUsers},
+				{Label: "Today", LeadingIcon: icon.Pulso(icons.Calendar())},
+				{Label: "Practices", LeadingIcon: icon.SF("headphones")},
+				{Label: "Assistants", LeadingIcon: icon.Pulso(icons.Sparkles())},
 			}, tabOpts...).Style(sty.Width(360))
 		})
 	})
@@ -210,6 +265,7 @@ func (app *demo) showcasePage(c *ui.Context) {
 
 func (app *demo) showcaseHeader(c *ui.Context) {
 	st := &app.showcase
+	textRole := typography.Track(c)
 	heading := "Today"
 	sub := "Good evening, Participant"
 	switch st.tab.Peek() {
@@ -223,8 +279,8 @@ func (app *demo) showcaseHeader(c *ui.Context) {
 
 	ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(12)).Children(func() {
 		ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(2)).Children(func() {
-			ui.Text(sub).Style(sty.FontSize(12.5), sty.TextColor(app.note()), sty.SingleLine(true), sty.Ellipsis("…"))
-			ui.Text(heading).Style(sty.FontSize(22), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true), sty.Ellipsis("…"))
+			ui.Text(sub).Style(textRole(typography.Caption), sty.SingleLine(true), sty.Ellipsis("…"))
+			ui.Text(heading).Style(textRole(typography.Heading), sty.SingleLine(true), sty.Ellipsis("…"))
 		})
 		badge.New("Day 7", append(app.badgeOptions(), badge.Warning, badge.Dot(true), badge.SM)...)
 		avatar.New("AL", append(app.avatarOptions(), avatar.MD, avatar.Status(avatar.Online))...)
@@ -233,15 +289,16 @@ func (app *demo) showcaseHeader(c *ui.Context) {
 
 func (app *demo) showcaseTodayView(c *ui.Context) {
 	st := &app.showcase
+	textRole := typography.Track(c)
 
-	// 1. Hero program card with luminous crystal orb and progress bar.
+	// 1. Hero program card with luminous crystal orb, progress bar, and glasspair actions.
 	app.card(c, card.Content(func() {
 		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(20)).Children(func() {
 			showcaseCrystalOrb(c, "7", "Program day")
 			ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(10)).Children(func() {
 				ui.Column().Style(sty.Gap(3)).Children(func() {
 					ui.Row().Style(sty.Align(sty.Center), sty.Gap(8)).Children(func() {
-						ui.Text("Mindful Oasis").Style(sty.FontSize(16), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true))
+						ui.Text("Mindful Oasis").Style(textRole(typography.Title), sty.SingleLine(true))
 						badge.New("Week 1", append(app.badgeOptions(), badge.Secondary, badge.SM)...)
 					})
 					ui.Text("Daily rhythm for calm focus, evening reflection, and restorative sleep.").Style(sty.FontSize(13), sty.TextColor(app.note()))
@@ -259,48 +316,86 @@ func (app *demo) showcaseTodayView(c *ui.Context) {
 					)...).Style(sty.Width(sty.Fill))
 				})
 				ui.Row().Style(sty.Wrap(true), sty.Gap(8), sty.Align(sty.Center)).Children(func() {
-					app.button(c, "Open Practice", button.Primary, button.SM, button.Leading(iconHeadphones),
-						button.OnClick(func() { st.tab.Set(showcasePractices) }))
-					app.button(c, "Talk to Mirror", button.Secondary, button.SM, button.Leading(iconSparkle),
-						button.OnClick(func() {
-							st.tab.Set(showcaseAssistants)
-							st.selectedAssistant.Set(0)
-						}))
+					glasspair.New(
+						glasspair.Item{
+							Label: "Open Practice",
+							Icon:  iconHeadphones,
+							OnClick: func() {
+								st.tab.Set(showcasePractices)
+							},
+						},
+						glasspair.Item{
+							Label: "Talk to Mirror",
+							Icon:  iconSparkle,
+							OnClick: func() {
+								st.tab.Set(showcaseAssistants)
+								st.selectedAssistant.Set(0)
+							},
+						},
+						glasspair.SM,
+						glasspair.Pill(true),
+						glasspair.Skin(app.themeSkin),
+						glasspair.Feedback(app.feedbackPolicy),
+					)
 				})
 			})
 		})
 	})).Style(sty.Width(sty.Fill))
 
-	ui.DynamicOn(st.day.Get, func(day int) {
-		entry := &st.days[day]
-		// 2. Journal header & 7-day calendar strip.
-		ui.Column().Style(sty.Gap(10), sty.Width(sty.Fill)).Children(func() {
-			ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).Children(func() {
-				ui.Text("Journal").Style(sty.FontSize(16), sty.FontWeight(600), sty.TextColor(sty.Palette.Text))
-				ui.Spacer()
-				ui.Text(entry.full).Style(sty.FontSize(12.5), sty.TextColor(app.note()))
-			})
-			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(8)).Children(func() {
-				for i := range st.days {
-
-					d := st.days[i]
-
-					variant := button.Glass
-					if i == day {
-						variant = button.Primary
+	// 2. Journal header with DatePicker (DayDecoration) and 7-day Tabs selector.
+	ui.Column().Style(sty.Gap(10), sty.Width(sty.Fill)).Children(func() {
+		ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(10)).Children(func() {
+			ui.Text("Journal").Style(textRole(typography.Title))
+			ui.Spacer()
+			datepicker.New(st.selectedDate,
+				datepicker.Min(ritualWeekStart),
+				datepicker.Max(ritualWeekEnd),
+				datepicker.Location(time.UTC),
+				datepicker.Name("Journal date"),
+				datepicker.Skin(app.themeSkin),
+				datepicker.Feedback(app.feedbackPolicy),
+				datepicker.DayDecoration(func(s datepicker.DayState) datepicker.DayMeta {
+					idx := int(s.Date.Sub(ritualWeekStart).Hours() / 24)
+					if idx < 0 || idx >= len(st.days) {
+						return datepicker.DayMeta{}
 					}
-					app.button(c, d.weekday+" "+d.dateNum,
-						variant, button.SM,
-						button.OnClick(func() {
-							st.day.Set(i)
-							st.editingNote.Set(false)
-						}),
-					).Style(sty.Grow(1))
-				}
-			})
+					return datepicker.DayMeta{
+						Indicator:   true,
+						Description: fmt.Sprintf("Mood %.0f/10", st.days[idx].mood.Peek()),
+					}
+				}),
+				datepicker.OnChange(func(d time.Time) {
+					idx := int(d.Sub(ritualWeekStart).Hours() / 24)
+					if idx >= 0 && idx < len(st.days) {
+						st.day.Set(idx)
+						st.editingNote.Set(false)
+					}
+				}),
+			)
 		})
 
-		// 3. Three interactive Arc gauges: Mood, Energy, Sleep (matching 10/10 dials).
+		dayItems := make([]tabs.Item, len(st.days))
+		for i, d := range st.days {
+			dayItems[i] = tabs.Item{Label: d.weekday + " " + d.dateNum}
+		}
+		dayTabsOpts := append(app.tabOptions(),
+			tabs.SM,
+			tabs.Equal(true),
+			tabs.Name("Journal week selector"),
+			tabs.OnChange(func(i int) {
+				if i >= 0 && i < len(st.days) {
+					st.selectedDate.Set(st.days[i].date)
+					st.editingNote.Set(false)
+				}
+			}),
+		)
+		tabs.New(st.day, dayItems, dayTabsOpts...).Style(sty.Width(sty.Fill))
+	})
+
+	ui.DynamicOn(st.day.Get, func(day int) {
+		entry := &st.days[day]
+
+		// 3. Three interactive Arc gauges: Mood, Energy, Sleep.
 		ui.DynamicOn(app.lineLighting.glowHalo.Get, func(percent float64) {
 			ui.Row().Style(sty.Width(sty.Fill), sty.Gap(12)).Children(func() {
 				bloom := gauge.LightBloomWidth(float32(percent / 100))
@@ -332,21 +427,35 @@ func (app *demo) showcaseTodayView(c *ui.Context) {
 					})).Style(sty.Grow(1))
 				}
 			})
-
 		})
 
-		// 4. Saved journal entry card with inline edit toggle & assistant shortcut.
+		// 4. Saved journal entry card with TagBar mood tags, star Picker rating, and inline edit.
 		app.card(c, card.Content(func() {
 			ui.Column().Style(sty.Gap(12), sty.Width(sty.Fill)).Children(func() {
 				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(8)).Children(func() {
 					badge.New("Saved", append(app.badgeOptions(), badge.Success, badge.Dot(true), badge.SM)...)
-					badge.New(entry.tag, append(app.badgeOptions(), badge.Warning, badge.SM)...)
+					picker.Rating(entry.rating, 5,
+						picker.Name("Day reflection rating"),
+						picker.Skin(app.themeSkin),
+						picker.Feedback(app.feedbackPolicy),
+					)
 					ui.Spacer()
 					app.button(c, "", button.Icon, button.Glass, button.Circle(true),
 						button.Leading(iconEdit),
 						button.Name("Edit journal entry"),
 						button.OnClick(func() { st.editingNote.Set(!st.editingNote.Peek()) }))
 				})
+
+				tagbar.New(entry.tags, ritualMoodTags,
+					tagbar.SM,
+					tagbar.Framed(false),
+					tagbar.ShowTitle(false),
+					tagbar.ShowCounts(false),
+					tagbar.ShowAllButton(false),
+					tagbar.AllowCombine(true),
+					tagbar.Skin(app.themeSkin),
+					tagbar.Feedback(app.feedbackPolicy),
+				).Style(sty.Width(sty.Fill))
 
 				ui.Show(st.editingNote, func() {
 					textarea.New(entry.note, append(app.textareaOptions(),
@@ -396,54 +505,73 @@ func (app *demo) showcasePracticesView(c *ui.Context) {
 		{Label: "Completed"},
 	}, segOpts...).Style(sty.Width(sty.Fill))
 
-	// Featured lesson practice card with desert thumbnail.
+	// Featured lesson practice card with PhotoCard thumbnail, interactive Slider, and Capsule energy meter.
 	ui.Column().Style(sty.Gap(8), sty.Width(sty.Fill)).Children(func() {
 		ui.Text("Practice for current lesson").Style(sty.FontSize(12.5), sty.FontWeight(600), sty.TextColor(app.note()))
 		app.card(c, card.Content(func() {
-			ui.Column().Style(sty.Gap(10), sty.Width(sty.Fill)).Children(func() {
-				ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(14)).Children(func() {
-					// Rounded thumbnail using the active light/dark desert photo.
+			ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(16)).Children(func() {
+				ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Gap(10)).Children(func() {
+					ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(14)).Children(func() {
+						photocard.New(app.photo,
+							photocard.DarkImage(app.activePhoto(true)),
+							photocard.SM,
+							photocard.AspectRatio(1.3),
+							photocard.Skin(app.themeSkin),
+							photocard.FeedbackPolicy(app.feedbackPolicy),
+							photocard.Favorite(st.featuredFav),
+							photocard.OnFavorite(func(v bool) {
+								st.featuredFav.Set(v)
+								if v {
+									app.toasts.Success("Saved practice", "Added Evening Breathing Reset to favorites.")
+								}
+							}),
+							photocard.Name("Evening Breathing Reset cover"),
+						).Style(sty.Width(104))
 
-					ui.Box().Style(sty.Width(92), sty.Height(70), sty.Radius(12), sty.Overflow(sty.Clip)).Draw(func(p *ui.Painter, r ui.Rect) {
-						p.Clip(r, 12, func() {
-							if thumb := app.activePhoto(p.Theme().Dark); thumb != nil {
-								p.Image(thumb, r, ui.Cover)
-							} else {
-								p.Fill(r, sty.Palette.SurfaceHover, 12)
-							}
+						ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Align(sty.Start), sty.Gap(4)).Children(func() {
+							badge.New("Week 1", append(app.badgeOptions(), badge.Warning, badge.SM)...)
+							ui.Text("Evening Breathing Reset").Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true), sty.Ellipsis("…"))
+							ui.Text("10 min • Available  —  calm your nervous system before rest").Style(sty.FontSize(12), sty.TextColor(app.note()), sty.SingleLine(true), sty.Ellipsis("…"))
 						})
-						p.Border(r, galleryEdge, 1, 12)
+						playIcon := iconPlay
+						playVariant := button.Glass
+						if st.playingIdx.Peek() == 0 {
+							playIcon = iconPause
+							playVariant = button.Primary
+						}
+						app.button(c, "", button.Icon, playVariant, button.Circle(true),
+							button.Leading(playIcon),
+							button.Name("Play Evening Breathing Reset"),
+							button.OnClick(func() {
+								if st.playingIdx.Peek() == 0 {
+									st.playingIdx.Set(-1)
+								} else {
+									st.playingIdx.Set(0)
+									app.toasts.Info("Now playing", "Evening Breathing Reset (10 min)")
+								}
+							}))
 					})
-					ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.MinWidth(0), sty.Align(sty.Start), sty.Gap(4)).Children(func() {
-						badge.New("Week 1", append(app.badgeOptions(), badge.Warning, badge.SM)...)
-						ui.Text("Evening Breathing Reset").Style(sty.FontSize(15), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true), sty.Ellipsis("…"))
-						ui.Text("10 min • Available  —  calm your nervous system before rest").Style(sty.FontSize(12), sty.TextColor(app.note()), sty.SingleLine(true), sty.Ellipsis("…"))
-					})
-					playIcon := iconPlay
-					playVariant := button.Glass
 					if st.playingIdx.Peek() == 0 {
-						playIcon = iconPause
-						playVariant = button.Primary
+						slider.New(st.playProgress, 0, 1, append(app.sliderOptions(),
+							slider.SM,
+							slider.Tint(sty.Oklch(0.72, 0.14, 58)),
+							slider.ValueTooltip(true),
+							slider.Format(func(v float64) string {
+								sec := int(v * 600)
+								return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+							}),
+							slider.Label("Playback position"),
+						)...).Style(sty.Width(sty.Fill))
 					}
-					app.button(c, "", button.Icon, playVariant, button.Circle(true),
-						button.Leading(playIcon),
-						button.Name("Play Evening Breathing Reset"),
-						button.OnClick(func() {
-							if st.playingIdx.Peek() == 0 {
-								st.playingIdx.Set(-1)
-							} else {
-								st.playingIdx.Set(0)
-								app.toasts.Info("Now playing", "Evening Breathing Reset (10 min)")
-							}
-						}))
 				})
-				if st.playingIdx.Peek() == 0 {
-					progress.New(0.42, append(app.progressOptions(),
-						progress.SM,
-						progress.Tint(sty.Oklch(0.72, 0.14, 58)),
-						progress.Label("Playback progress"),
-					)...).Style(sty.Width(sty.Fill))
-				}
+				ui.Column().Style(sty.Align(sty.Center), sty.Gap(4), sty.Shrink(0)).Children(func() {
+					capsule.New(0.78, append(app.capsuleOptions(),
+						capsule.SM,
+						capsule.Tint(sty.Oklch(0.72, 0.14, 58)),
+						capsule.Label("Weekly focus minutes"),
+					)...)
+					ui.Text("78%").Style(sty.FontSize(11), sty.FontWeight(600), sty.TextColor(app.note()))
+				})
 			})
 		})).Style(sty.Width(sty.Fill))
 	})
@@ -528,6 +656,18 @@ func (app *demo) showcasePracticesView(c *ui.Context) {
 func (app *demo) showcaseAssistantsView(c *ui.Context) {
 	st := &app.showcase
 
+	// Guidance cadence selector using ChoiceCard.
+	choicecard.New(st.assistantTone, []choicecard.Item{
+		{Label: "Gentle", Description: "Unrushed check-ins with open reflective questions."},
+		{Label: "Reflective", Description: "Balanced journal synthesis with gentle next steps."},
+		{Label: "Structured", Description: "Concise evening recap and clear tomorrow anchors."},
+	}, app.choiceCardOptions(
+		choicecard.SM,
+		choicecard.Title("Session cadence"),
+		choicecard.Status("Live"),
+		choicecard.StatusDot(true),
+	)...).Style(sty.Width(sty.Fill))
+
 	for row := 0; row < len(showcaseAssistantsList); row += 2 {
 		ui.Row().Style(sty.Width(sty.Fill), sty.Gap(14)).Children(func() {
 			for col := 0; col < 2; col++ {
@@ -537,6 +677,7 @@ func (app *demo) showcaseAssistantsView(c *ui.Context) {
 					continue
 				}
 				asst := showcaseAssistantsList[idx]
+				openSig := st.promptOpen[idx]
 
 				selected := st.selectedAssistant.Peek() == idx
 				app.card(c, card.Content(func() {
@@ -554,13 +695,27 @@ func (app *demo) showcaseAssistantsView(c *ui.Context) {
 							ui.Text(asst.name).Style(sty.FontSize(16), sty.FontWeight(600), sty.TextColor(sty.Palette.Text), sty.SingleLine(true))
 							ui.Text(asst.summary).Style(sty.FontSize(12.5), sty.TextColor(app.note()))
 						})
-						ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center)).Children(func() {
+						ui.Row().Style(sty.Width(sty.Fill), sty.Align(sty.Center), sty.Gap(8)).Children(func() {
 							label := "Start session"
 							if selected {
 								label = "Connected"
 							}
 							ui.Text(label).Style(sty.FontSize(12), sty.TextColor(app.note()))
 							ui.Spacer()
+							promptBtn := app.button(c, "Prompt", button.Ghost, button.SM,
+								button.Name("Preview "+asst.name+" prompt"),
+								button.OnClick(func() { openSig.Set(!openSig.Peek()) }))
+							popup.New(promptBtn, openSig, func() {
+								ui.Column().Style(sty.Gap(10), sty.Width(sty.Fill)).Children(func() {
+									ui.Text(asst.prompt).Style(sty.FontSize(13), sty.TextColor(sty.Palette.Text))
+									app.button(c, "Use prompt", button.Primary, button.SM, button.OnClick(func() {
+										openSig.Set(false)
+										st.selectedAssistant.Set(idx)
+										app.toasts.Success(asst.name+" ready", asst.prompt)
+									}))
+								})
+							}, popup.Title(asst.name), popup.Width(240), popup.Padding(12), popup.Skin(app.themeSkin))
+
 							v := button.Glass
 							if selected {
 								v = button.Primary
@@ -580,17 +735,19 @@ func (app *demo) showcaseAssistantsView(c *ui.Context) {
 	}
 }
 
-// showcaseGaugeOptions returns the skin option for gauges inside the showcase.
+// showcaseGaugeOptions returns reactive skin and feedback options for gauges inside the showcase.
 func (app *demo) showcaseGaugeOptions() []gauge.Option {
-	switch app.skin.Peek() {
-	case skinLiquid:
-		return []gauge.Option{gauge.Liquid(true)}
-	case skinLens:
-		return []gauge.Option{gauge.LiquidWith(liquid.Material{
-			SoftwareLens: app.softwareLens, Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true,
-		})}
-	default:
-		return []gauge.Option{gauge.Solid(true)}
+	if app.softwareLens && app.skin.Peek() == skinLens {
+		return []gauge.Option{
+			gauge.LiquidWith(liquid.Material{
+				SoftwareLens: true, Style: liquid.Regular, Refraction: 28, Bezel: 14, Specular: true,
+			}),
+			gauge.Feedback(app.feedbackPolicy),
+		}
+	}
+	return []gauge.Option{
+		gauge.Skin(app.themeSkin),
+		gauge.Feedback(app.feedbackPolicy),
 	}
 }
 
@@ -636,7 +793,7 @@ func showcaseCrystalOrb(c *ui.Context, big, sub string) {
 
 // showcaseAssistantOrb draws a soft luminous glass sphere emblem for each
 // assistant card.
-func showcaseAssistantOrb(c *ui.Context, hue float32, icon *ui.SVG) {
+func showcaseAssistantOrb(c *ui.Context, hue float32, iconSVG *ui.SVG) {
 	const size = float32(46)
 	ui.Row().Style(sty.Width(size), sty.Height(size), sty.Radius(size/2), sty.Align(sty.Center), sty.Justify(sty.Center)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
@@ -661,6 +818,6 @@ func showcaseAssistantOrb(c *ui.Context, hue float32, icon *ui.SVG) {
 			}, rad)
 			p.Border(r, rim, 1.2, rad)
 		}).Children(func() {
-		ui.Icon(icon).Style(sty.Width(20), sty.Height(20), sty.TextColor(sty.Palette.Text))
+		ui.Icon(iconSVG).Style(sty.Width(20), sty.Height(20), sty.TextColor(sty.Palette.Text))
 	})
 }

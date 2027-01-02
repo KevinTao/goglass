@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	"github.com/egoist/mygo/plugins/glass"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,7 @@ import (
 	"github.com/kevintao/goglass/components/menu"
 	"github.com/kevintao/goglass/components/table"
 	"github.com/kevintao/goglass/components/toolbar"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 )
 
@@ -180,8 +182,8 @@ func (app *demo) dataBrowserPage(c *ui.Context) {
 			id := b.selectedID.Get()
 			disabled := serviceIndex(visible.Get(), id) < 0
 			return []toolbar.Action{
-				{ID: "details", Label: "View selected details", Disabled: disabled, OnClick: func() { b.showDetails(id) }},
-				{ID: "remove", Label: "Remove selected service", Disabled: disabled, OnClick: func() { b.requestRemoval(id) }},
+				{ID: "details", Label: "View selected details", IconSpec: icon.Pulso(icons.Search()), Disabled: disabled, OnClick: func() { b.showDetails(id) }},
+				{ID: "remove", Label: "Remove selected service", IconSpec: icon.SF("trash").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true)), Disabled: disabled, OnClick: func() { b.requestRemoval(id) }},
 			}
 		}, toolbar.Name("Service actions"), toolbar.ButtonOptions(app.buttonOptions()...)).Style(sty.Grow(1))
 	})

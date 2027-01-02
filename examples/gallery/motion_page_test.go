@@ -67,6 +67,24 @@ func TestMotionGalleryPage(t *testing.T) {
 	app.motionLab.liquidOpen.Set(false)
 	tt.Advance(240 * time.Millisecond)
 
+	// Exercise BlurFade preset and Glare sweep.
+	app.motionLab.fxPreset.Set(1)
+	app.motionLab.fxOpen.Set(false)
+	tt.Advance(160 * time.Millisecond)
+	app.motionLab.fxOpen.Set(true)
+	tt.Advance(240 * time.Millisecond)
+
+	app.motionLab.glareCount.Set(1)
+	tt.Advance(160 * time.Millisecond)
+
+	// Exercise promoted Ripple, RadialReveal, and TextSwap demos.
+	app.motionLab.rippleCount.Set(1)
+	tt.Advance(120 * time.Millisecond)
+	app.motionLab.revealCtrl.TransitionCenter(true)
+	tt.Advance(360 * time.Millisecond)
+	app.motionLab.statusIdx.Set(1)
+	tt.Advance(160 * time.Millisecond)
+
 	if len(tt.Untracked())+len(tt.OwnedWrites())+len(tt.StaticEffects()) > 0 {
 		t.Fatalf("reactive hygiene violations on Motion page: untracked=%v owned=%v static=%v",
 			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())

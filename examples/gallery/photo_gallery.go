@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kevintao/goglass/components/button"
@@ -14,6 +15,7 @@ import (
 	"github.com/kevintao/goglass/components/gallery"
 	"github.com/kevintao/goglass/components/picker"
 	"github.com/kevintao/goglass/components/tabs"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/typography"
 )
 
@@ -146,7 +148,7 @@ func (app *demo) colorGridExample(c *ui.Context) {
 				return "Water and foliage"
 			}),
 			picker.Variant(picker.Glass), picker.Skin(app.themeSkin), picker.Clearable(true), picker.SwatchSize(28), picker.RowGap(8),
-			picker.ShowLabel(true), picker.ShowHex(true), picker.SelectedIndicator(picker.Check), picker.Feedback(app.feedbackPolicy))
+			picker.ShowLabel(true), picker.ShowHex(true), picker.SelectedIcon(icon.Pulso(icons.Check())), picker.Feedback(app.feedbackPolicy))
 	})
 }
 

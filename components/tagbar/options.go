@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/liquid"
 	"github.com/kevintao/goglass/theme"
@@ -191,15 +193,22 @@ func mergeLabels(base, over Labels) Labels {
 	}
 }
 
-// Icons overrides the SVG glyphs used inside the bar and popup. Nil fields
-// retain the built-in SVGs.
+// Icons overrides the glyphs used inside the bar and popup. Unset fields
+// retain the built-in SVGs. *Spec fields accept unified icon.Spec values
+// (SVG, SF Symbol, or animated PulsoIcon) and take precedence over *ui.SVG.
 type Icons struct {
-	Tag    *ui.SVG
-	Check  *ui.SVG
-	Down   *ui.SVG
-	Search *ui.SVG
-	Plus   *ui.SVG
-	Close  *ui.SVG
+	Tag        *ui.SVG
+	Check      *ui.SVG
+	Down       *ui.SVG
+	Search     *ui.SVG
+	Plus       *ui.SVG
+	Close      *ui.SVG
+	TagSpec    icon.Spec
+	CheckSpec  icon.Spec
+	DownSpec   icon.Spec
+	SearchSpec icon.Spec
+	PlusSpec   icon.Spec
+	CloseSpec  icon.Spec
 }
 
 func resolveIcons(over Icons) Icons {
@@ -210,14 +219,27 @@ func resolveIcons(over Icons) Icons {
 		return a
 	}
 	return Icons{
-		Tag:    pick(tagIcon, over.Tag),
-		Check:  pick(checkIcon, over.Check),
-		Down:   pick(downIcon, over.Down),
-		Search: pick(searchIcon, over.Search),
-		Plus:   pick(plusIcon, over.Plus),
-		Close:  pick(closeIcon, over.Close),
+		Tag:        pick(tagIcon, over.Tag),
+		Check:      pick(checkIcon, over.Check),
+		Down:       pick(downIcon, over.Down),
+		Search:     pick(searchIcon, over.Search),
+		Plus:       pick(plusIcon, over.Plus),
+		Close:      pick(closeIcon, over.Close),
+		TagSpec:    over.TagSpec,
+		CheckSpec:  over.CheckSpec,
+		DownSpec:   over.DownSpec,
+		SearchSpec: over.SearchSpec,
+		PlusSpec:   over.PlusSpec,
+		CloseSpec:  over.CloseSpec,
 	}
 }
+
+func (ic Icons) tag() icon.Spec    { return icon.Resolve(ic.TagSpec, ic.Tag) }
+func (ic Icons) check() icon.Spec  { return icon.Resolve(ic.CheckSpec, ic.Check) }
+func (ic Icons) down() icon.Spec   { return icon.Resolve(ic.DownSpec, ic.Down) }
+func (ic Icons) search() icon.Spec { return icon.Resolve(ic.SearchSpec, ic.Search) }
+func (ic Icons) plus() icon.Spec   { return icon.Resolve(ic.PlusSpec, ic.Plus) }
+func (ic Icons) close() icon.Spec  { return icon.Resolve(ic.CloseSpec, ic.Close) }
 
 // WithLabels overrides one or more built-in UI strings (empty fields keep defaults).
 func WithLabels(l Labels) Option {
@@ -356,6 +378,12 @@ func PopupLiquidWith(m liquid.Material) Option {
 		c.popupCustom = &m
 		c.popupSkin = nil
 	})
+}
+
+// Feedback configures decorative hover and press feedback intensity for tag
+// chips and controls.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(c *config) { c.feedbackSource = src })
 }
 
 // PopupMotion selects the opening/closing popup animation (popup.LiquidPreset,

@@ -77,46 +77,62 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 }
 
 type config struct {
-	policy   face.SurfacePolicy
-	skin     skin
-	material ui.Material
+	policy    face.SurfacePolicy
+	skin      func() theme.Skin
+	hasCustom bool
+	material  ui.Material
+}
+
+// Skin switches between Solid, Liquid, and Lens in place. SkinDefault uses
+// the default translucent control surface.
+func Skin[V theme.SkinValue](s V) Option {
+	read := values.Skin(s)
+	return optionFunc(func(cfg *config) {
+		cfg.skin = read
+		cfg.hasCustom = false
+		cfg.material = nil
+	})
 }
 
 // Solid selects the default translucent control surface.
-func Solid(solid bool) Option {
-	return optionFunc(func(cfg *config) {
-		if solid {
-			cfg.skin = skinSolid
-		}
-	})
+func Solid[V ui.BoolValue](solid V) Option {
+	return Skin(values.BoolSkin(solid, theme.SkinSolid, theme.SkinDefault))
 }
 
 // Liquid selects mygo's clear liquid glass surface.
-func Liquid(liquid bool) Option {
-	return optionFunc(func(cfg *config) {
-		cfg.skin = skinSolid
-		if liquid {
-			cfg.skin = skinLiquid
-		}
-	})
+func Liquid[V ui.BoolValue](enabled V) Option {
+	return Skin(values.BoolSkin(enabled, theme.SkinLiquid, theme.SkinSolid))
 }
 
 // Lens selects goglass's clear liquid glass optics.
-func Lens(lens bool) Option {
-	return optionFunc(func(cfg *config) {
-		cfg.skin = skinSolid
-		if lens {
-			cfg.skin = skinLens
-		}
-	})
+func Lens[V ui.BoolValue](enabled V) Option {
+	return Skin(values.BoolSkin(enabled, theme.SkinLens, theme.SkinSolid))
 }
 
 // LiquidWith sets a custom glass surface. Nil restores the default surface.
 func LiquidWith(material ui.Material) Option {
 	return optionFunc(func(cfg *config) {
-		cfg.skin = skinCustom
+		cfg.skin = nil
+		cfg.hasCustom = true
 		cfg.material = material
 	})
+}
+
+func (cfg config) resolveSkin() skin {
+	if cfg.hasCustom {
+		return skinCustom
+	}
+	if cfg.skin == nil {
+		return skinSolid
+	}
+	switch cfg.skin() {
+	case theme.SkinLiquid:
+		return skinLiquid
+	case theme.SkinLens:
+		return skinLens
+	default:
+		return skinSolid
+	}
 }
 
 // ApplySurface gives an unstyled element the theme's control radius and tinted
@@ -137,7 +153,7 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 		}
 	}
 
-	readTheme = cfg.policy.Bind(c, cfg.skin == skinCustom, readTheme)
+	readTheme = cfg.policy.Bind(c, cfg.hasCustom, readTheme)
 	el.Style(sty.Radius(func() float32 { return readTheme().ControlRadius }))
 
 	paintSolid := func(p *ui.Painter, r ui.Rect) {
@@ -159,12 +175,13 @@ func applySurface(c *ui.Context, el ui.Element, readTheme func() theme.Theme, st
 
 	ui.Effect(func() {
 		t := readTheme()
+		sk := cfg.resolveSkin()
 		switch {
 		case t.FlatSurface || c.Preferences().ReduceTransparency:
 			el.Material(nil).Draw(paintSolid)
-		case cfg.skin == skinLiquid || cfg.skin == skinLens:
-			el.Material(themedSurfaceMaterial{status: status, lens: cfg.skin == skinLens, paintSolid: paintSolid}).Draw(nil)
-		case cfg.skin == skinCustom && cfg.material != nil:
+		case sk == skinLiquid || sk == skinLens:
+			el.Material(themedSurfaceMaterial{status: status, lens: sk == skinLens, paintSolid: paintSolid}).Draw(nil)
+		case sk == skinCustom && cfg.material != nil:
 			el.Material(cfg.material).Draw(nil)
 		default:
 			el.Material(nil).Draw(paintSolid)

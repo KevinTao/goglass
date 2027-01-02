@@ -17,6 +17,8 @@ import (
 
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/lifted"
 	"github.com/kevintao/goglass/internal/values"
@@ -30,6 +32,7 @@ type Item struct {
 	Description string
 	Group       string
 	Leading     *ui.SVG
+	LeadingIcon icon.Spec
 	Shortcut    string
 	Disabled    bool
 	OnSelect    func()
@@ -173,7 +176,14 @@ func PopupMotion(m popup.Motion) Option {
 	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
 }
 
+// Feedback configures decorative hover feedback intensity for command rows and
+// leading icons.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource feedback.Source
 	policy        face.SurfacePolicy
 	highlightMode func() theme.HighlightMode
 	placeholder   func() string
@@ -540,7 +550,7 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 								row.OnClick(func() { activate(origIdx) })
 							}
 							row.Children(func() {
-								if it.Leading != nil {
+								if spec := icon.Resolve(it.LeadingIcon, it.Leading); spec.IsSet() {
 									icColor := func() sty.Color {
 										t := readTheme()
 										if active() {
@@ -548,7 +558,10 @@ func New(open *ui.Signal[bool], items []Item, opts ...Option) *Command {
 										}
 										return t.MutedText
 									}
-									ui.Icon(it.Leading).Style(sty.Width(15), sty.Height(15), sty.TextColor(icColor), sty.Shrink(0))
+									hoveredIcon := func() bool {
+										return active() && feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences()).Hover != feedback.None
+									}
+									spec.Mount(icon.MountOptions{Size: 15, Color: icColor, Hovered: hoveredIcon})
 								}
 								ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(1)).Children(func() {
 									labelColor := func() sty.Color {

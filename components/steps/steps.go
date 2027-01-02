@@ -24,6 +24,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -70,12 +72,20 @@ type Item struct {
 	// Icon optionally replaces the step number/Label inside the circle when the
 	// step is active or pending.
 	Icon *ui.SVG
+	// IconSpec optionally replaces the step number/Label with a unified icon.Spec
+	// (SVG, SF Symbol, or animated PulsoIcon).
+	IconSpec icon.Spec
 	// CompletedIcon optionally replaces the default animated checkmark inside
 	// the circle when the step is completed.
 	CompletedIcon *ui.SVG
+	// CompletedIconSpec optionally replaces the completed checkmark with a
+	// unified icon.Spec.
+	CompletedIconSpec icon.Spec
 	// ErrorIcon optionally replaces the default cross icon inside the circle
 	// when the step has StatusError.
 	ErrorIcon *ui.SVG
+	// ErrorIconSpec optionally replaces the error icon with a unified icon.Spec.
+	ErrorIconSpec icon.Spec
 	// Badge optionally renders completely custom content inside the step circle
 	// for the given resolved status, overriding Icon, Label and default marks.
 	Badge func(Status)
@@ -187,14 +197,26 @@ func ShowNumbers(show bool) Option {
 
 // CompletedIcon replaces the default animated checkmark for all completed
 // steps (can still be overridden per step via Item.CompletedIcon).
-func CompletedIcon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.completedIcon = icon })
+func CompletedIcon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.completedIcon = ic; cfg.completedIconSpec = icon.Spec{} })
+}
+
+// CompletedIconSpec replaces the default completed checkmark across all steps
+// with a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+func CompletedIconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.completedIconSpec = spec })
 }
 
 // ErrorIcon replaces the default error cross icon for all error steps (can
 // still be overridden per step via Item.ErrorIcon).
-func ErrorIcon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.errorIcon = icon })
+func ErrorIcon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.errorIcon = ic; cfg.errorIconSpec = icon.Spec{} })
+}
+
+// ErrorIconSpec replaces the default error icon across all steps with a
+// unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+func ErrorIconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.errorIconSpec = spec })
 }
 
 // PopupOpen binds external open/close state for CardPopup mode. When omitted,
@@ -324,7 +346,14 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// Feedback configures decorative hover and press feedback intensity for
+// interactive step nodes.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource feedback.Source
 	policy             face.SurfacePolicy
 	size               Size
 	tint               sty.Color
@@ -333,6 +362,8 @@ type config struct {
 	showNumbers        bool
 	completedIcon      *ui.SVG
 	errorIcon          *ui.SVG
+	completedIconSpec  icon.Spec
+	errorIconSpec      icon.Spec
 	cardMode           CardMode
 	popupOpen          *ui.Signal[bool]
 	popupMotion        popup.Motion
@@ -655,10 +686,16 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 
 						hover := ui.NewSignal(false)
 						node.OnHover(hover.Set)
-						hovAmt := ui.AnimateTo(func() float32 { return motion.Bool(hover.Get() && canClick) }, motion.Color)
+						hovAmt := ui.AnimateTo(func() float32 {
+							res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, canClick, c.Preferences())
+							if res.Hover == feedback.None {
+								return 0
+							}
+							return motion.Bool(hover.Get() && canClick)
+						}, motion.Color)
 						var light func() (float32, float32, float32)
 						if canClick {
-							light = glow.Track(node)
+							light = glow.TrackFeedback(node, cfg.feedbackSource)
 						}
 						ui.Effect(func() {
 							readTheme()
@@ -712,12 +749,12 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 									}
 									switch st {
 									case StatusCompleted:
-										compIcon := item.CompletedIcon
-										if compIcon == nil {
-											compIcon = cfg.completedIcon
+										compSpec := icon.Resolve(item.CompletedIconSpec, item.CompletedIcon)
+										if !compSpec.IsSet() {
+											compSpec = icon.Resolve(cfg.completedIconSpec, cfg.completedIcon)
 										}
-										if compIcon != nil {
-											ui.Icon(compIcon).Style(sty.Width(m.checkSize+3), sty.Height(m.checkSize+3), sty.TextColor(sty.RGB(255, 255, 255)))
+										if compSpec.IsSet() {
+											compSpec.Mount(icon.MountOptions{Size: m.checkSize + 3, StaticColor: sty.RGB(255, 255, 255)})
 											return
 										}
 										// Iconic white translucent inner disc with stroke-animated tinted check.
@@ -739,14 +776,14 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 											}
 										})
 									case StatusError:
-										errIco := item.ErrorIcon
-										if errIco == nil {
-											errIco = cfg.errorIcon
+										errSpec := icon.Resolve(item.ErrorIconSpec, item.ErrorIcon)
+										if !errSpec.IsSet() {
+											errSpec = icon.Resolve(cfg.errorIconSpec, cfg.errorIcon)
 										}
-										if errIco == nil {
-											errIco = errorIcon
+										if !errSpec.IsSet() {
+											errSpec = icon.SVG(errorIcon)
 										}
-										ui.Icon(errIco).Style(sty.Width(m.checkSize+2), sty.Height(m.checkSize+2), sty.TextColor(sty.RGB(255, 255, 255)))
+										errSpec.Mount(icon.MountOptions{Size: m.checkSize + 2, StaticColor: sty.RGB(255, 255, 255)})
 									default:
 										txtColor := func() sty.Color {
 											if st == StatusActive {
@@ -759,8 +796,8 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 											weight = 700
 										}
 										switch {
-										case item.Icon != nil:
-											ui.Icon(item.Icon).Style(sty.Width(m.checkSize+3), sty.Height(m.checkSize+3), sty.TextColor(txtColor))
+										case item.IconSpec.IsSet() || item.Icon != nil:
+											icon.Resolve(item.IconSpec, item.Icon).Mount(icon.MountOptions{Size: m.checkSize + 3, Color: txtColor})
 										case item.Label != "":
 											ui.Text(item.Label).Style(sty.FontSize(m.numSize), sty.FontWeight(weight), sty.TextColor(txtColor))
 										case cfg.showNumbers:
@@ -773,7 +810,11 @@ func New(active *ui.Signal[int], items []Item, opts ...Option) Steps {
 							// Signature goglass press-grow & pointer-follow drag deformation.
 						})
 						if canClick {
-							follow.Apply(c, node, node, follow.Options{})
+							follow.Apply(c, node, node, follow.Options{
+								Gain: func() float32 {
+									return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences()).Gain
+								},
+							})
 							node.OnClick(func() {
 								changed := current.Peek() != i
 								if changed {

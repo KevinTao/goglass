@@ -35,6 +35,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/card"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
 	"github.com/kevintao/goglass/internal/glow"
@@ -53,7 +55,8 @@ type Item struct {
 	// module shown by its icon alone is named by it.
 	Name string
 	// Icon is drawn at the top of the spine, above the name.
-	Icon *ui.SVG
+	Icon     *ui.SVG
+	IconSpec icon.Spec
 	// Body builds what the module shows when it is open. A module without a
 	// Body cannot be opened.
 	Body func()
@@ -183,9 +186,16 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// Feedback configures decorative hover and press feedback intensity for
+// module panes.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
-	policy   face.SurfacePolicy
-	small    bool
+	policy         face.SurfacePolicy
+	feedbackSource feedback.Source
+	small          bool
 	stack    bool
 	lazy     bool
 	height   func() float32
@@ -431,7 +441,12 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 								choose()
 							}
 						})
-						follow.Apply(c, pane, tab, follow.Options{NoGrow: true})
+						follow.Apply(c, pane, tab, follow.Options{
+							NoGrow: true,
+							Gain: func() float32 {
+								return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences()).Gain
+							},
+						})
 					}
 					pane.Style(sty.Grow(frac.Get))
 					if layout.deck {
@@ -457,10 +472,16 @@ func New(selected *ui.Signal[int], items []Item, opts ...Option) Navigator {
 					tab.AccessSelected(open)
 					content := ui.AnimateTo(func() float32 { return boolFloat(open()) }, contentFade)
 					panel.Style(sty.Opacity(content.Get)).IgnoreInput(closed).AccessHidden(closed)
-					track := glow.Track(pane)
+					track := glow.TrackFeedback(pane, cfg.feedbackSource)
 					over := ui.NewSignal(false)
 					tab.OnHover(over.Set)
-					hoverAnim := ui.AnimateTo(func() float32 { return boolFloat(over.Get() && closed() && item.Body != nil) }, hoverFade)
+					hoverAnim := ui.AnimateTo(func() float32 {
+						res := feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, true, c.Preferences())
+						if res.Hover == feedback.None {
+							return 0
+						}
+						return boolFloat(over.Get() && closed() && item.Body != nil)
+					}, hoverFade)
 					focusAnim := ui.AnimateTo(func() float32 { return boolFloat(tab.FocusVisible()) }, focusFade)
 					ui.Effect(func() { readTheme(); hoverAnim.Get(); focusAnim.Get(); pane.Repaint() })
 
@@ -534,8 +555,8 @@ func stripElement(readTheme func() theme.Theme, m metrics, cfg config, item Item
 					tab.Disabled(true)
 				}
 				tab.Children(func() {
-					if item.Icon != nil {
-						ui.Icon(item.Icon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+					if spec := icon.Resolve(item.IconSpec, item.Icon); spec.IsSet() {
+						spec.Mount(icon.MountOptions{Size: m.icon, Color: func() sty.Color { return readTheme().Foreground }, Within: tab})
 					}
 					if !narrow && name != "" {
 						ui.Text(name).Style(sty.FontSize(m.font+1), sty.FontWeight(500), sty.TextColor(func() sty.Color { return readTheme().Foreground }), sty.SingleLine(true))
@@ -580,8 +601,8 @@ func stripElement(readTheme func() theme.Theme, m metrics, cfg config, item Item
 				tab.Disabled(true)
 			}
 			tab.Children(func() {
-				if item.Icon != nil {
-					ui.Icon(item.Icon).Style(sty.Width(m.icon), sty.Height(m.icon), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
+				if spec := icon.Resolve(item.IconSpec, item.Icon); spec.IsSet() {
+					spec.Mount(icon.MountOptions{Size: m.icon, Color: func() sty.Color { return readTheme().Foreground }, Within: tab})
 				}
 				ui.Dynamic(func() {
 					switch {

@@ -16,6 +16,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -70,8 +71,14 @@ func Description[V ui.StringValue](text V) Option {
 }
 
 // Icon overrides the variant's default leading icon.
-func Icon(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.icon = icon; cfg.customIcon = true })
+func Icon(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.icon = ic; cfg.iconSpec = icon.Spec{}; cfg.customIcon = true })
+}
+
+// IconSpec overrides the variant's default leading icon with a unified
+// icon.Spec (SVG, SF Symbol, or animated PulsoIcon).
+func IconSpec(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.iconSpec = spec; cfg.customIcon = true })
 }
 
 // Action adds an inline action button to the right of the alert.
@@ -160,6 +167,7 @@ type config struct {
 	variant     Variant
 	description func() string
 	icon        *ui.SVG
+	iconSpec    icon.Spec
 	customIcon  bool
 	actionLabel func() string
 	onAction    func()
@@ -229,9 +237,9 @@ func New[V ui.StringValue](title V, opts ...Option) Alert {
 	el.Style(sty.Opacity(func() float32 { return motion.Clamp01(enter.Get()) }), sty.Y(func() float32 { return (1 - enter.Get()) * 6 }))
 
 	_, defIcon := variantStyle(ui.Untrack(readTheme), cfg.variant)
-	ico := defIcon
+	icoSpec := icon.SVG(defIcon)
 	if cfg.customIcon {
-		ico = cfg.icon
+		icoSpec = icon.Resolve(cfg.iconSpec, cfg.icon)
 	}
 
 	ui.Effect(func() {
@@ -283,16 +291,19 @@ func New[V ui.StringValue](title V, opts ...Option) Alert {
 	})
 
 	el.Children(func() {
-		if ico != nil {
+		if icoSpec.IsSet() {
 			ui.Box().Style(sty.Margin(1, 0, 0, 0), sty.Shrink(0)).Children(func() {
-				ui.Icon(ico).Style(sty.Width(16), sty.Height(16), sty.TextColor(func() sty.Color {
-					t := readTheme()
-					accent, _ := variantStyle(t, cfg.variant)
-					if accent.A > 0 {
-						return accent
-					}
-					return t.Foreground
-				}))
+				icoSpec.Mount(icon.MountOptions{
+					Size: 16,
+					Color: func() sty.Color {
+						t := readTheme()
+						accent, _ := variantStyle(t, cfg.variant)
+						if accent.A > 0 {
+							return accent
+						}
+						return t.Foreground
+					},
+				})
 			})
 		}
 		ui.Column().Style(sty.Grow(1), sty.Shrink(1), sty.Gap(2)).Children(func() {

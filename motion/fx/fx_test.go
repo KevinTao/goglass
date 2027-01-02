@@ -210,3 +210,61 @@ func TestAsymmetricReversalKeepsLivePath(t *testing.T) {
 	}
 	assertClean(t, tt)
 }
+
+func TestBlurAndBlurFade(t *testing.T) {
+	// Negative radius clamps to 0.
+	if b := Blur(-4); b.enter.blur != 0 {
+		t.Fatalf("Blur(-4).blur = %v, want 0", b.enter.blur)
+	}
+
+	// Combine keeps the stronger blur radius.
+	combined := Combine(Blur(4), BlurFade())
+	if combined.enter.blur != 6 {
+		t.Fatalf("Combine(Blur(4), BlurFade()).blur = %v, want 6", combined.enter.blur)
+	}
+
+	// styleAt clamps spring overshoot (t > 1) so blur stays non-negative and drops at rest.
+	spec := BlurFade()
+	if got := spec.enter.styleAt(0.5, false); got == (sty.Attr{}) {
+		t.Fatalf("expected non-empty style mid-transition")
+	}
+	if got := spec.enter.styleAt(1.15, false); got == (sty.Attr{}) {
+		t.Fatalf("expected opacity attr at overshoot")
+	}
+	// Under ReduceMotion, Blur degrades cleanly to opacity-only without spatial offset or blur.
+	if got, want := Blur(8).enter.styleAt(0.5, true), sty.Opacity(0.5); got != want {
+		t.Fatalf("ReduceMotion Blur style = %v, want %v", got, want)
+	}
+
+	// Exercise BlurFade inside Show including mid-flight reversal and ReduceMotion.
+	open := ui.NewSignal(false)
+	var tr Transition
+	tt := ui.NewTester(func() {
+		tr = Show(open, func() {
+			ui.Box().Style(sty.Width(120), sty.Height(40))
+		},
+			With(BlurFade()),
+			Animation(motion.Timed(200*time.Millisecond, ui.Linear)),
+		)
+	}, 200, 100)
+	defer tt.Close()
+
+	open.Set(true)
+	tt.Advance(100 * time.Millisecond)
+	if tr.Settled() || tr.Progress() <= 0.1 || tr.Progress() >= 0.99 {
+		t.Fatalf("mid blur fade: settled=%v p=%v", tr.Settled(), tr.Progress())
+	}
+	open.Set(false)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if !tr.Settled() || tr.Progress() != 0 {
+		t.Fatalf("reversed blur fade: settled=%v p=%v", tr.Settled(), tr.Progress())
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	open.Set(true)
+	tt.Frame()
+	if !tr.Settled() || tr.Progress() != 1 {
+		t.Fatalf("reduce motion blur fade: settled=%v p=%v", tr.Settled(), tr.Progress())
+	}
+	assertClean(t, tt)
+}

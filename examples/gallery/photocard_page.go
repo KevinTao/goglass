@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,7 +13,9 @@ import (
 	"github.com/kevintao/goglass/components/button"
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/photocard"
+	"github.com/kevintao/goglass/components/pulsoicon"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/icon"
 )
 
 type photoCardSample struct {
@@ -412,6 +415,20 @@ func (app *demo) photoCardsPage(c *ui.Context) {
 							ui.Text("ISO 100 · 50mm · f/1.4").Style(sty.FontSize(10.5), sty.TextColor(sty.Palette.TextMuted), sty.SingleLine(true))
 						}),
 					).Style(sty.Width(210))
+					photocard.New(app.photo, photocard.DarkImage(app.activePhoto(true)),
+						app.photoCardFace(),
+						photocard.MD,
+						photocard.Title("Animated Icon Specs"),
+						photocard.Subtitle("SF Check · Pulso Heart"),
+						photocard.Selected(true),
+						photocard.Favorite(true),
+						photocard.CheckIconSpec(icon.SF("checkmark.circle.fill").With(icon.Animate(icon.EffectBounce))),
+						photocard.FavoriteIconSpecs(
+							icon.Pulso(icons.Heart()),
+							icon.Pulso(icons.Heart(), pulsoicon.Solid(true)),
+						),
+						photocard.Interactive(true),
+					).Style(sty.Width(200))
 				})
 			}))
 		})

@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/values"
 	"github.com/kevintao/goglass/theme"
@@ -121,6 +122,30 @@ func Variant[V theme.HighlightValue](v V) Option {
 // The grid has no lifted lens. Active follows the committed selection.
 func Content(build func(Item)) Option {
 	return option(func(c *config) { c.content = build; c.contentSet = true })
+}
+
+// Icons renders each picker item with a unified icon.Spec (SVG, SF Symbol, or
+// animated PulsoIcon). Hovering an item automatically triggers PulsoIcon or
+// OnHover SF/SVG animations, while Highlight dims unselected slots gently.
+func Icons(specs ...icon.Spec) Option {
+	copied := append([]icon.Spec(nil), specs...)
+	return option(func(c *config) {
+		c.content = func(it Item) {
+			if it.Index < 0 || it.Index >= len(copied) || !copied[it.Index].IsSet() {
+				ui.Text(it.Label).Style(sty.Opacity(func() float32 { return .55 + .45*it.Highlight() }))
+				return
+			}
+			copied[it.Index].Mount(icon.MountOptions{
+				Size:     it.Size * 0.8,
+				Hovered:  it.Hovered,
+				Feedback: c.feedback,
+			}).Style(
+				sty.TextColor(sty.Palette.Text),
+				sty.Opacity(func() float32 { return .48 + .52*it.Highlight() }),
+			)
+		}
+		c.contentSet = true
+	})
 }
 
 // ItemWidth reserves a wider hit target and lens for longer labels or custom

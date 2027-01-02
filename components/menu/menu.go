@@ -20,6 +20,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/feedback"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/internal/corner"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/follow"
@@ -61,6 +63,7 @@ type Item struct {
 	Label       string
 	Shortcut    string
 	Leading     *ui.SVG
+	LeadingIcon icon.Spec
 	Group       string
 	Divider     bool
 	Destructive bool
@@ -78,8 +81,14 @@ type optionFunc func(*config)
 func (f optionFunc) apply(cfg *config) { f(cfg) }
 
 // Leading sets an icon before the trigger's label.
-func Leading(icon *ui.SVG) Option {
-	return optionFunc(func(cfg *config) { cfg.leading = icon })
+func Leading(ic *ui.SVG) Option {
+	return optionFunc(func(cfg *config) { cfg.leading = ic; cfg.leadingSpec = icon.Spec{} })
+}
+
+// LeadingIcon sets a unified icon.Spec (SVG, SF Symbol, or animated PulsoIcon)
+// before the trigger's label.
+func LeadingIcon(spec icon.Spec) Option {
+	return optionFunc(func(cfg *config) { cfg.leadingSpec = spec })
 }
 
 // Name sets the accessible name of the trigger (defaults to label or "Menu").
@@ -183,10 +192,18 @@ func PopupMotion(m popup.Motion) Option {
 	return optionFunc(func(cfg *config) { cfg.popupMotion = m })
 }
 
+// Feedback configures decorative hover and press feedback intensity for the
+// menu trigger.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
-	policy      face.SurfacePolicy
-	size        Size
+	policy         face.SurfacePolicy
+	feedbackSource feedback.Source
+	size           Size
 	leading     *ui.SVG
+	leadingSpec icon.Spec
 	name        string
 	disabled    func() bool
 	open        *ui.Signal[bool]
@@ -333,7 +350,7 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 			openPtr.Set(!openPtr.Peek())
 		})
 	})
-	light := glow.Track(surface)
+	light := glow.TrackFeedback(surface, cfg.feedbackSource)
 	hasTrigMat := ui.NewSignal(trigMat != nil)
 	switch {
 	case cfg.policy.Enabled() || cfg.skin == skinCustom || cfg.skinFunc != nil:
@@ -418,8 +435,8 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 	}
 
 	el.Children(func() {
-		if cfg.leading != nil {
-			ui.Icon(cfg.leading).Style(sty.Width(mt.icon), sty.Height(mt.icon))
+		if spec := icon.Resolve(cfg.leadingSpec, cfg.leading); spec.IsSet() {
+			spec.Mount(icon.MountOptions{Size: mt.icon, Within: el})
 		}
 		ui.Show(func() bool { return labelFn() != "" }, func() {
 			ui.Text(labelFn).Style(sty.FontSize(mt.font), sty.FontWeight(500), sty.SingleLine(true))
@@ -439,7 +456,14 @@ func New[V ui.StringValue](label V, items []Item, opts ...Option) Menu {
 		})
 	}
 
-	follow.Apply(c, el, surface, follow.Options{Max: 1.2, Deform: 0.035, NoGrowFunc: hasTrigMat.Peek})
+	follow.Apply(c, el, surface, follow.Options{
+		Max:        1.2,
+		Deform:     0.035,
+		NoGrowFunc: hasTrigMat.Peek,
+		Gain: func() float32 {
+			return feedback.Resolve(feedback.Read(cfg.feedbackSource), feedback.Medium, feedback.Strong, !cfg.isDisabled(), c.Preferences()).Gain
+		},
+	})
 	return Menu{Element: el, open: openPtr}
 }
 func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.Element, parts *ui.MenuParts, items []Item) {
@@ -496,7 +520,7 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 	}
 	hasIconCol := false
 	for _, it := range items {
-		if it.Leading != nil || it.Checked != nil {
+		if it.Leading != nil || it.LeadingIcon.IsSet() || it.Checked != nil {
 			hasIconCol = true
 			break
 		}
@@ -564,8 +588,8 @@ func buildPopup(readTheme func() theme.Theme, mt metrics, cfg config, panel ui.E
 					ui.Dynamic(func() {
 						if item.Checked != nil && item.Checked.Get() {
 							ui.Icon(checkIcon).Style(sty.Width(mt.icon-2), sty.Height(mt.icon-2))
-						} else if item.Leading != nil {
-							ui.Icon(item.Leading).Style(sty.Width(mt.icon), sty.Height(mt.icon))
+						} else if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+							spec.Mount(icon.MountOptions{Size: mt.icon, Within: row})
 						}
 					})
 				})
@@ -648,7 +672,7 @@ func mountMorphMenuPopup(trigger ui.Element, openPtr *ui.Signal[bool], readTheme
 
 	hasIconCol := false
 	for _, it := range items {
-		if it.Leading != nil || it.Checked != nil {
+		if it.Leading != nil || it.LeadingIcon.IsSet() || it.Checked != nil {
 			hasIconCol = true
 			break
 		}
@@ -691,13 +715,17 @@ func mountMorphMenuPopup(trigger ui.Element, openPtr *ui.Signal[bool], readTheme
 								ui.Show(item.Checked.Get, func() {
 									ui.Icon(checkIcon).Style(sty.Width(mt.icon-1), sty.Height(mt.icon-1), sty.TextColor(func() sty.Color { return readTheme().Foreground }))
 								})
-							} else if item.Leading != nil {
-								ui.Icon(item.Leading).Style(sty.Width(mt.icon), sty.Height(mt.icon), sty.TextColor(func() sty.Color {
-									if item.Destructive {
-										return readTheme().Destructive
-									}
-									return readTheme().MutedText
-								}))
+							} else if spec := icon.Resolve(item.LeadingIcon, item.Leading); spec.IsSet() {
+								spec.Mount(icon.MountOptions{
+									Size: mt.icon,
+									Color: func() sty.Color {
+										if item.Destructive {
+											return readTheme().Destructive
+										}
+										return readTheme().MutedText
+									},
+									Within: row,
+								})
 							}
 						})
 					}

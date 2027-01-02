@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/kevintao/goglass/components/contextmenu"
+	"github.com/kevintao/goglass/theme"
 )
 
 func TestRightClickTriggerAndSelect(t *testing.T) {
@@ -186,5 +187,52 @@ func TestHoverHighlightFollowsPointerImmediately(t *testing.T) {
 					labels[target], targetL, labels[other], otherL)
 			}
 		}
+	}
+}
+
+func TestReactiveSkinSwitchesInPlace(t *testing.T) {
+	open := ui.NewSignal(true)
+	skin := ui.NewSignal(theme.SkinSolid)
+	var builds int
+	var menu *contextmenu.ContextMenu
+
+	tt := ui.NewTester(func() {
+		builds++
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Background(sty.RGB(28, 36, 48))).Children(func() {
+			menu = contextmenu.NewAt(open, 80, 60, []contextmenu.Item{
+				{Label: "Copy"},
+				{Label: "Paste"},
+			}, contextmenu.Skin(skin), contextmenu.SoftwareLens(true))
+		})
+	}, 360, 260)
+	defer tt.Close()
+
+	tt.Advance(500 * time.Millisecond)
+	if menu == nil || !menu.Element.Valid() {
+		t.Fatal("contextmenu panel not mounted")
+	}
+	panelBefore := menu.Element
+
+	skin.Set(theme.SkinLiquid)
+	tt.Frame()
+	skin.Set(theme.SkinLens)
+	tt.Frame()
+	skin.Set(theme.SkinSolid)
+	tt.Frame()
+
+	if builds != 1 {
+		t.Fatalf("contextmenu rebuilt %d times on skin change, want 1", builds)
+	}
+	if menu.Element != panelBefore {
+		t.Fatal("contextmenu panel was recreated when switching skin")
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
 	}
 }

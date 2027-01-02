@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/KevinTao/mygo-pulsoicon/icons"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -10,8 +11,10 @@ import (
 	"github.com/kevintao/goglass/components/card"
 	"github.com/kevintao/goglass/components/glasspair"
 	"github.com/kevintao/goglass/components/popup"
+	"github.com/kevintao/goglass/components/pulsoicon"
 	"github.com/kevintao/goglass/components/slider"
 	"github.com/kevintao/goglass/components/toggle"
+	"github.com/kevintao/goglass/icon"
 	"github.com/kevintao/goglass/theme"
 )
 
@@ -375,4 +378,20 @@ func (app *demo) glassPairPage(c *ui.Context) {
 			}))
 		},
 	)
+
+	section(c, app.note(), "Animated Icons (SVG · SF Symbol · PulsoIcon)",
+		"Hover either glass button to trigger its PulsoIcon, SF Symbol, or animated SVG icon via Item.IconSpec / TrailingIconSpec.", func() {
+			ui.Row().Style(sty.Gap(18), sty.Wrap(true), sty.Align(sty.Center)).Children(func() {
+				glasspair.New(
+					glasspair.Item{Label: "Like", IconSpec: icon.Pulso(icons.Heart(), pulsoicon.Solid(true)), OnClick: func() { gp.lastAction.Set("PulsoIcon Like") }},
+					glasspair.Item{Label: "Notify", IconSpec: icon.SF("bell.fill").With(icon.Animate(icon.EffectWiggle), icon.OnHover(true)), OnClick: func() { gp.lastAction.Set("SF Notify") }},
+					app.glassPairOptions(glasspair.MD, glasspair.Gap(5), glasspair.Merge(14))...,
+				)
+				glasspair.New(
+					glasspair.Item{Label: "Sync", IconSpec: icon.SVG(iconSparkle).With(icon.Animate(icon.EffectRotate), icon.OnHover(true)), OnClick: func() { gp.lastAction.Set("SVG Sync") }},
+					glasspair.Item{Label: "Send", TrailingIconSpec: icon.Pulso(icons.Send()), Variant: glasspair.Primary, OnClick: func() { gp.lastAction.Set("PulsoIcon Send") }},
+					app.glassPairOptions(glasspair.MD, glasspair.Gap(5), glasspair.Merge(14))...,
+				)
+			})
+		})
 }

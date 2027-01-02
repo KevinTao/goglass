@@ -24,7 +24,7 @@
   ```go
   func New(selected *ui.Signal[int], items []Item, opts ...Option) Tabs
   ```
-- 组件直接嵌入 MyGo 的 `ui.Element`，调用方通过 `.Style(style.Width(240), style.Grow(1))` 设置布局。
+- 组件直接嵌入 MyGo 的 `ui.Element`，调用方通过 `.Style(style.Width(240), style.Grow(1))` 设置布局。带运行期控制器或动画状态查询方法（如 `Progress()`、`Open()`）的浮层与复合弹层组件（如 `*Dialog`、`*Drawer`、`*Popover`、`*Popup`、`*Bubble`、`*ContextMenu`、`*Command`、`*TagBar`）统一返回指针 `*T`，其余常规控件返回值类型 `T`。
   ```go
   type Route struct {
       ui.Element

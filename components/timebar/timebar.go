@@ -73,6 +73,7 @@ import (
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kevintao/goglass/feedback"
 	"github.com/kevintao/goglass/internal/face"
 	"github.com/kevintao/goglass/internal/motion"
 	"github.com/kevintao/goglass/internal/values"
@@ -207,7 +208,13 @@ func Surface[V theme.SurfaceValue](mode V) Option {
 	return optionFunc(func(cfg *config) { cfg.policy.Mode = read })
 }
 
+// Feedback configures decorative hover wave swell intensity along the rail.
+func Feedback(src feedback.Source) Option {
+	return optionFunc(func(cfg *config) { cfg.feedbackSource = src })
+}
+
 type config struct {
+	feedbackSource feedback.Source
 	policy    face.SurfacePolicy
 	dock      Dock
 	size      Size
@@ -1238,7 +1245,13 @@ func (b *TimeBar) paintTicks(c *ui.Context, t theme.Theme, m metrics, targetDay,
 	if d := s.discrete; d != nil {
 		frame.styles = d.styles
 	}
-	el.Draw(func(p *ui.Painter, r ui.Rect) { frame.draw(p, r) })
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		f := frame
+		if b.cfg.feedbackSource != nil {
+			f.swell *= feedback.Resolve(ui.Untrack(func() feedback.Policy { return feedback.Read(b.cfg.feedbackSource) }), feedback.Medium, feedback.Strong, true, p.Preferences()).Gain
+		}
+		f.draw(p, r)
+	})
 }
 
 // ink is the color the day under the pointer takes.

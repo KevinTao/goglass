@@ -610,3 +610,48 @@ func TestManualProgressFollowsThemeChange(t *testing.T) {
 		t.Fatalf("popup with fixed progress did not react to theme change: got (%v, %v), want (6, %v)", seenRadius, seenTint, b.Primary)
 	}
 }
+
+func TestReactiveBoolSkinSwitchesInPlace(t *testing.T) {
+	open := ui.NewSignal(true)
+	solid := ui.NewSignal(false)
+	var builds int
+	var pop *popup.Popup
+
+	tt := ui.NewTester(func() {
+		builds++
+		ui.Box().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Padding(24)).Children(func() {
+			trig := button.New("Open", button.Secondary)
+			pop = popup.New(trig, open, func() {
+				ui.Text("Reactive body")
+			}, popup.Width(180), popup.Solid(solid), popup.SoftwareLens(true))
+		})
+	}, 320, 240)
+	defer tt.Close()
+
+	tt.Advance(500 * time.Millisecond)
+	if pop == nil || !pop.Valid() {
+		t.Fatal("popup not mounted")
+	}
+	before := pop.Element
+
+	solid.Set(true)
+	tt.Frame()
+	solid.Set(false)
+	tt.Frame()
+
+	if builds != 1 {
+		t.Fatalf("popup rebuilt %d times on Solid signal toggle, want 1", builds)
+	}
+	if pop.Element != before {
+		t.Fatal("popup element was recreated when toggling Solid signal")
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+}

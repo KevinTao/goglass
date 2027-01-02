@@ -147,3 +147,44 @@ func TestApplySurfaceFirstFrameThemeSwitch(t *testing.T) {
 		})
 	}
 }
+
+func TestReactiveSkinSwitchesInPlace(t *testing.T) {
+	skin := ui.NewSignal(theme.SkinSolid)
+	lens := ui.NewSignal(false)
+	var builds int
+	tt := ui.NewTester(func() {
+		builds++
+		ui.Row().Style(sty.Gap(8), sty.Padding(12)).Children(func() {
+			sitecheck.New("Google", sitecheck.Normal, 846*time.Millisecond, sitecheck.Skin(skin))
+			sitecheck.New("GitHub", sitecheck.Slow, 1200*time.Millisecond, sitecheck.Lens(lens))
+		})
+	}, 320, 100)
+	defer tt.Close()
+
+	tt.Frame()
+	if tt.Image() == nil {
+		t.Fatal("initial render returned nil image")
+	}
+
+	skin.Set(theme.SkinLiquid)
+	lens.Set(true)
+	tt.Frame()
+	skin.Set(theme.SkinLens)
+	lens.Set(false)
+	tt.Frame()
+	skin.Set(theme.SkinSolid)
+	tt.Frame()
+
+	if builds != 1 {
+		t.Fatalf("sitecheck rebuilt %d times on skin change, want 1", builds)
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if writes := tt.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("writes in read-only scopes: %v", writes)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Errorf("effects without dependencies: %v", effects)
+	}
+}
